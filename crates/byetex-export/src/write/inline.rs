@@ -841,7 +841,8 @@ impl Writer<'_> {
         // sentence.
         let lonely = start && r.target == RefTarget::Equation && !r.page;
         // A bare `(1b)` looks like the number of an equation.
-        let bare = supplement.is_empty() && !r.custom && context.ends_with('(') && !r.page;
+        let bare =
+            supplement.is_empty() && !r.custom && context.ends_with('(') && !r.page && !r.part;
         let bare =
             bare && (r.target == RefTarget::Figure(FigureKind::Image) || self.is_part(&r.label));
         let word = if typed && !r.custom {
@@ -897,6 +898,8 @@ impl Writer<'_> {
         }
         let command = match r.target {
             _ if r.page => "pageref",
+            // Captions are read twice.
+            _ if r.part => "protect\\subref",
             RefTarget::Equation => "eqref",
             _ => "ref",
         };

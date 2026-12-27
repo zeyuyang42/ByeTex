@@ -72,6 +72,8 @@ pub struct Ctx<'a, 'e> {
     pub hold: bool,
     /// Inside pseudocode, where indents carry meaning.
     pub pseudocode: bool,
+    /// What is lowered is read for its words; nothing in it is a drawing.
+    pub words_only: bool,
     /// Top-level headings with ordinary numbers so far.
     pub sections: usize,
     /// Share of the text column that is available here.
@@ -185,6 +187,7 @@ pub fn document(
         figures: 0,
         hold: false,
         pseudocode: false,
+        words_only: false,
         sections: 0,
         share: 1.0,
         place: None,

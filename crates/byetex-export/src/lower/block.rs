@@ -182,12 +182,22 @@ pub fn blocks(
                                 ctx.place = shown.map(|(_, s)| s.get(AlignElem::alignment));
                             }
                             block(ctx, elem, styles, locator, &mut out)?;
-                            if let (Some(raw), Some(Block::Code { numbered, text, .. })) =
-                                (elem.to_packed::<RawElem>(), out.last_mut())
+                            if let (
+                                Some(raw),
+                                Some(Block::Code {
+                                    numbered,
+                                    text,
+                                    title,
+                                    ..
+                                }),
+                            ) = (elem.to_packed::<RawElem>(), out.last_mut())
                             {
-                                *numbered = *numbered
-                                    || raw.block.get(styles)
-                                        && prints_numbers(ctx, elem, &pairs[i + 1..end], text)?;
+                                if raw.block.get(styles) {
+                                    let shown = &pairs[i + 1..end];
+                                    let (numbers, name) = around_code(ctx, elem, shown, text)?;
+                                    *numbered |= numbers;
+                                    *title = name;
+                                }
                             }
                             ctx.tags_once(from, &pairs[i + 1..=end]);
                             if elem.is::<HeadingElem>() {
@@ -329,6 +339,7 @@ pub fn block(
                 numbered,
                 text: super::raw_text(child),
                 lang: elem.lang.get_cloned(styles).map(Into::into),
+                title: None,
             });
         } else {
             push_par(out, vec![ir::Inline::Code(super::raw_text(child))]);
@@ -770,11 +781,17 @@ fn resets(ctx: &mut Ctx, elem: &Content, shown: &[Pair]) -> SourceResult<()> {
     Ok(())
 }
 
-/// Whether a show rule for the whole of the code set numbers beside it.
-fn prints_numbers(ctx: &mut Ctx, elem: &Content, shown: &[Pair], text: &str) -> SourceResult<bool> {
-    let first = text.lines().next().unwrap_or_default();
-    let (Some(at), false) = (elem.location(), first.trim_start().starts_with('1')) else {
-        return Ok(false);
+/// What a show rule for the whole of the code set around it: whether there are
+/// numbers beside it, and the name of the language in a corner.
+fn around_code(
+    ctx: &mut Ctx,
+    elem: &Content,
+    shown: &[Pair],
+    text: &str,
+) -> SourceResult<(bool, Option<String>)> {
+    let squeeze = |s: &str| s.split_whitespace().collect::<String>();
+    let Some(at) = elem.location() else {
+        return Ok((false, None));
     };
     // Our own rule shows the code as it is.
     let own = |c: &Content| match c
@@ -785,18 +802,39 @@ fn prints_numbers(ctx: &mut Ctx, elem: &Content, shown: &[Pair], text: &str) -> 
         _ => c.is::<TagElem>() || c.is::<RawElem>(),
     };
     if shown.iter().all(|(c, _)| own(c)) {
-        return Ok(false);
+        return Ok((false, None));
     }
-    let mut shown = figure::aside(ctx, |ctx| {
+    // A name laid over the code would make it a drawing.
+    let figures = std::mem::take(&mut ctx.figures);
+    let outer = std::mem::replace(&mut ctx.words_only, true);
+    let shown = figure::aside(ctx, |ctx| {
         let mut locator = Locator::synthesize(at).split();
         blocks(ctx, shown, &mut locator)
-    })?;
-    let mut seen = String::new();
-    super::front::text::visit_lines(&mut shown, &mut |line| {
-        seen.extend(super::front::text::plain(line).split_whitespace());
     });
-    let first: String = first.split_whitespace().collect();
-    Ok(seen.starts_with(&format!("1{first}")))
+    ctx.words_only = outer;
+    ctx.figures = figures;
+    let mut lines = Vec::new();
+    super::front::text::visit_lines(&mut shown?, &mut |line| {
+        lines.push(super::front::text::plain(line).trim().to_string());
+    });
+    let seen: String = lines.iter().map(|l| squeeze(l)).collect();
+    let first = squeeze(text.lines().next().unwrap_or_default());
+    let numbered = !first.starts_with('1') && seen.contains(&format!("1{first}"));
+
+    let code: Vec<String> = text.lines().map(squeeze).collect();
+    let mut names = lines.iter().filter(|line| {
+        let bare = squeeze(line);
+        line.starts_with(char::is_alphabetic)
+            && line.chars().count() <= 25
+            && !code
+                .iter()
+                .any(|c| *c == bare || c.len() > 1 && bare.contains(c.as_str()))
+    });
+    let name = match (names.next(), names.next()) {
+        (Some(name), None) => Some(name.clone()),
+        _ => None,
+    };
+    Ok((numbered, name))
 }
 
 fn stack(

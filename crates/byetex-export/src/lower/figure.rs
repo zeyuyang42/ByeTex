@@ -509,7 +509,7 @@ pub fn or_draw<T>(
     let mark = Mark::set(ctx);
     let out = lower(ctx, locator)?;
     let seen = ctx.seen.since(mark.seen);
-    if seen.places == 0 || !seen.is_loose(count(&out)) {
+    if ctx.words_only || seen.places == 0 || !seen.is_loose(count(&out)) {
         return Ok(Ok(out));
     }
     let before = mark.nodes;

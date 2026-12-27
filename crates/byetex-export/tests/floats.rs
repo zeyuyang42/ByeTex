@@ -699,10 +699,17 @@ fn parts_go_by_their_letters_in_the_caption() {
     has(
         &out,
         &[
-            "\\caption{(a): load. Panel (b): mean.}",
+            "\\caption{\\protect\\subref{a}: load. Panel~\\protect\\subref{b}: mean.}",
             "small (Fig.~\\ref{b})",
         ],
     );
+    // Prints the letter without brackets.
+    has(
+        &run_for(source, "acm-sigconf"),
+        &["Panel (\\protect\\subref{b}): mean."],
+    );
+    // Neither package works here.
+    has(&run_for(source, "jmlr"), &["\\caption{\\ref{a}: load."]);
 }
 
 fn two_columns(body: &str) -> String {
@@ -774,4 +781,20 @@ fn small_pictures_fit_one_column_of_a_letter() {
          grid(columns: (1fr, 1fr), rect(width: 5cm, height: 2cm), rect(width: 5cm, height: 2cm)))",
     );
     has(&run_for(&source, "prl"), &["\\begin{figure}["]);
+}
+
+#[test]
+fn the_name_on_a_listing_is_printed() {
+    let show = "#show raw.where(block: true): it => block(stroke: 1pt, clip: true, {\n\
+        grid(columns: 2, ..it.lines.map(l => (str(l.number), l.body)).flatten())\n\
+        place(top + right, box(fill: aqua, stroke: 1pt, inset: 3pt, text(.8em)[Rust]))\n})\n";
+    let code = "```rust\nfn a() { b(1); }\nfn b() {}\n```";
+    let name = "{\\raggedleft\\footnotesize Rust\\par\\nobreak}\n";
+    let figure = format!("#figure([{code}], caption: [C.])");
+    for body in [code, figure.as_str()] {
+        let out = run(&format!("{show}{body}"));
+        assert_eq!(out.tex.matches("Rust").count(), 1, "{}", out.tex);
+        has(&out, &[name, "numbers=left"]);
+    }
+    lacks(&run(code), &["raggedleft"]);
 }

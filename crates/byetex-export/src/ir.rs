@@ -164,6 +164,8 @@ pub enum Block {
     Code {
         text: String,
         lang: Option<String>,
+        /// A name that is printed on the code, such as that of the language.
+        title: Option<String>,
         /// The author prints line numbers.
         numbered: bool,
     },
@@ -559,6 +561,8 @@ pub struct Ref {
     pub custom: bool,
     /// Print the page number instead.
     pub page: bool,
+    /// A panel named in the caption of its own figure: only its letter.
+    pub part: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

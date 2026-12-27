@@ -98,6 +98,7 @@ pub fn reference(
         supplement,
         custom: is_custom,
         page,
+        part: false,
     }));
     Ok(())
 }
@@ -274,6 +275,7 @@ pub fn page_number(
             supplement: Vec::new(),
             custom: true,
             page: true,
+            part: false,
         };
         (page, end)
     })

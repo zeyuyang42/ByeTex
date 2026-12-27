@@ -179,7 +179,22 @@ impl Writer<'_> {
                 }
                 out.push_str("\\end{quote}\n\n");
             }
-            Block::Code { text, numbered, .. } => self.code(text, *numbered, out),
+            Block::Code {
+                text,
+                numbered,
+                title,
+                ..
+            } => {
+                if let Some(title) = title {
+                    let title = self.text(title);
+                    out.push_str(&if self.in_argument || self.in_table {
+                        format!("{{\\footnotesize {title}}} ")
+                    } else {
+                        format!("{{\\raggedleft\\footnotesize {title}\\par\\nobreak}}\n")
+                    });
+                }
+                self.code(text, *numbered, out);
+            }
             Block::Equation(eq) => self.equation(eq, out),
             Block::Figure(figure) => self.figure(figure, out),
             Block::Algorithm(algorithm) => self.algorithm(algorithm, out),

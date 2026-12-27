@@ -272,7 +272,10 @@ impl Writer<'_> {
         let mut out = String::new();
         let text = figure.caption.as_ref().map(|c| {
             let mut caption = c.clone();
-            name_parts(&mut caption, &figure.panels);
+            let named = |p: &Panel| p.label.is_some() || p.caption.is_some();
+            if figure.panels.iter().any(named) {
+                self.name_parts(&mut caption, &figure.panels);
+            }
             self.caption_text(&caption)
         });
         match text {
@@ -288,6 +291,43 @@ impl Writer<'_> {
             out.push_str(&format!("\\label{{{}}}\n", self.label(label)));
         }
         out
+    }
+
+    /// In its own caption a part goes by its letter: "(a)", not "Fig. 1a".
+    /// `\subref` prints it, in brackets with subfig.
+    fn name_parts(&mut self, caption: &mut Inlines, panels: &[Panel]) {
+        let lettering = self.lettering();
+        let brackets = lettering == Lettering::Subfig;
+        crate::lower::front::text::visit_inlines(caption, &mut |body| {
+            for i in 0..body.len() {
+                let Inline::Ref(r) = &mut body[i] else {
+                    continue;
+                };
+                let part = panels
+                    .iter()
+                    .any(|p| p.label.as_deref() == Some(r.label.as_str()));
+                if !part || r.page {
+                    continue;
+                }
+                if !r.custom {
+                    r.supplement.clear();
+                }
+                r.part = lettering != Lettering::Own;
+                if !brackets || i == 0 {
+                    continue;
+                }
+                // The author's own brackets.
+                let (before, after) = body.split_at_mut(i);
+                if let (Some(Inline::Text(a)), Some(Inline::Text(b))) =
+                    (before.last_mut(), after.get_mut(1))
+                {
+                    if a.ends_with('(') && b.starts_with(')') {
+                        a.pop();
+                        b.remove(0);
+                    }
+                }
+            }
+        });
     }
 
     fn caption_text(&mut self, caption: &Inlines) -> String {
@@ -754,36 +794,6 @@ impl Writer<'_> {
         }
         out
     }
-}
-
-/// In its own caption a part goes by its letter: "(a)", not "Fig. 1a".
-fn name_parts(caption: &mut Inlines, panels: &[Panel]) {
-    let letter = |label: &str| {
-        let at = panels
-            .iter()
-            .position(|p| p.label.as_deref() == Some(label))?;
-        Some(char::from(
-            b'a' + u8::try_from(at).ok().filter(|n| *n < 26)?,
-        ))
-    };
-    crate::lower::front::text::visit_inlines(caption, &mut |body| {
-        for i in 0..body.len() {
-            let Inline::Ref(r) = &body[i] else { continue };
-            let Some(letter) = letter(&r.label).filter(|_| !r.page) else {
-                continue;
-            };
-            let bracketed = i > 0 && matches!(&body[i - 1], Inline::Text(t) if t.ends_with('('));
-            let mut new = match bracketed {
-                true => letter.to_string(),
-                false => format!("({letter})"),
-            };
-            if r.custom && !r.supplement.is_empty() {
-                let word = crate::lower::front::text::plain(&r.supplement);
-                new = format!("{} {new}", word.trim());
-            }
-            body[i] = Inline::Text(new);
-        }
-    });
 }
 
 fn end_command(of: Loop) -> &'static str {
