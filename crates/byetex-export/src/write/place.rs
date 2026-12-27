@@ -58,12 +58,31 @@ impl Writer<'_> {
         let first = match appendix {
             Some(a) => a + 1,
             // Not in front of all text.
-            None => match blocks.iter().position(text) {
-                Some(first) => first + 1,
-                None => return,
-            },
+            None => {
+                // What comes before the first section may be an abstract.
+                let head = |b: &&Block| matches!(b, Block::Heading { .. });
+                let head = blocks[..at].iter().position(head).unwrap_or(0);
+                match blocks[head..].iter().position(text) {
+                    Some(first) => head + first + 1,
+                    None => return,
+                }
+            }
         };
-        let Some(to) = (first..at).find(|&i| starts[i] >= goal && is_gap(blocks, i)) else {
+        // A figure in one column that has to come along stays near its place.
+        let least = |i: usize| {
+            let between = blocks[i..at].iter().enumerate();
+            let near = between.filter_map(|(j, b)| match b {
+                Block::Figure(f) if same_kind(f, figure) && !self.spans_page(f) => {
+                    let labels = self::labels(f);
+                    let first = blocks.iter().position(|b| mentions(b, &labels));
+                    Some(starts[first.unwrap_or(i + j).min(i + j)] - 0.25 * PAGE)
+                }
+                _ => None,
+            });
+            near.fold(goal, f64::max)
+        };
+        let fits = |i: &usize| starts[*i] >= least(*i) && is_gap(blocks, *i);
+        let Some(to) = (first..at).find(fits) else {
             return;
         };
         // The others of its kind come along, so that they keep their numbers.

@@ -107,7 +107,7 @@ pub fn reference(
 fn words_before_number(text: &str) -> Option<String> {
     let text = text.trim();
     let is_number = |token: &str| {
-        let core = token.trim_matches(|c: char| "()[].,;:".contains(c));
+        let core = token.trim_matches(|c: char| "()[].,;:§".contains(c));
         core.chars().any(|c| c.is_ascii_digit())
             || (!core.is_empty() && core.chars().all(|c| "IVXLC".contains(c)))
             || (core.len() == 1 && core.chars().all(|c| c.is_ascii_uppercase()))
@@ -117,7 +117,9 @@ fn words_before_number(text: &str) -> Option<String> {
     if !words.last().copied().is_some_and(is_number) {
         return None;
     }
-    words.pop();
+    if words.pop().is_some_and(|number| number.starts_with('§')) {
+        words.push("§");
+    }
     Some(words.join(" "))
 }
 

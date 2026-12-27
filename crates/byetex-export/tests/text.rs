@@ -481,7 +481,10 @@ fn lncs_proofs_say_their_word_once() {
                 #p([Proof (sketch)])[Clear.]\n#p([Proof of Theorem 1])[Clear too.]";
     has(
         &text("lncs", body),
-        &["\\begin{proof}[sketch]", "\\begin{proof}[of Theorem"],
+        &[
+            "\\begin{proofof}{Proof (sketch)}",
+            "\\begin{proofof}{Proof of Theorem",
+        ],
     );
 }
 
@@ -861,4 +864,17 @@ fn mnras_keeps_its_captions_and_capitals() {
         !tex.contains("\\makeatletter") && !tex.contains("textcase"),
         "{tex}"
     );
+}
+
+#[test]
+fn a_section_sign_stays_with_its_number() {
+    let body = "#set heading(numbering: \"1.1\")\n\
+        #show ref: it => link(it.element.location())[§#numbering(it.element.numbering, ..counter(heading).at(it.element.location()))]\n\
+        = One <a>\nSee @a and @b.\n\
+        #counter(heading).update(0)\n#set heading(numbering: \"A.1\")\n= More <b>\nText.";
+    let tex = text("elsevier", body);
+    has(&tex, &["See Section~\\ref{a} and \\ref{b}."]);
+    let tex = text("prl", body);
+    has(&tex, &["§\\ref{b}"]);
+    assert!(!tex.contains("hyperref["), "{tex}");
 }

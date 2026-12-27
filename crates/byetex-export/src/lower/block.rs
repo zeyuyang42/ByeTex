@@ -881,11 +881,32 @@ fn stack(
         });
     }
     ctx.share = share;
-    out.push(Block::Grid(ir::Grid {
-        widths: vec![1.0 / n as f64; n],
-        cells,
-    }));
+    let mut widths = vec![1.0 / n as f64; n];
+    // A share of the width is one of the whole line here, not of a cell.
+    let shares: Vec<_> = cells
+        .iter_mut()
+        .filter_map(|c| share_of(&mut c.body))
+        .collect();
+    let sum: f64 = shares.iter().map(|s| **s).sum();
+    if shares.len() == n && sum <= 1.0 {
+        for (width, share) in widths.iter_mut().zip(shares) {
+            *width = std::mem::replace(share, 1.0);
+        }
+    }
+    out.push(Block::Grid(ir::Grid { widths, cells }));
     Ok(())
+}
+
+/// The share of the line that the one picture in `blocks` takes.
+fn share_of(blocks: &mut [Block]) -> Option<&mut f64> {
+    match blocks {
+        [Block::Graphic(ir::Graphic {
+            width: Some(ir::Size::Relative(share)),
+            ..
+        })] => Some(share),
+        [Block::Figure(ir::Figure { body, .. }) | Block::Align(_, body)] => share_of(body),
+        _ => None,
+    }
 }
 
 fn enumeration(

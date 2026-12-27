@@ -357,6 +357,17 @@ fn row_rule(grid: &CellGrid, y: usize, columns: usize, rows: usize) -> ir::RowRu
     if covered == 0 {
         return ir::RowRule::None;
     }
+    // A border for the last row misses the cells that began further up.
+    let merged = |x: usize| {
+        let above = owner(grid, x, rows.saturating_sub(1), columns);
+        above.is_some_and(|(_, c)| c.rowspan.get() > 1)
+    };
+    if y == rows && (0..columns).all(|x| parts[x].is_some() || merged(x)) {
+        let width = parts.iter().flatten().map(|(_, w)| *w).fold(0.0, f64::max);
+        return ir::RowRule::Full {
+            heavy: width > 0.75,
+        };
+    }
     if covered == columns {
         let width = parts.iter().flatten().map(|(_, w)| *w).fold(0.0, f64::max);
         let groups: std::collections::BTreeSet<_> =

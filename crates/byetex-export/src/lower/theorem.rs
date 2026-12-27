@@ -202,6 +202,20 @@ const PROOFS: &[&str] = &[
     "απόδειξη",
     "证明",
     "証明",
+    "beweisidee",
+    "skizze des beweises",
+    "esquisse de preuve",
+    "esquisse de la preuve",
+    "esquisse de la démonstration",
+    "idée de la preuve",
+    "idée de la démonstration",
+    "esbozo de la demostración",
+    "esbozo de la prueba",
+    "idea de la demostración",
+    "schizzo della dimostrazione",
+    "idea della dimostrazione",
+    "idea of proof",
+    "idea of the proof",
     "sketch of proof",
     "sketch of the proof",
 ];
@@ -309,8 +323,16 @@ pub fn take_head(blocks: &mut Vec<Block>, known: Option<&str>) -> Option<Head> {
     if let Some((range, end)) = bracketed(&chars, start) {
         // "Definition. (We write …)" is text, not a name.
         let next = skip(&chars, end, char::is_whitespace);
+        let of = |i: usize| chars.get(i).copied().unwrap_or((' ', false));
+        let title = of(start + 1).0.is_uppercase()
+            && of(next).0.is_uppercase()
+            && range.1 - range.0 <= 60
+            && !matches!(of(range.1 - 1).0, '.' | '!' | '?');
         let closes = chars.get(next).is_none_or(|(c, _)| is_separator(*c))
-            || chars.get(start).is_some_and(|(_, s)| *s)
+            || of(start).1
+            // In front of a statement in italics.
+            || of(next).1 && numbered
+            || title
             || !separated;
         if closes {
             name = Some(plain_name(slice(first, range.0, range.1)));
@@ -598,8 +620,7 @@ const QED_TEX: &[&str] = &[
 pub fn is_qed(inline: &Inline) -> bool {
     match inline {
         // A sign that had to be drawn stands in the formula as a part of it.
-        Inline::Math(tex) if tex.contains(crate::ir::MATH_PART) => tex
-            .trim()
+        Inline::Math(tex) if tex.contains(crate::ir::MATH_PART) => class_off(tex.trim())
             .strip_prefix("\\vcenter{\\hbox{")
             .and_then(|rest| rest.strip_suffix("}}"))
             .and_then(|rest| rest.strip_prefix(crate::ir::MATH_PART))
@@ -625,6 +646,14 @@ pub fn is_qed(inline: &Inline) -> bool {
         Inline::Graphic(g) => matches!(g.width, Some(crate::ir::Size::Points(w)) if w < 14.0),
         _ => false,
     }
+}
+
+/// What stands in `\mathbin{…}` and the like.
+fn class_off(tex: &str) -> &str {
+    ["\\mathbin{", "\\mathord{", "\\mathrel{", "\\mathop{"]
+        .iter()
+        .find_map(|class| tex.strip_prefix(class)?.strip_suffix('}'))
+        .unwrap_or(tex)
 }
 
 fn ends_with_qed(block: &Block) -> bool {

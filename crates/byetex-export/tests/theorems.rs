@@ -445,13 +445,14 @@ fn springer_prints_the_word_proof_itself() {
     let source = "= One\n#block[_Proof (sketch)._ Easy. #h(1fr) $square$]\n\
         #block[_Proof sketch._ Easy. #h(1fr) $square$]\n#block[_Proof of Lemma 2._ Easy. #h(1fr) $square$]";
     let out = run_for(source, "lncs");
-    assert_eq!(
-        out.tex.matches("\\begin{proof}[sketch]").count(),
-        2,
-        "{}",
-        out.tex
+    has(
+        &out,
+        &[
+            "\\begin{proofof}{Proof (sketch)}",
+            "\\begin{proofof}{Proof sketch}",
+            "\\begin{proofof}{Proof of Lemma 2}",
+        ],
     );
-    has(&out, &["\\begin{proof}[of Lemma 2]"]);
     has(
         &run_for(source, "ieee"),
         &[
@@ -540,4 +541,82 @@ fn claims_are_counted_within_their_theorem() {
         "{}",
         out.tex
     );
+}
+
+/// A theorem in the way of many home-made templates.
+const STATEMENT: &str = "#let s(kind, body, name: none) = figure(kind: \"r\", supplement: kind, numbering: \"1\", \
+    block(align(left, [*#kind #context counter(figure.where(kind: \"r\")).display(\"1\").* #if name != none [(#name) ]#emph(body)])))\n";
+
+#[test]
+fn acm_keeps_out_of_the_papers_counters() {
+    // The class would define `lemma` to count by our `theorem`.
+    let source = format!(
+        "{STATEMENT}#s([Corollary])[A is small.]\n#s([Theorem])[B is small.]\n#s([Lemma])[C.]"
+    );
+    let out = run_for(&source, "acm-sigconf");
+    has(&out, &["acmthm=false", "\\newtheorem{theorem}"]);
+}
+
+#[test]
+fn a_name_behind_the_full_stop() {
+    let source = format!(
+        "{STATEMENT}#s([Theorem], name: [Existence and uniqueness])[A solution exists.]\n\
+         #block[*Definition 2.* (Parameters) The game has one.]\n\
+         #block[*Definition 3.* (We write $x$ for it.) The game has one.]"
+    );
+    let out = run(&source);
+    has(
+        &out,
+        &[
+            "\\begin{theorem}[Existence and uniqueness]\nA solution",
+            "\\begin{definition}[Parameters]\nThe game",
+            "(We write $x$ for it.) The game",
+        ],
+    );
+    lacks(&out, &["\\emph{A solution"]);
+}
+
+#[test]
+fn springer_takes_the_words_of_the_paper() {
+    let source = "#set text(lang: \"de\")\n#block[*Satz 1.* _A ist klein._]\n#block[*Folgerung 1.* _B ist klein._]\n\
+                  #block[_Beweisskizze._ Klar. #h(1fr) $square$]";
+    has(
+        &run_for(source, "lncs"),
+        &[
+            "\\AtBeginDocument{\\renewcommand{\\theoremname}{Satz}}",
+            "\\AtBeginDocument{\\renewcommand{\\corollaryname}{Folgerung}}",
+            "\\begin{proofof}{Beweisskizze}",
+        ],
+    );
+    let english = "#block[*Theorem 1.* _A is small._]";
+    lacks(&run_for(english, "lncs"), &["\\theoremname"]);
+}
+
+#[test]
+fn theorems_by_section_need_numbered_sections() {
+    let source = "#set heading(numbering: \"1\")\n= One\n#block[*Theorem 1.1.* _A._]\n= Two\n#block[*Theorem 2.1.* _B._]";
+    has(&run_for(source, "prl"), &["\\setcounter{secnumdepth}{3}"]);
+}
+
+#[test]
+fn sketches_in_other_languages() {
+    for word in ["Esquisse de la preuve", "Beweisidee", "Idea of the proof"] {
+        let source = format!("#block[_{word}._ Clear. #h(1fr) $square$]");
+        has(&run(&source), &[&format!("\\begin{{proof}}[{word}]")]);
+    }
+}
+
+#[test]
+fn a_drawn_end_mark_is_the_mark_of_the_proof() {
+    for sign in [
+        "square.filled.small",
+        "square.stroked.small",
+        "square.filled",
+        "lozenge.filled",
+    ] {
+        let source = format!("#let beweis(x) = [_Beweis._ #x #h(1fr) ${sign}$ \\ ]\n#set text(lang: \"de\")\n#beweis[Klar.]\n\nText.");
+        let out = run(&source);
+        has(&out, &["\\begin{proof}"]);
+        lacks(&out, &["includegraphics", "square"]);
+    }
 }
