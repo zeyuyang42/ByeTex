@@ -1,7 +1,7 @@
 //! Block-level printing.
 
 use super::Writer;
-use crate::ir::{Align, Block, Equation, List};
+use crate::ir::{Align, Block, Equation, Inlines, List};
 
 const SECTIONS: &[&str] = &[
     "section",
@@ -49,7 +49,8 @@ impl Writer<'_> {
             }
             Block::List(list) => self.list(list, out),
             Block::Terms(items) => {
-                out.push_str("\\begin{description}\n");
+                let (begin, end) = self.description(items);
+                out.push_str(&format!("{begin}\n"));
                 self.in_list += 1;
                 for (term, body) in items {
                     let term = self.inlines(term);
@@ -62,7 +63,7 @@ impl Writer<'_> {
                     out.push_str(&format!("\\item[{term}] {}\n", body.trim()));
                 }
                 self.in_list -= 1;
-                out.push_str("\\end{description}\n\n");
+                out.push_str(&format!("{end}\n\n"));
             }
             Block::Quote { body, attribution } => {
                 let body = self.blocks(body);
@@ -128,6 +129,31 @@ impl Writer<'_> {
             } else {
                 out.push_str(&inner);
             }
+        }
+    }
+
+    /// IEEEtran sets the terms in a column that has to be told its width;
+    /// long terms run into the text there.
+    fn description(&mut self, items: &[(Inlines, Vec<Block>)]) -> (String, &'static str) {
+        if self.journal.class != "IEEEtran" {
+            return ("\\begin{description}".into(), "\\end{description}");
+        }
+        let widest = items
+            .iter()
+            .map(|(term, _)| (super::measure::inlines(term), term))
+            .max_by(|a, b| a.0.total_cmp(&b.0));
+        match widest {
+            Some((width, term)) if width < 8.0 => {
+                let term = self.inlines(term);
+                (
+                    format!("\\begin{{description}}[\\IEEEsetlabelwidth{{{term}}}]"),
+                    "\\end{description}",
+                )
+            }
+            _ => (
+                "\\begin{LaTeXdescription}".into(),
+                "\\end{LaTeXdescription}",
+            ),
         }
     }
 

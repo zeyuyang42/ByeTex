@@ -244,7 +244,15 @@ pub fn figure(
                     _ => ir::Placement::Top,
                 },
             };
-            let (body, panels, panel_columns) = panels(body);
+            let (body, mut panels, mut panel_columns) = panels(body);
+            // `figure(none, caption: …)` under a row of pictures.
+            if body.is_empty() && panels.is_empty() && caption.is_some() {
+                panels = parts_before(out);
+                panel_columns = if panels.len() == 3 { 3 } else { 2 };
+                for panel in &mut panels {
+                    panel.width = 1.0 / panel_columns as f64;
+                }
+            }
             out.push(Block::Figure(ir::Figure {
                 kind,
                 word: printed,
@@ -273,7 +281,8 @@ fn statement(
     while let [Block::Boxed(inner)] = body.as_mut_slice() {
         body = std::mem::take(inner);
     }
-    if let [Block::Theorem(inner)] = body.as_slice() {
+    let mut inside = body.iter().filter(|b| !is_blank(b));
+    if let (Some(Block::Theorem(inner)), None) = (inside.next(), inside.next()) {
         return ir::Theorem {
             number: number.or_else(|| inner.number.clone()),
             ..inner.clone()
@@ -294,6 +303,15 @@ fn statement(
         number: number.or(head.number),
         body,
     }
+}
+
+/// A paragraph that prints no word, picture or formula.
+fn is_blank(block: &Block) -> bool {
+    matches!(block, Block::Par(p) if p.iter().all(|i| match i {
+        Inline::Text(t) => !t.chars().any(char::is_alphanumeric),
+        Inline::Break | Inline::NoBreakSpace => true,
+        _ => false,
+    }))
 }
 
 /// "**Algorithm 1** Priced routing" set as the first line of the body.
@@ -506,6 +524,23 @@ fn panels(body: Vec<Block>) -> (Vec<Block>, Vec<ir::Panel>, usize) {
         }
     }
     (body, Vec::new(), 0)
+}
+
+/// Takes the figures without a word of their own ("(a)", "(b)") that end
+/// `out`: they are the parts of the figure whose caption follows.
+fn parts_before(out: &mut Vec<Block>) -> Vec<ir::Panel> {
+    let is_part = |b: &Block| {
+        matches!(b, Block::Figure(f) if f.word.is_empty()
+            && f.panels.is_empty()
+            && matches!(f.kind, ir::FigureKind::Other(_)))
+    };
+    let start = out.iter().rposition(|b| !is_part(b)).map_or(0, |i| i + 1);
+    out.drain(start..)
+        .filter_map(|b| match b {
+            Block::Figure(f) => Some(panel(f, 1.0)),
+            _ => None,
+        })
+        .collect()
 }
 
 fn count(blocks: &[Block], grids: &mut usize, figures: &mut usize) {
