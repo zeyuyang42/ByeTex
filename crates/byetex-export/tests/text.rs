@@ -988,15 +988,12 @@ fn acm_columns_are_evened_out_in_the_first_go() {
 }
 
 #[test]
-fn long_compounds_can_be_divided() {
+fn lines_with_long_compounds_may_stretch() {
     let tex = run("ieee", "A dispersion-threshold rule.").tex;
-    assert!(
-        tex.find("\\defaulthyphenchar=127").unwrap() < tex.find("{fontenc}").unwrap(),
-        "{tex}"
-    );
+    has(&tex, &["\\setlength{\\emergencystretch}{3em}"]);
     assert!(!run("ieee", "A well-known rule, 1--2.")
         .tex
-        .contains("hyphenchar"));
+        .contains("emergencystretch"));
 }
 
 #[test]

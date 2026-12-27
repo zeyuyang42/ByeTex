@@ -301,6 +301,17 @@ impl Writer<'_> {
                 "\\setlength{\\emergencystretch}{6em} % keeps long formulas in the text out of the margin"
                     .into(),
             );
+        } else if has_long_compound(text)
+            && !self
+                .preamble
+                .iter()
+                .any(|d| d.contains("\\emergencystretch"))
+        {
+            // TeX divides such words nowhere but at the hyphen.
+            self.setup.push(
+                "\\setlength{\\emergencystretch}{3em} % for lines with long-hyphenated words"
+                    .into(),
+            );
         }
 
         // Characters that need a definition, wherever they ended up.
@@ -388,10 +399,6 @@ impl Writer<'_> {
             self.setup.push(
                 "\\AtBeginDocument{\\let\\hbar\\relax\\DeclareMathSymbol{\\hbar}{\\mathord}{AMSb}{\"7E}} % lost between mathptmx and amssymb".into(),
             );
-        }
-        if self.packages.contains_key("fontenc") && has_long_compound(text) {
-            // Has to come before the fonts are loaded.
-            out.push_str("\\defaulthyphenchar=127 % long-hyphenated words can be divided\n");
         }
         if journal.class == "aastex631" {
             // The class loads or defines some of what these packages do.
