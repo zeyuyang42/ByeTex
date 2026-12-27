@@ -12,10 +12,6 @@ const TAKEN: &[&str] = &[
     "part", "note", "map", "example", "title", "quote", "table", "figure",
 ];
 
-/// `\caption` outside a float.
-const CAPTION_OF: &str =
-    "\\makeatletter\\providecommand{\\captionof}[1]{\\def\\@captype{#1}\\caption}\\makeatother";
-
 impl Writer<'_> {
     /// Width of a line of text in points.
     pub(super) fn line_width(&self) -> f64 {
@@ -137,8 +133,7 @@ impl Writer<'_> {
             }
         }
         if self.in_box && caption.contains("\\caption{") {
-            self.free_captions();
-            self.define(CAPTION_OF);
+            self.define_caption_of();
             caption = caption.replacen("\\caption{", &format!("\\captionof{{{env}}}{{"), 1);
         }
         let above = env == "table" && self.journal.caption_above_table;
@@ -511,8 +506,7 @@ impl Writer<'_> {
             (false, _) => (format!("\\begin{{{env}}}[htbp]"), format!("\\end{{{env}}}")),
             (true, false) => (format!("\\begin{{{env}}}[H]"), format!("\\end{{{env}}}")),
             (true, true) => {
-                self.free_captions();
-                self.define(CAPTION_OF);
+                self.define_caption_of();
                 (
                     "\\par\\smallskip\\noindent\\begin{minipage}{\\linewidth}".into(),
                     "\\end{minipage}\\par\\smallskip".into(),
@@ -577,12 +571,7 @@ impl Writer<'_> {
                 "\\fbox{{\\parbox{{\\dimexpr\\linewidth-2\\fboxsep-2\\fboxrule}}{{{body}}}}}\n\n"
             ));
         } else {
-            if self.journal.class == "acmart" {
-                // The class loads it, but only for some of its formats.
-                self.define("\\usepackage{framed}");
-            } else {
-                self.need("framed");
-            }
+            self.load("framed");
             out.push_str(&format!("\\begin{{framed}}\n{body}\n\\end{{framed}}\n\n"));
         }
     }
