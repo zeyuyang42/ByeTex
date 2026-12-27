@@ -183,14 +183,13 @@ fn cas(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
     let mut out = String::from("\\let\\WriteBookmarks\\relax\n");
-    out.push_str(&parts::date_comment(w));
     if let Some(short) = parts::short_title(w, 60) {
         out.push_str(&format!("\\shorttitle{{{short}}}\n"));
     }
     let short = parts::short_authors(w);
     out.push_str(&format!("\\shortauthors{{{short}}}\n\n"));
     out.push_str(&format!("\\title[mode=title]{{{}}}\n", parts::title(w)));
-    for (i, text) in parts::funding(w).iter().enumerate() {
+    for (i, text) in parts::notes(w).iter().enumerate() {
         let i = i + 1;
         out.push_str(&format!("\\tnotemark[{i}]\n\\tnotetext[{i}]{{{text}}}\n"));
     }

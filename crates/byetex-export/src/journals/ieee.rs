@@ -110,11 +110,7 @@ fn journal(w: &mut Writer) -> String {
     let authors = &paper.front.authors;
     let mut out = format!("\\title{{{}}}\n", parts::title(w));
     let mut names: Vec<String> = authors.iter().map(|a| w.text(&a.name)).collect();
-    let mut notes = parts::funding(w);
-    let date = parts::date(w);
-    if !date.is_empty() {
-        notes.push(format!("Manuscript dated {}", parts::stop(&date)));
-    }
+    let mut notes = parts::notes(w);
     notes.extend(whereabouts(w, authors));
     let thanks: String = notes
         .iter()
@@ -147,11 +143,7 @@ fn computer(w: &mut Writer) -> String {
             .collect();
         thanks = format!("%\n\\IEEEcompsocitemizethanks{{{items}}}");
     }
-    let mut notes = parts::funding(w);
-    let date = parts::date(w);
-    if !date.is_empty() {
-        notes.push(format!("Manuscript dated {}", parts::stop(&date)));
-    }
+    let notes = parts::notes(w);
     for note in notes {
         thanks.push_str(&format!("%\n\\thanks{{{note}}}"));
     }
@@ -181,7 +173,7 @@ fn conference(w: &mut Writer) -> String {
     let paper = w.paper;
     let authors = &paper.front.authors;
     let mut title = parts::title(w);
-    let mut notes = parts::funding(w);
+    let mut notes = parts::notes(w);
     let mut blocks = Vec::new();
     let groups = parts::groups(authors);
     let places = |w: &mut Writer, i: usize| -> Vec<String> {
@@ -228,7 +220,7 @@ fn conference(w: &mut Writer) -> String {
         let mails: Vec<String> = authors
             .iter()
             .filter_map(|a| a.email.as_deref())
-            .map(|m| parts::email(m))
+            .map(parts::email)
             .collect();
         if !mails.is_empty() {
             lines.push(format!("E-mail: {}", mails.join(", ")));
@@ -262,7 +254,7 @@ fn conference(w: &mut Writer) -> String {
         w.define("\\IEEEoverridecommandlockouts % lets \\thanks work in a conference paper");
         title.push_str(&format!("\\thanks{{{}}}", notes.join(" ")));
     }
-    let mut out = parts::date_comment(w);
+    let mut out = String::new();
     out.push_str(&format!(
         "\\title{{{title}}}\n\\author{{{}}}\n\\maketitle\n\n",
         blocks.join("\n\\and\n")

@@ -6,8 +6,8 @@ mod code;
 mod float;
 mod inline;
 mod math;
-mod measure;
 mod math;
+mod measure;
 mod preamble;
 mod table;
 mod theorem;
@@ -62,6 +62,7 @@ pub struct Writer<'a> {
     /// sentence, e.g. the inside of `\emph`.
     before: Option<String>,
     known: Known,
+    equation_numbers: math::Numbering,
 }
 
 /// What a first pass over the paper found out, for decisions that depend on
@@ -139,6 +140,7 @@ impl<'a> Writer<'a> {
             targets: HashSet::new(),
             before: None,
             known,
+            equation_numbers: Default::default(),
         }
     }
 

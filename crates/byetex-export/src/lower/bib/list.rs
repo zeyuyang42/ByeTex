@@ -119,7 +119,11 @@ fn cite(items: Vec<(String, Option<Inlines>)>) -> Inline {
     Inline::Cite(ir::Cite {
         items: items
             .into_iter()
-            .map(|(key, supplement)| ir::CiteItem { key, supplement, shown: Vec::new() })
+            .map(|(key, supplement)| ir::CiteItem {
+                key,
+                supplement,
+                shown: Vec::new(),
+            })
             .collect(),
         form: ir::CiteForm::Normal,
     })

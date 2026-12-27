@@ -148,13 +148,12 @@ pub static JOURNALS: &[Journal] = &[
         // The class stops without this line.
         first: "\\pdfoutput=1",
         columns: 2,
-        bib_style: "quantum",
+        // `quantum.bst` stops LaTeX at every entry without a DOI or address.
+        bib_style: "unsrtnat",
         citations: Citations::Natbib { author_year: false },
         natbib: "numbers,sort&compress",
-        provides: &[
-            "amsfonts", "amsmath", "amssymb", "caption", "etoolbox", "geometry", "hyperref",
-            "xcolor",
-        ],
+        // It loads hyperref too, but so late that other packages complain.
+        provides: &["caption", "etoolbox", "geometry", "xcolor"],
         words: FIG_ALWAYS,
         front: quantum,
         ..BASE
@@ -164,14 +163,14 @@ pub static JOURNALS: &[Journal] = &[
 fn aas(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
-    let mut out = parts::date_comment(w);
+    let mut out = String::new();
     if let Some(short) = parts::short_title(w, 60) {
         out.push_str(&format!("\\shorttitle{{{short}}}\n"));
     }
     let short = parts::short_authors(w);
     out.push_str(&format!("\\shortauthors{{{short}}}\n\n"));
     let title = parts::title(w);
-    let funding: String = parts::funding(w)
+    let funding: String = parts::notes(w)
         .iter()
         .map(|t| format!("\\footnote{{{t}}}"))
         .collect();
@@ -277,7 +276,7 @@ fn acs(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
     // The class reads the title page from the preamble.
-    let mut out = parts::date_comment(w);
+    let mut out = String::new();
     for author in &front.authors {
         out.push_str(&format!("\\author{{{}}}\n", w.text(&author.name)));
         let say = parts::Say {
@@ -303,7 +302,7 @@ fn acs(w: &mut Writer) -> String {
         }
     }
     let title = parts::title(w);
-    let funding: String = parts::funding(w)
+    let funding: String = parts::notes(w)
         .iter()
         .map(|t| format!("\\footnote{{{t}}}"))
         .collect();
@@ -319,7 +318,7 @@ fn acs(w: &mut Writer) -> String {
 fn nature(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
-    let mut out = parts::date_comment(w);
+    let mut out = String::new();
     out.push_str(&format!("\\title{{{}}}\n", parts::title(w)));
     let names: Vec<String> = front
         .authors
@@ -368,7 +367,7 @@ fn nature(w: &mut Writer) -> String {
     if let Some(keywords) = parts::keywords(w, ", ") {
         out.push_str(&format!("\\noindent\\textbf{{Keywords:}} {keywords}\n\n"));
     }
-    for note in parts::funding(w) {
+    for note in parts::notes(w) {
         out.push_str(&format!("\\noindent {note}\n\n"));
     }
     out.push_str(&parts::unplaced(w));

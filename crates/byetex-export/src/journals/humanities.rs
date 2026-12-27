@@ -55,27 +55,11 @@ pub static JOURNALS: &[Journal] = &[
         ..BASE
     },
     Journal {
-        id: "erae",
-        name: "European Review of Agricultural Economics",
-        publisher: "Oxford University Press",
-        class: "erae",
-        bib_style: "erae",
-        ..ECON
-    },
-    Journal {
         id: "itax",
         name: "International Tax and Public Finance",
         publisher: "Springer",
         class: "itaxpf",
         bib_style: "itaxpf",
-        ..ECON
-    },
-    Journal {
-        id: "rural-studies",
-        name: "Journal of Rural Studies",
-        publisher: "Elsevier",
-        class: "jrurstud",
-        bib_style: "jrurstud",
         ..ECON
     },
     Journal {
@@ -123,7 +107,7 @@ pub static JOURNALS: &[Journal] = &[
 fn apa(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
-    let mut top = parts::date_comment(w);
+    let mut top = String::new();
     let title = parts::title(w);
     let short = parts::short_title(w, 50).unwrap_or_else(|| title.clone());
     top.push_str(&format!("\\title{{{title}}}\n\\shorttitle{{{short}}}\n"));
@@ -198,7 +182,7 @@ fn apa(w: &mut Writer) -> String {
             }
         }
     }
-    notes.extend(parts::funding(w));
+    notes.extend(parts::notes(w));
     if !notes.is_empty() {
         top.push_str(&format!("\\authornote{{{}}}\n", notes.join("\n\n")));
     }

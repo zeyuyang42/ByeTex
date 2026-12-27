@@ -166,7 +166,8 @@ impl Writer<'_> {
             let part = match inline {
                 Inline::Break => " ".to_string(),
                 Inline::Math(math) if self.known.hyperref => {
-                    format!("\\texorpdfstring{{${math}$}}{{{}}}", tex::plain_math(math))
+                    let math = self.math(math);
+                    format!("\\texorpdfstring{{${math}$}}{{{}}}", tex::plain_math(&math))
                 }
                 Inline::Footnote { .. } => {
                     notes = true;

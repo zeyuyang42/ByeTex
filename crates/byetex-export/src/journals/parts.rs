@@ -210,7 +210,7 @@ pub fn remarks(w: &mut Writer, author: &Author, say: Say) -> Vec<String> {
         .iter()
         .any(|k| noted.contains(k));
     let mail = author.email.as_deref().filter(|_| say.email);
-    let mail = mail.map(|m| email(m)).filter(|m| !noted.contains(m));
+    let mail = mail.map(email).filter(|m| !noted.contains(m));
     if author.corresponding && say.corresponding && !known {
         let word = match w.lang() {
             "de" => "Korrespondenz",
@@ -302,14 +302,23 @@ pub fn date(w: &mut Writer) -> String {
     w.inlines(&paper.front.date)
 }
 
-/// The date where the class prints none: a remark for whoever edits the file.
-pub fn date_comment(w: &mut Writer) -> String {
+/// Funding notes, then the date for classes that have no place for one.
+pub fn notes(w: &mut Writer) -> Vec<String> {
+    let mut out = funding(w);
     let date = date(w);
-    if date.is_empty() {
-        String::new()
-    } else {
-        format!("% Date on the manuscript: {}\n", date.replace('\n', " "))
+    if !date.is_empty() {
+        out.push(match w.lang() {
+            "en" => format!("Manuscript dated {}", stop(&date)),
+            _ => stop(&date),
+        });
     }
+    out
+}
+
+/// `\thanks{…}` per note of [`notes`].
+pub fn notes_thanks(w: &mut Writer) -> String {
+    let wrap = |t: &String| format!("\\thanks{{{t}}}");
+    notes(w).iter().map(wrap).collect()
 }
 
 /// Institution first or department first, on one line, without the country.

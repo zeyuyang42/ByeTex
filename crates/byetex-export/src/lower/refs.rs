@@ -6,8 +6,8 @@ use typst::foundations::{Content, NativeElement, Selector, Smart, StyleChain, Va
 use typst::introspection::{QueryIntrospection, SplitLocator};
 use typst::math::EquationElem;
 use typst::model::{
-    BibliographyElem, CitationForm, CiteElem, CiteGroup, Destination, FigureElem, FigureKind, FootnoteElem,
-    HeadingElem, LinkElem, LinkTarget, RefElem, RefForm, Supplement,
+    BibliographyElem, CitationForm, CiteElem, CiteGroup, Destination, FigureElem, FigureKind,
+    FootnoteElem, HeadingElem, LinkElem, LinkTarget, RefElem, RefForm, Supplement,
 };
 
 use super::{label_name, Ctx};
@@ -75,7 +75,7 @@ pub fn reference(
             }
             Some(_) => {}
             // It prints no number at all, e.g. the title of the section.
-            None if !shown.text.trim().is_empty() => {
+            None if shown.text.chars().any(char::is_alphabetic) => {
                 let body = match shown.body {
                     // The rule links by itself.
                     body if matches!(body.as_slice(), [Inline::Jump { .. }]) => body,

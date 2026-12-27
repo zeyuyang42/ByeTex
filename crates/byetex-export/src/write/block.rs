@@ -310,7 +310,6 @@ impl Writer<'_> {
         self.need("enumitem");
         format!("[{}]", options.join(","))
     }
-
 }
 
 fn counter(depth: usize) -> &'static str {

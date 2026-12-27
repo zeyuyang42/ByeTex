@@ -78,6 +78,7 @@ pub static JOURNALS: &[Journal] = &[
             "wrapfig",
             "xcolor",
         ],
+        setup: &[OUP_DESCRIPTION],
         words: FIGURE,
         front: oup,
         ..BASE
@@ -161,10 +162,9 @@ fn oup(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
     let mut out = String::from("\\journaltitle{} % TODO: name of the journal\n");
-    out.push_str(&parts::date_comment(w));
     let short = parts::short_title(w, 50).map_or(String::new(), |s| format!("[{s}]"));
     out.push_str(&format!("\\title{short}{{{}}}\n", parts::title(w)));
-    let mut notes = parts::funding(w);
+    let mut notes = parts::notes(w);
     for author in &front.authors {
         let mut marks = parts::marks(author);
         if author.corresponding {
@@ -243,9 +243,9 @@ fn tugboat(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
     let short = parts::short_title(w, 50).map_or(String::new(), |s| format!("[{s}]"));
-    let mut out = parts::date_comment(w);
+    let mut out = String::new();
     out.push_str(&format!("\\title{short}{{{}}}\n", parts::title(w)));
-    let mut notes = parts::funding(w);
+    let mut notes = parts::notes(w);
     for author in &front.authors {
         out.push_str(&format!("\\author{{{}}}\n", w.text(&author.name)));
         let mut lines = Vec::new();
@@ -287,3 +287,6 @@ fn tugboat(w: &mut Writer) -> String {
     out.push_str(&parts::unplaced(w));
     out
 }
+
+/// The class forgets the list that every LaTeX class has.
+const OUP_DESCRIPTION: &str = "\\newenvironment{description}{\\list{}{\\labelwidth0pt \\itemindent-\\leftmargin\\def\\makelabel##1{\\hspace\\labelsep\\normalfont\\bfseries ##1}}}{\\endlist}";

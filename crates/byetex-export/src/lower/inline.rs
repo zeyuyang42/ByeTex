@@ -70,7 +70,7 @@ pub fn inlines(ctx: &mut Ctx, pairs: &[Pair], locator: &mut SplitLocator) -> Sou
         let styles = super::math::styles_inside(&pairs[i..end])
             .filter(|_| elem.is::<EquationElem>())
             .unwrap_or(pairs[end].1);
-                semantic(ctx, &elem, &pairs[i..end], styles, locator, &mut out)?;
+        semantic(ctx, &elem, &pairs[i..end], styles, locator, &mut out)?;
         for (inner, _) in &pairs[i..=end] {
             if let Some(tag) = inner.to_packed::<TagElem>() {
                 ctx.tag(&tag.tag);
@@ -93,7 +93,7 @@ pub fn inlines(ctx: &mut Ctx, pairs: &[Pair], locator: &mut SplitLocator) -> Sou
                         let styles = super::math::styles_inside(&pairs[i + 1..end])
                             .filter(|_| elem.is::<EquationElem>())
                             .unwrap_or(styles);
-                                                semantic(ctx, elem, &pairs[i + 1..end], styles, locator, &mut out)?;
+                        semantic(ctx, elem, &pairs[i + 1..end], styles, locator, &mut out)?;
                         for (inner, _) in &pairs[i + 1..=end] {
                             if let Some(tag) = inner.to_packed::<TagElem>() {
                                 ctx.tag(&tag.tag);

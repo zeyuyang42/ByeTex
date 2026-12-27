@@ -90,7 +90,7 @@ pub static JOURNALS: &[Journal] = &[
 fn front(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
-    let mut out = parts::date_comment(w);
+    let mut out = String::new();
     let short = parts::short_title(w, 60).map_or(String::new(), |s| format!("[{s}]"));
     let title = w.inlines(&front.title);
     out.push_str(&format!("\\title{short}{{{title}}}\n"));
@@ -101,6 +101,7 @@ fn front(w: &mut Writer) -> String {
     out.push('\n');
     let say = parts::Say {
         corresponding: true,
+        url: true,
         ..Default::default()
     };
     for author in &front.authors {
@@ -129,7 +130,7 @@ fn front(w: &mut Writer) -> String {
         let short = parts::short_authors(w);
         out.push_str(&format!("\\renewcommand{{\\shortauthors}}{{{short}}}\n\n"));
     }
-    out.push_str(&parts::funding_thanks(w));
+    out.push_str(&parts::notes_thanks(w));
     out.push_str(&parts::abstract_env(w));
     out.push_str(&parts::keywords_command(w, ", "));
     out.push_str("\\maketitle\n\n");

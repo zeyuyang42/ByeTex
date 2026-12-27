@@ -216,14 +216,14 @@ fn jmlr(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
     let title = parts::title(w);
-    let funding = parts::funding_thanks(w);
+    let funding = parts::notes_thanks(w);
     let short = parts::short_title(w, 60).map_or(String::new(), |s| format!("[{s}]"));
     let tag = if funding.is_empty() {
         funding
     } else {
         format!("\\titletag{{{funding}}}")
     };
-    let mut top = parts::date_comment(w);
+    let mut top = String::new();
     top.push_str("\\jmlrvolume{}\n\\jmlryear{}\n");
     top.push_str(&format!("\\title{short}{{{title}{tag}}}\n"));
     let mut blocks = Vec::new();
