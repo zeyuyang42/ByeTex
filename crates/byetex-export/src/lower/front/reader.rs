@@ -316,6 +316,119 @@ fn raise_marks(items: &mut [Item]) {
     }
 }
 
+/// `†` and `‡` behind names, and below them two places: numbers say the same,
+/// and nobody takes them for a remark.
+fn number_marks(items: &mut [Item]) {
+    let end = items
+        .iter()
+        .position(|i| i.line().is_some_and(|l| lead(l).is_some()));
+    let end = end.unwrap_or(items.len()).min(60);
+    let sign = |c: char| people::is_symbol_char(c) && !matches!(c, '#' | '✉' | '●' | '○');
+    let mut behind: Vec<char> = Vec::new();
+    let mut before: Vec<(char, String)> = Vec::new();
+    for item in &items[..end] {
+        let text = item.line().map(|l| plain(&l.body)).unwrap_or_default();
+        let text = text.trim();
+        if text.starts_with(sign) {
+            let mut mark = None;
+            for part in text.split_inclusive(sign) {
+                let last = part.chars().last().filter(|c| sign(*c));
+                let said = part.trim_end_matches(sign);
+                if let (Some(m), false) = (mark, said.trim().is_empty()) {
+                    before.push((m, squeeze(said)));
+                }
+                mark = last;
+            }
+            if let Some((_, rest)) = before.last_mut() {
+                *rest = rest.trim_matches([' ', ';', ',']).to_string();
+            }
+            continue;
+        }
+        let chars: Vec<char> = text.chars().collect();
+        for (at, c) in chars.iter().enumerate().skip(1).filter(|(_, c)| sign(**c)) {
+            let own = chars[..at].iter().rev().find(|c| !sign(**c) && **c != ',');
+            if own.is_some_and(|c| c.is_alphabetic() || *c == '.') {
+                behind.push(*c);
+            }
+        }
+        // The page counts already.
+        let numbered = |p: &people::Person| p.marks.iter().any(|m| !people::is_symbol(m));
+        if item
+            .line()
+            .is_some_and(|l| people::persons(&l.body).iter().any(numbered))
+        {
+            return;
+        }
+    }
+    let trimmed = |said: &String| said.trim_matches([' ', ';', ',']).to_string();
+    let sure = before
+        .iter()
+        .any(|(_, said)| words::is_lodging(&trimmed(said)));
+    let lodging = |said: &String| {
+        let said = trimmed(said);
+        words::is_lodging(&said) || sure && words::is_one_name(&said)
+    };
+    let mut marks: Vec<char> = Vec::new();
+    for (mark, said) in &before {
+        if lodging(said) && behind.contains(mark) && !marks.contains(mark) {
+            marks.push(*mark);
+        }
+    }
+    let twice = |m: &char| before.iter().filter(|(b, _)| b == m).count() > 1;
+    if marks.len() < 2 || marks.iter().any(twice) {
+        return;
+    }
+    let number = |c: char| marks.iter().position(|m| *m == c).map(|at| at + 1);
+    for item in &mut items[..end] {
+        if let What::Line(line) = &mut item.what {
+            line.body = numbered(std::mem::take(&mut line.body), &number);
+        }
+    }
+}
+
+fn numbered(body: Inlines, number: &dyn Fn(char) -> Option<usize>) -> Inlines {
+    let mut out = Inlines::new();
+    for inline in body {
+        match inline {
+            Inline::Text(t) => {
+                let mut text = String::new();
+                for c in t.chars() {
+                    let Some(n) = number(c) else {
+                        text.push(c);
+                        continue;
+                    };
+                    if !text.is_empty() {
+                        out.push(Inline::Text(std::mem::take(&mut text)));
+                    }
+                    out.push(Inline::Super(vec![Inline::Text(n.to_string())]));
+                }
+                if !text.is_empty() {
+                    out.push(Inline::Text(text));
+                }
+            }
+            Inline::Super(b) => {
+                let sign = |c: char| number(c).map_or(c.to_string(), |n| n.to_string());
+                let text = |i: &Inline| matches!(i, Inline::Text(_));
+                let b = if b.iter().all(text) && b.iter().any(|_| true) {
+                    let whole: Vec<String> = plain(&b).chars().map(sign).collect();
+                    let comma = plain(&b).chars().filter(|c| number(*c).is_some()).count() > 1
+                        && !plain(&b).contains(',');
+                    let gap = if comma { "," } else { "" };
+                    vec![Inline::Text(whole.join(gap))]
+                } else {
+                    b
+                };
+                out.push(Inline::Super(b));
+            }
+            Inline::Strong(b) => out.push(Inline::Strong(numbered(b, number))),
+            Inline::Emph(b) => out.push(Inline::Emph(numbered(b, number))),
+            Inline::SmallCaps(b) => out.push(Inline::SmallCaps(numbered(b, number))),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 /// Where `(1, 2)` stands in the text, and what is in it.
 fn brackets(text: &str) -> Vec<(usize, usize, Vec<String>)> {
     let mut out = Vec::new();
@@ -337,6 +450,21 @@ fn brackets(text: &str) -> Vec<(usize, usize, Vec<String>)> {
             out.push((at, len + 1, marks));
         }
     }
+    // `Ann Bee¹`, `Ann Bee¹²`
+    let sign = |c: char| people::small_digit(c);
+    let mut from = 0;
+    while let Some(at) = text[from..].find(|c| sign(c).is_some()).map(|at| from + at) {
+        let run = text[at..].char_indices();
+        let len = run
+            .take_while(|(_, c)| sign(*c).is_some() || *c == ',')
+            .filter(|(_, c)| *c != ',')
+            .last()
+            .map_or(0, |(n, c)| n + c.len_utf8());
+        let marks = text[at..at + len].chars().filter_map(sign);
+        out.push((at, len, marks.map(String::from).collect()));
+        from = at + len;
+    }
+    out.sort();
     out
 }
 
@@ -413,6 +541,7 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
     cut_title(front, items);
     beside_marks(items);
     raise_marks(items);
+    number_marks(items);
     in_order(front, items);
     let sure = known_title(front, items, known).or_else(|| labelled_title(front, items));
     if known.anonymous && front.authors.is_empty() {
@@ -1200,7 +1329,7 @@ fn authors(
         (block::faults(&people, &left, &hints), front, items, people)
     };
     let (lines, whole) = (read(None), read(Some(&block)));
-    let better = whole.0 + 0.15 < lines.0;
+    let better = whole.0 + 0.01 < lines.0;
     // Two readings that are as good as each other
     let close = (whole.0 - lines.0).abs() < 0.5;
     let doubt = close && block::outcome(&lines.3) != block::outcome(&whole.3);

@@ -951,6 +951,17 @@ fn in_brackets(text: &str) -> String {
 
 const SCRIPTS: &str = "⁰0¹1²2³3⁴4⁵5⁶6⁷7⁸8⁹9ᵃaᵇbᶜcᵈdᵉeᶠfᵍg";
 
+/// `²` is 2.
+pub fn small_digit(c: char) -> Option<char> {
+    let mut all = SCRIPTS.chars();
+    while let (Some(small), Some(large)) = (all.next(), all.next()) {
+        if small == c {
+            return large.is_ascii_digit().then_some(large);
+        }
+    }
+    None
+}
+
 /// The plain digit or letter of a Unicode superscript.
 pub fn unscript(c: char) -> Option<char> {
     let mut chars = SCRIPTS.chars();

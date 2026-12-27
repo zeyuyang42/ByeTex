@@ -159,8 +159,14 @@ impl Lines {
                 }
                 let lines = text::split(body, &|_| false, true).into_iter();
                 let lines = lines.flat_map(|l| hanging(&l).unwrap_or(vec![l]));
-                for line in lines.flat_map(|l| by_size(l, runs)).flat_map(labelled) {
-                    if let Some(parts) = person_row(&line) {
+                let lines: Vec<Inlines> = lines
+                    .flat_map(|l| by_size(l, runs))
+                    .flat_map(labelled)
+                    .collect();
+                // Where one is such a row, those beside it are.
+                let sure = lines.iter().any(|l| person_row(l, false).is_some());
+                for line in lines {
+                    if let Some(parts) = person_row(&line, sure) {
                         let outer = self.cell;
                         self.next_cell += 1;
                         self.par += 1;
@@ -542,6 +548,18 @@ fn people_cells(table: &ir::Table) -> Option<Vec<Vec<Inlines>>> {
     {
         return Some(cells().cloned().collect());
     }
+    // `Ann Bee \\ Red Kite` in every cell, all alike and without a number
+    let height = cells().map(Vec::len).max().unwrap_or(0);
+    let alike = cells().count() > 1 && height > 1 && cells().all(|c| c.len() == height);
+    let worded = || {
+        cells()
+            .flatten()
+            .all(|l| !plain(l).contains(|c: char| c.is_ascii_digit()))
+    };
+    let full = |c: &Vec<Inlines>| c.first().is_some_and(|l| plain(l).trim().contains(' '));
+    if alike && worded() && cells().all(|c| person(c) && full(c)) {
+        return Some(cells().cloned().collect());
+    }
     let first_row = rows.first()?;
     let below = rows.iter().skip(1).flatten();
     // A whole row of addresses leaves no doubt: `TU Split` may be a name.
@@ -861,7 +879,7 @@ pub fn split_leads(line: Inlines) -> Vec<Inlines> {
 }
 
 /// `Ann Bee · North College · ann@x.org`: somebody and all about him.
-fn person_row(line: &Inlines) -> Option<Vec<Inlines>> {
+fn person_row(line: &Inlines, sure: bool) -> Option<Vec<Inlines>> {
     const MARKS: &[char] = &['·', '|', '•'];
     const DASHES: &[char] = &['–', '—'];
     let all = plain(line);
@@ -885,6 +903,8 @@ fn person_row(line: &Inlines) -> Option<Vec<Inlines>> {
         .map(|p| plain(p))
         .any(|t| words::is_place(&t) || words::is_firm(&t) || t.contains('@'));
     let short = parts.iter().all(|p| tokens(&plain(p)).len() <= 16);
+    let full = || plain(first).trim().contains(' ');
+    let about = about || sure && !rest.is_empty() && full();
     (named && about && short).then_some(parts)
 }
 

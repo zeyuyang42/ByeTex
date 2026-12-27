@@ -65,8 +65,10 @@ struct Piece {
     unit: bool,
     two: bool,
     country: bool,
+    /// `20011 Oslo`
+    code: bool,
     /// Size, weight and style: names look alike.
-    look: (i64, bool, bool, bool),
+    look: Option<(i64, bool, bool, bool)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -80,11 +82,35 @@ enum Kind {
     Post,
 }
 
+/// Parts of addresses that say nothing.
+const COMMON: &[&str] = &[
+    "example",
+    "mail",
+    "email",
+    "gmail",
+    "yahoo",
+    "hotmail",
+    "outlook",
+    "proton",
+    "protonmail",
+    "posteo",
+    "icloud",
+    "univ",
+    "students",
+    "student",
+    "math",
+    "phys",
+    "chem",
+    "info",
+];
+
 /// What is known of the names before the block is read.
 pub struct Hints {
     names: Vec<String>,
     /// What stands before the `@`.
     locals: Vec<String>,
+    /// What stands behind it: `redkite`.
+    hosts: Vec<String>,
 }
 
 impl Hints {
@@ -94,9 +120,17 @@ impl Hints {
             .iter()
             .filter(|i| i.line().is_some())
             .flat_map(|i| words::emails(&i.text()).0);
+        let mails: Vec<String> = mails.collect();
+        let hosts = mails.iter().filter_map(|m| m.split_once('@'));
+        let hosts = hosts.flat_map(|(_, host)| host.split('.').rev().skip(1));
         Self {
             names: names.map(|n| tokens(n).join(" ")).collect(),
+            hosts: hosts
+                .flat_map(|h| h.split('-').map(fold).collect::<Vec<_>>())
+                .filter(|h| h.len() > 3 && !COMMON.contains(&h.as_str()))
+                .collect(),
             locals: mails
+                .iter()
                 .filter_map(|m| m.split('@').next().map(fold))
                 .collect(),
         }
@@ -111,6 +145,17 @@ impl Hints {
     fn mailed(&self, name: &str) -> f64 {
         let fits = self.locals.iter().map(|l| people::fits_mail(name, l));
         fits.fold(0.0, f64::max)
+    }
+
+    /// `Red Kite Engineering` and `ann@redkite.org`
+    fn hosts(&self, text: &str) -> bool {
+        let whole = fold(text);
+        let part = |h: &String| {
+            tokens(text)
+                .iter()
+                .any(|t| t.chars().count() > 4 && h.contains(&fold(t)))
+        };
+        self.hosts.iter().any(|h| whole.contains(h) || part(h))
     }
 
     /// What it costs to call this a person.
@@ -144,7 +189,11 @@ impl Hints {
         if bare.split_whitespace().count() > 5 {
             cost += 1.0;
         }
-        cost -= 1.5 * self.mailed(bare);
+        let mailed = self.mailed(bare);
+        cost -= 1.5 * mailed;
+        if mailed == 0.0 && self.hosts(bare) {
+            cost += 1.5;
+        }
         if words::is_given(bare) || initials(bare) {
             cost -= 0.8;
         }
@@ -166,6 +215,8 @@ impl Hints {
             || words::is_firm(text)
         {
             0.0
+        } else if self.hosts(text) && self.mailed(bare) == 0.0 {
+            0.1
         } else if text.chars().any(|c| c.is_ascii_digit()) {
             0.4
         } else {
@@ -193,6 +244,9 @@ impl Hints {
         }
         // `Ann Bee, PhD, Cid Dee`
         let parts: Vec<&str> = text.split([',', ';']).map(str::trim).collect();
+        if parts.last().is_some_and(|p| p.starts_with("and ")) {
+            cost += 1.5;
+        }
         if parts.len() > 1 {
             for part in parts {
                 let bare = words::without_title(part);
@@ -209,8 +263,10 @@ impl Hints {
             cost += 1.5;
         }
         // `Ann Bee – North College`
-        if text.contains(" – ") || text.contains(" — ") {
-            cost += 1.0;
+        let dash = text.split_once(" – ").or_else(|| text.split_once(" — "));
+        if let Some((before, _)) = dash {
+            let person = words::is_name(before) && before.contains(' ') && !words::is_place(before);
+            cost += if person { 2.0 } else { 1.0 };
         }
         if text.contains('(') {
             cost += 0.6 * text.matches('(').count() as f64;
@@ -308,7 +364,17 @@ fn lines_of(items: &[Item], looks: &[Look], tags: &[Tag]) -> Vec<usize> {
                 let close = at.abs_diff(o) == 1 && items[o].par == items[at].par;
                 sure(o) && close && tags::alike(&items[o], &items[at])
             });
-            let own = sure(at) || near;
+            // Whatever stands inside the block belongs to it.
+            let within = look.count <= 14
+                && !(look.text.trim_end().ends_with('.') && look.count > 5)
+                && !look.text.contains(": ")
+                && tags[from..at].contains(&Tag::Names)
+                && (at + 1..end).any(|o| sure(o) && items[o].par <= items[at].par + 1);
+            let last = at > from
+                && look.count <= 8
+                && tags[at - 1] == Tag::Names
+                && items[at - 1].par == items[at].par;
+            let own = sure(at) || near || within || last;
             let says = look.date
                 || look.old
                 || look.licence
@@ -319,6 +385,10 @@ fn lines_of(items: &[Item], looks: &[Look], tags: &[Tag]) -> Vec<usize> {
                 || look.orcid
                 || look.dedication
                 || signs_too(&look.text).is_some()
+                // `Supervision: Dr. Eve Fox`
+                || look.text.split_once(": ").is_some_and(|(word, _)| {
+                    !(words::is_name(word) && word.contains(' ')) && !look.mail
+                })
                 || words::says_equal(&look.text)
                 || words::says_corresponding(&look.text)
                 || look.lead.is_some()
@@ -437,10 +507,14 @@ fn pieces(items: &[Item], lines: &[usize], how: Cut, hints: &Hints) -> Option<Ve
             } else {
                 Kind::Open
             };
-            let name = match who.is_empty() {
+            let mut name: f64 = match who.is_empty() {
                 true => 9.0,
                 false => who.iter().map(|p| hints.name(&p.author.name)).sum(),
             };
+            // The line should have been cut there.
+            if [" | ", " – ", " — "].iter().any(|by| rest.contains(by)) {
+                name += 1.5;
+            }
             let first = who.first().map(|p| p.author.name.clone());
             let small = matches!(part.first(), Some(Inline::SmallCaps(_)));
             let slanted = matches!(part.as_slice(), [Inline::Emph(_)]);
@@ -458,6 +532,11 @@ fn pieces(items: &[Item], lines: &[usize], how: Cut, hints: &Hints) -> Option<Ve
                 unit: words::is_unit(place_line),
                 two: place_line.contains(", "),
                 country: words::is_country(place_line),
+                code: !words::is_street(place_line)
+                    && !place_line.contains(',')
+                    && place_line
+                        .split_whitespace()
+                        .any(|w| w.len() > 2 && w.chars().all(|c| c.is_ascii_digit() || c == '-')),
                 line: place_line.to_string(),
                 post: at.map(|(post, _)| post.to_string()),
                 text: rest.to_string(),
@@ -465,12 +544,10 @@ fn pieces(items: &[Item], lines: &[usize], how: Cut, hints: &Hints) -> Option<Ve
                 kind,
                 name: if first.is_some() { name } else { 9.0 },
                 place,
-                look: (
-                    (line.size * 10.0) as i64,
-                    line.bold || text::is_bold(&part),
-                    small,
-                    slanted,
-                ),
+                look: (!split).then(|| {
+                    let size = (line.size * 10.0) as i64;
+                    (size, line.bold || text::is_bold(&part), small, slanted)
+                }),
                 who,
             });
             inside = true;
@@ -513,10 +590,16 @@ fn cost(sheet: &Sheet, heads: &[bool]) -> f64 {
         if named.iter().any(|&o| o != at && same(o, at)) {
             out += 2.0;
         }
+        // Nor is anybody a place of work.
+        if others.iter().any(|&o| same(o, at)) {
+            out += 1.5;
+        }
     }
-    let look = pieces[named[0]].look;
-    let apart = others.iter().all(|&i| pieces[i].look != look);
-    let mixed = others.iter().any(|&i| pieces[i].look != look);
+    // Parts of a line do not show how they look.
+    let look = named.iter().find_map(|&i| pieces[i].look);
+    let other = |i: usize| pieces[i].look.is_some() && look.is_some() && pieces[i].look != look;
+    let apart = others.iter().all(|&i| other(i));
+    let mixed = others.iter().any(|&i| other(i));
     for &at in &others {
         let piece = &pieces[at];
         if piece.kind == Kind::Post {
@@ -532,15 +615,25 @@ fn cost(sheet: &Sheet, heads: &[bool]) -> f64 {
             own -= 0.5;
         }
         out += own.max(0.0);
-        if piece.look == look && mixed {
+        if look.is_some() && piece.look == look && mixed {
             out += 0.7;
         }
     }
-    let odd = named.iter().filter(|&&i| pieces[i].look != look).count();
+    let odd = named.iter().filter(|&&i| other(i)).count();
     out += odd as f64;
     if apart && !others.is_empty() {
         out -= 1.0;
     }
+    // `Ann Bee, Cid Dee` and nobody alone below them
+    for pair in named.windows(2) {
+        let (a, b) = (&pieces[pair[0]], &pieces[pair[1]]);
+        let below = pair[0] + 1 == pair[1] && !b.inside;
+        let more = pieces.get(pair[1] + 1).is_some_and(|p| p.inside);
+        if below && (a.who.len() > 1 || a.inside) && b.who.len() == 1 && !more {
+            out += 0.8;
+        }
+    }
+    out -= sheet.openers(heads);
     // In a cell the name comes first, and only once.
     for (at, piece) in pieces.iter().enumerate() {
         let item = &items[piece.item];
@@ -567,11 +660,13 @@ fn sizes(sheet: &Sheet, heads: &[bool]) -> f64 {
         country: bool,
         mails: usize,
         mail: usize,
+        code: bool,
     }
     let mut all: Vec<Size> = Vec::new();
     let mut state = State::default();
     let mut before = false;
     let mut waiting = (0, 0);
+    let mut pool: usize = 0;
     for (at, piece) in sheet.pieces.iter().enumerate() {
         if heads[at] {
             if !before {
@@ -595,14 +690,19 @@ fn sizes(sheet: &Sheet, heads: &[bool]) -> f64 {
             continue;
         }
         before = false;
+        let several = all.len() > 1;
         let Some(unit) = all.last_mut() else {
             waiting = (waiting.0 + piece.mails.len(), at);
             continue;
         };
-        if !piece.mails.is_empty() {
+        if piece.kind == Kind::Mail && piece.mails.len() > unit.who.max(1) && several {
+            // One line for all
+            pool += piece.mails.len();
+        } else if !piece.mails.is_empty() {
             unit.mails += piece.mails.len();
             unit.mail = at;
         }
+
         unit.lines += usize::from(piece.kind != Kind::Post);
         if matches!(piece.kind, Kind::Mail | Kind::Post) {
             continue;
@@ -610,8 +710,10 @@ fn sizes(sheet: &Sheet, heads: &[bool]) -> f64 {
         if state.opens(piece, unit.places == 0) {
             unit.places += 1;
             unit.country = piece.country;
+            unit.code = piece.code;
         } else {
             unit.country = false;
+            unit.code = false;
         }
     }
     let mut out = 0.0;
@@ -624,22 +726,32 @@ fn sizes(sheet: &Sheet, heads: &[bool]) -> f64 {
     } else if homes > 0 {
         out += 1.5 * (all.len() - homes) as f64;
     }
-    if mailed * 2 > all.len() {
+    let people: usize = all.iter().map(|u| u.who).sum();
+    if pool > 0 {
+        out += 0.8 * pool.abs_diff(people) as f64;
+    } else if mailed * 2 > all.len() {
         out += 0.8 * (all.len() - mailed) as f64;
     }
     if homes == all.len() && !shared {
         let alike = |n: usize| all.iter().filter(|u| u.lines == n).count();
         let usual = all.iter().map(|u| alike(u.lines)).max().unwrap_or(0);
         out += 0.25 * (all.len() - usual) as f64;
+        // One like the other
+        if usual == all.len() && usual > 1 {
+            out -= 0.4 * (usual - 1) as f64;
+        }
     }
     for unit in &all {
         if unit.mails > unit.who {
             out += 1.5 * (unit.mails - unit.who) as f64;
         }
+        if unit.mails > 0 && unit.mails < unit.who {
+            out += 0.4 * (unit.who - unit.mails) as f64;
+        }
         if unit.who == 1 && unit.mails == 1 {
             out += sheet.stranger(unit.name, unit.mail, heads);
         }
-        if unit.places == 1 && unit.country {
+        if unit.places == 1 && (unit.country || unit.code) {
             out += 1.0;
         }
         if unit.places > 1 && unit.who > 1 {
@@ -676,6 +788,28 @@ impl<'a> Sheet<'a> {
             items,
             fits: pieces.iter().map(row).collect(),
         }
+    }
+
+    /// Where every paragraph opens with one name, all is in order.
+    fn openers(&self, heads: &[bool]) -> f64 {
+        let par = |at: usize| self.items[self.pieces[at].item].par;
+        let mut pars = 0;
+        let mut from = 0;
+        while from < heads.len() {
+            let to = (from..heads.len())
+                .find(|&at| par(at) != par(from))
+                .unwrap_or(heads.len());
+            let mail = self.pieces[from..to].iter().all(|p| p.kind == Kind::Mail);
+            if !mail {
+                let one = heads[from] && !heads[from + 1..to].contains(&true);
+                if !one || to - from < 2 {
+                    return 0.0;
+                }
+                pars += 1;
+            }
+            from = to;
+        }
+        0.5 * (pars as f64 - 1.0).max(0.0)
     }
 
     /// Whether an address below one name fits another one better.
@@ -807,9 +941,29 @@ fn best(pieces: &[Piece], items: &[Item], tags: &[Tag]) -> Option<(f64, Vec<bool
                     better = Some((new, at));
                 }
             }
-            let Some((new, at)) = better else { break };
-            heads[at] = !heads[at];
-            now = new;
+            if let Some((new, at)) = better {
+                heads[at] = !heads[at];
+                now = new;
+                continue;
+            }
+            // Equal lines change together.
+            let equal =
+                |at: usize| (0..n).filter(move |&o| free(o) && pieces[o].words == pieces[at].words);
+            let mut found = false;
+            for at in (0..n).filter(|&i| free(i) && equal(i).count() > 1) {
+                let mut other = heads.clone();
+                for o in equal(at) {
+                    other[o] = !heads[at];
+                }
+                let new = cost(&sheet, &other);
+                if new + 1e-6 < now {
+                    (heads, now, found) = (other, new, true);
+                    break;
+                }
+            }
+            if !found {
+                break;
+            }
         }
         if out.as_ref().is_none_or(|(c, _)| now + 1e-6 < *c) {
             out = Some((now, heads));

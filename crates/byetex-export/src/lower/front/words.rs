@@ -3547,7 +3547,8 @@ pub fn is_address(text: &str) -> bool {
     ];
     let parts: Vec<&str> = text.split(", ").map(str::trim).collect();
     let word = |w: &str| {
-        SMALL.contains(&w) || w.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit())
+        SMALL.contains(&w)
+            || w.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit() || c == '&')
     };
     let part = |p: &&str| {
         p.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit())
@@ -3558,6 +3559,40 @@ pub fn is_address(text: &str) -> bool {
         && parts.iter().all(part)
         && !is_post(text)
         && !text.contains(['@', ':', ';', '('])
+}
+
+/// `Huttenet`, but not `Deceased`
+pub fn is_one_name(text: &str) -> bool {
+    let text = text.trim().trim_end_matches('.');
+    let mut chars = text.chars();
+    text.chars().count() > 3
+        && chars.next().is_some_and(char::is_uppercase)
+        && chars.all(|c| c.is_alphabetic() || matches!(c, '-' | '’' | '\''))
+        && !is_status(text)
+        && !is_post(text)
+        && !is_degree(text)
+        && !is_membership(text)
+        && !is_country(text)
+        && !says_equal(text)
+        && !says_corresponding(text)
+}
+
+/// Whether a note may say where somebody works, for all that its form
+/// tells: `Kestrel & Daughters`, but not `Corresponding author`.
+pub fn is_lodging(text: &str) -> bool {
+    let text = text.trim().trim_end_matches('.');
+    // The second part makes one word long enough.
+    let shape = || is_address(text) || text.contains(' ') && is_address(&format!("{text}, X"));
+    let says = is_status(text)
+        || is_degree(text)
+        || is_membership(text)
+        || says_equal(text)
+        || says_corresponding(text)
+        || says_thanks(text)
+        || is_kind_of_text(text)
+        || is_country(text)
+        || date(text).is_some();
+    is_place(text) || shape() && !says
 }
 
 /// Whether the first word is a common given name. That says little when it

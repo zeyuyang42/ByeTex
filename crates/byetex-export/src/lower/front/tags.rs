@@ -597,7 +597,12 @@ fn rows(items: &[Item], looks: &mut [Look]) {
             .collect();
         for run in all.chunk_by(|&a, &b| b == a + 1 && alike(&items[a], &items[b])) {
             let known = run.iter().filter(|&&at| sure(at)).count();
-            if run.len() > 1 && known > 0 && (by != ", " || known + 1 >= run.len()) {
+            // Hardly anything but people stands in rows such as `Ann Bee | Oslo`.
+            let sure = match by {
+                ", " => known > 0 && known + 1 >= run.len(),
+                _ => known > 0 || items[run[0]].from_body && run[0] > 0,
+            };
+            if run.len() > 1 && sure {
                 found.extend(run.iter().copied());
             }
         }
@@ -1304,7 +1309,8 @@ fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 
             } else if lb.listed || after == Extra {
                 -8.0
             } else {
-                -30.0
+                // However long the block is that would follow.
+                -300.0
             }
         }
         (Abstract, Body) => {
