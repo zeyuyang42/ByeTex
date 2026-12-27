@@ -158,6 +158,7 @@ impl Lines {
                     }
                 }
                 let lines = text::split(body, &|_| false, true).into_iter();
+                let lines = lines.flat_map(|l| hanging(&l).unwrap_or(vec![l]));
                 for line in lines.flat_map(|l| by_size(l, runs)).flat_map(labelled) {
                     if let Some(parts) = person_row(&line) {
                         let outer = self.cell;
@@ -205,6 +206,16 @@ impl Lines {
                 for line in legend(table).unwrap_or_default() {
                     self.line(line, None, top, from_body, centered, runs);
                 }
+            }
+            Block::Table(table) if under_title(table).is_some() => {
+                let Some((title, rest)) = under_title(table) else {
+                    return;
+                };
+                self.par += 1;
+                for line in title {
+                    self.line(line, None, top, from_body, centered, runs);
+                }
+                self.block(&Block::Table(rest), top, from_body, centered, runs);
             }
             Block::Table(table) => {
                 let groups = people_cells(table).or_else(|| pairs(table));
@@ -348,6 +359,27 @@ fn cell_lines(blocks: &[Block]) -> Option<Vec<Inlines>> {
     }
     lines.retain(|l| !text::is_blank(l));
     Some(lines)
+}
+
+/// A table with the title in a row of its own over the authors.
+fn under_title(table: &ir::Table) -> Option<(Vec<Inlines>, ir::Table)> {
+    let mut rest = table.clone();
+    if rest.rows.len() < 2 {
+        return None;
+    }
+    let first = rest.rows.remove(0);
+    let mut lines = Vec::new();
+    for cell in &first.cells {
+        lines.push(cell_lines(&cell.body)?);
+    }
+    lines.retain(|l| !l.is_empty());
+    let [title] = lines.as_slice() else {
+        return None;
+    };
+    let word = title.first().map(|l| plain(l)).unwrap_or_default();
+    let free = words::lead(&word).is_none() && words::head(&word).is_none();
+    let wide = rest.rows.iter().any(|r| r.cells.len() > 1);
+    (free && wide && people_cells(&rest).is_some()).then(|| (title.clone(), rest))
 }
 
 /// A summary and its keywords in every cell, in two languages.
@@ -578,6 +610,17 @@ fn pairs(table: &ir::Table) -> Option<Vec<Vec<Inlines>>> {
     (known && !out.is_empty()).then_some(out)
 }
 
+/// A footnote that hangs on nothing and says who works where.
+fn hanging(line: &Inlines) -> Option<Vec<Inlines>> {
+    let line = text::trim(line.clone(), &[]);
+    let [Inline::Footnote { body, label: None }] = line.as_slice() else {
+        return None;
+    };
+    let note = text::footnote_text(body);
+    let text = plain(&note);
+    (words::is_place(&text) && text.contains('@')).then(|| text::split(&note, &|_| false, true))
+}
+
 /// `#text(17pt)[A Title] Ann Bee, Cid Dee` in one paragraph: what is set
 /// clearly larger is a line of its own.
 fn by_size(line: Inlines, runs: &[Run]) -> Vec<Inlines> {
@@ -591,6 +634,15 @@ fn by_size(line: Inlines, runs: &[Run]) -> Vec<Inlines> {
     // The runs that open the line, all in one size, and the one behind them.
     let head = (0..runs.len()).find_map(|from| {
         let large = runs[from].size;
+        // `*Ann Bee* (North College) and *Cid Dee*`: back in the old size.
+        let mut left = whole.as_str();
+        let mut sizes = runs[from..].iter().map_while(|run| {
+            left = left.strip_prefix(bare(&run.text).as_str())?;
+            Some((run.size - large).abs() > 0.05)
+        });
+        if sizes.by_ref().any(|other| other) && sizes.any(|other| !other) {
+            return None;
+        }
         let mut rest = whole.as_str();
         let mut head = String::new();
         for run in &runs[from..] {

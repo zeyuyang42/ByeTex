@@ -2084,3 +2084,59 @@ fn codes_go_where_the_class_wants_them() {
         .tex
         .contains("\\city{Oslo}\n  \\postcode{0371}"));
 }
+
+#[test]
+fn names_and_places_in_one_line() {
+    for (names_line, want) in [
+        (
+            "Ann Bee, North College \\\nCid Dee, South College and Garden Institute \\\nEve Fay, Old Museum",
+            ["North College", "South College and Garden Institute", "Old Museum"],
+        ),
+        (
+            "*Ann Bee* #text(8pt)[(North College, Oslo)], *Cid Dee* #text(8pt)[(South College, Lima)] and *Eve Fay* #text(8pt)[(Old Museum, Turin)]",
+            ["North College, Oslo", "South College, Lima", "Old Museum, Turin"],
+        ),
+        (
+            "Ann Bee ^1, Cid Dee ^2, Eve Fay ^3\n\n(1) North College \\\n(2) South College \\\n(3) Old Museum",
+            ["North College", "South College", "Old Museum"],
+        ),
+    ] {
+        let p = one(&format!("#text(18pt)[*Slow Snails*]\n\n{names_line}{BELOW}"));
+        assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee", "Eve Fay"]);
+        for (i, place) in want.iter().enumerate() {
+            assert_eq!(homes(&p, i), [*place]);
+        }
+    }
+}
+
+#[test]
+fn a_note_that_hangs_on_nothing_tells_the_places() {
+    let p = one(&format!("#align(center)[#text(16pt)[*Slow Snails*]\n\nAnn Bee, Cid Dee]\n#footnote[Ann Bee: North College, Oslo, ann\\@x.org. Cid Dee: South College, Lima, cid\\@y.org.]{BELOW}"));
+    assert_eq!(homes(&p, 0), ["North College, Oslo"]);
+    assert_eq!(homes(&p, 1), ["South College, Lima"]);
+    assert_eq!(p.front.authors[1].email.as_deref(), Some("cid@y.org"));
+}
+
+#[test]
+fn title_and_authors_in_one_table() {
+    let p = one(&format!("#table(columns: (1fr, 1fr), stroke: none, table.cell(colspan: 2)[#text(18pt)[Slow Snails]], [*Ann Bee* \\ North College \\ ann\\@x.org], [*Cid Dee* \\ South College \\ cid\\@y.org]){BELOW}"));
+    assert_eq!(words(&p.front.title), "Slow Snails");
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+    assert_eq!(homes(&p, 1), ["South College"]);
+}
+
+#[test]
+fn initials_tell_whose_address_and_id_it_is() {
+    let p = one(&format!("#text(18pt)[*Slow Snails*]\n\nBee A.#super[1], Dee C. D.#super[2], Fay E.#super[1]\n\n#super[1] North College \\\n#super[2] South College \\\ne-mail: ann\\@x.org{BELOW}"));
+    assert_eq!(p.front.authors[0].email.as_deref(), Some("ann@x.org"));
+    assert!(p.front.authors[2].email.is_none());
+    let p = one(&format!("#text(18pt)[*Slow Snails*]\n\nAnn Bee#super[1], Cid Dee#super[1]\n\n#super[1] North College\n\nORCID: 0000-0001-2345-6789 (A.B.), 0000-0002-3456-7890 (C.D.){BELOW}"));
+    let ids: Vec<_> = (p.front.authors.iter())
+        .map(|a| a.orcid.as_deref())
+        .collect();
+    assert_eq!(
+        ids,
+        [Some("0000-0001-2345-6789"), Some("0000-0002-3456-7890")]
+    );
+    assert_eq!(p.front.affiliations.len(), 1);
+}

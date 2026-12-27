@@ -165,6 +165,25 @@ impl People {
                 None => open.push(mail),
             }
         }
+        // `ann@x.org` and only one `A. Bee`
+        open.retain(|mail| {
+            let local = fold(mail.split('@').next().unwrap_or_default());
+            let first = local.chars().next();
+            let whole = local.len() > 2 && local.chars().all(char::is_alphabetic);
+            let mut fits = self.persons.iter_mut().filter(|p| {
+                let name = p.author.name.split([',', '(']).next().unwrap_or_default();
+                let mut initials = name.split_whitespace().filter(|w| w.ends_with('.'));
+                let given = initials.next().and_then(|w| fold(w).chars().next());
+                given.is_some() && given == first
+            });
+            match (fits.next(), fits.next()) {
+                (Some(one), None) if whole && one.author.email.is_none() => {
+                    one.author.email = Some(mail.clone());
+                    false
+                }
+                _ => true,
+            }
+        });
         // Nothing in common with any name: go by order if the numbers fit.
         let free: Vec<usize> = (0..self.persons.len())
             .filter(|&i| {
@@ -183,7 +202,17 @@ impl People {
     /// Reads `AB, 0000-0001-…; CD, 0000-0002-…`. Returns whether everybody
     /// was found.
     pub fn ids_by_name(&mut self, line: &str) -> bool {
-        let listed: Vec<(String, String)> = words::orcids(line).collect();
+        let mut listed: Vec<(String, String)> = words::orcids(line).collect();
+        // `0000-0001-… (A.B.), 0000-0002-… (C.D.)`
+        let named = |t: &str| t.split_whitespace().any(|w| !only_filler(w));
+        let starts: Vec<usize> = listed.iter().filter_map(|(id, _)| line.find(id)).collect();
+        if starts.len() == listed.len() && listed.first().is_some_and(|(_, b)| !named(b)) {
+            let ends = starts.iter().skip(1).copied().chain([line.len()]);
+            for ((id, name), (from, to)) in listed.iter_mut().zip(starts.iter().zip(ends)) {
+                let after = line.get(from + id.len()..to).unwrap_or_default();
+                *name = after.replace(['(', ')', '[', ']'], " ");
+            }
+        }
         let mut all = !listed.is_empty();
         for (id, name) in listed {
             let mut named = self
@@ -431,10 +460,17 @@ pub fn bracketed(line: &str) -> Option<Vec<(String, String)>> {
         let (place, more) = more.split_once(')')?;
         let name = name.trim_start_matches([',', ';', '&', ' ']);
         let name = name.strip_prefix("and ").unwrap_or(name).trim();
-        if !words::is_name(name) || place.contains('@') {
+        // `Ann Bee, Cid Dee (North College)`
+        let all = name.replace(" and ", ", ").replace(" & ", ", ");
+        let all: Vec<&str> = all.split(", ").filter(|n| !n.is_empty()).collect();
+        let full = |n: &&str| words::is_name(n) && n.contains(' ');
+        if place.contains('@') || !(words::is_name(name) || all.len() > 1 && all.iter().all(full)) {
             return None;
         }
-        out.push((name.to_string(), place.trim().to_string()));
+        let several = all.len() > 1 && all.iter().all(full);
+        for name in if several { all } else { vec![name] } {
+            out.push((name.to_string(), place.trim().to_string()));
+        }
         rest = more.trim();
     }
     // `Ann Bee (São Miguel), Cid Dee (Aarfluss)`: everybody's town.
@@ -454,6 +490,25 @@ pub fn bracketed(line: &str) -> Option<Vec<(String, String)>> {
 /// Reads names and places in running text: `By A. Bee of the Old Museum and
 /// C. Dee, North College`. Only if every part is one or the other.
 pub fn byline(line: &str) -> Option<Vec<(String, String)>> {
+    run_on(line).or_else(|| lodged(line))
+}
+
+/// `Cid Dee, South University and Roof Institute`: one person.
+fn lodged(line: &str) -> Option<Vec<(String, String)>> {
+    let line = squeeze(line);
+    let (name, place) = line.split_once(", ")?;
+    let person = |p: &str| words::is_name(p) && p.contains(' ') && !words::is_place(p);
+    let mut others = place.split([',', '&']).flat_map(|p| p.split(" and "));
+    let one = person(name)
+        && words::is_place(place)
+        && place.split_whitespace().count() <= 14
+        && !place.contains(['@', ':', ';'])
+        && !place.ends_with('.')
+        && !others.any(|p| person(p.trim()));
+    one.then(|| vec![(name.to_string(), place.to_string())])
+}
+
+fn run_on(line: &str) -> Option<Vec<(String, String)>> {
     let line = squeeze(line);
     if let Some(found) = bracketed(&line) {
         return Some(found);
@@ -1194,6 +1249,18 @@ fn cut_text(text: &str, out: &mut Vec<Piece>) {
     let mut chars: Vec<char> = text.chars().collect();
     chars.remove(0);
     chars.pop();
+    // `Ann Bee ^1`, typed as in other languages
+    let mut at = 0;
+    while at + 1 < chars.len() {
+        if chars[at] == '^' && chars[at + 1].is_ascii_digit() {
+            chars.remove(at);
+            while at > 0 && chars[at - 1] == ' ' {
+                chars.remove(at - 1);
+                at -= 1;
+            }
+        }
+        at += 1;
+    }
     // `林知夏、阿依古丽·买买提`: the dot is part of a name.
     let far = |c: Option<&char>| c.is_some_and(|&c| words::is_east_asian(c));
     let other = chars

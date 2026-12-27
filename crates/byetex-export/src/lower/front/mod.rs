@@ -1184,6 +1184,9 @@ fn leftovers(
                     if let Some(bare) = bare.filter(|b| !b.contains(['(', ')'])) {
                         *t = bare.to_string();
                     }
+                    if let Some(bare) = t.strip_prefix("Date:") {
+                        *t = bare.trim_start().to_string();
+                    }
                 }
             }
             Tag::Note | Tag::Abstract | Tag::Title | Tag::Subtitle

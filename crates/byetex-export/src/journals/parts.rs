@@ -781,8 +781,20 @@ pub fn keywords_line(w: &mut Writer) -> String {
     let word = w.keywords_word();
     let colon = colon(w);
     keywords(w, ", ").map_or(String::new(), |k| {
-        format!("\\noindent\\textbf{{{word}{colon}}} {k}\n\n")
+        // Words in capitals hardly break.
+        let long = |w: &str| w.len() > 7 && w.chars().all(|c| c.is_ascii_uppercase());
+        let wide = k.split(|c: char| !c.is_alphanumeric()).any(long);
+        loose_lines(format!("\\noindent\\textbf{{{word}{colon}}} {k}"), wide)
     })
+}
+
+/// A paragraph that may space its words out, where an address or the like
+/// would else stick out.
+fn loose_lines(text: String, wide: bool) -> String {
+    match wide {
+        true => format!("\\begin{{sloppypar}}\n{text}\n\\end{{sloppypar}}\n\n"),
+        false => text + "\n\n",
+    }
 }
 
 /// `notes` and what there is to say about each author as paragraphs, for
@@ -791,7 +803,7 @@ pub fn spelled_notes(w: &mut Writer, mut notes: Vec<String>, say: Say) -> String
     notes.extend(all_named_notes(w, say));
     notes
         .iter()
-        .map(|n| format!("\\noindent {n}\n\n"))
+        .map(|n| loose_lines(format!("\\noindent {n}"), n.contains("\\texttt{")))
         .collect()
 }
 

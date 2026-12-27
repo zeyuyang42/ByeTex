@@ -3239,7 +3239,11 @@ pub fn mentions(names: &str, person: &str) -> bool {
     let person = person.split([',', '(']).next().unwrap_or(person);
     tokens(&super::text::fold(person))
         .iter()
-        .rfind(|w| !matches!(w.as_str(), "ii" | "iii" | "iv" | "jr" | "sr"))
+        .rfind(|w| {
+            // `Fay E.` is Fay.
+            let initial = w.len() == 1;
+            !initial && !matches!(w.as_str(), "ii" | "iii" | "iv" | "jr" | "sr")
+        })
         .is_some_and(|family| list.contains(family))
 }
 

@@ -1543,15 +1543,18 @@ fn by_name(people: &mut People, line: &str) -> bool {
             };
             let who = (0..people.persons.len())
                 .find(|&i| words::mentions(who, &people.persons[i].author.name));
-            let place = place.trim().trim_end_matches(['.', ';']);
-            match who.filter(|_| words::is_place(place) && !place.contains('@')) {
-                Some(who) => found.push((who, place.to_string())),
+            let (mails, place) = words::emails(place);
+            let place = place.trim().trim_end_matches(['.', ';', ',', ' ']);
+            match who.filter(|_| words::is_place(place) && mails.len() < 2) {
+                Some(who) => found.push((who, place.to_string(), mails)),
                 None => return false,
             }
         }
-        for (who, place) in found {
+        for (who, place, mails) in found {
             let a = people.affiliation(words::affiliation(&place), Vec::new());
-            people.persons[who].author.affiliations.push(a);
+            let author = &mut people.persons[who].author;
+            author.affiliations.push(a);
+            author.email = author.email.take().or(mails.into_iter().next());
         }
         return true;
     }
@@ -1855,10 +1858,10 @@ fn reach(
         people.patterns.push(domain);
         return true;
     }
-    if by_name(people, &whole) {
+    if people.ids_by_name(&whole) {
         return true;
     }
-    if people.ids_by_name(&whole) {
+    if words::orcid(&whole).is_none() && by_name(people, &whole) {
         return true;
     }
     let (found, rest) = line_mails(body);
@@ -2008,9 +2011,9 @@ fn remark(
     // What the page says about one of the authors is a note on him.
     let whole_paper = look.thanks && {
         let start = look.text.trim_start().to_lowercase();
-        ["this ", "the authors", "we ", "supported", "funding"]
-            .iter()
-            .any(|w| start.starts_with(w))
+        let whole = ["this ", "the authors", "we ", "supported", "funding"];
+        let first = ["manuscript received", "received"];
+        whole.iter().chain(&first).any(|w| start.starts_with(w))
     };
     let mut about = (0..people.persons.len()).filter(|&i| {
         let name = &people.persons[i].author.name;
