@@ -21,6 +21,25 @@ from collections import Counter
 from difflib import SequenceMatcher
 from pathlib import Path
 
+_INPUT = re.compile(r"\\(?:input|include|subfile)\s*\{([^}#]+)\}")
+
+
+def inline_inputs(main: Path) -> str:
+    """The paper as one comment-free text, each included file in its place."""
+    from bench_score import strip_comments
+
+    def read(path: Path, depth: int) -> str:
+        def put(m) -> str:
+            name = m[1].strip()
+            for d in (main.parent, path.parent):
+                for f in (d / f"{name}.tex", d / name):
+                    if depth < 20 and f.is_file():
+                        return read(f, depth + 1)
+            return ""
+        return _INPUT.sub(put, strip_comments(path.read_text(errors="replace")))
+    return read(main, 0)
+
+
 # ── finding equations in LaTeX ───────────────────────────────────────────────
 
 _ENVS = "equation|align|gather|multline|eqnarray|displaymath|math|flalign|alignat"

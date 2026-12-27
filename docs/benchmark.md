@@ -74,11 +74,11 @@ metric led to (Greek variants, deleted arguments, accidental calls and fractions
 | 2605.22159 | 877 | 0.719 | 0.747 |
 | 2605.22549 | 688 | 0.916 | 0.985 |
 | 2605.22736 | 1406 | 0.850 | 0.925 |
-| 2605.22817 | 291 | 0.962 | 0.986 |
+| 2605.22817 | 303 | 0.957 | 0.987 |
 | 2605.22821 | 231 | 0.965 | 0.965 |
 | 2605.31011 | 585 | 0.990 | 0.997 |
 | 2605.31072 | 1306 | 0.933 | 0.995 |
-| 2605.31345 | 66 | 0.985 | 1.000 |
+| 2605.31345 | 1812 | 0.918 | 0.985 |
 | 2605.31394 | 217 | 0.912 | 0.912 |
 | 2605.31579 | 832 | 0.673 | 0.752 |
 
@@ -100,6 +100,8 @@ arm marks the run invalid, and invalid runs are excluded from comparisons.
   glyphs alone cannot tell. Counted in `math_slash_restyled`, not as wrong: raw v0.7.4 has 54.
 - **Equations LaTeX cannot typeset on their own**, counted in `math_untestable`. Usually none,
   but 88 of 319 in `2605.22821`; check the count before trusting a score.
+- **Which equations LaTeX prints.** Those inside drawings and in `\if` branches that are not
+  taken are counted too, so a few "missing" ones may be right to be missing.
 - **Algorithm nesting and line numbers**, and any package other than `algorithmic` /
   `algpseudocode`, which score `None`.
 - **Looks.** By design, page layout is not scored. Typst readability is not scored either.

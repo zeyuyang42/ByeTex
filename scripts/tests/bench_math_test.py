@@ -38,6 +38,17 @@ check(defs == [r"\newcommand{\tok}[1]{\mathsf{T}_{$#1$}}", r"\DeclareMathOperato
       "macros defined in the body are found whole")
 check([e["tex"] for e in bm.extract_math(rest)] == ["a", r"\tok{b}"], "and a definition is not an equation")
 
+import tempfile
+from pathlib import Path
+with tempfile.TemporaryDirectory() as d:
+    (Path(d) / "s").mkdir()
+    (Path(d) / "m.tex").write_text("\\begin{document}\n% \\input{no}\n$a$ \\input{s/one} $c$ \\input{gone}\n\\end{document}")
+    (Path(d) / "s/one.tex").write_text("$b$ \\input{two}")
+    (Path(d) / "s/two.tex").write_text("$x$")
+    got = bm.inline_inputs(Path(d) / "m.tex")
+    check([e["tex"] for e in bm.extract_math(got.partition("\\end{document}")[0])] == ["a", "b", "x", "c"],
+          "included files are read where they are included, not after the end")
+
 # ── glyphs ───────────────────────────────────────────────────────────────────
 check(bm.normalize("𝜙") == bm.normalize("ϕ") != bm.normalize("φ") == bm.normalize("𝜑"), "phi and varphi stay distinct")
 check(bm.normalize("𝜖") == bm.normalize("ϵ") != bm.normalize("ε"), "epsilon and varepsilon stay distinct")

@@ -194,7 +194,7 @@ def score_output(work: Path, scratch: Path) -> dict:
     top = vt.find_toplevel_tex(work / "src")
     if top is None:
         raise SystemExit(f"bench: no toplevel .tex in {work / 'src'}")
-    tex = bs.strip_comments(vt.collect_project_source(top))
+    tex = bm.inline_inputs(top)
     typ = "\n".join(p.read_text(errors="replace") for p in sorted((work / "out").rglob("*.typ")))
     truth_text, out_text = _pdf_text(work / "reference.pdf"), _pdf_text(pdf)
     want = vt.source_headings(tex)
