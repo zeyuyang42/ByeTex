@@ -90,6 +90,8 @@ pub static JOURNALS: &[Journal] = &[
         class: "ltugboat",
         columns: 2,
         bib_style: "tugboat",
+        // Prints the addresses.
+        setup: &["\\AtEndDocument{\\makesignature}"],
         words: Words::KEEP,
         front: tugboat,
         ..BASE
@@ -122,7 +124,7 @@ pub fn article(w: &mut Writer) -> String {
         let names: Vec<String> = front
             .authors
             .iter()
-            .map(|a| w.text(&a.name) + &parts::thanks(w, a, parts::Say::ALL))
+            .map(|a| w.name(&a.name) + &parts::thanks(w, a, parts::Say::ALL))
             .collect();
         out.push_str(&format!("\\author{{{}}}\n", names.join(" \\and\n")));
     } else {
@@ -135,7 +137,7 @@ pub fn article(w: &mut Writer) -> String {
             } else {
                 format!("[{marks}]")
             };
-            let name = w.text(&author.name);
+            let name = w.name(&author.name);
             let note = parts::thanks(w, author, parts::Say::ALL);
             out.push_str(&format!("\\author{marks}{{{name}{note}}}\n"));
         }
@@ -151,9 +153,7 @@ pub fn article(w: &mut Writer) -> String {
     let date = parts::date(w);
     out.push_str(&format!("\\date{{{date}}}\n\\maketitle\n\n"));
     out.push_str(&parts::abstract_env(w));
-    if let Some(keywords) = parts::keywords(w, ", ") {
-        out.push_str(&format!("\\noindent\\textbf{{Keywords:}} {keywords}\n\n"));
-    }
+    out.push_str(&parts::keywords_line(w));
     out.push_str(&parts::unplaced(w));
     out
 }
@@ -161,7 +161,9 @@ pub fn article(w: &mut Writer) -> String {
 fn oup(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
-    let mut out = String::from("\\journaltitle{} % TODO: name of the journal\n");
+    let mut out = String::from(
+        "\\journaltitle{} % TODO: name of the journal\n\\copyrightyear{} % TODO\n\\appnotes{Paper}\n",
+    );
     let short = parts::short_title(w, 50).map_or(String::new(), |s| format!("[{s}]"));
     out.push_str(&format!("\\title{short}{{{}}}\n", parts::title(w)));
     let mut notes = parts::notes(w);
@@ -178,7 +180,7 @@ fn oup(w: &mut Writer) -> String {
         } else {
             format!("[{marks}]")
         };
-        let name = w.text(&author.name);
+        let name = w.name(&author.name);
         out.push_str(&format!("\\author{marks}{{{name}}}\n"));
         let say = parts::Say {
             orcid: true,
@@ -227,9 +229,9 @@ fn oup(w: &mut Writer) -> String {
             mails.join(", ")
         ));
     }
-    if let Some(body) = parts::abstract_text(w) {
-        out.push_str(&format!("\\abstract{{{body}}}\n"));
-    }
+    // The class wants one, even an empty one.
+    let body = parts::abstract_text(w).unwrap_or_default();
+    out.push_str(&format!("\\abstract{{{body}}}\n"));
     out.push_str(&parts::keywords_command(w, ", "));
     out.push_str("\\maketitle\n\n");
     for note in notes {
@@ -247,7 +249,7 @@ fn tugboat(w: &mut Writer) -> String {
     out.push_str(&format!("\\title{short}{{{}}}\n", parts::title(w)));
     let mut notes = parts::notes(w);
     for author in &front.authors {
-        out.push_str(&format!("\\author{{{}}}\n", w.text(&author.name)));
+        out.push_str(&format!("\\author{{{}}}\n", w.name(&author.name)));
         let mut lines = Vec::new();
         for &i in &author.affiliations {
             if let Some(a) = front.affiliations.get(i) {
@@ -258,7 +260,7 @@ fn tugboat(w: &mut Writer) -> String {
             out.push_str(&format!("\\address{{{}}}\n", lines.join("\\\\ ")));
         }
         if let Some(email) = &author.email {
-            out.push_str(&format!("\\netaddress{{{}}}\n", w.text(email)));
+            out.push_str(&format!("\\netaddress{{{}}}\n", crate::tex::url(email)));
         }
         if let Some(url) = &author.url {
             out.push_str(&format!("\\personalURL{{{}}}\n", crate::tex::url(url)));
@@ -278,9 +280,7 @@ fn tugboat(w: &mut Writer) -> String {
     }
     out.push_str("\\maketitle\n\n");
     out.push_str(&parts::abstract_env(w));
-    if let Some(keywords) = parts::keywords(w, ", ") {
-        out.push_str(&format!("\\noindent\\textbf{{Keywords:}} {keywords}\n\n"));
-    }
+    out.push_str(&parts::keywords_line(w));
     for note in notes {
         out.push_str(&format!("\\noindent {note}\n\n"));
     }

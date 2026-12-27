@@ -22,7 +22,7 @@ pub struct Writer<'a> {
     /// Class options on top of the journal's own.
     options: Vec<String>,
     /// Lines right after the packages.
-    setup: Vec<String>,
+    pub setup: Vec<String>,
     /// Extra preamble lines, in order, each once.
     preamble: Vec<String>,
     /// Title-page commands for classes that read them before the document.
@@ -143,9 +143,16 @@ impl<'a> Writer<'a> {
         }
         let mut text = format!("{front}{body}{tail}");
         if let Some(family) = paper.cjk.filter(|_| self.need("CJKutf8")) {
-            text = format!(
+            if self.journal.class == "achemso" {
+                // The class prints the title page before the text starts.
+                self.setup.push(format!(
+                    "\\AddToHook{{begindocument/before}}{{\\CJK{{UTF8}}{{{family}}}}}"
+                ));
+            } else {
+                text = format!(
                 "\\CJK{{UTF8}}{{{family}}} % sets the Chinese and Japanese characters\n\n{text}"
             );
+            }
         }
         let preamble = self.finish_preamble(&text);
         format!("{preamble}\n\\begin{{document}}\n\n{text}\\end{{document}}\n")
@@ -212,7 +219,23 @@ impl Writer<'_> {
 
     /// Whether the class sets some section titles in capitals.
     pub(crate) fn shouts(&self) -> bool {
-        matches!(self.journal.class, "acmart" | "revtex4-2")
+        matches!(
+            self.journal.class,
+            "acmart"
+                | "amsart"
+                | "apa7"
+                | "ijmart"
+                | "philosophersimprint"
+                | "revtex4-2"
+                | "tufte-handout"
+                | "worlddev"
+        )
+    }
+
+    /// The name of an author.
+    pub fn name(&mut self, name: &str) -> String {
+        let name = self.text(name);
+        self.keep_case(name)
     }
 
     /// Text that the class may turn into capitals.

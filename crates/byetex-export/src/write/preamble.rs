@@ -251,8 +251,8 @@ impl Writer<'_> {
             // The language's own letters would number lists, appendices and
             // the class's addresses, where the author has a, b, c.
             self.setup.push(format!(
-                "\\makeatletter\\let\\latinalph\\@alph\\let\\latinAlph\\@Alph\n\
-                 \\addto\\extras{main}{{\\let\\@alph\\latinalph\\let\\@Alph\\latinAlph}}\\makeatother"
+                "\\makeatletter\\let\\latinalph\\@alph\\let\\latinAlph\\@Alph\\let\\latinroman\\@roman\n\
+                 \\addto\\extras{main}{{\\let\\@alph\\latinalph\\let\\@Alph\\latinAlph\\let\\@roman\\latinroman}}\\makeatother"
             ));
         }
         if script == Some(Script::Greek) {

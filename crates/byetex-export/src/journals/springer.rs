@@ -58,7 +58,7 @@ fn llncs(w: &mut Writer) -> String {
     let one_place = front.affiliations.len() < 2;
     let mut names = Vec::new();
     for author in &front.authors {
-        let mut name = w.text(&author.name);
+        let mut name = w.name(&author.name);
         let marks = parts::marks(author);
         if !marks.is_empty() && !one_place {
             name.push_str(&format!("\\inst{{{marks}}}"));

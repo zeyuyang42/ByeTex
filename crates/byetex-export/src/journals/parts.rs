@@ -8,12 +8,13 @@ pub fn title(w: &mut Writer) -> String {
     let front = &w.paper.front;
     let title = w.inlines(&front.title);
     let subtitle = w.inlines(&front.subtitle);
-    match (title.is_empty(), subtitle.is_empty()) {
+    let title = match (title.is_empty(), subtitle.is_empty()) {
         (_, true) => title,
         (true, false) => subtitle,
         _ if title.ends_with([':', '?', '!', '.']) => format!("{title} {subtitle}"),
         _ => format!("{title}: {subtitle}"),
-    }
+    };
+    w.keep_case(title)
 }
 
 /// A running title of at most `max` characters, `None` when the full one fits.
@@ -286,6 +287,29 @@ pub fn funding_thanks(w: &mut Writer) -> String {
     funding(w)
         .iter()
         .map(|t| format!("\\thanks{{{t}}}"))
+        .collect()
+}
+
+/// Keywords as a paragraph, for classes that print none.
+pub fn keywords_line(w: &mut Writer) -> String {
+    keywords(w, ", ").map_or(String::new(), |k| {
+        format!("\\noindent\\textbf{{Keywords:}} {k}\n\n")
+    })
+}
+
+/// `notes` and what there is to say about each author as paragraphs, for
+/// classes without footnotes on the title page.
+pub fn spelled_notes(w: &mut Writer, mut notes: Vec<String>, say: Say) -> String {
+    for author in &w.paper.front.authors {
+        let rest = remarks(w, author, say);
+        if !rest.is_empty() {
+            let name = w.name(&author.name);
+            notes.push(format!("{name}: {}", rest.join(" ")));
+        }
+    }
+    notes
+        .iter()
+        .map(|n| format!("\\noindent {n}\n\n"))
         .collect()
 }
 

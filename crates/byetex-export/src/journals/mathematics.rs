@@ -110,7 +110,7 @@ fn ams_authors(w: &mut Writer, orcid: bool) -> String {
     let front = &paper.front;
     let mut out = String::new();
     for (n, author) in front.authors.iter().enumerate() {
-        out.push_str(&format!("\\author{{{}}}\n", w.text(&author.name)));
+        out.push_str(&format!("\\author{{{}}}\n", w.name(&author.name)));
         for &i in &author.affiliations {
             // A shared address is printed once, with the names it belongs to.
             let owners: Vec<usize> = front
@@ -165,10 +165,16 @@ fn ams_title(w: &mut Writer) -> String {
 fn ams_end(w: &mut Writer) -> String {
     let mut out = String::new();
     let date = parts::date(w);
-    if !date.is_empty() {
-        out.push_str(&format!("\\date{{{date}}}\n"));
-    }
-    for note in parts::funding(w) {
+    let notes = if w.journal.class == "amsproc" {
+        // The class prints no date.
+        parts::notes(w)
+    } else {
+        if !date.is_empty() {
+            out.push_str(&format!("\\date{{{date}}}\n"));
+        }
+        parts::funding(w)
+    };
+    for note in notes {
         out.push_str(&format!("\\thanks{{{note}}}\n"));
     }
     out.push_str(&parts::keywords_command(w, ", "));
@@ -182,6 +188,9 @@ fn ams(w: &mut Writer) -> String {
     out.push_str(&ams_end(w));
     out.push_str(&parts::abstract_env(w));
     out.push_str("\\maketitle\n\n");
+    if w.journal.class == "ijmart" {
+        out.push_str(&parts::keywords_line(w));
+    }
     out.push_str(&parts::unplaced(w));
     out
 }
@@ -232,9 +241,16 @@ fn jmlr(w: &mut Writer) -> String {
         for author in &group {
             let say = parts::Say {
                 email: false,
+                url: false,
                 ..parts::Say::ALL
             };
-            let note = parts::thanks(w, author, say);
+            let mut notes = parts::remarks(w, author, say);
+            // The class cannot take commands such as `\url` here.
+            notes.extend(author.url.as_deref().map(|u| w.text(u) + "."));
+            let note = match notes.join(" ") {
+                note if note.is_empty() => note,
+                note => format!("\\thanks{{{note}}}"),
+            };
             let note = if note.is_empty() {
                 note
             } else {
@@ -244,7 +260,12 @@ fn jmlr(w: &mut Writer) -> String {
                 .email
                 .as_deref()
                 .map_or(String::new(), |m| format!(" \\Email{{{}}}", w.text(m)));
-            lines.push(format!("\\Name{{{}{note}}}{mail}", w.text(&author.name)));
+            // The class takes the first byte of a name for its initial.
+            let mut name = w.name(&author.name);
+            if let Some(first) = name.chars().next().filter(|c| !c.is_ascii()) {
+                name.replace_range(..first.len_utf8(), &format!("{{{first}}}"));
+            }
+            lines.push(format!("\\Name{{{name}{note}}}{mail}"));
         }
         for &i in &group[0].affiliations {
             lines.push(format!("\\addr {}", w.affiliation(i)));

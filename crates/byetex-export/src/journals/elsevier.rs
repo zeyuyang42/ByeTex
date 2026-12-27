@@ -131,7 +131,7 @@ fn elsarticle(w: &mut Writer) -> String {
     let mut notes = String::new();
     let mut count = 0;
     for author in &front.authors {
-        let mut name = w.text(&author.name);
+        let mut name = w.name(&author.name);
         if author.corresponding {
             name.push_str("\\corref{cor1}");
         }
@@ -182,6 +182,8 @@ fn elsarticle(w: &mut Writer) -> String {
 fn cas(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
+    // The class sets natbib up without loading it.
+    w.need_with("natbib", w.journal.natbib);
     let mut out = String::from("\\let\\WriteBookmarks\\relax\n");
     if let Some(short) = parts::short_title(w, 60) {
         out.push_str(&format!("\\shorttitle{{{short}}}\n"));
@@ -215,7 +217,7 @@ fn cas(w: &mut Writer) -> String {
         };
         out.push_str(&format!(
             "\\author{marks}{{{}}}{options}\n",
-            w.text(&author.name)
+            w.name(&author.name)
         ));
         if author.corresponding {
             out.push_str("\\cormark[1]\n");

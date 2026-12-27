@@ -59,6 +59,7 @@ pub static JOURNALS: &[Journal] = &[
         name: "International Tax and Public Finance",
         publisher: "Springer",
         class: "itaxpf",
+        options: "titlepage",
         bib_style: "itaxpf",
         ..ECON
     },
@@ -67,6 +68,7 @@ pub static JOURNALS: &[Journal] = &[
         name: "World Development",
         publisher: "Elsevier",
         class: "worlddev",
+        options: "author,date",
         bib_style: "worlddev",
         ..ECON
     },
@@ -110,14 +112,16 @@ fn apa(w: &mut Writer) -> String {
     let mut top = String::new();
     let title = parts::title(w);
     let short = parts::short_title(w, 50).unwrap_or_else(|| title.clone());
+    // Nothing at all leaves the class with a `\\` after nothing.
+    let title = if title.is_empty() { "~" } else { &title };
     top.push_str(&format!("\\title{{{title}}}\n\\shorttitle{{{short}}}\n"));
     let names: Vec<String> = front
         .authors
         .iter()
-        .map(|a| format!("{{{}}}", w.text(&a.name)))
+        .map(|a| format!("{{{}}}", w.name(&a.name)))
         .collect();
     match names.as_slice() {
-        [] => top.push_str("\\authorsnames{}\n"),
+        [] => top.push_str("\\authorsnames{~}\n"),
         names if front.affiliations.len() > 1 => {
             // `[1,{1,2}]{…}`: which address belongs to whom.
             let marks: Vec<String> = front
@@ -161,7 +165,7 @@ fn apa(w: &mut Writer) -> String {
     top.push_str(&parts::keywords_command(w, ", "));
     let mut notes = Vec::new();
     for author in &front.authors {
-        let name = w.text(&author.name);
+        let name = w.name(&author.name);
         if let Some(orcid) = &author.orcid {
             notes.push(format!("\\addORCIDlink{{{name}}}{{{}}}", w.text(orcid)));
         }
@@ -196,22 +200,25 @@ fn econ(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
     let title = parts::title(w);
-    let funding = parts::funding_thanks(w);
-    let mut out = format!("\\title{{{title}{funding}}}\n");
+    let mut out = format!("\\title{{{title}}}\n");
     let several = front.affiliations.len() > 1;
     let names: Vec<String> = front
         .authors
         .iter()
         .map(|a| {
-            let mut name = w.text(&a.name);
+            let mut name = w.name(&a.name);
             let marks = parts::marks(a);
             if several && !marks.is_empty() {
                 name.push_str(&format!("\\textsuperscript{{{marks}}}"));
             }
-            name + &parts::thanks(w, a, parts::Say::ALL)
+            name
         })
         .collect();
-    out.push_str(&format!("\\author{{{}}}\n", parts::enumerate(w, &names)));
+    let names = match parts::enumerate(w, &names) {
+        none if none.is_empty() => "~".into(),
+        names => names,
+    };
+    out.push_str(&format!("\\author{{{names}}}\n"));
     if !front.affiliations.is_empty() {
         let places: Vec<String> = (0..front.affiliations.len())
             .map(|i| {
@@ -232,6 +239,13 @@ fn econ(w: &mut Writer) -> String {
     out.push_str(&parts::keywords_command(w, ", "));
     out.push_str("\\maketitle\n\n");
     out.push_str(&parts::abstract_env(w));
+    // The classes print no notes, and one no date, on the title page.
+    let notes = if w.journal.class == "itaxpf" {
+        parts::notes(w)
+    } else {
+        parts::funding(w)
+    };
+    out.push_str(&parts::spelled_notes(w, notes, parts::Say::ALL));
     out.push_str(&parts::unplaced(w));
     out
 }
@@ -241,7 +255,7 @@ fn imprint(w: &mut Writer) -> String {
     let front = &paper.front;
     let short = parts::short_title(w, 50).map_or(String::new(), |s| format!("[{s}]"));
     let mut out = format!("\\title{short}{{{}}}\n", parts::title(w));
-    let names: Vec<String> = front.authors.iter().map(|a| w.text(&a.name)).collect();
+    let names: Vec<String> = front.authors.iter().map(|a| w.name(&a.name)).collect();
     let short = parts::short_authors(w);
     out.push_str(&format!(
         "\\author[{short}]{{{}}}\n",
@@ -257,17 +271,9 @@ fn imprint(w: &mut Writer) -> String {
     if let Some(body) = parts::abstract_text(w) {
         out.push_str(&format!("\\begin{{quote}}\n{body}\n\\end{{quote}}\n\n"));
     }
-    let mut notes = parts::funding(w);
-    for author in &front.authors {
-        let rest = parts::remarks(w, author, parts::Say::ALL);
-        if !rest.is_empty() {
-            let name = w.text(&author.name);
-            notes.push(format!("{name}: {}", rest.join(" ")));
-        }
-    }
-    for note in notes {
-        out.push_str(&format!("\\noindent {note}\n\n"));
-    }
+    out.push_str(&parts::keywords_line(w));
+    let notes = parts::funding(w);
+    out.push_str(&parts::spelled_notes(w, notes, parts::Say::ALL));
     out.push_str(&parts::unplaced(w));
     out
 }

@@ -66,7 +66,7 @@ fn aiaa(w: &mut Writer) -> String {
     for group in parts::groups(&front.authors) {
         let names: Vec<String> = group
             .iter()
-            .map(|a| w.text(&a.name) + &parts::thanks(w, a, parts::Say::ALL))
+            .map(|a| w.name(&a.name) + &parts::thanks(w, a, parts::Say::ALL))
             .collect();
         let mut block = parts::enumerate(w, &names);
         let places: Vec<String> = group[0]
@@ -117,7 +117,7 @@ fn asce(w: &mut Writer) -> String {
         } else {
             format!("\\thanks{{{}}}", say.join(" "))
         };
-        names.push(format!("{}{note}", w.text(&author.name)));
+        names.push(format!("{}{note}", w.name(&author.name)));
     }
     out.push_str(&format!(
         "\\author{{{}{funding}}}\n\\maketitle\n\n",
@@ -146,7 +146,7 @@ fn spie(w: &mut Writer) -> String {
             } else {
                 format!("\\supit{{{marks}}}")
             };
-            format!("{}{mark}", w.text(&a.name))
+            format!("{}{mark}", w.name(&a.name))
         })
         .collect();
     let mut block = parts::enumerate(w, &names);

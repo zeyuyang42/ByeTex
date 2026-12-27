@@ -943,7 +943,12 @@ pub fn extras(
     }
     if main != Some(Script::Cyrillic) {
         // Code and bibliography files, where nothing marks the language.
-        let names = strays.iter().filter_map(|c| cyrillic(*c));
+        // Classes may turn them into capitals.
+        let both: BTreeSet<char> = strays
+            .iter()
+            .flat_map(|c| [*c].into_iter().chain(c.to_uppercase()))
+            .collect();
+        let names = both.iter().filter_map(|c| cyrillic(*c));
         let names: Vec<String> = names.map(|n| format!("\\{n}")).collect();
         if !names.is_empty() {
             extras.encodings.push(Script::Cyrillic);

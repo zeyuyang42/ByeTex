@@ -109,7 +109,7 @@ fn journal(w: &mut Writer) -> String {
     let paper = w.paper;
     let authors = &paper.front.authors;
     let mut out = format!("\\title{{{}}}\n", parts::title(w));
-    let mut names: Vec<String> = authors.iter().map(|a| w.text(&a.name)).collect();
+    let mut names: Vec<String> = authors.iter().map(|a| w.name(&a.name)).collect();
     let mut notes = parts::notes(w);
     notes.extend(whereabouts(w, authors));
     let thanks: String = notes
@@ -133,7 +133,7 @@ fn computer(w: &mut Writer) -> String {
     let paper = w.paper;
     let authors = &paper.front.authors;
     let mut out = format!("\\title{{{}}}\n", parts::title(w));
-    let names: Vec<String> = authors.iter().map(|a| w.text(&a.name)).collect();
+    let names: Vec<String> = authors.iter().map(|a| w.name(&a.name)).collect();
     let items = whereabouts(w, authors);
     let mut thanks = String::new();
     if !items.is_empty() {
@@ -206,7 +206,7 @@ fn conference(w: &mut Writer) -> String {
                 } else {
                     format!("\\IEEEauthorrefmark{{{marks}}}")
                 };
-                format!("{}{mark}", w.text(&a.name))
+                format!("{}{mark}", w.name(&a.name))
             })
             .collect();
         let mut lines = Vec::new();
@@ -232,7 +232,7 @@ fn conference(w: &mut Writer) -> String {
         ));
     } else {
         for group in groups {
-            let names: Vec<String> = group.iter().map(|a| w.text(&a.name)).collect();
+            let names: Vec<String> = group.iter().map(|a| w.name(&a.name)).collect();
             let mut lines: Vec<String> = group[0]
                 .affiliations
                 .iter()

@@ -106,8 +106,8 @@ fn front(w: &mut Writer) -> String {
         ..Default::default()
     };
     for author in &front.authors {
-        let name = w.text(&author.name);
-        out.push_str(&format!("\\author{{{}}}\n", w.keep_case(name)));
+        let name = w.name(&author.name);
+        out.push_str(&format!("\\author{{{}}}\n", name));
         for note in parts::remarks(w, author, say) {
             out.push_str(&format!("\\authornote{{{note}}}\n"));
         }

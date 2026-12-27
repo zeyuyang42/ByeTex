@@ -156,10 +156,15 @@ fn front(w: &mut Writer) -> String {
         // Otherwise a shared address is printed again under every group.
         w.option("superscriptaddress");
     }
+    if w.paper.bib.is_empty() {
+        // Without BibTeX the class loses footnotes that go to the references.
+        w.setup
+            .push("\\makeatletter\\@booleanfalse\\footinbib@sw\\makeatother".into());
+    }
     let mut out = format!("\\title{{{}}}\n\n", parts::title(w));
     let mut funding = parts::funding_thanks(w);
     for author in &front.authors {
-        out.push_str(&format!("\\author{{{}}}\n", w.text(&author.name)));
+        out.push_str(&format!("\\author{{{}}}\n", w.name(&author.name)));
         let say = parts::Say::default();
         for note in parts::remarks(w, author, say) {
             out.push_str(&format!("\\altaffiliation{{{note}}}\n"));
