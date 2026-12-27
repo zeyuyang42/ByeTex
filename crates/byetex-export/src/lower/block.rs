@@ -271,8 +271,10 @@ pub fn block(
         out.extend(super::bib::bibliography(ctx, elem, styles, locator)?);
     } else if let Some(elem) = child.to_packed::<RawElem>() {
         if elem.block.get(styles) {
+            let numbered = line_numbers(ctx, elem, styles, locator)?;
             ctx.seen.text += 1;
             out.push(Block::Code {
+                numbered,
                 text: super::raw_text(child),
                 lang: elem.lang.get_cloned(styles).map(Into::into),
             });
@@ -614,6 +616,32 @@ fn turned(
     }
     out.extend(inner);
     Ok(())
+}
+
+/// Whether the author's show rule for lines puts numbers in front of them.
+fn line_numbers(
+    ctx: &mut Ctx,
+    elem: &typst::foundations::Packed<RawElem>,
+    styles: StyleChain,
+    locator: &mut SplitLocator,
+) -> SourceResult<bool> {
+    let lines = elem.lines.as_deref().unwrap_or_default();
+    let (Some(first), Some(last)) = (lines.first(), lines.last()) else {
+        return Ok(false);
+    };
+    let seen = ctx.seen;
+    for (line, number) in [(first, 1), (last, lines.len())] {
+        let shown = ctx.inlines(&line.clone().pack(), locator, styles)?;
+        let shown = super::front::text::plain(&shown);
+        let (shown, own) = (shown.trim_start(), line.text.trim_start());
+        let number = number.to_string();
+        if !shown.starts_with(&number) || own.starts_with(&number) {
+            ctx.seen = seen;
+            return Ok(false);
+        }
+    }
+    ctx.seen = seen;
+    Ok(true)
 }
 
 fn stack(

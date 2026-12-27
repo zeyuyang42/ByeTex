@@ -450,3 +450,20 @@ fn long_words_can_break() {
         ],
     );
 }
+
+#[test]
+fn line_numbers_of_code() {
+    let code = "```c\nint a;\nint b;\n```";
+    let out = run(&format!(
+        "#show raw.line: it => [#text(gray)[#it.number] #it.body]\n{code}"
+    ));
+    has(&out, &["numbers=left", "\nint a;\nint b;\n"]);
+    let out = run(&format!("#show raw.line: it => [#it.body]\n{code}"));
+    lacks(&out, &["numbers=left"]);
+}
+
+#[test]
+fn code_with_the_end_of_its_own_environment() {
+    let out = run("#raw(block: true, \"\\\\end{Verbatim}\\nmore\")");
+    has(&out, &["\\begin{VerbatimX}", "more\n\\end{VerbatimX}"]);
+}

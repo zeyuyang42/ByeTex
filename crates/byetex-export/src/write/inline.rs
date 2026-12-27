@@ -38,7 +38,11 @@ impl Writer<'_> {
             Inline::SmallCaps(b) => self.wrap("textsc", b, out),
             Inline::Underline(b) => self.wrap("underline", b, out),
             Inline::Strike(b) => {
-                self.need_with("ulem", "normalem");
+                // `ulem` is not in every TeX installation.
+                self.define(
+                    "\\newcommand{\\sout}[1]{\\leavevmode\\rlap{\\rule[0.5ex]{\\widthof{#1}}{0.4pt}}#1}",
+                );
+                self.need("calc");
                 self.wrap("sout", b, out)
             }
             Inline::Sub(b) => self.wrap("textsubscript", b, out),

@@ -95,6 +95,8 @@ pub enum Block {
     Code {
         text: String,
         lang: Option<String>,
+        /// The author prints line numbers.
+        numbered: bool,
     },
     Equation(Equation),
     Figure(Figure),
