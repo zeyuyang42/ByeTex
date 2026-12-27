@@ -449,7 +449,10 @@ pub fn placed(line: &str) -> Option<Vec<Vec<String>>> {
         let (place, rest) = rest.split_once(')')?;
         let (first, degrees) = name.split_once(", ").unwrap_or((name, ""));
         let short = |d: &str| {
-            is_known_degree(d) || d.chars().all(|c| c.is_uppercase() || !c.is_alphabetic())
+            words::is_degree(d)
+                || !d.contains(' ')
+                    && (2..=8).contains(&d.chars().count())
+                    && d.chars().filter(|c| c.is_uppercase()).count() >= 2
         };
         let fits = words::is_name(first)
             && words::without_title(first).contains(' ')
@@ -466,10 +469,6 @@ pub fn placed(line: &str) -> Option<Vec<Vec<String>>> {
         out.push(lines);
     }
     (!out.is_empty()).then_some(out)
-}
-
-fn is_known_degree(text: &str) -> bool {
-    words::is_degree(text)
 }
 
 /// An affiliation on one line.

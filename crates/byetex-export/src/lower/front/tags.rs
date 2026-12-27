@@ -117,8 +117,12 @@ fn largest(items: &[Item]) -> f64 {
 pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
     let usual = known.usual.max(1.0);
     let top = largest(items);
-    let known_names: Vec<String> = known
-        .authors
+    let told = if known.told.is_empty() {
+        &known.authors
+    } else {
+        &known.told
+    };
+    let known_names: Vec<String> = told
         .iter()
         .map(|a| fold(&squeeze(a)))
         .filter(|a| !a.is_empty())
@@ -142,7 +146,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 return Look::default();
             };
             let text = squeeze(&plain(&line.body));
-            let count = tokens(&text).len();
+            let count = text::count(&text);
             let found = lead(line);
             let source = |i: &Item| {
                 let text = i.text();
@@ -210,7 +214,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 plain: if ordinary(item) { plain_count } else { 0 },
                 head,
                 known_names: known_names.iter().any(|n| folded.contains(n.as_str())),
-                place: words::is_place(&rest),
+                place: words::is_place(&rest) && !is_web(&text),
                 country: ends_in_country(&rest),
                 mail: !mails.is_empty(),
                 only_mail: !mails.is_empty() && people::only_filler(&names_out(&rest)),
@@ -219,7 +223,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 mark: leading_mark(&line.body),
                 prose: count >= 12
                     && names < 0.9
-                    && (text.ends_with(['.', ':', '?', '!']) || text.contains(". ") || count > 45),
+                    && (text.ends_with(['.', ':', '?', '!', '。']) || text.contains(". ") || count > 45),
                 thanks: words::says_thanks(&text),
                 // `© 2026 A. Bee, C. Dee` is how some journals name them.
                 licence: words::is_licence(&text) && !(names > 0.9 && count < 40),
@@ -318,7 +322,18 @@ fn starts_paper(text: &str) -> bool {
 fn is_web(text: &str) -> bool {
     let lower = text.to_lowercase();
     let start = ["http", "www.", "doi", "arxiv", "issn", "isbn"];
+    let host = |w: &str| {
+        let end = w.trim_end_matches('/').rsplit('.').next().unwrap_or_default();
+        w.len() > 6
+            && w.contains('.')
+            && w.chars().all(|c| c.is_ascii_alphanumeric() || "./-_".contains(c))
+            && w.starts_with(|c: char| c.is_ascii_lowercase())
+            && (2..=5).contains(&end.len())
+            && end.chars().all(|c| c.is_ascii_lowercase())
+    };
     start.iter().any(|w| lower.starts_with(w))
+        || lower.contains("://")
+        || !text.contains(' ') && host(text)
         || lower.contains("homepage")
         || lower.contains("doi.org/")
         || lower.contains("www.")
@@ -436,6 +451,8 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
         Names => {
             look.names * 6.0 - 3.0
                 + flag(look.known_names, 7.0)
+                // The template told who they are.
+                - flag(!look.known_names && !known.told.is_empty(), 5.0)
                 + flag(look.byline && words < 45.0, 8.0)
                 + flag(look.mail && !look.only_mail && look.names > 0.9, 4.0)
                 - flag(look.post, 4.0)
@@ -482,6 +499,7 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                     5.0,
                 )
                 - flag(look.known_names && look.names > 0.5, 2.0)
+                - flag(look.old || look.reference, 4.0)
                 - flag(look.prose && words > 45.0, 5.0)
                 - flag(look.licence, 3.0)
                 - flag(heading, 6.0)
@@ -498,7 +516,10 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 + flag(words::says_equal(&look.text), 5.0)
                 + flag(look.thanks && words < 90.0, 4.0)
                 + flag(look.status, 5.0)
-                + flag(look.known_names && look.prose && size < -0.1, 5.0)
+                + flag(
+                    look.known_names && look.prose && size < -0.1 && !look.old && !look.reference,
+                    5.0,
+                )
                 + flag(look.mark.is_some() && look.prose, 1.5)
                 + flag(look.prose && size < -0.2, 0.5)
                 - flag(look.largest && size > 0.5, 5.0)
@@ -514,8 +535,8 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 + flag(look.licence, 5.0)
                 + flag(is_shouted(&look.text), 1.0)
                 + flag(look.text.contains('·') && !look.mail, 0.5)
-                - flag(look.known_names, 4.0)
-                - flag(size > 1.0, 2.0 * size)
+                - flag(look.known_names && !look.old && !look.reference, 4.0)
+                - flag(size > 1.0 && (look.largest || words > 6.0), 2.0 * size)
                 - flag(look.prose && !look.licence && !look.old && !look.reference, 4.0)
                 - flag(look.names > 0.9, 1.0)
                 - flag(look.mark.is_some() && !look.old, 2.0)
@@ -534,6 +555,7 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 + flag(look.plain == 1 && known.closed, 3.0)
                 - flag(look.plain > 2 || look.plain > 0 && !known.closed, 5.0)
                 - flag(words < 8.0 && !look.part, 1.5)
+                - flag(words < 4.0 && !look.part, 2.0)
                 - flag(look.old || look.reference, 5.0)
                 - flag(look.orcid, 5.0)
                 - flag(look.largest && size > 0.5, 6.0)
@@ -608,6 +630,16 @@ fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 
         (Note, Note) if la.lead.is_some_and(|(_, bare)| bare) => 5.0,
         (Body, Body) => 0.5,
         (Body, _) => -100.0,
+        // Below a heading there is what it announces.
+        (x, y)
+            if x != y
+                && lb.lead.is_none()
+                && lb.head.is_none()
+                && la.lead.is_some_and(|(_, bare)| bare)
+                && matches!(x, Abstract | Keywords | Codes | Extra | Note) =>
+        {
+            -9.0
+        }
         (Title, Title) => {
             if same_look {
                 2.0
@@ -643,8 +675,10 @@ fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 
             }
         }
         (Extra | Keywords | Codes, _) if before == after && !headed => {
-            if near || la.lead.is_some_and(|(_, bare)| bare) {
+            if la.lead.is_some_and(|(_, bare)| bare) || near && before != Extra {
                 5.0
+            } else if near {
+                2.0
             } else if before == Extra && same_look && a.boxes == b.boxes {
                 1.0
             } else {
@@ -653,6 +687,7 @@ fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 
         }
         // Without its word, an abstract has to look like one.
         (_, Abstract) if !headed => match before {
+            _ if lb.summary => 0.0,
             Names | Place | Contact | Date | Note | Title | Subtitle => {
                 if lb.part {
                     0.0

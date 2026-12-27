@@ -18,6 +18,8 @@ pub struct Known {
     /// From `set document`.
     pub title: String,
     pub authors: Vec<String>,
+    /// From the template.
+    pub told: Vec<String>,
     /// The page says that it hides the authors.
     pub anonymous: bool,
     /// The first heading is the title.
@@ -36,6 +38,8 @@ pub struct Reading {
     /// Where the paper's running text begins; nothing below is part of the
     /// title page.
     pub start: usize,
+    /// The title in the language of a second abstract.
+    pub other_title: Inlines,
 }
 
 /// Gives every line its place on paper.
@@ -111,11 +115,13 @@ pub fn tidy(items: &mut Vec<Item>) {
     });
     let texts: Vec<String> = items.iter().map(|i| fold_words(&i.text())).collect();
     let size = |i: &Item| i.line().map_or(0.0, |l| l.size);
+    // Two people may work at the same place.
+    let apart = |a: &Item, b: &Item| a.cell.is_some() && b.cell.is_some() && a.cell != b.cell;
     let again = |at: usize| {
         texts[at].chars().count() >= 12
             && (0..items.len()).any(|o| {
                 let more = size(&items[o]) - size(&items[at]);
-                o != at && texts[o] == texts[at] && (more > 0.05 || more > -0.05 && o < at)
+                o != at && !apart(&items[o], &items[at]) && texts[o] == texts[at] && (more > 0.05 || more > -0.05 && o < at)
             })
     };
     let twice: Vec<bool> = (0..items.len()).map(again).collect();
@@ -158,6 +164,7 @@ pub fn read(front: &mut ir::Front, items: &mut [Item], known: &Known, linked: bo
             eprintln!("{i:3} {:9} {:4.1} {}{}{} par{} cell{:?} box{:?} x{:?} y{:?} {}", format!("{:?}", tags[i]), l.map_or(0.0, |l| l.size), if l.is_some_and(|l| l.bold) {"B"} else {"-"}, if item.centered {"C"} else {"-"}, if item.set_off {"S"} else {"-"}, item.par, item.cell, item.boxes, item.spot.as_ref().map(|s| (s.page, s.x.start as i32, s.x.end as i32)), item.spot.as_ref().map(|s| s.y.start as i32), match &item.what { What::Block(b) => format!("[{}] {}", format!("{b:?}").chars().take(18).collect::<String>(), text::block_text(b)), _ => format!("h{:?} {}", l.and_then(|l| l.heading), item.text()) }.chars().take(150).collect::<String>().replace('\n', "/")); // DEBUG
         } // DEBUG
     } // DEBUG
+    let mut other_title = Inlines::new();
     let title: Vec<usize> = first_run(&tags, items, Tag::Title);
     if joined(items, &title).iter().any(|i| matches!(i, Inline::Text(_))) {
         let given = fold_words(&text::plain_no_marks(&front.title));
@@ -172,7 +179,18 @@ pub fn read(front: &mut ir::Front, items: &mut [Item], known: &Known, linked: bo
         front.title = joined(items, &title);
     }
     if front.subtitle.is_empty() && !title.is_empty() {
-        front.subtitle = text::unstyled(joined(items, &subtitle));
+        let line = text::unstyled(joined(items, &subtitle));
+        let language = |body: &Inlines| words::language(&text::plain_no_marks(body));
+        let heads = (0..start).filter(|&i| opens(&items[i])).count();
+        let other = match (language(&front.title), language(&line)) {
+            (Some(a), Some(b)) => a != b && heads > 1,
+            _ => false,
+        };
+        if other {
+            other_title = line;
+        } else {
+            front.subtitle = line;
+        }
         subtitle.iter().for_each(|&i| items[i].used = true);
     }
     title.iter().for_each(|&i| items[i].used = true);
@@ -182,7 +200,11 @@ pub fn read(front: &mut ir::Front, items: &mut [Item], known: &Known, linked: bo
 
     abstracts(front, items, &tags, start, &above);
     keywords(front, items, &tags, start);
-    Reading { tags, start }
+    Reading {
+        tags,
+        start,
+        other_title,
+    }
 }
 
 /// The names on the lines that are nothing but names.
@@ -1012,6 +1034,16 @@ fn place(
     if line.is_empty() {
         return true;
     }
+    // `Assistant Professor, Department of Physics`
+    let mut line = line;
+    if let Some((post, rest)) = line.split_once(", ") {
+        if group.who.len() == 1 && words::is_post(post) && !words::is_place(post)
+            && words::is_place(rest)
+        {
+            page::note(people, &group.who, post);
+            line = rest.to_string();
+        }
+    }
     // A town or street below the organisation.
     let goes_on = open
         .as_ref()
@@ -1124,8 +1156,9 @@ fn reach(
     }
     bare.is_empty()
         || people::only_filler(bare)
-        || corr && tokens(bare).len() <= 12
-        || people.persons.iter().any(|p| words::mentions(bare, &p.author.name))
+        || corr && text::count(bare) <= 12
+        || tokens(bare).len() <= 6
+            && people.persons.iter().any(|p| words::mentions(bare, &p.author.name))
         || page::note(people, who, bare)
 }
 
@@ -1220,6 +1253,19 @@ fn merge(front: &mut ir::Front, mut people: People, linked: bool) {
     }
     let open = std::mem::take(&mut people.open);
     let of = |name: &str| fold_words(name);
+    // In the order of the template, without what only looked like a name.
+    let place = |name: &str| {
+        let name = of(name);
+        let mut found = people.persons.iter().enumerate().filter(|(_, p)| {
+            let other = of(&p.author.name);
+            !name.is_empty() && (other.contains(&name) || name.contains(&other))
+        });
+        found.next().map(|(at, _)| at).filter(|_| found.next().is_none())
+    };
+    let order: Option<Vec<usize>> = front.authors.iter().map(|a| place(&a.name)).collect();
+    if let Some(order) = order.filter(|o| o.len() < people.persons.len()) {
+        people.persons = order.iter().map(|&i| people.persons[i].clone()).collect();
+    }
     let same = front.authors.len() == people.persons.len()
         && front
             .authors

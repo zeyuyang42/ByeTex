@@ -184,6 +184,7 @@ pub fn resolve(
     let layout = captured.pages.layout();
     let usual = Some(layout.usual).filter(|u| *u > 0.0);
     let known = Known {
+        told: front.authors.iter().map(|a| a.name.clone()).collect(),
         title: info.title.as_deref().unwrap_or_default().to_string(),
         authors,
         anonymous: shown.anonymous && front.authors.is_empty(),
@@ -208,7 +209,8 @@ pub fn resolve(
         signature(&mut front, &mut body, end, &known, layout, &runs);
     }
     contacts(&mut front, &mut items[..start]);
-    page::translations(&mut front, &mut items[..start], &reading.tags[..start]);
+    page::translations(&mut front, &mut items[..start], &reading);
+    count_out(&mut front);
     let titled = !front.title.is_empty();
     fall_back(&mut front, info, &known);
     if front.authors.is_empty() && (hidden.any_author() || known.anonymous) {
@@ -235,6 +237,15 @@ pub fn resolve(
     }
     settle(&mut front);
     hidden_fields(&mut front);
+    for at in 0..front.authors.len() {
+        // Only the old society wants to know.
+        let name = front.authors[at].name.clone();
+        let cut = name.match_indices(", ").find(|(i, _)| words::is_membership(&name[i + 2..]));
+        if let Some((cut, _)) = cut {
+            front.authors[at].name.truncate(cut);
+            aside(&mut front, &name);
+        }
+    }
     front.wording = wording::read(&front, &printed);
 
     for note in thanks {
@@ -908,6 +919,33 @@ fn signature(
         }
     }
     body.splice(first..=last, left);
+}
+
+/// `(Words: 71)` below the abstract is for the editor.
+fn count_out(front: &mut ir::Front) {
+    let Some(Block::Par(body)) = front.abstract_.last_mut() else {
+        return;
+    };
+    let Some(Inline::Text(t)) = body.last_mut() else {
+        return;
+    };
+    let end = t.trim_end();
+    let at = end.rfind(['(', '[', '\n']).unwrap_or(0);
+    let last = &end[at..];
+    let words = tokens(last);
+    let count = words.len() <= 4
+        && words.iter().any(|w| w.starts_with("word"))
+        && words.iter().any(|w| w.chars().all(|c| c.is_ascii_digit()));
+    if count {
+        let line = last.trim_matches(['(', ')', '[', ']', '\n', ' ']).to_string();
+        let whole = at == 0;
+        t.truncate(at);
+        *body = text::trim(std::mem::take(body), &[]);
+        if whole && body.is_empty() {
+            front.abstract_.pop();
+        }
+        aside(front, &line);
+    }
 }
 
 /// Keywords, codes and dates that stand in a note on the title.

@@ -591,6 +591,18 @@ const LEADS: &[(Lead, &[&str])] = &[
             "conflict of interest",
             "conflicts of interest",
             "competing interests",
+            "declaration of conflicting interests",
+            "declaration of competing interests",
+            "declaration of competing interest",
+            "declaration of interests",
+            "declaration of interest",
+            "disclosure",
+            "disclosures",
+            "disclosure statement",
+            "ethics statement",
+            "ethics approval",
+            "data availability statement",
+            "data and code availability",
             "code availability",
             "word count",
             "article history",
@@ -803,6 +815,7 @@ pub fn says_thanks(text: &str) -> bool {
         "declarations of interest",
         "conflict of interest",
         "competing interest",
+        "conflicting interest",
     ]
     .iter()
     .any(|w| lower.contains(w))
@@ -1338,6 +1351,16 @@ pub fn is_degree(text: &str) -> bool {
             || words.len() >= 2 && words.iter().all(|w| MEMBERS.contains(&w.as_str())))
 }
 
+/// Whether some words are a grade in a society: `Senior Member, IEEE`.
+pub fn is_membership(text: &str) -> bool {
+    const GRADES: &[&str] = &[
+        "member", "fellow", "student", "senior", "life", "graduate", "associate", "ieee",
+    ];
+    let words = tokens(text);
+    words.iter().any(|w| w == "member" || w == "fellow")
+        && words.iter().all(|w| GRADES.contains(&w.as_str()))
+}
+
 /// Takes the title in front of a name off: `Prof. Dr.-Ing. Eva Moll`.
 pub fn without_title(name: &str) -> &str {
     const TITLES: &[&str] = &[
@@ -1726,7 +1749,8 @@ pub fn is_place(text: &str) -> bool {
     if HAN.iter().any(|w| text.contains(w)) {
         return true;
     }
-    tokens(text).iter().any(|t| {
+    let words = tokens(text);
+    words.iter().filter(|t| !t.starts_with("centered")).any(|t| {
         PLACES.iter().any(|p| {
             if p.chars().count() <= 4 {
                 t == p

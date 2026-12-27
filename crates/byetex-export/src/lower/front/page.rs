@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use super::layout::Spot;
 use super::people::{self, People};
-use super::reader::{run_end, Mails};
+use super::reader::{run_end, Mails, Reading};
 use super::tags::Tag;
 use super::shown;
 use super::text::{self, plain, squeeze, tokens};
@@ -660,7 +660,9 @@ pub fn title_above(items: &[Item], at: usize, tags: &[Tag]) -> Option<Range<usiz
 
 /// Puts the title and the keywords in the language of a second abstract next
 /// to it: the title in bold above, the keywords below.
-pub fn translations(front: &mut ir::Front, items: &mut [Item], tags: &[Tag]) {
+pub fn translations(front: &mut ir::Front, items: &mut [Item], reading: &Reading) {
+    let tags = &reading.tags[..items.len()];
+    let mut other = Some(&reading.other_title).filter(|t| !t.is_empty());
     let leads: Vec<(usize, Lead, Inlines)> = items
         .iter()
         .enumerate()
@@ -724,7 +726,13 @@ pub fn translations(front: &mut ir::Front, items: &mut [Item], tags: &[Tag]) {
             }
             let line = vec![Inline::Strong(text::trim(line, &[]))];
             front.abstract_.insert(place, Block::Par(line));
+        } else if let Some(title) = other.take() {
+            let line = vec![Inline::Strong(title.clone())];
+            front.abstract_.insert(place, Block::Par(line));
         }
+    }
+    if let Some(title) = other {
+        front.subtitle = title.clone();
     }
 }
 
@@ -759,7 +767,9 @@ pub fn leading_mark(line: &str) -> (Option<String>, String) {
     let number = !bare.is_empty() && bare.len() <= 2 && bare.chars().all(|c| c.is_ascii_digit());
     let letter = bare.len() == 1
         && bare.chars().all(|c| c.is_ascii_lowercase())
-        && line[head.len()..].starts_with([')', '.', ']']);
+        && (line[head.len()..].starts_with([')', ']'])
+            // Not `b.dee@x.org`.
+            || line[head.len()..].starts_with(". "));
     let symbol = bare.chars().next().is_some_and(people::is_symbol_char);
     if (number || letter) && !rest.is_empty() {
         return (Some(bare.to_string()), rest.to_string());

@@ -97,6 +97,17 @@ pub fn tokens(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// How many words a line has; two signs of Chinese or Japanese are one.
+pub fn count(text: &str) -> usize {
+    let sign = |c: &char| ('\u{3040}'..='\u{9FFF}').contains(c);
+    let signs = text.chars().filter(sign).count();
+    if signs < 4 {
+        return tokens(text).len();
+    }
+    let rest: String = text.chars().map(|c| if sign(&c) { ' ' } else { c }).collect();
+    signs / 2 + tokens(&rest).len()
+}
+
 /// Lower case, without accents: for comparing names with e-mail addresses.
 pub fn fold(text: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
