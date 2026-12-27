@@ -160,10 +160,17 @@ pub struct EquationRow {
     pub number: Option<String>,
     /// Estimated width in thousandths of an em.
     pub width: u32,
-    /// Width of every cell between the `&`s.
-    pub cells: Vec<u32>,
+    /// What stands between the `&`s.
+    pub cells: Vec<EquationCell>,
     /// Where the row may be broken if it is too long for the column.
     pub breaks: Vec<Break>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EquationCell {
+    pub width: u32,
+    /// Starts with a relation or an operator.
+    pub sign: bool,
 }
 
 /// A place in a formula where a line may end.

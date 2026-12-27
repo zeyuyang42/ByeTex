@@ -538,7 +538,15 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                     Some(p) => gap(p.rclass, item.class) * f32::from(u8::from(!script)),
                 };
                 let mut wide = prev.is_some_and(|p| p.spaced) || item.spaced;
-                wide = wide && space && gap == 0.0;
+                // Signs in scripts stand close.
+                let close = script
+                    && prev.is_some_and(|p| {
+                        matches!(
+                            p.rclass,
+                            MathClass::Relation | MathClass::Binary | MathClass::Punctuation
+                        )
+                    });
+                wide = wide && space && gap == 0.0 && !close;
                 if wide {
                     let mut done = false;
                     if let Body::Text { before, tex, .. } = &mut item.body {

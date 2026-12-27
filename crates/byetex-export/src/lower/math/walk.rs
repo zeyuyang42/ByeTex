@@ -160,7 +160,10 @@ impl Row {
     }
 
     pub fn width(&self) -> f32 {
-        self.cells.iter().map(|c| c.extent.width).sum()
+        let signs = self.cells.iter().skip(1).filter(|c| c.dangling).count();
+        let cells: f32 = self.cells.iter().map(|c| c.extent.width).sum();
+        // The room before the `=` in `x &= y`.
+        cells + 0.5 * signs as f32
     }
 
     pub fn is_empty(&self) -> bool {
@@ -300,7 +303,7 @@ fn element(
         tex.push_str(&format!("{{{}}}", body.tex));
         let mut extent = body.extent;
         extent.width += 0.85 * unit;
-        extent.up += 0.15 * unit;
+        extent.up += 0.2 * unit;
         push(out, tex, MathClass::Normal, styles, extent);
     } else if let Some(elem) = elem.to_packed::<AccentElem>() {
         accent(ctx, elem, locator, styles, out)?;
@@ -749,7 +752,8 @@ fn letter_extent(c: char, item: &Item, unit: f32) -> Extent {
     let (width, up, down) = match c {
         'i' | 'l' | 'j' | '!' | '\'' | '(' | ')' | '[' | ']' | '|' => (0.36, 0.75, 0.25),
         ',' | '.' | ';' | ':' | '⋅' | '·' => (0.28, 0.45, 0.2),
-        'm' | 'w' => (0.8, 0.45, 0.0),
+        '…' | '⋯' | '⋱' => (1.25, 0.45, 0.0),
+        'm' | 'w' | 'ω' | 'π' | 'ψ' | 'φ' => (0.74, 0.45, 0.0),
         'M' | 'W' => (0.97, 0.7, 0.0),
         'A'..='Z' => (0.74, 0.7, 0.0),
         'b' | 'd' | 'f' | 'h' | 'k' | 't' => (0.5, 0.7, 0.05),
@@ -814,6 +818,8 @@ fn text(ctx: &mut Ctx, content: &str, styles: StyleChain, out: &mut Out) {
                 if item.symbol.and_then(symbols::raised).is_none() {
                     item.symbol = None;
                 }
+                // `5 "m"` keeps its space.
+                item.spaced = one;
                 out.push(Raw::Item(Box::new(item)));
             }
             return;
@@ -1029,7 +1035,7 @@ fn stacked(num: &Group, den: &[Group], unit: f32) -> Extent {
     }
     let shift = if unit < 1.0 { 0.4 } else { 0.55 } * unit;
     Extent::new(
-        num.extent.width.max(below.width) + 0.24 * unit,
+        num.extent.width.max(below.width) + 0.3 * unit,
         shift + num.extent.down + num.extent.up,
         shift + below.up + below.down - 0.1,
     )
@@ -1723,7 +1729,8 @@ pub fn fenced(
     glue(&mut tex, &body.tex, true);
     tex.push_str(&format!(" \\right{r}"));
     let mut extent = body.extent;
-    extent.width += 1.0 * unit;
+    // Brackets get wider as they grow, and `\left … \right` adds room.
+    extent.width += (0.5 + 0.35 * (extent.up + extent.down)).min(1.9);
     let mut item = made(tex, MathClass::Normal, styles, extent);
     if open.is_some() {
         item.class = MathClass::Opening;

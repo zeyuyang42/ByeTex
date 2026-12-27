@@ -16,6 +16,7 @@ use typst::foundations::{Content, Packed, StyleChain};
 use typst::introspection::SplitLocator;
 use typst::math::{EquationElem, MathSize};
 use typst::routines::Pair;
+use typst::text::{TextElem, WeightDelta};
 
 use self::item::Env;
 use super::{label_name, Ctx};
@@ -36,7 +37,15 @@ pub fn inline(
         size: MathSize::Text,
         color: ctx.base.color,
     };
-    Ok(walk::close(raw, env).tex)
+    let tex = walk::close(raw, env).tex;
+    let WeightDelta(delta) = styles.get(TextElem::delta);
+    let weight = i64::from(styles.get(TextElem::weight).to_number()) + delta;
+    // In `*strong*` text.
+    Ok(if weight >= 600 && !tex.is_empty() {
+        format!("\\boldsymbol{{{tex}}}")
+    } else {
+        tex
+    })
 }
 
 /// A displayed equation.
@@ -85,7 +94,14 @@ pub fn display(
             }
             let milli = |em: f32| (em.max(0.0) * 1000.0) as u32;
             ir::EquationRow {
-                cells: row.cells.iter().map(|c| milli(c.extent.width)).collect(),
+                cells: row
+                    .cells
+                    .iter()
+                    .map(|c| ir::EquationCell {
+                        width: milli(c.extent.width),
+                        sign: c.dangling,
+                    })
+                    .collect(),
                 width: milli(row.width()),
                 tex,
                 label: row.label,

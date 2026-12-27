@@ -13,6 +13,7 @@ use typst::routines::Pair;
 use typst::text::{
     HighlightElem, LinebreakElem, OverlineElem, RawElem, SmallcapsElem, SmartQuoteElem,
     SmartQuoter, SmartQuotes, SpaceElem, StrikeElem, SubElem, SuperElem, TextElem, UnderlineElem,
+    WeightDelta,
 };
 use typst::visualize::ImageElem;
 use typst_html::HtmlElem;
@@ -162,7 +163,11 @@ pub fn element(
             out.extend(ctx.inlines(body, locator, styles)?);
         }
     } else if let Some(elem) = child.to_packed::<StrongElem>() {
-        let body = ctx.inlines(&elem.body, locator, styles)?;
+        // Maths in it is bold too.
+        let delta = TextElem::delta
+            .set(WeightDelta(elem.delta.get(styles)))
+            .wrap();
+        let body = ctx.inlines(&elem.body, locator, styles.chain(&delta))?;
         out.push(Inline::Strong(body));
     } else if let Some(elem) = child.to_packed::<EmphElem>() {
         let body = ctx.inlines(&elem.body, locator, styles)?;

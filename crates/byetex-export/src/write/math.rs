@@ -226,9 +226,15 @@ impl Writer<'_> {
                     _ => "aligned",
                 };
                 let total: u32 = (0..=columns)
-                    .filter_map(|c| rows.iter().filter_map(|r| r.cells.get(c)).max())
+                    .filter_map(|c| {
+                        let cells = rows.iter().filter_map(|r| r.cells.get(c));
+                        cells.map(|c| c.width).max()
+                    })
                     .sum();
-                if columns > 1 && total > limit * 19 / 20 {
+                let wide = columns > 1 && total > limit * 19 / 20;
+                if let Some(lines) = wide.then(|| stacked(rows, limit)).flatten() {
+                    (surround("split", &lines), "equation")
+                } else if wide {
                     (shrunk(&surround(inner, &lines)), "equation")
                 } else if numbered {
                     (surround(inner, &lines), "equation")
@@ -340,7 +346,7 @@ impl Writer<'_> {
 }
 
 /// Room for a formula, in thousandths of an em.
-const COLUMN: u32 = 25_000;
+const COLUMN: u32 = 24_400;
 const PAGE: u32 = 36_000;
 /// Room for the number next to it.
 const NUMBER: u32 = 2_500;
@@ -417,6 +423,31 @@ fn spread(rows: &[EquationRow], limit: u32) -> (Vec<String>, usize) {
         }
     }
     (lines, columns)
+}
+
+/// `a &= b, & c &= d` with too little room: one statement below the other.
+fn stacked(rows: &[EquationRow], limit: u32) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    for row in rows {
+        let mut cells = Vec::new();
+        let mut from = 0;
+        for at in top_level_points(&row.tex) {
+            cells.push(&row.tex[from..at]);
+            from = at + 1;
+        }
+        cells.push(&row.tex[from..]);
+        for (i, pair) in cells.chunks(2).enumerate() {
+            let [left, right] = pair else { return None };
+            let sign = row.cells.get(2 * i + 1).is_some_and(|c| c.sign);
+            let both = row.cells.iter().skip(2 * i).take(2);
+            let width = both.map(|c| c.width).sum::<u32>();
+            if unspaced(left).is_empty() || !sign || width > limit {
+                return None;
+            }
+            out.push(format!("{} &{}", unspaced(left), right.trim()));
+        }
+    }
+    Some(out)
 }
 
 /// A long row with one alignment point: everything after it wraps.
