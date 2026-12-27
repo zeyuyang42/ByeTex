@@ -330,7 +330,7 @@ Text.
     let (tex, _) = moved(source, "acm");
     has(
         &tex,
-        &["[acmsmall,anonymous,nonacm]{acmart}", "\\ccsdesc[500]"],
+        &["[acmsmall,anonymous]{acmart}", "\\ccsdesc[500]"],
     );
     assert!(!tex.contains("\\acmConference"), "{tex}");
     let (tex, _) = moved(source, "ieee");
