@@ -87,6 +87,8 @@ pub fn finish(paper: &mut ir::Paper, printed: &HashMap<String, String>) {
 /// the characters before the title.
 struct Typed {
     sort: Sort,
+    /// Empty where it is only a short form.
+    word: String,
     number: u64,
     len: usize,
 }
@@ -118,6 +120,12 @@ fn typed(line: &Inlines) -> Option<Typed> {
     };
     (closed && title.chars().any(char::is_alphabetic)).then(|| Typed {
         sort,
+        word: match &rest[..end] {
+            word if word.ends_with('.') || word.chars().nth(1).is_some_and(char::is_uppercase) => {
+                String::new()
+            }
+            word => word.to_string(),
+        },
         number,
         len: words[..len].chars().count(),
     })
@@ -287,10 +295,7 @@ fn float(caption: &Inlines, mut thing: Block) -> Block {
     }
     Block::Figure(Figure {
         kind: t.sort.kind(),
-        word: match t.sort {
-            Sort::Figure => "Figure".into(),
-            Sort::Table => "Table".into(),
-        },
+        word: t.word,
         body: vec![thing],
         caption,
         label: None,

@@ -707,7 +707,7 @@ fn with_breaks(text: &str) -> String {
             for part in parts {
                 // Names keep whole.
                 let letters = part.chars().take_while(|c| c.is_lowercase()).count();
-                out.push_str(if letters > 11 { "-\\hspace{0pt}" } else { "-" });
+                out.push_str(if letters > 14 { "-\\hspace{0pt}" } else { "-" });
                 out.push_str(part);
             }
         } else {

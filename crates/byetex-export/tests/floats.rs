@@ -1019,6 +1019,7 @@ fn typed_captions_become_captions() {
             "\\caption{Aufbau.}",
         ],
     );
+    lacks(&tex, &["setlocalecaption"]);
 }
 
 #[test]
