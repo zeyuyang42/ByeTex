@@ -353,7 +353,7 @@ fn compile(world: &dyn World) -> SourceResult<ir::Paper> {
     .content();
     let captured = Captured {
         calls: lower::front::call::found(sink.values()),
-        pages: lower::front::shown::Pages::new(whole),
+        pages: lower::front::layout::Pages::new(whole),
     };
 
     let empty = EmptyIntrospector;

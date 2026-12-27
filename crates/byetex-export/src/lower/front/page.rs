@@ -3,8 +3,10 @@
 
 use std::ops::Range;
 
-use super::data;
+use super::layout::Spot;
 use super::people::{self, People};
+use super::reader::{run_end, Mails};
+use super::tags::Tag;
 use super::shown;
 use super::text::{self, plain, squeeze, tokens};
 use super::words::{self, Lead};
@@ -27,10 +29,12 @@ pub struct Item {
     /// Grid cell it sits in.
     pub cell: Option<usize>,
     pub centered: bool,
+    /// Where it stands on paper.
+    pub spot: Option<Spot>,
+    /// Set in another way than ordinary text: smaller, narrower, in a box.
+    pub set_off: bool,
     /// It went into the front matter.
     pub used: bool,
-    /// It did not, but it stands on the title page, not in the text below.
-    pub above: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -47,6 +51,17 @@ pub struct Line {
     pub heading: Option<usize>,
 }
 
+impl Line {
+    pub fn of(body: Inlines) -> Self {
+        Self {
+            body,
+            size: 0.0,
+            bold: false,
+            heading: None,
+        }
+    }
+}
+
 impl Item {
     pub fn line(&self) -> Option<&Line> {
         match &self.what {
@@ -55,7 +70,7 @@ impl Item {
         }
     }
 
-    fn text(&self) -> String {
+    pub fn text(&self) -> String {
         self.line()
             .map(|l| squeeze(&plain(&l.body)))
             .unwrap_or_default()
@@ -90,8 +105,9 @@ impl Lines {
             boxes: self.boxes.clone(),
             cell: self.cell,
             centered,
+            spot: None,
+            set_off: false,
             used: false,
-            above: false,
         });
     }
 
@@ -356,257 +372,8 @@ fn cut_start(body: &mut Inlines, mut len: usize) -> usize {
     len
 }
 
-/// What we already know about the paper.
-#[derive(Default)]
-pub struct Known {
-    /// From `set document`.
-    pub title: String,
-    pub authors: Vec<String>,
-    /// The page says that it hides the authors.
-    pub anonymous: bool,
-    /// A section follows the region, so its end is certain.
-    pub closed: bool,
-    /// The first heading is the title.
-    pub heading_title: bool,
-    /// A template call gave the title, so it names a subtitle too.
-    pub template: bool,
-    /// Size of the text that the first section begins with, if it is known.
-    pub text_size: Option<f64>,
-}
-
-/// The size most of these were set in.
-pub fn usual_size(runs: &[Run]) -> Option<f64> {
-    let mut sizes: Vec<(f64, usize)> = Vec::new();
-    for run in runs {
-        let weight = run.text.len();
-        match sizes.iter_mut().find(|(s, _)| (*s - run.size).abs() < 0.05) {
-            Some((_, w)) => *w += weight,
-            None => sizes.push((run.size, weight)),
-        }
-    }
-    sizes.into_iter().max_by_key(|(_, w)| *w).map(|(s, _)| s)
-}
-
-/// Reads the page into `front`; marks the items that it used. Returns where
-/// the paper's running text begins; nothing below is part of the title page.
-pub fn read(front: &mut ir::Front, items: &mut [Item], known: &Known) -> usize {
-    let first_lead = items
-        .iter()
-        .position(|i| {
-            i.line()
-                .and_then(lead)
-                .is_some_and(|(l, _)| l != Lead::Other)
-        })
-        .unwrap_or(items.len());
-
-    let title = find_title(front, items, first_lead, known);
-    let title_boxes = title
-        .map(|(at, _)| items[at].boxes.clone())
-        .unwrap_or_default();
-    if let Some((at, len)) = title {
-        let mut body: Inlines = Vec::new();
-        for item in &mut items[at..at + len] {
-            item.used = true;
-            if let Some(line) = item.line() {
-                if !body.is_empty() {
-                    body.push(Inline::Text(" ".into()));
-                }
-                body.extend(line.body.clone());
-            }
-        }
-        if front.title.is_empty() {
-            front.title = body;
-        }
-    }
-
-    if known.anonymous && front.authors.is_empty() {
-        nobody(front, items);
-    }
-
-    // Names and addresses stand between title and abstract.
-    let from = title.map(|(at, len)| at + len);
-    let start = text_start(
-        items,
-        from.unwrap_or(0),
-        &title_boxes,
-        !front.abstract_.is_empty(),
-        known,
-    );
-    if front.authors.is_empty() && (from.is_some() || !known.authors.is_empty()) {
-        let from = from.unwrap_or(0);
-        let end = items[from..]
-            .iter()
-            .position(|i| i.line().and_then(lead).is_some())
-            .map_or(items.len(), |n| from + n);
-        if known.closed || end < items.len() || title.is_some() {
-            let stop = end.min(start).saturating_sub(from);
-            crowd(front, &mut items[from..], stop, known);
-        }
-    }
-
-    let mut from_page = false;
-    let mut at = 0;
-    while at < start {
-        let Some((what, rest)) = items[at].line().filter(|_| !items[at].used).and_then(lead) else {
-            at += 1;
-            continue;
-        };
-        let mut end = extent(&items[..start], at, &rest, &title_boxes, what, known.closed);
-        if let (Lead::Abstract, true) = (what, end < start) {
-            // The title over the next abstract is no part of this one.
-            end = title_above(items, end).map_or(end, |t| t.start.max(at + 1));
-        }
-        match what {
-            Lead::Abstract => {
-                let first = front.abstract_.is_empty();
-                if first || from_page {
-                    // The abstract in a second language keeps its word.
-                    let word = items[at].line().map(|l| lead_word(l, &rest));
-                    let word = word.unwrap_or_default();
-                    let mut blocks = gather(&items[at + 1..end], items[at].par, rest);
-                    if !first {
-                        if let Some(Block::Par(body)) = blocks.first_mut() {
-                            body.insert(0, Inline::Text(" ".into()));
-                            body.insert(0, Inline::Strong(vec![Inline::Text(word)]));
-                        }
-                    }
-                    front.abstract_.extend(blocks);
-                    from_page = true;
-                    items[at..end].iter_mut().for_each(|i| i.used = true);
-                }
-            }
-            Lead::Keywords => {
-                if front.keywords.is_empty() {
-                    let line = keyword_text(rest, &items[at + 1..end]);
-                    front.keywords = data::keyword_line(line);
-                    items[at..end].iter_mut().for_each(|i| i.used = true);
-                } else {
-                    // Keywords in a second language.
-                    items[at..end].iter_mut().for_each(|i| i.above = true);
-                }
-            }
-            Lead::Thanks
-                if !items[at].from_body
-                    || items[at].line().is_some_and(|l| l.heading.is_none()) =>
-            {
-                let mut line = rest;
-                for item in &items[at + 1..end] {
-                    if let Some(next) = item.line() {
-                        line.push(Inline::Text(" ".into()));
-                        line.extend(next.body.clone());
-                    }
-                }
-                if !text::is_blank(&line) && !items[at].from_body {
-                    front.thanks.push(text::trim(line, &[]));
-                    items[at..end].iter_mut().for_each(|i| i.used = true);
-                }
-            }
-            Lead::Other if items[..at].iter().any(|i| i.used) => {
-                items[at..end].iter_mut().for_each(|i| i.above = true);
-            }
-            _ => {}
-        }
-        at = end.max(at + 1);
-    }
-
-    if front.abstract_.is_empty() {
-        if let Some((at, len)) = title {
-            let from = (at + len).min(start);
-            unnamed_abstract(front, &mut items[from..start], &title_boxes);
-        }
-    }
-    start
-}
-
-/// Where the running text begins: prose that is not the abstract, or a block
-/// such as an equation, below the title and all that belongs to it.
-fn text_start(
-    items: &[Item],
-    from: usize,
-    title_boxes: &[usize],
-    has_abstract: bool,
-    known: &Known,
-) -> usize {
-    // The abstract may still come, after a remark or a picture.
-    let abstract_near = |at: usize| {
-        let mut words = 0;
-        for item in &items[at..] {
-            if item.line().and_then(lead).map(|(l, _)| l) == Some(Lead::Abstract) {
-                return true;
-            }
-            words += tokens(&item.text()).len();
-            let display = matches!(&item.what, What::Block(Block::Equation(_)));
-            if words > 150 || display {
-                return false;
-            }
-        }
-        false
-    };
-    let mut seen = has_abstract;
-    let mut at = from;
-    while let Some(item) = items.get(at) {
-        if !item.from_body {
-            at += 1;
-            continue;
-        }
-        let Some(line) = item.line() else {
-            let part = matches!(item.what, What::Block(Block::Rule));
-            if !part && (seen || !abstract_near(at)) {
-                return at;
-            }
-            at += 1;
-            continue;
-        };
-        if let Some((what, rest)) = lead(line) {
-            seen |= what == Lead::Abstract;
-            at = extent(items, at, &rest, title_boxes, what, known.closed).max(at + 1);
-            continue;
-        }
-        let next = items[at..].iter().position(|i| i.par != item.par);
-        let above = |n: usize| title_above(items, n).is_some_and(|t| t.contains(&at));
-        if (at + 1..=at + next.unwrap_or(1) + 1).any(above) {
-            at += 1;
-            continue;
-        }
-        let text = item.text();
-        let count = tokens(&text).len();
-        let own_box = item.boxes.iter().find(|b| !title_boxes.contains(b));
-        if let (Some(b), false, true) = (own_box, seen || abstract_near(at), count >= 25) {
-            // An abstract without its name.
-            seen = true;
-            at += items[at..]
-                .iter()
-                .position(|i| !i.boxes.contains(b))
-                .unwrap_or(items.len() - at);
-            continue;
-        }
-        let credit = is_credit(line, &text, count, known);
-        let begins = if seen {
-            line.bold && count > 0 || !credit && (count > 4 || text.ends_with(['.', ':']))
-        } else {
-            !credit && count >= 12
-        };
-        if begins && (seen || !abstract_near(at)) {
-            return at;
-        }
-        at += 1;
-    }
-    items.len()
-}
-
-/// Whether a line gives names, addresses, dates or a note with a mark.
-fn is_credit(line: &Line, text: &str, count: usize, known: &Known) -> bool {
-    let marked = matches!(line.body.first(), Some(Inline::Super(_)))
-        || text.chars().next().is_some_and(people::is_symbol_char)
-        || text.chars().next().is_some_and(|c| "¹²³⁴⁵⁶⁷⁸⁹".contains(c));
-    marked
-        || count <= 30 && (text.contains('@') || words::is_place(text) && !text.ends_with('.'))
-        || count <= 60 && names_in(line, known)
-        || words::date(text).is_some()
-}
-
 /// The line in place of the names, and the empty form below it.
-fn nobody(front: &mut ir::Front, items: &mut [Item]) {
+pub fn nobody(front: &mut ir::Front, items: &mut [Item]) {
     const FORM: &[&str] = &[
         "affiliation",
         "affiliations",
@@ -649,7 +416,7 @@ fn nobody(front: &mut ir::Front, items: &mut [Item]) {
 }
 
 /// The word of a run-in heading, without the `rest` of its line.
-fn lead_word(line: &Line, rest: &[Inline]) -> String {
+pub fn lead_word(line: &Line, rest: &[Inline]) -> String {
     let (all, rest) = (plain(&line.body), plain(rest));
     let word = all.trim_end().strip_suffix(rest.trim_end()).unwrap_or(&all);
     let marks = |c: char| c.is_whitespace() || matches!(c, '.' | ':' | '—' | '–' | '-');
@@ -657,7 +424,7 @@ fn lead_word(line: &Line, rest: &[Inline]) -> String {
 }
 
 /// Keywords below each other as one line.
-fn keyword_text(mut line: Inlines, items: &[Item]) -> Inlines {
+pub fn keyword_text(mut line: Inlines, items: &[Item]) -> Inlines {
     for item in items {
         if !text::is_blank(&line) {
             line.push(Inline::Text(", ".into()));
@@ -672,7 +439,7 @@ fn keyword_text(mut line: Inlines, items: &[Item]) -> Inlines {
 
 /// The lines right above the abstract at `at` that give the title in its
 /// language.
-fn title_above(items: &[Item], at: usize) -> Option<Range<usize>> {
+pub fn title_above(items: &[Item], at: usize) -> Option<Range<usize>> {
     let below = items.get(at)?.line()?;
     if lead(below)?.0 != Lead::Abstract {
         return None;
@@ -698,7 +465,7 @@ fn title_above(items: &[Item], at: usize) -> Option<Range<usize>> {
 
 /// Puts the title and the keywords in the language of a second abstract next
 /// to it: the title in bold above, the keywords below.
-pub fn translations(front: &mut ir::Front, items: &mut [Item]) {
+pub fn translations(front: &mut ir::Front, items: &mut [Item], tags: &[Tag]) {
     let leads: Vec<(usize, Lead, Inlines)> = items
         .iter()
         .enumerate()
@@ -713,7 +480,7 @@ pub fn translations(front: &mut ir::Front, items: &mut [Item]) {
     // From the end, so that the places before stay as they are.
     for (at, what, rest) in leads.into_iter().rev() {
         if what == Lead::Keywords {
-            let stop = extent(items, at, &rest, &[], what, false);
+            let stop = run_end(items, tags, at);
             let word = items[at].line().map(|l| lead_word(l, &rest));
             let line = text::trim(keyword_text(rest, &items[at + 1..stop]), &[]);
             let words = text::words(&line);
@@ -772,266 +539,11 @@ pub fn contact(line: &Inlines) -> Option<Vec<String>> {
     (!mails.is_empty() && people::only_filler(&rest)).then_some(mails)
 }
 
-/// Where the text under a run-in heading ends.
-fn extent(
-    items: &[Item],
-    at: usize,
-    rest: &Inlines,
-    title_boxes: &[usize],
-    what: Lead,
-    closed: bool,
-) -> usize {
-    let own = &items[at];
-    let next_lead = |i: &Item| {
-        i.line()
-            .is_some_and(|l| lead(l).is_some() || contact(&l.body).is_some())
-    };
-    let stop = items[at + 1..]
-        .iter()
-        .position(next_lead)
-        .map_or(items.len(), |n| at + 1 + n);
-    let inside = |b: usize| {
-        items[at + 1..stop]
-            .iter()
-            .position(|i| !i.boxes.contains(&b))
-            .map_or(stop, |n| at + 1 + n)
-    };
-    let same_par = items[at + 1..stop]
-        .iter()
-        .position(|i| i.par != own.par)
-        .map_or(stop, |n| at + 1 + n);
-    // Keywords and the like take their own paragraph, or the next one.
-    if what != Lead::Abstract {
-        if !text::is_blank(rest) || same_par > at + 1 {
-            return same_par;
-        }
-        let Some(next) = items.get(at + 1).filter(|_| at + 1 < stop) else {
-            return at + 1;
-        };
-        return items[at + 1..stop]
-            .iter()
-            .position(|i| i.par != next.par)
-            .map_or(stop, |n| at + 1 + n);
-    }
-    let own_box = own.boxes.iter().find(|b| !title_boxes.contains(b));
-    if let Some(&b) = own_box {
-        let end = inside(b);
-        // Unless only the word itself is boxed.
-        if end > at + 1 || !text::is_blank(rest) {
-            return end;
-        }
-    }
-    if text::is_blank(rest) {
-        let next_box = items
-            .get(at + 1)
-            .and_then(|i| i.boxes.iter().find(|b| !own.boxes.contains(b)));
-        if let Some(&b) = next_box {
-            return inside(b);
-        }
-    }
-    let count: usize = items[at + 1..stop]
-        .iter()
-        .map(|i| tokens(&i.text()).len())
-        .sum();
-    if own.line().is_some_and(|l| l.heading.is_some()) || closed && count < 400 {
-        return stop;
-    }
-    // Nothing tells the abstract from the text after it: one paragraph.
-    if !text::is_blank(rest) || same_par > at + 1 {
-        return same_par;
-    }
-    match items.get(at + 1).filter(|_| at + 1 < stop) {
-        Some(next) => items[at + 1..stop]
-            .iter()
-            .position(|i| i.par != next.par)
-            .map_or(stop, |n| at + 1 + n),
-        None => at + 1,
-    }
-}
-
-/// Puts lines back together as paragraphs. `first` opens the one with
-/// number `par`.
-fn gather(items: &[Item], par: usize, first: Inlines) -> Vec<Block> {
-    let mut out = Vec::new();
-    let mut open = (!text::is_blank(&first)).then_some(par);
-    let mut body = first;
-    for item in items {
-        match &item.what {
-            What::Line(line) => {
-                if open == Some(item.par) {
-                    body.push(Inline::Break);
-                } else {
-                    flush(&mut body, &mut out);
-                    open = Some(item.par);
-                }
-                body.extend(line.body.clone());
-            }
-            What::Block(Block::Rule) => {}
-            What::Block(block) => {
-                flush(&mut body, &mut out);
-                open = None;
-                out.push(block.clone());
-            }
-        }
-    }
-    flush(&mut body, &mut out);
-    out
-}
-
-fn flush(body: &mut Inlines, out: &mut Vec<Block>) {
+pub fn flush(body: &mut Inlines, out: &mut Vec<Block>) {
     let body = text::trim(std::mem::take(body), &[]);
     if !text::is_blank(&body) {
         out.push(Block::Par(body));
     }
-}
-
-/// A boxed paragraph of some length below the names is the abstract, even if
-/// nothing says so.
-fn unnamed_abstract(front: &mut ir::Front, items: &mut [Item], title_boxes: &[usize]) {
-    let found = items.iter().position(|i| {
-        !i.used
-            && i.boxes.iter().any(|b| !title_boxes.contains(b))
-            && i.line().is_some_and(|l| l.heading.is_none())
-            && tokens(&i.text()).len() >= 25
-    });
-    let Some(at) = found else { return };
-    let Some(&b) = items[at].boxes.iter().find(|b| !title_boxes.contains(b)) else {
-        return;
-    };
-    let end = items[at..]
-        .iter()
-        .position(|i| i.used || !i.boxes.contains(&b) || i.line().and_then(lead).is_some())
-        .map_or(items.len(), |n| at + n);
-    front.abstract_ = gather(&items[at..end], 0, Vec::new());
-    items[at..end].iter_mut().for_each(|i| i.used = true);
-}
-
-/// The title: the line that says so, or else the largest one.
-fn find_title(
-    front: &ir::Front,
-    items: &[Item],
-    end: usize,
-    known: &Known,
-) -> Option<(usize, usize)> {
-    let wanted = if front.title.is_empty() {
-        tokens(&known.title)
-    } else {
-        tokens(&text::plain_no_marks(&front.title))
-    };
-    let of = |i: &Item| {
-        i.line()
-            .map(|l| tokens(&text::plain_no_marks(&l.body)))
-            .unwrap_or_default()
-    };
-    if !wanted.is_empty() {
-        for at in 0..items.len() {
-            let mut have = Vec::new();
-            for len in 1..=6.min(items.len() - at) {
-                have.extend(of(&items[at + len - 1]));
-                if have == wanted {
-                    return Some((at, len));
-                }
-                if !wanted.starts_with(&have) {
-                    break;
-                }
-            }
-        }
-        if !front.title.is_empty() {
-            return None;
-        }
-    }
-    let heading = items[..end].iter().position(|i| {
-        i.line()
-            .is_some_and(|l| l.heading == Some(0) || known.heading_title && l.heading.is_some())
-    });
-    if let Some(at) = heading {
-        return Some((at, 1));
-    }
-    // A larger line further down is a heading of the text.
-    let mut words = 0;
-    let end = items[..end]
-        .iter()
-        .position(|i| {
-            words += tokens(&i.text()).len();
-            words > 100
-                || matches!(&i.what, What::Block(b)
-                    if matches!(b, Block::Equation(_) | Block::List(_) | Block::Code { .. }))
-        })
-        .unwrap_or(end);
-    // Size of ordinary text here: the one most of it is set in.
-    let mut sizes: Vec<(f64, usize)> = Vec::new();
-    for line in items.iter().filter_map(Item::line) {
-        let weight = plain(&line.body).len();
-        match sizes
-            .iter_mut()
-            .find(|(s, _)| (*s - line.size).abs() < 0.05)
-        {
-            Some((_, w)) => *w += weight,
-            None => sizes.push((line.size, weight)),
-        }
-    }
-    let base = sizes.iter().max_by_key(|(_, w)| *w)?.0;
-    fn candidate(i: &Item) -> Option<&Line> {
-        i.line().filter(|l| {
-            l.heading.is_none() && lead(l).is_none() && tokens(&plain(&l.body)).len() <= 40
-        })
-    }
-    let largest = items[..end]
-        .iter()
-        .filter_map(candidate)
-        .map(|l| l.size)
-        .fold(0.0, f64::max);
-    let small = sizes.iter().map(|(s, _)| *s).fold(f64::MAX, f64::min);
-    // Alone above the first section, the title is all there is to measure.
-    let alone = known.text_size.is_some_and(|s| largest >= s * 1.3)
-        && items[..end].iter().filter_map(candidate).count() <= 5
-        && items.iter().find_map(candidate).is_some_and(|l| {
-            (l.size - largest).abs() < 0.05 && tokens(&plain(&l.body)).len() <= 25
-        });
-    let at = if largest > base * 1.08 || largest > small * 1.3 || alone {
-        items[..end]
-            .iter()
-            .position(|i| candidate(i).is_some_and(|l| (l.size - largest).abs() < 0.05))
-    } else {
-        // No line stands out by size: a bold, centred one at the very top.
-        items[..end]
-            .first()
-            .and_then(candidate)
-            .filter(|l| l.bold && items[0].centered)
-            .map(|_| 0)
-    }?;
-    let first = items[at].line()?;
-    let mut len = 1;
-    while let Some(next) = items[..end].get(at + len).and_then(candidate) {
-        // A long title runs over several lines of the same look.
-        let same = (next.size - first.size).abs() < 0.05 && next.bold == first.bold;
-        let names = names_in(next, known);
-        if !same || names || len >= 5 || (first.size - base).abs() < 0.05 && !next.bold {
-            break;
-        }
-        len += 1;
-    }
-    Some((at, len))
-}
-
-/// Whether a line lists authors.
-fn names_in(line: &Line, known: &Known) -> bool {
-    let found = people::persons(&line.body);
-    if found.is_empty() {
-        return false;
-    }
-    let all = text::fold(&plain(&line.body));
-    if known
-        .authors
-        .iter()
-        .any(|a| !a.is_empty() && all.contains(&text::fold(&squeeze(a))))
-    {
-        return true;
-    }
-    found.iter().all(|p| words::is_name(&p.author.name))
-        && (found.len() > 1
-            || found[0].author.name.split_whitespace().count() >= 2
-            || !found[0].marks.is_empty())
 }
 
 /// Text in front of an affiliation: `1 University`, `a) Institute`, `* note`.
@@ -1102,7 +614,7 @@ fn typed_marks(text: &str) -> Inlines {
 }
 
 /// Cuts a line at its superscripts: `¹ X, ² Y` gives two marked entries.
-fn marked_parts(body: &Inlines) -> Vec<(Option<String>, Inlines)> {
+pub fn marked_parts(body: &Inlines) -> Vec<(Option<String>, Inlines)> {
     let mut out: Vec<(Option<String>, Inlines)> = Vec::new();
     // An address line is often all in italics.
     let body = text::unstyled(text::trim(body.clone(), &[]));
@@ -1174,228 +686,8 @@ pub fn affiliation_lines(people: &mut People, lines: Vec<Inlines>) {
     }
 }
 
-/// Reads names, affiliations, addresses, dates and notes below the title, up
-/// to `stop`; from there on only notes about who to write to.
-fn crowd(front: &mut ir::Front, items: &mut [Item], stop: usize, known: &Known) {
-    let mut people = People::default();
-    // Persons that an unmarked address belongs to.
-    let mut group = 0..0;
-    // The address that further lines may continue.
-    let mut address: Option<(usize, usize, Option<usize>)> = None;
-    let mut mails: Vec<(usize, Vec<String>)> = Vec::new();
-    let mut last_cell = None;
-
-    let mut any_author = false;
-    for at in 0..items.len() {
-        let next_is_names = items
-            .get(at + 1)
-            .and_then(Item::line)
-            .is_some_and(|l| names_in(l, known));
-        let next_is_place = items
-            .get(at + 1)
-            .is_some_and(|i| words::is_place(&i.text()) || i.text().contains('@'));
-        let item = &items[at];
-        let (cell, par) = (item.cell, item.par);
-        let Some(line) = item.line() else {
-            address = None;
-            continue;
-        };
-        if line.heading.is_some() {
-            continue;
-        }
-        if at >= stop {
-            let used = any_author && marked_contact(&mut people, line, &mut mails);
-            items[at].used = used;
-            continue;
-        }
-        if cell != last_cell {
-            address = None;
-        }
-        let new_cell = cell.is_some() && cell != last_cell;
-        last_cell = cell;
-        let text = item.text();
-        let used = 'line: {
-            if tokens(&text).len() > 60 {
-                break 'line false;
-            }
-            if front.date.is_empty() && words::date(&text).is_some() {
-                // Other things may stand on the same line, set apart by space.
-                for part in text::split(&line.body, &|c| c == text::GAP, false) {
-                    let part = text::one_line(text::trim(part, &[]));
-                    if front.date.is_empty() && words::date(&plain(&part)).is_some() {
-                        front.date = part;
-                    } else if !text::is_blank(&part) {
-                        front.unplaced.push(part);
-                    }
-                }
-                break 'line true;
-            }
-            let parts = marked_parts(&line.body);
-            if parts.iter().any(|(mark, _)| mark.is_some()) && any_author {
-                address = None;
-                let mut all = true;
-                for (mark, part) in parts {
-                    all &= marked(&mut people, mark, part, &mut mails);
-                }
-                break 'line all;
-            }
-            // Each cell of a grid starts with a name.
-            let first_in_cell =
-                new_cell && words::is_name(&text::plain_no_marks(&line.body).replace(',', " "));
-            // `Port Marrow` below a university is a town, not a person.
-            let new_name = names_in(line, known)
-                && (matches_known(&text, known)
-                    || cell.is_none() && (address.is_none() || next_is_place));
-            if first_in_cell || new_name {
-                if !any_author
-                    && next_is_names
-                    && cell.is_none()
-                    && front.subtitle.is_empty()
-                    && !known.template
-                    && !matches_known(&text, known)
-                    && looks_subtitle(line)
-                {
-                    front.subtitle = text::one_line(text::unstyled(line.body.clone()));
-                    break 'line true;
-                }
-                let found = people::persons(&line.body);
-                let from = people.persons.len();
-                let joins = address.is_none() && !group.is_empty() && cell.is_none();
-                people.persons.extend(found);
-                group = if joins {
-                    group.start..people.persons.len()
-                } else {
-                    from..people.persons.len()
-                };
-                address = None;
-                any_author = true;
-                break 'line true;
-            }
-            if !any_author {
-                if front.subtitle.is_empty()
-                    && !known.template
-                    && at == 0
-                    && !words::is_place(&text)
-                    && !text.contains('@')
-                    && looks_subtitle(line)
-                {
-                    front.subtitle = text::one_line(text::unstyled(line.body.clone()));
-                    break 'line true;
-                }
-                break 'line false;
-            }
-            let (found, rest) = line_mails(&line.body);
-            let rest = squeeze(&rest);
-            if let Some(id) = words::orcid(&rest) {
-                if tokens(&rest.replace(&id, ""))
-                    .iter()
-                    .all(|t| words::FILLER.contains(&t.as_str()))
-                {
-                    if let Some(person) = people.persons[group.clone()]
-                        .iter_mut()
-                        .find(|p| p.author.orcid.is_none())
-                    {
-                        person.author.orcid = Some(id);
-                        break 'line true;
-                    }
-                }
-            }
-            if !found.is_empty() {
-                let bare = rest.trim_matches(|c: char| !c.is_alphanumeric());
-                if words::says_corresponding(bare) {
-                    corresponding(&mut people, &found);
-                }
-                mails.push((group.start, found));
-                if bare.is_empty() || people::only_filler(bare) {
-                    break 'line true;
-                }
-                if !words::is_place(bare) {
-                    break 'line note(&mut people, &group, bare);
-                }
-            }
-            let line_text = rest
-                .trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';'))
-                .to_string();
-            // A town or street below the organisation.
-            let goes_on = address.filter(|(_, p, c)| *p == par || c.is_some() && *c == cell);
-            if let Some((a, _, _)) = goes_on {
-                let is_new = words::is_place(&line_text)
-                    && !words::affiliation(&people::describe(&people.affiliations[a]))
-                        .city
-                        .is_none();
-                if !is_new && tokens(&line_text).len() <= 14 && !line_text.ends_with('.') {
-                    let whole =
-                        format!("{}, {line_text}", people::describe(&people.affiliations[a]));
-                    people.affiliations[a] = words::affiliation(&whole);
-                    break 'line true;
-                }
-            }
-            if words::is_place(&line_text) && tokens(&line_text).len() <= 30 {
-                // Changed later if more lines follow, so never shared yet.
-                people.affiliations.push(words::affiliation(&line_text));
-                people.ids.push(Vec::new());
-                let a = people.affiliations.len() - 1;
-                for person in &mut people.persons[group.clone()] {
-                    if person.marks.iter().all(|m| people::is_symbol(m)) {
-                        person.author.affiliations.push(a);
-                    }
-                }
-                address = Some((a, par, cell));
-                break 'line true;
-            }
-            if cell.is_some() && !line_text.is_empty() {
-                break 'line note(&mut people, &group, &line_text);
-            }
-            false
-        };
-        items[at].used = used;
-    }
-    if people.persons.is_empty() {
-        return;
-    }
-
-    for (from, list) in mails {
-        // Below a group's own address, or for everybody.
-        let open = people.mails(list, None);
-        for mail in open {
-            match people
-                .persons
-                .get_mut(from)
-                .filter(|p| p.author.email.is_none())
-            {
-                Some(person) => person.author.email = Some(mail),
-                None => front.unplaced.push(vec![Inline::Text(mail)]),
-            }
-        }
-    }
-    merge_same(&mut people);
-    data::notes(&mut people);
-    // Spelling of names as the author gave them to the PDF.
-    if known.authors.len() == people.persons.len() {
-        for (person, name) in people.persons.iter_mut().zip(&known.authors) {
-            if text::fold(&squeeze(name)) == text::fold(&person.author.name) {
-                person.author.name = squeeze(name);
-            }
-        }
-    }
-    people.finish(front);
-}
-
-fn matches_known(text: &str, known: &Known) -> bool {
-    let text = text::fold(text);
-    known
-        .authors
-        .iter()
-        .any(|a| !a.is_empty() && text.contains(&text::fold(a)))
-}
-
-fn looks_subtitle(line: &Line) -> bool {
-    let count = tokens(&plain(&line.body)).len();
-    (2..=25).contains(&count)
-}
-
 /// Joins affiliations that turned out equal.
-fn merge_same(people: &mut People) {
+pub fn merge_same(people: &mut People) {
     let mut kept: Vec<usize> = Vec::new();
     let mut map = Vec::new();
     for (i, a) in people.affiliations.iter().enumerate() {
@@ -1426,7 +718,7 @@ fn merge_same(people: &mut People) {
 }
 
 /// E-mail addresses in a line, in links or as text, and the rest of it.
-fn line_mails(body: &[Inline]) -> (Vec<String>, String) {
+pub fn line_mails(body: &[Inline]) -> (Vec<String>, String) {
     let mut found = Vec::new();
     let mut rest = String::new();
     for inline in body {
@@ -1455,7 +747,7 @@ fn line_mails(body: &[Inline]) -> (Vec<String>, String) {
 
 /// A line like `* Contact author: a@b.org`, wherever it stands, if somebody
 /// carries its mark. Returns whether it was used.
-fn marked_contact(people: &mut People, line: &Line, mails: &mut Vec<(usize, Vec<String>)>) -> bool {
+pub fn marked_contact(people: &mut People, line: &Line, mails: &mut Vec<Mails>) -> bool {
     let parts = marked_parts(&line.body);
     let [(Some(mark), part)] = parts.as_slice() else {
         return false;
@@ -1472,11 +764,11 @@ fn marked_contact(people: &mut People, line: &Line, mails: &mut Vec<(usize, Vec<
 
 /// An entry with a mark: an affiliation, or a note on the authors who carry
 /// the mark. Returns false if it is neither.
-fn marked(
+pub fn marked(
     people: &mut People,
     mark: Option<String>,
     part: Inlines,
-    mails: &mut Vec<(usize, Vec<String>)>,
+    mails: &mut Vec<Mails>,
 ) -> bool {
     let (found, rest) = line_mails(&part);
     let rest = squeeze(&rest);
@@ -1504,7 +796,7 @@ fn marked(
             corresponding(people, &found);
         }
         if who.len() != 1 || found.len() != 1 {
-            mails.push((usize::MAX, found));
+            mails.push(Mails::anybody(found));
         }
         for person in &mut people.persons {
             person.marks.retain(|m| *m != mark);
@@ -1520,7 +812,7 @@ fn marked(
         return !who.is_empty();
     }
     if bare.is_empty() {
-        mails.push((usize::MAX, found));
+        mails.push(Mails::anybody(found));
         return true;
     }
     // `J. Doe is with X University`, as IEEE authors write it.
@@ -1532,7 +824,7 @@ fn marked(
             }
             person.marks.retain(|m| *m != mark);
         }
-        mails.push((usize::MAX, found));
+        mails.push(Mails::anybody(found));
         return true;
     }
     let a = people.affiliation(words::affiliation(&bare), vec![mark]);
@@ -1541,13 +833,13 @@ fn marked(
         people.link_only(a);
         let open = people.mails(found, Some(a));
         if !open.is_empty() {
-            mails.push((usize::MAX, open));
+            mails.push(Mails::anybody(open));
         }
     }
     true
 }
 
-fn corresponding(people: &mut People, mails: &[String]) {
+pub fn corresponding(people: &mut People, mails: &[String]) {
     let mut one = People {
         persons: people.persons.clone(),
         ..Default::default()
@@ -1564,7 +856,7 @@ fn corresponding(people: &mut People, mails: &[String]) {
 }
 
 /// Keeps a remark with the only author it can belong to.
-fn note(people: &mut People, group: &std::ops::Range<usize>, text: &str) -> bool {
+pub fn note(people: &mut People, group: &std::ops::Range<usize>, text: &str) -> bool {
     if group.len() != 1 {
         return false;
     }

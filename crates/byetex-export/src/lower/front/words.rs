@@ -456,6 +456,21 @@ const LEADS: &[(Lead, &[&str])] = &[
             "аннотация",
             "摘要",
             "περίληψη",
+            "streszczenie",
+            "samenvatting",
+            "sammanfattning",
+            "sammendrag",
+            "resumé",
+            "tóm tắt",
+            "özet",
+            "souhrn",
+            "összefoglalás",
+            "rezumat",
+            "реферат",
+            "анотація",
+            "概要",
+            "要旨",
+            "초록",
         ],
     ),
     (
@@ -488,6 +503,30 @@ const LEADS: &[(Lead, &[&str])] = &[
             "key terms",
             "ключевые слова",
             "关键词",
+            "topics",
+            "tags",
+            "subjects",
+            "subject terms",
+            "descriptors",
+            "descriptores",
+            "descripteurs",
+            "keywords/topics",
+            "trefwoorden",
+            "nøkkelord",
+            "nyckelord",
+            "avainsanat",
+            "słowa kluczowe",
+            "klíčová slova",
+            "kulcsszavak",
+            "cuvinte cheie",
+            "từ khóa",
+            "từ khoá",
+            "anahtar kelimeler",
+            "anahtar sözcükler",
+            "ключові слова",
+            "キーワード",
+            "키워드",
+            "λέξεις-κλειδιά",
         ],
     ),
     (
@@ -552,6 +591,186 @@ const LEADS: &[(Lead, &[&str])] = &[
         ],
     ),
 ];
+
+/// The parts of a structured abstract.
+const PARTS: &[&str] = &[
+    "background",
+    "background and aims",
+    "background and objective",
+    "background and objectives",
+    "context",
+    "importance",
+    "introduction",
+    "rationale",
+    "purpose",
+    "aim",
+    "aims",
+    "aims and objectives",
+    "objective",
+    "objectives",
+    "question",
+    "design",
+    "study design",
+    "design, setting, and participants",
+    "setting",
+    "settings",
+    "participants",
+    "patients",
+    "subjects",
+    "sample",
+    "methods",
+    "method",
+    "materials and methods",
+    "patients and methods",
+    "methodology",
+    "approach",
+    "exposure",
+    "exposures",
+    "intervention",
+    "interventions",
+    "main outcome",
+    "main outcomes",
+    "main outcome measures",
+    "main outcomes and measures",
+    "measurements",
+    "outcomes",
+    "results",
+    "findings",
+    "main results",
+    "conclusion",
+    "conclusions",
+    "conclusions and relevance",
+    "interpretation",
+    "discussion",
+    "implications",
+    "limitations",
+    "significance",
+    "registration",
+    "trial registration",
+    "funding",
+    "hintergrund",
+    "fragestellung",
+    "ziel",
+    "ziele",
+    "methode",
+    "methoden",
+    "methodik",
+    "ergebnisse",
+    "resultate",
+    "schlussfolgerung",
+    "schlussfolgerungen",
+    "fazit",
+    "contexte",
+    "objectif",
+    "objectifs",
+    "méthode",
+    "méthodes",
+    "résultats",
+    "antecedentes",
+    "introducción",
+    "objetivo",
+    "objetivos",
+    "método",
+    "métodos",
+    "resultados",
+    "conclusión",
+    "conclusiones",
+    "contexto",
+    "introdução",
+    "conclusão",
+    "conclusões",
+    "obiettivi",
+    "obiettivo",
+    "metodi",
+    "risultati",
+    "conclusioni",
+    "цель",
+    "методы",
+    "результаты",
+    "выводы",
+];
+
+/// Whether some words open a part of a structured abstract.
+pub fn is_part(text: &str) -> bool {
+    let text = squeeze(text).to_lowercase();
+    let text = text.trim_matches(|c: char| !c.is_alphanumeric());
+    PARTS.contains(&text) || text.split(" and ").all(|p| PARTS.contains(&p))
+}
+
+/// Classification codes, which journals print in a field of their own.
+pub fn is_codes(text: &str) -> bool {
+    let words = tokens(text);
+    let start = words.iter().skip_while(|w| w.parse::<u32>().is_ok());
+    let start: Vec<&str> = start.take(8).map(String::as_str).collect();
+    match start.as_slice() {
+        [first, ..] if ["jel", "msc", "pacs", "udc", "удк", "ccs"].contains(first) => true,
+        ["acm", next, ..] if ["subject", "ccs"].contains(next) => true,
+        ["general", "terms", ..] | ["categories", "and", "subject", ..] => true,
+        words => words.iter().take(4).any(|w| w.starts_with("classif")),
+    }
+}
+
+/// Whether some text tells who may do what with the paper.
+pub fn is_licence(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    lower.contains('©')
+        || [
+            "copyright",
+            "all rights reserved",
+            "open access",
+            "creative commons",
+            "cc by",
+            "cc-by",
+            "permission to make",
+            "licensed under",
+            "lizenz",
+            "licencia",
+            "licence",
+            "license",
+        ]
+        .iter()
+        .any(|w| lower.contains(w))
+}
+
+/// Whether some text thanks somebody or says who paid.
+pub fn says_thanks(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    [
+        "supported by",
+        "supported in part",
+        "funded by",
+        "funding",
+        "financed by",
+        "grant",
+        "thank",
+        "grateful",
+        "gratitude",
+        "acknowledge",
+        "gefördert",
+        "unterstützt",
+        "finanziert",
+        "danken",
+        "dankt",
+        "financé",
+        "remerci",
+        "soutenu",
+        "financiad",
+        "agradec",
+        "dedicated to",
+        "in memory of",
+        "gewidmet",
+        "dédié",
+        "dedicado",
+        "dedicada",
+        "при поддержке",
+        "благодар",
+        "declarations of interest",
+        "conflict of interest",
+        "competing interest",
+    ]
+    .iter()
+    .any(|w| lower.contains(w))
+}
 
 /// Recognises a run-in heading, given without its closing mark.
 pub fn lead(text: &str) -> Option<Lead> {
@@ -955,6 +1174,41 @@ pub fn is_place(text: &str) -> bool {
     })
 }
 
+/// Takes `Lab X and School Y` apart; `School of Arts and Sciences` is one.
+pub fn places(line: &str) -> Vec<String> {
+    const HOUSES: &[&str] = &[
+        "universi",
+        "institut",
+        "school",
+        "college",
+        "academy",
+        "hospital",
+        "laborator",
+        "lab",
+        "centre",
+        "center",
+        "department",
+        "faculty",
+        "hochschule",
+        "museum",
+    ];
+    for word in [" and ", " und ", " et ", " y ", "; "] {
+        let Some((a, b)) = line.split_once(word) else {
+            continue;
+        };
+        let last = a.rsplit(',').next().unwrap_or(a);
+        let whole = b.split_whitespace().count() >= 3 || word == "; ";
+        let house = |s: &str| starts_with_any(s, HOUSES);
+        let list = last.contains(" of ") && !b.contains(" of ") && word != "; ";
+        if whole && house(last) && house(b) && !list {
+            let mut out = vec![a.trim().to_string()];
+            out.extend(places(b));
+            return out;
+        }
+    }
+    vec![line.to_string()]
+}
+
 const UNITS: &[&str] = &[
     "department",
     "dept",
@@ -1223,6 +1477,42 @@ pub fn orcid(text: &str) -> Option<String> {
 }
 
 const MONTHS: &[&str] = &[
+    "января",
+    "февраля",
+    "марта",
+    "апреля",
+    "мая",
+    "июня",
+    "июля",
+    "августа",
+    "сентября",
+    "октября",
+    "ноября",
+    "декабря",
+    "gennaio",
+    "febbraio",
+    "aprile",
+    "maggio",
+    "giugno",
+    "luglio",
+    "settembre",
+    "ottobre",
+    "dicembre",
+    "janeiro",
+    "fevereiro",
+    "março",
+    "maio",
+    "junho",
+    "julho",
+    "setembro",
+    "outubro",
+    "novembro",
+    "dezembro",
+    "januari",
+    "februari",
+    "maart",
+    "mei",
+    "augustus",
     "january",
     "february",
     "march",
@@ -1285,6 +1575,39 @@ const MONTHS: &[&str] = &[
     "fall",
     "winter",
 ];
+
+/// Whether a line is about the version of a paper: `Draft of 3 May 2026`,
+/// `Last updated: June 2025`, `Version du 18 mars 2025`.
+pub fn is_version(text: &str) -> bool {
+    const ABOUT: &[&str] = &[
+        "draft",
+        "version",
+        "updated",
+        "revision",
+        "released",
+        "posted",
+        "preprint",
+        "published",
+        "submitted",
+        "available",
+        "stand",
+        "fassung",
+        "entwurf",
+        "date",
+        "datum",
+        "dated",
+        "fecha",
+        "дата",
+        "circulated",
+        "presented",
+    ];
+    let words = tokens(text);
+    let year = words
+        .iter()
+        .any(|w| w.len() == 4 && w.parse::<i32>().is_ok_and(|y| (1900..2100).contains(&y)));
+    year && words.len() <= 16
+        && (words.iter().any(|w| ABOUT.contains(&w.as_str())) || date(text).is_some())
+}
 
 /// Whether a short line gives a date; returns the year.
 pub fn date(text: &str) -> Option<i32> {

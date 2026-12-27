@@ -134,14 +134,15 @@ fn long_date(date: &Datetime) -> String {
 }
 
 /// Fills the title page from a call. Thanks are left to the caller, which
-/// knows where the template prints them.
+/// knows where the template prints them; it also learns whether every address
+/// has its authors for sure.
 pub fn fill(
     ctx: &mut Ctx,
     call: &Call,
     locator: &mut SplitLocator,
     styles: StyleChain,
     front: &mut ir::Front,
-) -> SourceResult<Vec<Inlines>> {
+) -> SourceResult<(Vec<Inlines>, bool)> {
     let mut authors = None;
     let mut affiliations = Data::None;
     let mut mails = Vec::new();
@@ -232,11 +233,11 @@ pub fn fill(
     notes(&mut people);
     let mut open = people.mails(mails, None);
     correspondence(&mut people, corresponding, &mut open);
-    people.finish(front);
+    let sure = people.finish(front);
     front
         .unplaced
         .extend(open.into_iter().map(|m| vec![Inline::Text(m)]));
-    Ok(thanks)
+    Ok((thanks, sure))
 }
 
 /// The conference and what belongs to it, by the name of the argument.

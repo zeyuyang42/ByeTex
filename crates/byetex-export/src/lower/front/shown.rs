@@ -2,13 +2,7 @@
 //! template or the PDF, but that the page keeps to itself, is kept back here
 //! as well. Reviewers of an anonymous paper read our output, too.
 
-use std::cell::OnceCell;
-
-use typst::layout::{Frame, FrameItem, Point};
-use typst::model::Destination;
-use typst::World;
-use typst_layout::PagedDocument;
-
+use super::layout::Pages;
 use super::text::{self, fold, plain, tokens};
 use super::{people, words};
 use crate::ir::{self, Block, Inline, Inlines};
@@ -18,65 +12,6 @@ pub const ALL_SHOWN: &str = "byetex-shown";
 
 /// What stands for the names when the page has no words of its own.
 const NOBODY: &str = "Anonymous Author(s)";
-
-/// The first pages as they are printed, with headers and footers. Only laid
-/// out when the title page leaves a doubt.
-pub struct Pages<'a> {
-    world: &'a dyn World,
-    lines: OnceCell<Vec<String>>,
-}
-
-impl<'a> Pages<'a> {
-    pub fn new(world: &'a dyn World) -> Self {
-        Self {
-            world,
-            lines: OnceCell::new(),
-        }
-    }
-
-    fn lines(&self) -> &[String] {
-        self.lines.get_or_init(|| {
-            let Ok(document) = typst::compile::<PagedDocument>(self.world).output else {
-                return Vec::new();
-            };
-            // A cover may come before the title page.
-            let pages = document.pages().iter().take(2);
-            pages.flat_map(|page| frame_lines(&page.frame)).collect()
-        })
-    }
-}
-
-/// The text of a page, line by line, and where its links go.
-fn frame_lines(frame: &Frame) -> Vec<String> {
-    fn walk(frame: &Frame, at: Point, runs: &mut Vec<(f64, String)>, links: &mut Vec<String>) {
-        for (point, item) in frame.items() {
-            let at = at + *point;
-            match item {
-                FrameItem::Group(group) => walk(&group.frame, at, runs, links),
-                FrameItem::Text(text) => runs.push((at.y.to_pt(), text.text.to_string())),
-                FrameItem::Link(Destination::Url(url), _) => links.push(url.as_str().to_string()),
-                _ => {}
-            }
-        }
-    }
-    let (mut runs, mut links) = (Vec::new(), Vec::new());
-    walk(frame, Point::zero(), &mut runs, &mut links);
-    let mut lines: Vec<String> = Vec::new();
-    let mut last = f64::NAN;
-    for (y, run) in runs {
-        match lines.last_mut() {
-            // Marks stand a little higher.
-            Some(line) if (y - last).abs() < 5.0 => {
-                line.push(' ');
-                line.push_str(&run);
-            }
-            _ => lines.push(run),
-        }
-        last = y;
-    }
-    lines.extend(links);
-    lines
-}
 
 /// Every line of some blocks with its footnotes and links.
 fn block_lines(blocks: &[Block]) -> Vec<String> {

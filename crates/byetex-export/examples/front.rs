@@ -1,133 +1,103 @@
-//! `cargo run -p byetex-export --example front -- paper.typ…`: prints the title
-//! page as we understand it, and how the body begins and ends.
-use byetex_export::ir::{Block, Inline};
+//! Prints what was read from the title pages of papers, one JSON object per
+//! line: `cargo run --example front -- paper.typ …`.
+
+use std::fmt::Write;
+
+use byetex_export::ir::{self, Block, Inlines};
 use byetex_export::lower::front::text::{block_text, plain, squeeze};
 
-fn line(body: &[Inline]) -> String {
-    let notes = body
-        .iter()
-        .filter(|i| matches!(i, Inline::Footnote { .. }))
-        .count();
-    let text = squeeze(&plain(body));
-    if notes > 0 {
-        format!("{text} [+{notes} footnotes]")
-    } else {
-        text
+fn quoted(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in squeeze(text).chars() {
+        match c {
+            '"' | '\\' => out.extend(['\\', c]),
+            c if (c as u32) < 0x20 => out.push(' '),
+            c => out.push(c),
+        }
     }
+    out.push('"');
+    out
 }
 
-fn short(block: &Block) -> String {
-    let kind = format!("{block:?}");
-    let kind = kind.split(['(', ' ', '{']).next().unwrap_or_default();
-    let text: String = squeeze(&block_text(block)).chars().take(110).collect();
-    format!("{kind}: {text}")
+fn list(items: impl IntoIterator<Item = String>) -> String {
+    format!("[{}]", items.into_iter().collect::<Vec<_>>().join(","))
 }
 
-/// With `--words`: everything up to the first section, for counting words.
-fn words(paper: &byetex_export::ir::Paper) {
+fn lines<'a>(items: impl IntoIterator<Item = &'a Inlines>) -> String {
+    list(items.into_iter().map(|l| quoted(&plain(l))))
+}
+
+fn blocks<'a>(items: impl IntoIterator<Item = &'a Block>) -> String {
+    list(items.into_iter().map(|b| quoted(&block_text(b))))
+}
+
+fn place(a: &ir::Affiliation) -> String {
+    quoted(&byetex_export::lower::front::people::describe(a))
+}
+
+fn front(path: &str) -> String {
+    let options = byetex_export::Options {
+        journal: "ieee".into(),
+        package_path: std::env::var_os("TYPST_PACKAGE_PATH").map(Into::into),
+        ..Default::default()
+    };
+    let paper = match byetex_export::read(path.as_ref(), &options) {
+        Ok(paper) => paper,
+        Err(err) => {
+            return format!(
+                "{{\"path\":{},\"error\":{}}}",
+                quoted(path),
+                quoted(&err.to_string())
+            )
+        }
+    };
     let f = &paper.front;
-    println!("{}\n{}", line(&f.title), line(&f.subtitle));
-    for a in &f.authors {
-        println!("{} {:?} {:?}", a.name, a.email, a.orcid);
-        println!("{}", a.note.as_deref().map(line).unwrap_or_default());
-    }
-    for a in &f.affiliations {
-        for part in [
-            &a.department,
-            &Some(a.institution.clone()),
-            &a.address,
-            &a.city,
-            &a.region,
-            &a.postcode,
-            &a.country,
-        ] {
-            println!("{}", part.as_deref().unwrap_or_default());
-        }
-    }
-    f.abstract_
-        .iter()
-        .for_each(|b| println!("{}", block_text(b)));
-    for l in f
-        .keywords
-        .iter()
-        .chain([&f.date])
-        .chain(&f.thanks)
-        .chain(&f.unplaced)
-    {
-        println!("{}", line(l));
-    }
-    for block in &paper.body {
-        if matches!(block, Block::Heading { .. }) {
-            break;
-        }
-        println!("{}", block_text(block));
-    }
+    let mut out = String::from("{");
+    let mut field = |name: &str, value: String| {
+        let comma = if out.len() > 1 { "," } else { "" };
+        let _ = write!(out, "{comma}\"{name}\":{value}");
+    };
+    field("path", quoted(path));
+    field("title", quoted(&plain(&f.title)));
+    field("subtitle", quoted(&plain(&f.subtitle)));
+    field("anonymous", f.anonymous.to_string());
+    let authors = f.authors.iter().map(|a| {
+        let places = a.affiliations.iter().filter_map(|&i| f.affiliations.get(i));
+        let text = |s: &Option<String>| quoted(s.as_deref().unwrap_or_default());
+        format!(
+            "{{\"name\":{},\"email\":{},\"orcid\":{},\"corresponding\":{},\"equal\":{},\
+             \"note\":{},\"affiliations\":{}}}",
+            quoted(&a.name),
+            text(&a.email),
+            text(&a.orcid),
+            a.corresponding,
+            a.equal_contribution,
+            quoted(&a.note.as_ref().map(|n| plain(n)).unwrap_or_default()),
+            list(places.map(place)),
+        )
+    });
+    field("authors", list(authors));
+    field("affiliations", list(f.affiliations.iter().map(place)));
+    field("abstract", blocks(&f.abstract_));
+    field("keywords", lines(&f.keywords));
+    field("date", quoted(&plain(&f.date)));
+    field("thanks", lines(&f.thanks));
+    field("unplaced", lines(&f.unplaced));
+    field("asides", list(f.asides.iter().map(|a| quoted(a))));
+    let steps = f.history.iter().map(|s| format!("{} {}", s.word, s.date));
+    field("history", list(steps.map(|s| quoted(&s))));
+    field("event", quoted(&format!("{:?}", f.event)));
+    field("body", blocks(paper.body.iter().take(12)));
+    field(
+        "warnings",
+        list(paper.warnings.iter().map(|w| quoted(w))),
+    );
+    out.push('}');
+    out
 }
 
 fn main() {
-    let only_words = std::env::args().any(|a| a == "--words");
-    for path in std::env::args().skip(1).filter(|a| a != "--words") {
-        println!("==== {path}");
-        let paper = match byetex_export::read(path.as_ref(), &Default::default()) {
-            Ok(paper) => paper,
-            Err(err) => {
-                println!("ERROR {err}");
-                continue;
-            }
-        };
-        if only_words {
-            words(&paper);
-            continue;
-        }
-        let f = &paper.front;
-        println!("title: {}", line(&f.title));
-        if !f.subtitle.is_empty() {
-            println!("subtitle: {}", line(&f.subtitle));
-        }
-        for a in &f.authors {
-            println!(
-                "author: {} {:?} mail={} orcid={} url={}{}{} note={}",
-                a.name,
-                a.affiliations,
-                a.email.as_deref().unwrap_or("-"),
-                a.orcid.as_deref().unwrap_or("-"),
-                a.url.as_deref().unwrap_or("-"),
-                if a.corresponding { " CORR" } else { "" },
-                if a.equal_contribution { " EQUAL" } else { "" },
-                a.note.as_deref().map(line).unwrap_or_default(),
-            );
-        }
-        for (i, a) in f.affiliations.iter().enumerate() {
-            println!(
-                "aff {i}: dep={:?} inst={:?} addr={:?} city={:?} reg={:?} zip={:?} country={:?}",
-                a.department, a.institution, a.address, a.city, a.region, a.postcode, a.country
-            );
-        }
-        for b in &f.abstract_ {
-            println!("abstract {}", short(b));
-        }
-        let words: Vec<_> = f.keywords.iter().map(|k| line(k)).collect();
-        println!("keywords: {}", words.join(" | "));
-        if !f.date.is_empty() {
-            println!("date: {}", line(&f.date));
-        }
-        for t in &f.thanks {
-            println!("thanks: {}", line(t));
-        }
-        for t in &f.unplaced {
-            println!("unplaced: {}", line(t));
-        }
-        for b in paper.body.iter().take(3) {
-            println!("  body {}", short(b));
-        }
-        for b in paper.body.iter().rev().take(2).rev() {
-            println!("  ...  {}", short(b));
-        }
-        for w in &paper.warnings {
-            println!("  warn {w}");
-        }
-        for b in &paper.bib {
-            println!("  bib {} ({} bytes)", b.name, b.text.len());
-        }
+    for path in std::env::args().skip(1) {
+        println!("{}", front(&path));
     }
 }

@@ -19,6 +19,12 @@ pub struct People {
     pub affiliations: Vec<Affiliation>,
     /// The marks or keys that each affiliation goes by.
     pub ids: Vec<Vec<String>>,
+    /// Which affiliation the page puts below which authors.
+    pub groups: Vec<(std::ops::Range<usize>, usize)>,
+    /// E-mails that fit nobody.
+    pub open: Vec<String>,
+    /// Affiliations that became part of another one.
+    pub gone: Vec<usize>,
 }
 
 impl People {
@@ -165,34 +171,129 @@ impl People {
             .collect()
     }
 
-    /// Moves everything into the front matter.
-    pub fn finish(mut self, front: &mut ir::Front) {
+    /// Decides who works where, for what the page prints without marks. When
+    /// several addresses stand below several names, nobody can tell; all of
+    /// them share the addresses as they are printed. Returns whether every
+    /// address has its authors for sure.
+    pub fn settle(&mut self) -> bool {
+        let mut sure = true;
+        let before: Vec<bool> = self
+            .persons
+            .iter()
+            .map(|p| p.marks.iter().any(|m| !is_symbol(m)))
+            .collect();
         self.link();
-        let unused = self.unused();
-        if !unused.is_empty()
+        let groups = std::mem::take(&mut self.groups);
+        let mut done: Vec<std::ops::Range<usize>> = Vec::new();
+        for (who, _) in &groups {
+            if done.contains(who) {
+                continue;
+            }
+            done.push(who.clone());
+            let places: Vec<usize> = groups
+                .iter()
+                .filter(|(w, _)| w == who)
+                .map(|(_, a)| *a)
+                .collect();
+            let free: Vec<usize> = who
+                .clone()
+                .filter(|&i| {
+                    !before.get(i).copied().unwrap_or(true)
+                        && self.persons[i].author.affiliations.is_empty()
+                })
+                .collect();
+            if free.is_empty() {
+                continue;
+            }
+            let mine = if places.len() == 1 || who.len() == 1 {
+                places
+            } else {
+                sure = false;
+                let all: Vec<String> = places
+                    .iter()
+                    .map(|&a| describe(&self.affiliations[a]))
+                    .collect();
+                self.affiliations.push(Affiliation {
+                    institution: all.join("; "),
+                    ..Default::default()
+                });
+                self.ids.push(Vec::new());
+                self.gone.extend(places);
+                vec![self.affiliations.len() - 1]
+            };
+            for i in free {
+                self.persons[i].author.affiliations = mine.clone();
+            }
+        }
+        // One address without a mark serves those who have none.
+        let mut unused = self.unused();
+        unused.retain(|a| !self.gone.contains(a));
+        let free: Vec<usize> = (0..self.persons.len())
+            .filter(|&i| self.persons[i].author.affiliations.is_empty())
+            .collect();
+        if !unused.is_empty() && !free.is_empty() {
+            let mine = if unused.len() == 1 || free.len() == 1 {
+                unused.clone()
+            } else {
+                let all: Vec<String> = unused
+                    .iter()
+                    .map(|&a| describe(&self.affiliations[a]))
+                    .collect();
+                self.affiliations.push(Affiliation {
+                    institution: all.join("; "),
+                    ..Default::default()
+                });
+                self.ids.push(Vec::new());
+                self.gone.extend(unused.clone());
+                vec![self.affiliations.len() - 1]
+            };
+            sure &= free.len() == self.persons.len() && unused.len() == 1;
+            for i in free {
+                self.persons[i].author.affiliations = mine.clone();
+            }
+            unused.clear();
+        }
+        self.drop_gone();
+        sure && unused.is_empty()
             && self
                 .persons
                 .iter()
-                .all(|p| p.author.affiliations.is_empty())
-        {
-            // No marks at all: one for all, or one each.
-            if unused.len() == 1 || unused.len() != self.persons.len() {
-                for person in &mut self.persons {
-                    person.author.affiliations = unused.clone();
-                }
-            } else {
-                for (person, i) in self.persons.iter_mut().zip(unused) {
-                    person.author.affiliations = vec![i];
+                .all(|p| !p.author.affiliations.is_empty())
+    }
+
+    /// Removes the affiliations that went into another one.
+    fn drop_gone(&mut self) {
+        let mut gone = std::mem::take(&mut self.gone);
+        gone.sort_unstable();
+        gone.dedup();
+        for at in gone.into_iter().rev() {
+            self.affiliations.remove(at);
+            self.ids.remove(at);
+            for person in &mut self.persons {
+                let list = &mut person.author.affiliations;
+                list.retain(|a| *a != at);
+                for a in list.iter_mut().filter(|a| **a > at) {
+                    *a -= 1;
                 }
             }
         }
-        // Affiliations come in the order in which the authors use them.
+    }
+
+    /// Moves everything into the front matter. Returns whether every address
+    /// has its authors for sure.
+    pub fn finish(mut self, front: &mut ir::Front) -> bool {
+        let sure = self.settle();
         for i in self.unused() {
             let line = describe(&self.affiliations[i]);
             front.unplaced.push(vec![Inline::Text(line)]);
         }
+        let open = std::mem::take(&mut self.open);
+        front
+            .unplaced
+            .extend(open.into_iter().map(|m| vec![Inline::Text(m)]));
         front.affiliations = self.affiliations;
         front.authors = self.persons.into_iter().map(|p| p.author).collect();
+        sure
     }
 }
 

@@ -8,9 +8,12 @@
 
 pub mod call;
 mod data;
+pub mod layout;
 mod page;
-mod people;
+pub mod people;
+mod reader;
 pub mod shown;
+mod tags;
 pub mod text;
 mod venue;
 mod wording;
@@ -22,8 +25,10 @@ use typst::introspection::SplitLocator;
 use typst::model::DocumentInfo;
 
 use self::call::Call;
-use self::page::{Item, Known, Lines, What};
+use self::page::{Item, Lines, What};
+use self::reader::Known;
 use self::shown::Shown;
+use self::tags::Tag;
 use self::text::{plain, squeeze, tokens};
 use super::block::Parts;
 use super::{Captured, Ctx};
@@ -101,13 +106,15 @@ pub fn resolve(
     let mut thanks = Vec::new();
     let mut told = Vec::new();
     let mut said = Vec::new();
+    let mut linked = false;
     for call in &captured.calls {
         // The best call decides; others only fill what it left open.
         let before = (front.title.is_empty(), front.authors.is_empty());
         let mut next = ir::Front::default();
-        let more = data::fill(ctx, call, locator, styles, &mut next)?;
+        let (more, sure) = data::fill(ctx, call, locator, styles, &mut next)?;
         if before == (true, true) || before.0 && !next.title.is_empty() {
             thanks = more;
+            linked = sure;
             let texts = arguments(call);
             told = texts.iter().map(|t| tokens(t)).collect();
             told.retain(|words: &Vec<String>| !words.is_empty());
@@ -162,14 +169,15 @@ pub fn resolve(
         authors = shown::names(authors, &shown, &mut hidden);
     }
 
+    let layout = captured.pages.layout();
+    let usual = Some(layout.usual).filter(|u| *u > 0.0);
     let known = Known {
         title: info.title.as_deref().unwrap_or_default().to_string(),
         authors,
         anonymous: shown.anonymous && front.authors.is_empty(),
-        closed: end < body.len(),
         heading_title: lone,
         template: by_template,
-        text_size: page::usual_size(&runs),
+        usual: usual.or(usual_size(&runs)).unwrap_or(10.0),
     };
     // With a complete template call the author's text holds no title page.
     let whole = by_template && !front.abstract_.is_empty();
@@ -179,9 +187,11 @@ pub fn resolve(
         lines.add(&body[..end], true, &runs);
     }
     let mut items = lines.items;
-    let start = page::read(&mut front, &mut items, &known);
+    reader::locate(&mut items, layout);
+    let reading = reader::read(&mut front, &mut items, &known, linked);
+    let start = reading.start;
     contacts(&mut front, &mut items[..start]);
-    page::translations(&mut front, &mut items[..start]);
+    page::translations(&mut front, &mut items[..start], &reading.tags[..start]);
     let titled = !front.title.is_empty();
     fall_back(&mut front, info, &known);
     if front.authors.is_empty() && (hidden.any_author() || known.anonymous) {
@@ -221,7 +231,7 @@ pub fn resolve(
         }
     }
 
-    let kept = leftovers(ctx, &mut front, &mut items, start, &told, by_template);
+    let kept = leftovers(&mut front, &mut items, &reading, &told, by_template);
     for line in std::mem::take(&mut front.unplaced) {
         if !old_text(&mut front, &line) {
             front.unplaced.push(line);
@@ -232,12 +242,12 @@ pub fn resolve(
         take_out(&mut body, &items, start);
         let used = items[..start]
             .iter()
-            .rposition(|i| i.from_body && (i.used || i.above))
-            .map(|at| (at, items[at].top));
+            .rposition(|i| i.from_body)
+            .map(|at| items[at].top);
         body = match used {
-            Some((at, top)) if titled || !front.abstract_.is_empty() => {
+            Some(top) if titled || !front.abstract_.is_empty() => {
                 // The rest of the last block that we took something from.
-                let tail: Vec<Item> = items[at + 1..]
+                let tail: Vec<Item> = items[start..]
                     .iter()
                     .filter(|i| i.from_body && i.top == top && !i.used)
                     .cloned()
@@ -299,6 +309,19 @@ fn shortened(list: String) -> String {
     } else {
         list
     }
+}
+
+/// The size most of these were set in.
+fn usual_size(runs: &[Run]) -> Option<f64> {
+    let mut sizes: Vec<(f64, usize)> = Vec::new();
+    for run in runs {
+        let weight = run.text.len();
+        match sizes.iter_mut().find(|(s, _)| (*s - run.size).abs() < 0.05) {
+            Some((_, w)) => *w += weight,
+            None => sizes.push((run.size, weight)),
+        }
+    }
+    sizes.into_iter().max_by_key(|(_, w)| *w).map(|(s, _)| s)
 }
 
 /// Index of the first section heading; words like `Abstract` do not count.
@@ -554,7 +577,7 @@ fn contains(words: &[String], part: &[String]) -> bool {
 
 /// How many of `words` are found, in order, in the given texts. Long texts
 /// only count when three words in a row agree.
-fn coverage(words: &[String], texts: &[Vec<String>]) -> usize {
+pub fn coverage(words: &[String], texts: &[Vec<String>]) -> usize {
     let mut at = 0;
     let mut found = 0;
     while at < words.len() {
@@ -622,48 +645,34 @@ fn front_texts(front: &ir::Front) -> Vec<Vec<String>> {
     out
 }
 
-/// Deals with what is left on the title page. Text goes to `unplaced`; other
-/// blocks are returned for the start of the body.
+/// Finds a place for all that is left on the title page: codes stay with the
+/// keywords, headed texts and pictures open the body, thanks go to the
+/// title, and what only the old layout needs is kept as a comment.
 fn leftovers(
-    ctx: &mut Ctx,
     front: &mut ir::Front,
     items: &mut [Item],
-    start: usize,
+    reading: &reader::Reading,
     told: &[Vec<String>],
     by_template: bool,
 ) -> Vec<Block> {
-    let printed = front_texts(front);
-    let last_used = items[..start].iter().rposition(|i| i.used || i.above);
-    let mut out = Vec::new();
-    let mut open: Option<(usize, Inlines)> = None;
-    let mut dropped = Vec::new();
-    // A run-in heading that waits for its text.
-    let mut heading: Option<Inlines> = None;
-    let mut unplaced: Vec<Inlines> = Vec::new();
-    for (at, item) in items.iter_mut().enumerate() {
+    let mut printed = front_texts(front);
+    let mut out: Vec<Block> = Vec::new();
+    let mut at = 0;
+    while at < items.len() {
+        let item = &items[at];
         // Below the title page, the paper's text goes on.
-        if item.from_body && last_used.is_none_or(|last| at > last) {
+        if item.from_body && at >= reading.start {
             break;
         }
+        let tag = reading.tags[at];
+        let from = at;
+        at += 1;
         if item.used {
             continue;
         }
-        let mut texts: Vec<(Inlines, bool)> = Vec::new();
-        match &item.what {
-            What::Line(line) => {
-                let mut notes = Vec::new();
-                let mut body = Vec::new();
-                for inline in line.body.clone() {
-                    if by_template && !item.from_body {
-                        take_notes(inline, &mut body, &mut notes);
-                    } else {
-                        body.push(inline);
-                    }
-                }
-                texts.push((body, true));
-                texts.extend(notes.into_iter().map(|n| (n, false)));
-            }
-            What::Block(Block::Rule) => {}
+        let line = match &item.what {
+            What::Line(line) => line.clone(),
+            What::Block(Block::Rule) => continue,
             What::Block(block) => {
                 let own = !by_template || item.from_body || {
                     let words = text::block_words(block);
@@ -672,89 +681,119 @@ fn leftovers(
                     !words.is_empty() && sure < words.len() && given * 10 >= words.len() * 6
                 };
                 if own {
-                    match block {
-                        // A list of highlights reads well as text, too.
-                        Block::List(list) if by_template => {
-                            let mut all = Inlines::new();
-                            for entry in &list.items {
-                                if !all.is_empty() {
-                                    all.push(Inline::Break);
-                                }
-                                let line = super::inline::flatten(entry.body.clone());
-                                all.extend(text::one_line(line));
-                            }
-                            texts.push((all, false));
-                        }
-                        block => out.push(block.clone()),
-                    }
+                    out.push(block.clone());
                 }
-            }
-        }
-        for (body, in_line) in texts {
-            let body = text::trim(body, &[]);
-            let words = text::words(&body);
-            if by_template && !item.from_body {
-                let lead = match &item.what {
-                    What::Line(line) if in_line => page::lead(line),
-                    _ => None,
-                };
-                let (own, words) = match lead {
-                    Some((_, rest)) => (true, text::words(&rest)),
-                    None => (false, words),
-                };
-                if own && words.is_empty() {
-                    heading = Some(body);
-                    continue;
-                }
-                if words.is_empty() || coverage(&words, &printed) >= words.len() {
-                    heading = None;
-                    continue;
-                }
-                let mut both = printed.clone();
-                both.extend(told.iter().cloned());
-                if coverage(&words, told) == 0 || coverage(&words, &both) * 10 < words.len() * 6 {
-                    dropped.push(squeeze(&plain(&body)));
-                    continue;
-                }
-            } else if text::is_blank(&body) {
                 continue;
             }
-            // Lines of one paragraph stay together.
-            match &mut open {
-                Some((par, line)) if *par == item.par && in_line => {
-                    line.push(joint(item));
-                    line.extend(body);
-                }
-                // Below a block that stays, so that the order is kept.
-                _ if item.from_body && in_line && !out.is_empty() => {
-                    unplaced.extend(open.take().map(|(_, line)| line));
-                    out.push(Block::Par(body));
-                }
-                _ => {
-                    unplaced.extend(open.take().map(|(_, line)| line));
-                    let mut line = heading
-                        .take()
-                        .map(|mut h| {
-                            h.push(Inline::Text(" ".into()));
-                            h
-                        })
-                        .unwrap_or_default();
-                    line.extend(body);
-                    open = Some((item.par, line));
-                }
+        };
+        let words = text::words(&line.body);
+        let known = coverage(&words, &printed) >= words.len();
+        // The rest of the paragraph, or the text below the heading.
+        let end = match tag {
+            Tag::Extra | Tag::Codes | Tag::Keywords | Tag::Abstract => {
+                reader::run_end(items, &reading.tags, from)
+            }
+            _ => {
+                let more = items[at..].iter().zip(&reading.tags[at..]);
+                let more = more.take_while(|(i, t)| {
+                    i.par == item.par && **t == tag && !i.used && i.line().is_some()
+                });
+                at + more.count()
+            }
+        };
+        let run: Vec<Item> = items[from..end].iter().filter(|i| !i.used).cloned().collect();
+        if tag == Tag::Extra {
+            at = end;
+            extra(&mut out, &run, &printed);
+            continue;
+        }
+        let mut body = Inlines::new();
+        for (n, item) in run.iter().enumerate() {
+            if n > 0 {
+                body.push(joint(item));
+            }
+            match &item.what {
+                What::Line(line) => body.extend(line.body.clone()),
+                What::Block(block) => body.push(Inline::Text(text::block_text(block))),
             }
         }
-    }
-    unplaced.extend(open.take().map(|(_, line)| line));
-    front.unplaced.extend(unplaced);
-    if !dropped.is_empty() {
-        dropped.dedup();
-        let list = shortened(dropped.join("; "));
-        ctx.warn(format!(
-            "Words that only the paper's template prints on the title page are left out: {list}"
-        ));
+        let mut notes = Vec::new();
+        let mut kept = Vec::new();
+        for inline in body {
+            take_notes(inline, &mut kept, &mut notes);
+        }
+        for note in notes {
+            let words = text::words(&note);
+            if coverage(&words, &printed) < words.len() {
+                printed.push(words);
+                front.thanks.push(note);
+            }
+        }
+        let body = text::trim(kept, &[]);
+        let words = text::words(&body);
+        at = end;
+        if known && words.len() == text::words(&line.body).len()
+            || words.is_empty()
+            || coverage(&words, &printed) >= words.len()
+        {
+            continue;
+        }
+        printed.push(words.clone());
+        match tag {
+            Tag::Codes | Tag::Keywords => front.unplaced.push(body),
+            _ if old_text(front, &body) => {}
+            Tag::Date if front.date.is_empty() && words::date(&plain(&body)).is_some() => {
+                front.date = text::one_line(body);
+            }
+            Tag::Note | Tag::Abstract | Tag::Title | Tag::Subtitle
+                if !words::is_licence(&plain(&body)) =>
+            {
+                front.thanks.push(text::one_line(body));
+            }
+            _ => aside(front, &squeeze(&plain(&body))),
+        }
     }
     out
+}
+
+fn aside(front: &mut ir::Front, line: &str) {
+    if !front.asides.iter().any(|a| a == line) {
+        front.asides.push(line.to_string());
+    }
+}
+
+/// Highlights, a statement of significance, a summary in plain words: a
+/// headed text of its own before the introduction.
+fn extra(out: &mut Vec<Block>, run: &[Item], printed: &[Vec<String>]) {
+    let Some(line) = run.first().and_then(Item::line) else {
+        return;
+    };
+    let (mut head, rest) = match page::lead(line) {
+        Some((_, rest)) => (page::lead_word(line, &rest), rest),
+        None => (String::new(), line.body.clone()),
+    };
+    let mut blocks = Vec::new();
+    if !text::is_blank(&rest) {
+        blocks.push(Block::Par(rest));
+    }
+    blocks.extend(restore(&run[1..]));
+    let words: Vec<String> = blocks.iter().flat_map(text::block_words).collect();
+    if words.is_empty() || coverage(&words, printed) >= words.len() {
+        return;
+    }
+    if head.ends_with('.') {
+        head.pop();
+    }
+    if !head.is_empty() {
+        out.push(Block::Heading {
+            level: 1,
+            body: vec![Inline::Text(head)],
+            label: None,
+            numbered: false,
+            count: Vec::new(),
+        });
+    }
+    out.append(&mut blocks);
 }
 
 /// What joins a line to the one before it in its paragraph.

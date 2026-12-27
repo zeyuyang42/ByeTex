@@ -1,0 +1,647 @@
+//! What each piece of a title page is. No rule decides alone: every piece
+//! gets points for each role from its look, its place and its words, every
+//! step from one piece to the next gets points for its order, and the reading
+//! with the most points in total wins.
+
+use super::page::{lead, Item, What};
+use super::reader::Known;
+use super::people;
+use super::text::{self, fold, plain, squeeze, tokens};
+use super::words::{self, Lead};
+use crate::ir::{Block, Inline};
+
+/// The role of a piece.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Tag {
+    /// The journal's name, the kind of text, a number, a web address.
+    Label,
+    Title,
+    Subtitle,
+    Names,
+    Place,
+    Contact,
+    Date,
+    /// A remark on authors or on the whole paper.
+    Note,
+    Abstract,
+    Keywords,
+    Codes,
+    /// Another headed text, such as highlights.
+    Extra,
+    /// The paper's own text has begun.
+    Body,
+}
+
+use Tag::*;
+
+const TAGS: [Tag; 13] = [
+    Label, Title, Subtitle, Names, Place, Contact, Date, Note, Abstract, Keywords, Codes, Extra,
+    Body,
+];
+
+/// What can be told about a piece on its own.
+#[derive(Debug, Clone, Default)]
+pub struct Look {
+    pub text: String,
+    /// Number of words.
+    pub count: usize,
+    /// Size over that of ordinary text.
+    pub ratio: f64,
+    pub largest: bool,
+    pub lead: Option<(Lead, bool)>,
+    /// Opens a part of a structured abstract.
+    pub part: bool,
+    /// From 0 to 1.
+    pub names: f64,
+    pub known_names: bool,
+    pub place: bool,
+    pub country: bool,
+    pub mail: bool,
+    /// Nothing but addresses and who they are for.
+    pub only_mail: bool,
+    pub date: bool,
+    pub old: bool,
+    /// The mark at its start.
+    pub mark: Option<String>,
+    pub prose: bool,
+    pub thanks: bool,
+    pub licence: bool,
+    pub web: bool,
+    pub codes: bool,
+}
+
+/// Points for a piece whose title is certain.
+const SURE: f64 = 60.0;
+
+/// The largest size at the top, where a title can be.
+fn largest(items: &[Item]) -> f64 {
+    let mut count = 0;
+    let mut best: f64 = 0.0;
+    for item in items {
+        let Some(line) = item.line() else { continue };
+        let words = tokens(&plain(&line.body)).len();
+        let title = words <= 45 && lead(line).is_none();
+        if title && (count <= 120 || !item.from_body) {
+            best = best.max(line.size);
+        }
+        count += words;
+    }
+    best
+}
+
+pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
+    let usual = known.usual.max(1.0);
+    let top = largest(items);
+    let known_names: Vec<String> = known
+        .authors
+        .iter()
+        .map(|a| fold(&squeeze(a)))
+        .filter(|a| !a.is_empty())
+        .collect();
+    items
+        .iter()
+        .map(|item| {
+            let Some(line) = item.line() else {
+                return Look::default();
+            };
+            let text = squeeze(&plain(&line.body));
+            let count = tokens(&text).len();
+            let found = lead(line);
+            let (mails, rest) = super::page::line_mails(&line.body);
+            let folded = fold(&text);
+            let codes = words::is_codes(&text) && !text.ends_with('.')
+                || found.as_ref().is_some_and(|_| words::is_codes(&text));
+            Look {
+                ratio: line.size / usual,
+                largest: line.size > 0.0 && (line.size - top).abs() < 0.05,
+                part: opens_part(line),
+                names: name_share(&line.body),
+                known_names: known_names.iter().any(|n| folded.contains(n.as_str())),
+                place: words::is_place(&rest),
+                country: ends_in_country(&rest),
+                mail: !mails.is_empty(),
+                only_mail: !mails.is_empty() && people::only_filler(&names_out(&rest)),
+                date: words::is_version(&text) || words::history(&text).is_some(),
+                old: words::is_kind_of_text(&text) || words::submission(&text).is_some(),
+                mark: leading_mark(&line.body),
+                prose: count >= 12
+                    && (text.ends_with(['.', ':', '?', '!']) || text.contains(". ") || count > 45),
+                thanks: words::says_thanks(&text),
+                licence: words::is_licence(&text),
+                web: is_web(&text),
+                lead: found.map(|(what, rest)| (what, text::is_blank(&rest))),
+                codes,
+                text,
+                count,
+            }
+        })
+        .collect()
+}
+
+/// `**Methods.** We …`, `METHODS`: only words that are set apart.
+fn opens_part(line: &super::page::Line) -> bool {
+    let first = line.body.iter().find(|i| match i {
+        Inline::Text(t) => !t.trim().is_empty(),
+        Inline::Anchor(_) => false,
+        _ => true,
+    });
+    match first {
+        Some(Inline::Strong(b) | Inline::Emph(b) | Inline::SmallCaps(b)) => {
+            words::is_part(&plain(b))
+        }
+        Some(Inline::Text(t)) => {
+            let head = t.split([':', '.', '—', '–']).next().unwrap_or_default();
+            let capitals = head.chars().any(char::is_alphabetic)
+                && !head.chars().any(char::is_lowercase);
+            (capitals || head.len() < t.len()) && words::is_part(head)
+        }
+        _ => false,
+    }
+}
+
+/// The mark in front of a note or an address.
+fn leading_mark(body: &[Inline]) -> Option<String> {
+    let first = body
+        .iter()
+        .find(|i| !matches!(i, Inline::Text(t) if t.trim().is_empty()))?;
+    if let Inline::Super(b) = first {
+        let mark = squeeze(&plain(b));
+        return (mark.chars().count() <= 5).then_some(mark);
+    }
+    super::page::leading_mark(&plain(body)).0
+}
+
+/// How much of a line is made of persons' names.
+fn name_share(body: &[Inline]) -> f64 {
+    let found = people::persons(body);
+    if found.is_empty() {
+        return 0.0;
+    }
+    let good = |p: &people::Person| {
+        let name = &p.author.name;
+        let count = name.split_whitespace().count();
+        match words::is_name(name) {
+            true if count >= 2 || !p.marks.is_empty() => 1.0,
+            true if name.contains(['.', '-']) || found.len() > 2 => 0.7,
+            true => 0.4,
+            false => 0.0,
+        }
+    };
+    found.iter().map(good).sum::<f64>() / found.len() as f64
+}
+
+/// A line without the names in brackets behind an address.
+fn names_out(rest: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0;
+    for c in rest.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            c if depth <= 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn ends_in_country(text: &str) -> bool {
+    let last = text.rsplit(',').next().unwrap_or_default();
+    text.contains(',') && words::is_country(last.trim().trim_end_matches('.'))
+}
+
+fn is_web(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let start = ["http", "www.", "doi", "arxiv", "issn", "isbn"];
+    start.iter().any(|w| lower.starts_with(w))
+        || lower.contains("homepage")
+        || lower.contains("doi.org/")
+        || lower.contains("www.")
+}
+
+/// Points for one piece in one role.
+fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>) -> f64 {
+    let Some(line) = item.line() else {
+        let What::Block(block) = &item.what else {
+            return 0.0;
+        };
+        let small = matches!(block, Block::Rule | Block::Graphic(_));
+        return match tag {
+            _ if small => match tag {
+                Body => -1.0,
+                _ => 0.0,
+            },
+            Body if item.from_body => 1.5,
+            Body => -20.0,
+            Abstract | Extra => 1.0,
+            _ => -8.0,
+        };
+    };
+    let words = look.count as f64;
+    let flag = |on: bool, points: f64| if on { points } else { 0.0 };
+    if let Some(title) = sure {
+        return match (tag, title) {
+            (Title, true) => SURE,
+            (_, true) => 0.0,
+            (Title, false) => -SURE,
+            _ => points(item, look, tag, known, None),
+        };
+    }
+    // Run-in headings speak for themselves.
+    if let Some((what, _)) = look.lead {
+        let fits = match what {
+            Lead::Abstract => tag == Abstract,
+            Lead::Keywords => tag == Keywords,
+            Lead::Thanks => tag == Note,
+            Lead::Other if look.codes => tag == Codes,
+            Lead::Other => tag == Extra,
+        };
+        return if fits { 12.0 } else { -6.0 };
+    }
+    let bold = flag(line.bold, 1.0);
+    let heading = line.heading.is_some();
+    let size = if look.ratio > 0.0 {
+        look.ratio.ln() / 1.3_f64.ln()
+    } else {
+        0.0
+    };
+    let contact = look.mail || look.web;
+    match tag {
+        Title => {
+            4.0 * size.clamp(-2.0, 2.5)
+                + flag(look.largest, 3.0)
+                + bold
+                + flag(item.centered, 0.5)
+                + flag(line.heading == Some(0), 12.0)
+                + flag(known.heading_title && heading, 12.0)
+                - flag(heading && !known.heading_title && line.heading != Some(0), 12.0)
+                - flag(words > 30.0, (words - 30.0) * 0.3)
+                - flag(look.known_names, 6.0)
+                - flag(look.names > 0.9 && size < 1.0 && look.mark.is_none(), 2.0)
+                - flag(contact, 5.0)
+                - flag(look.date && words < 8.0, 3.0)
+                - flag(look.old && size < 1.0, 3.0)
+                - flag(look.licence, 5.0)
+                - flag(look.prose, 3.0)
+                - flag(words < 2.0, 2.0)
+                - 1.0
+        }
+        Subtitle => {
+            1.0 + flag(size > 0.1, 1.5) + flag(line.bold || line_italic(item), 0.5)
+                - flag(look.names > 0.9, 2.5)
+                - flag(look.known_names, 8.0)
+                - flag(look.place, 2.0)
+                - flag(look.country, 2.0)
+                - flag(contact, 6.0)
+                - flag(look.date, 4.0)
+                - flag(look.old, 4.0)
+                - flag(look.mark.is_some(), 3.0)
+                - flag(look.licence || look.thanks, 4.0)
+                - flag(look.prose, 3.0)
+                - flag(words < 2.0, 2.0)
+                - flag(words > 25.0, 4.0)
+                - flag(known.template, 2.0)
+        }
+        Names => {
+            look.names * 6.0 - 3.0 + flag(look.known_names, 7.0)
+                - flag(look.place && look.names < 1.0, 1.5)
+                - flag(look.country, 1.5)
+                - flag(look.only_mail, 4.0)
+                - flag(look.date, 4.0)
+                - flag(look.old, 3.0)
+                - flag(look.web, 3.0)
+                - flag(numbered(look), 3.0)
+                - flag(look.prose, 3.0)
+                - flag(look.licence || look.thanks, 4.0)
+                - flag(heading, 6.0)
+                - flag(size > 1.2, 1.5)
+        }
+        Place => {
+            flag(look.place, 3.5) + flag(look.country, 2.5) + flag(numbered(look), 2.0)
+                - flag(look.only_mail, 5.0)
+                - flag(look.known_names && !look.place, 5.0)
+                - flag(look.date && !look.place, 4.0)
+                - flag(look.licence || look.thanks, 4.0)
+                - flag(look.prose && !look.place, 2.0)
+                - flag(look.prose && words > 45.0, 4.0)
+                - flag(size > 0.8, 2.0)
+                - flag(look.old && !look.place, 3.0)
+                - flag(look.web, 2.0)
+                - flag(words > 16.0 && !look.place, 2.0)
+                - flag(heading, 6.0)
+                - 0.8
+        }
+        Contact => {
+            flag(look.mail, 3.0)
+                + flag(look.only_mail, 3.0)
+                + flag(words::says_corresponding(&look.text) && words < 40.0, 3.0)
+                + flag(words::orcid(&look.text).is_some(), 4.0)
+                - flag(!look.mail && !words::says_corresponding(&look.text), 5.0)
+                - flag(look.known_names && look.names > 0.5, 2.0)
+                - flag(look.prose && words > 45.0, 5.0)
+                - flag(look.licence, 3.0)
+                - flag(heading, 6.0)
+        }
+        Date => {
+            flag(look.date, 7.0)
+                - 3.0
+                - flag(words > 16.0, 3.0)
+                - flag(look.thanks, 3.0)
+                - flag(heading, 6.0)
+        }
+        Note => {
+            flag(look.mark.as_deref().is_some_and(people::is_symbol), 3.0)
+                + flag(words::says_equal(&look.text), 5.0)
+                + flag(look.thanks && words < 90.0, 4.0)
+                + flag(look.mark.is_some() && look.prose, 1.5)
+                + flag(look.prose && size < -0.2, 0.5)
+                - flag(look.largest && size > 0.5, 5.0)
+                - flag(look.known_names && !look.prose, 3.0)
+                - flag(words > 90.0, 3.0)
+                - flag(heading, 6.0)
+                - 1.0
+        }
+        Label => {
+            flag(look.old, 5.0)
+                + flag(look.web, 4.0)
+                + flag(look.licence, 5.0)
+                + flag(is_shouted(&look.text), 1.0)
+                + flag(look.text.contains('·') && !look.mail, 0.5)
+                - flag(look.known_names, 4.0)
+                - flag(size > 1.0, 2.0 * size)
+                - flag(look.prose && !look.licence, 4.0)
+                - flag(look.names > 0.9, 1.0)
+                - flag(look.mark.is_some() && !look.old, 2.0)
+                - flag(words > 25.0 && !look.licence, 3.0)
+                - flag(heading, 6.0)
+        }
+        Abstract => {
+            flag(look.part, 5.0) + flag(look.prose, 2.0) + flag(words > 45.0, 2.0)
+                - flag(words < 8.0 && !look.part, 1.5)
+                - flag(look.largest && size > 0.5, 6.0)
+                - flag(contact, 2.0)
+                - flag(look.known_names && words < 40.0, 4.0)
+                - flag(look.licence, 4.0)
+                - flag(look.date && words < 12.0, 4.0)
+                - flag(look.thanks && words < 60.0, 1.0)
+                - flag(heading, 6.0)
+        }
+        Keywords | Codes => {
+            flag(tag == Codes && look.codes, 9.0) - flag(look.prose, 3.0)
+                - flag(size > 0.6, 4.0)
+                - flag(contact, 3.0)
+                - flag(look.known_names, 5.0)
+                - flag(look.date, 3.0)
+                - flag(heading, 6.0)
+                - 1.0
+        }
+        Extra => {
+            flag(look.prose, 1.0) - flag(contact, 2.0) - flag(look.known_names, 3.0)
+                - flag(size > 0.6, 5.0)
+        }
+        Body => {
+            flag(look.prose, 3.0) + flag(words > 45.0, 1.0) + flag(heading, 6.0)
+                - flag(!item.from_body, 40.0)
+                - flag(!look.prose && !heading, 1.0)
+                - flag(look.known_names && words < 40.0, 6.0)
+                - flag(line.size > 0.0 && size.abs() > 0.15, 2.0)
+        }
+    }
+}
+
+fn line_italic(item: &Item) -> bool {
+    item.spot.as_ref().is_some_and(|s| s.italic)
+}
+
+/// `1 University of X`, not `* Contact`.
+fn numbered(look: &Look) -> bool {
+    look.mark.as_deref().is_some_and(|m| !people::is_symbol(m))
+}
+
+/// Whether a line is all capitals.
+fn is_shouted(text: &str) -> bool {
+    text.chars().any(char::is_uppercase) && !text.chars().any(char::is_lowercase)
+}
+
+/// Where a role stands on the way down the page.
+fn rank(tag: Tag) -> i32 {
+    match tag {
+        Label => 0,
+        Title => 1,
+        Subtitle => 2,
+        Names | Place | Contact | Date | Note => 3,
+        Abstract | Keywords | Codes | Extra => 4,
+        Body => 5,
+    }
+}
+
+/// Points for one role after another.
+fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag)) -> f64 {
+    let ((a, la, before), (b, lb, after)) = (from, to);
+    let near = a.par == b.par;
+    let same_look = alike(a, b);
+    let headed = lb.lead.is_some();
+    match (before, after) {
+        (Body, Body) => 0.5,
+        (Body, _) => -100.0,
+        (Title, Title) => {
+            if same_look {
+                2.0
+            } else {
+                -8.0
+            }
+        }
+        (_, Title) => match rank(before) {
+            0 => 0.0,
+            // Names may stand above the title, not much else.
+            3 => -5.0,
+            _ => -12.0,
+        },
+        (Title | Subtitle, Subtitle) => {
+            if before == Subtitle && !same_look {
+                -6.0
+            } else {
+                0.0
+            }
+        }
+        (_, Subtitle) => -12.0,
+        // Text goes on under its heading.
+        (Abstract, Abstract) if headed || lb.part => 0.0,
+        (Abstract, Abstract) => {
+            if near || la.lead.is_some_and(|(_, bare)| bare) {
+                4.0
+            } else if same_look && a.from_body == b.from_body {
+                1.5
+            } else {
+                -2.0
+            }
+        }
+        (Extra | Keywords | Codes, _) if before == after && !headed => {
+            if near || la.lead.is_some_and(|(_, bare)| bare) {
+                5.0
+            } else if before == Extra && same_look && a.boxes == b.boxes {
+                1.0
+            } else {
+                -3.0
+            }
+        }
+        // Without its word, an abstract has to look like one.
+        (_, Abstract) if !headed => match before {
+            Names | Place | Contact | Date | Note | Title | Subtitle => {
+                if lb.part {
+                    0.0
+                } else if set_off(b) {
+                    1.0
+                } else {
+                    -2.0
+                }
+            }
+            _ => -4.0,
+        },
+        (_, Keywords | Codes | Extra) if !headed => {
+            if lb.codes {
+                0.0
+            } else {
+                -8.0
+            }
+        }
+        (Abstract, Body) => {
+            if near {
+                -6.0
+            } else if la.lead.is_some_and(|(_, bare)| bare) {
+                -8.0
+            } else if same_look {
+                -1.0
+            } else {
+                1.5
+            }
+        }
+        (_, Body) if near => -6.0,
+        (_, Body) => {
+            if rank(before) == 4 {
+                0.0
+            } else {
+                -1.5
+            }
+        }
+        (Title, Names) => 1.0,
+        (Names, Names) => {
+            if near || same_look {
+                0.5
+            } else {
+                -1.0
+            }
+        }
+        // What stands under a name in another look is where they work.
+        (Names, Place) => {
+            if same_look && a.cell.is_none() {
+                0.0
+            } else {
+                1.2
+            }
+        }
+        (Place, Place) => {
+            if near || same_look {
+                1.0
+            } else {
+                0.0
+            }
+        }
+        (Place, Names) => {
+            if near && a.cell == b.cell {
+                -1.5
+            } else {
+                0.0
+            }
+        }
+        (Label, Label) => 0.3,
+        (_, Label) => match rank(before) {
+            1 | 2 => -2.0,
+            _ => -0.5,
+        },
+        _ => match rank(after) - rank(before) {
+            // Notes at the foot of the abstract.
+            d if d < 0 => match after {
+                Names => -4.0,
+                Place => -2.0,
+                _ => -0.8,
+            },
+            0 => 0.0,
+            d => -0.2 * f64::from(d - 1),
+        },
+    }
+}
+
+/// Whether two pieces are set alike.
+fn alike(a: &Item, b: &Item) -> bool {
+    match (a.line(), b.line()) {
+        (Some(x), Some(y)) => {
+            let size = (x.size - y.size).abs() < 0.05;
+            let left = match (&a.spot, &b.spot) {
+                (Some(p), Some(q)) if !a.centered && !b.centered && p.page == q.page => {
+                    (p.x.start - q.x.start).abs() < 25.0
+                        || a.par == b.par
+                }
+                _ => true,
+            };
+            let short = |l: &super::page::Line| tokens(&plain(&l.body)).len() < 30;
+            let bold = x.bold == y.bold || !short(x) || !short(y);
+            size && left && bold && a.boxes == b.boxes && a.centered == b.centered
+        }
+        _ => a.boxes == b.boxes,
+    }
+}
+
+/// Whether a paragraph is set apart as abstracts are.
+fn set_off(item: &Item) -> bool {
+    item.set_off
+}
+
+/// The best reading of the page. `sure` holds the pieces of a title that is
+/// known word for word.
+pub fn read(items: &[Item], looks: &[Look], known: &Known, sure: Option<std::ops::Range<usize>>) -> Vec<Tag> {
+    if items.is_empty() {
+        return Vec::new();
+    }
+    let certain = |at: usize| sure.as_ref().map(|r| r.contains(&at));
+    let first = |tag: Tag| match rank(tag) {
+        0 | 1 => 0.0,
+        3 => -2.0,
+        2 => -12.0,
+        4 => -2.0,
+        _ => -3.0,
+    };
+    let mut best: Vec<f64> = TAGS
+        .iter()
+        .map(|&t| first(t) + points(&items[0], &looks[0], t, known, certain(0)))
+        .collect();
+    let mut from: Vec<[usize; TAGS.len()]> = vec![[0; TAGS.len()]];
+    for at in 1..items.len() {
+        let mut next = Vec::with_capacity(TAGS.len());
+        let mut back = [0; TAGS.len()];
+        for (n, &tag) in TAGS.iter().enumerate() {
+            let own = points(&items[at], &looks[at], tag, known, certain(at));
+            let here = (&items[at], &looks[at], tag);
+            let (prev, score) = TAGS
+                .iter()
+                .enumerate()
+                .map(|(p, &t)| {
+                    (p, best[p] + step((&items[at - 1], &looks[at - 1], t), here))
+                })
+                .fold((0, f64::NEG_INFINITY), |a, b| if b.1 > a.1 { b } else { a });
+            next.push(score + own);
+            back[n] = prev;
+        }
+        best = next;
+        from.push(back);
+    }
+    let mut at = (0..TAGS.len())
+        .fold(0, |a, b| if best[b] > best[a] { b } else { a });
+    let mut out = Vec::with_capacity(items.len());
+    for back in from.iter().rev() {
+        out.push(TAGS[at]);
+        at = back[at];
+    }
+    out.reverse();
+    out
+}

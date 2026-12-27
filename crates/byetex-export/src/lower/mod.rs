@@ -42,7 +42,7 @@ pub struct Captured<'a> {
     /// Calls that may carry the title page, such as `#show: paper.with(…)`,
     /// the most telling one first.
     pub calls: Vec<front::call::Call>,
-    pub pages: front::shown::Pages<'a>,
+    pub pages: front::layout::Pages<'a>,
 }
 
 /// Shared state for lowering one paper.
