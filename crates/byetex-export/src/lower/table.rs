@@ -437,7 +437,10 @@ pub fn grid(
         return Ok(());
     };
     let seen = ctx.seen;
-    let table = cells(ctx, &grid, styles, locator)?;
+    let mut table = cells(ctx, &grid, styles, locator)?;
+    if ctx.figures > 0 || !ctx.watch.before_headings() {
+        fold_lines(&mut table);
+    }
     if ctx.pseudocode {
         pseudocode_rows(table, out);
         return Ok(());
@@ -474,6 +477,46 @@ pub fn grid(
     }
     ctx.mark(out, super::front::CELLS_END);
     Ok(())
+}
+
+/// A row with nothing but a line in it is a rule between its neighbours.
+fn fold_lines(table: &mut ir::Table) {
+    let columns = table.columns.len();
+    if columns < 2 {
+        return;
+    }
+    let mut y = 0;
+    while table.rows.len() > 2 && y < table.rows.len() {
+        let cells = &table.rows[y].cells;
+        let mut lines = Vec::new();
+        for cell in cells {
+            match cell.body.as_slice() {
+                [Block::Rule] => lines.push((cell.x, cell.x + cell.colspan.max(1))),
+                [] => {}
+                _ => lines.clear(),
+            }
+        }
+        let filled = cells.iter().filter(|c| !c.body.is_empty()).count();
+        let spanned = table.rows[..y].iter().enumerate().any(|(i, row)| {
+            let reaches = |c: &ir::Cell| i + c.rowspan > y;
+            row.cells.iter().any(reaches)
+        });
+        if lines.is_empty() || lines.len() != filled || spanned {
+            y += 1;
+            continue;
+        }
+        let covered: usize = lines.iter().map(|(from, to)| to - from).sum();
+        table.rows.remove(y);
+        table.rules.remove(y);
+        if table.rules[y] == ir::RowRule::None {
+            table.rules[y] = if covered >= columns {
+                ir::RowRule::Full { heavy: false }
+            } else {
+                ir::RowRule::Partial(lines)
+            };
+        }
+        table.header_rows -= usize::from(y < table.header_rows);
+    }
 }
 
 /// Marks text that goes on in the paragraph after it.

@@ -48,7 +48,7 @@ impl Seen {
     }
 
     /// Whether this much in a figure's body makes it a drawing.
-    fn is_figure(self, words: usize) -> bool {
+    fn is_figure(self, words: usize, formulas: usize) -> bool {
         if self.text > 0 {
             return false;
         }
@@ -57,7 +57,7 @@ impl Seen {
             || self.images == 0
                 && (self.shapes > 0 && words <= 150
                     || self.frames > 1 && words <= 40 * self.frames.min(5)
-                    || marks == 1 && words <= 12)
+                    || marks == 1 && words + 2 * formulas <= 12)
     }
 
     /// Outside figures, only what is clearly drawn is taken for a drawing.
@@ -508,7 +508,7 @@ fn body_or_drawing(
     let blocks = ctx.blocks(content, locator, styles)?;
     let seen = ctx.seen.since(mark.seen);
     // Panels are looked at one by one.
-    if seen.is_figure(words(&blocks)) && !has_drawn_cells(&blocks) {
+    if seen.is_figure(words(&blocks), formulas(&blocks)) && !has_drawn_cells(&blocks) {
         mark.undo(ctx);
         if let Some(graphic) = graphic::draw(ctx, content, styles, locator)? {
             ctx.seen.shapes += 1;
@@ -561,6 +561,14 @@ pub fn or_draw<T>(
             Ok(Ok(out))
         }
     }
+}
+
+fn formulas(blocks: &[Block]) -> usize {
+    let mut count = 0;
+    super::front::text::visit(&mut blocks.to_vec(), &mut |line| {
+        count += line.iter().filter(|i| matches!(i, Inline::Math(_))).count();
+    });
+    count
 }
 
 /// Words a reader would see.

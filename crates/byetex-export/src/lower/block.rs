@@ -584,14 +584,7 @@ pub fn block(
         }
     } else if let Some(elem) = child.to_packed::<BoxElem>() {
         if let Some(body) = elem.body.get_ref(styles) {
-            let framed = is_framed(
-                elem.fill.get_ref(styles).as_ref(),
-                elem.stroke
-                    .get_cloned(styles)
-                    .iter()
-                    .filter(|s| matches!(s, Some(Some(_))))
-                    .count(),
-            );
+            let framed = is_framed_box(child, styles);
             whole_or(ctx, child, styles, locator, out, |ctx, locator, out| {
                 ctx.seen.frames += usize::from(framed);
                 let inner = ctx.blocks(body, locator, styles)?;
@@ -661,6 +654,19 @@ fn container(ctx: &Ctx, inner: Vec<Block>, framed: bool, out: &mut Vec<Block>) {
     }
     match theorem::from_block(inner) {
         Ok(theorem) => out.push(Block::Theorem(theorem)),
+        // The lines above and below are what is left of the box.
+        Err(mut inner) if framed && matches!(inner.as_slice(), [Block::Table(_)]) => {
+            if let [Block::Table(table)] = inner.as_mut_slice() {
+                if table.vrules.iter().all(|v| !v) {
+                    for rule in [0, table.rows.len()] {
+                        if let Some(rule @ ir::RowRule::None) = table.rules.get_mut(rule) {
+                            *rule = ir::RowRule::Full { heavy: true };
+                        }
+                    }
+                }
+            }
+            out.extend(inner);
+        }
         // The box around a theorem, a table or a picture is decoration.
         Err(inner)
             if framed
@@ -685,6 +691,14 @@ fn container(ctx: &Ctx, inner: Vec<Block>, framed: bool, out: &mut Vec<Block>) {
         }
         Err(inner) => out.extend(inner),
     }
+}
+
+pub(super) fn is_framed_box(child: &Content, styles: StyleChain) -> bool {
+    child.to_packed::<BoxElem>().is_some_and(|elem| {
+        let stroke = elem.stroke.get_cloned(styles);
+        let sides = stroke.iter().filter(|s| matches!(s, Some(Some(_))));
+        is_framed(elem.fill.get_ref(styles).as_ref(), sides.count())
+    })
 }
 
 /// Lines above and below, or a bar at the side, do not make a box.

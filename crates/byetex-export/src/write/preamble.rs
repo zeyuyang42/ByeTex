@@ -289,6 +289,12 @@ impl Writer<'_> {
                     .into(),
             );
         }
+        if journal.class == "revtex4-2" && journal.columns > 1 && has_float(text) {
+            self.setup.push(
+                "\\makeatletter\\@booleanfalse\\balancelastpage@sw\\makeatother % with floats the last page would run off the paper"
+                    .into(),
+            );
+        }
         if self.paper.section_sign && self.journal.class == "article" {
             self.setup.push(
                 "\\makeatletter\\ifdefined\\@seccntformat\\let\\@seccntplain\\@seccntformat\n  \

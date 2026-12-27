@@ -695,6 +695,14 @@ fn very_long_words_can_break() {
             "cluster\u{2011}\\nobreak\\hspace{0pt}randomised trial, non\u{2011}zero",
         ],
     );
+    let tex = text(
+        "ieee",
+        "The 2-phenylcyclopropanecarboxylic acid, a well-known one--this.",
+    );
+    has(
+        &tex,
+        &["2-\\hspace{0pt}phenylcyclopropanecarboxylic acid, a well-known one--this"],
+    );
 }
 
 #[test]
@@ -1210,4 +1218,20 @@ fn sections_below_a_title_in_a_heading() {
         "= A long title of a paper\nAda Smith\n\n== First\nA.\n=== Deep\nB.\n== Second\nC.",
     );
     has(&tex, &["\\section*{First}", "\\subsection*{Deep}"]);
+}
+
+#[test]
+fn an_equation_in_a_heading_has_its_word() {
+    let tex = text(
+        "ieee",
+        "#set math.equation(numbering: \"(1)\")\n= One\n$ a = b $ <e>\nBy @e it is.\n== Proof of @e\nA. It gives 0.41(25.1/(1·230000·0.167)) for it.",
+    );
+    has(
+        &tex,
+        &[
+            "By \\eqref{e}",
+            "{Proof of Equation~\\eqref{e}}",
+            "(25.1/(1·\\allowbreak 230000·\\allowbreak 0.167))",
+        ],
+    );
 }

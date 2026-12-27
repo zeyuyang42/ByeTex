@@ -919,3 +919,47 @@ fn many_figures_share_pages_with_text() {
     );
     lacks(&run_for(one, "elsevier"), &["topfraction"]);
 }
+
+#[test]
+fn the_last_page_of_revtex_with_floats_is_not_balanced() {
+    let sw = "\\@booleanfalse\\balancelastpage@sw";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("p.typ");
+    let tex = |body: &str| {
+        std::fs::write(&path, body).unwrap();
+        let options = Options {
+            journal: "prl".into(),
+            ..Options::default()
+        };
+        export(&path, &options).unwrap().tex
+    };
+    assert!(tex("#figure(table(columns: 2)[a][b], caption: [T.])").contains(sw));
+    assert!(!tex("Text.").contains(sw));
+}
+
+#[test]
+fn a_framed_protocol_is_live() {
+    let out = run("#set math.equation(numbering: \"(1)\")\n$ a = b $ <eq>\n\
+         #figure(rect(stroke: .5pt, grid(columns: 3, gutter: 6pt,\n\
+           [*Server* $(s, r)$], [], [*Client* $(p, x)$],\n\
+           grid.cell(colspan: 3, line(length: 100%)),\n\
+           $h <- H(x)$, [], $h <- H(x)$,\n\
+           $y <- h^s$, $-->$, $Y <- y^2$,\n\
+           [], [], [check @eq])), caption: [A protocol.])");
+    has(
+        &out,
+        &[
+            "\\toprule\n\\textbf{Server}",
+            "\\midrule\n$h",
+            "check \\eqref{eq} \\\\\n\\bottomrule",
+        ],
+    );
+}
+
+#[test]
+fn a_prompt_in_a_box_keeps_its_frame() {
+    let out = run(
+        "#figure(box(stroke: 1pt, inset: 6pt, fill: luma(240))[*System:* You are a judge of answers. \\ *User:* Which one is better, A or B?], caption: [A prompt.])",
+    );
+    has(&out, &["\\fbox{\\parbox", "\\textbf{System:} You are"]);
+}

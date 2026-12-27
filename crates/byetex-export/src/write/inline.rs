@@ -213,6 +213,7 @@ impl Writer<'_> {
     pub fn heading(&mut self, body: &[Inline]) -> (String, String) {
         let body = &crate::journals::parts::uncolored(body);
         let around = std::mem::replace(&mut self.roman, false);
+        self.in_heading = true;
         let mut text = String::new();
         let mut short = String::new();
         let mut notes = false;
@@ -239,6 +240,7 @@ impl Writer<'_> {
             short.push_str(&part);
         }
         self.roman = around;
+        self.in_heading = false;
         text = self.keep_case(text);
         short = self.keep_case(short);
         let option = if notes {
@@ -841,6 +843,8 @@ impl Writer<'_> {
         let words = self.journal.words;
         let house = match &r.target {
             _ if self.lang() != "en" => None,
+            // `Derivation of (3)` alone says little.
+            RefTarget::Equation if self.in_heading => None,
             RefTarget::Figure(FigureKind::Image) => words.figure,
             RefTarget::Figure(FigureKind::Table) => words.table,
             RefTarget::Heading { .. } => words.section,

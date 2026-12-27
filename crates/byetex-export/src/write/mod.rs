@@ -64,6 +64,7 @@ pub struct Writer<'a> {
     /// The text around is upright and of normal weight, and the class has the
     /// same digits in formulas.
     roman: bool,
+    in_heading: bool,
     /// Some reference prints a section number.
     refers_to_sections: bool,
     /// The lowest level of heading among them.
@@ -274,6 +275,7 @@ impl<'a> Writer<'a> {
             equation_numbers: Default::default(),
             italic: false,
             roman: false,
+            in_heading: false,
             refers_to_sections: false,
             deepest_section: 0,
             counts: [0; 3],
@@ -671,9 +673,10 @@ impl Writer<'_> {
 
 /// Places where a very long word may end a line: after the strokes of
 /// `glass/ITO/perovskite/Au`, and inside the parts of `cluster‑randomised`.
+/// LaTeX does not divide `2-phenylcyclopropanecarboxylic` but at its hyphen.
 fn with_breaks(text: &str) -> String {
     const HYPHEN: char = '\u{2011}';
-    if !text.contains(['/', HYPHEN]) {
+    if !text.contains(['/', '-', '·', HYPHEN]) {
         return text.to_string();
     }
     let mut out = String::with_capacity(text.len());
@@ -688,6 +691,18 @@ fn with_breaks(text: &str) -> String {
         } else if long && word.contains(HYPHEN) {
             // The words on both sides can be hyphenated, but not cut here.
             out.push_str(&word.replace(HYPHEN, "\u{2011}\\nobreak\\hspace{0pt}"));
+        } else if long && word.contains('·') && !word.contains(['\\', '{']) {
+            // `25.1/(1·230000·0.167)`, typed as text.
+            out.push_str(&word.replace('·', "·\\allowbreak "));
+        } else if long && plain && word.contains('-') {
+            let mut parts = word.split('-');
+            out.push_str(parts.next().unwrap_or_default());
+            for part in parts {
+                // Names keep whole.
+                let letters = part.chars().take_while(|c| c.is_lowercase()).count();
+                out.push_str(if letters > 11 { "-\\hspace{0pt}" } else { "-" });
+                out.push_str(part);
+            }
         } else {
             out.push_str(word);
         }

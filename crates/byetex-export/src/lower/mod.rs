@@ -300,7 +300,13 @@ impl Ctx<'_, '_> {
             locator,
             styles,
             |ctx, pairs, inline, locator| {
-                if inline {
+                // A `box` that is all of a figure is as good as a `block`.
+                let boxed = ctx.figures > 0 && ctx.share == 1.0 && {
+                    let mut seen = pairs.iter().filter(|(c, _)| !c.is::<TagElem>());
+                    matches!((seen.next(), seen.next()),
+                        (Some((c, styles)), None) if block::is_framed_box(c, *styles))
+                };
+                if inline && !boxed {
                     let mut out = Vec::new();
                     block::par(ctx, &mut out, |ctx| inline::inlines(ctx, pairs, locator))?;
                     Ok(out)
