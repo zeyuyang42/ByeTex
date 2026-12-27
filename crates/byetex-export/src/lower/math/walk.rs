@@ -852,6 +852,13 @@ fn text(ctx: &mut Ctx, content: &str, styles: StyleChain, out: &mut Out) {
     let unit = scale(size);
     let italic = styles.get(EquationElem::italic).or(Some(false));
     let bold = styles.get(EquationElem::bold) || Look::of(styles).bold;
+    if let (Some(tex), false) = (figures(content, out), bold) {
+        let mut item = Item::new(Body::Tex(tex), MathClass::Normal, size, color);
+        let width = content.chars().count() as f32 * 0.45 * unit;
+        item.extent = Extent::new(width, 0.7 * unit, 0.2 * unit);
+        out.push(Raw::Item(Box::new(item)));
+        return;
+    }
     let variant = styles.get(EquationElem::variant);
 
     let number = content.chars().any(|c| c.is_ascii_digit())
@@ -945,6 +952,61 @@ fn text(ctx: &mut Ctx, content: &str, styles: StyleChain, out: &mut Out) {
     item.spaced = true;
     item.extent = extent;
     out.push(Raw::Item(Box::new(item)));
+}
+
+/// A number written as text, such as `0,5`, `−40`, `10 000`, or the decimal
+/// comma of one, as maths.
+fn figures(content: &str, before: &Out) -> Option<String> {
+    if content == "," {
+        return Some("{,}".into());
+    }
+    let bare = content.trim_start_matches(['−', '-', '+', '±']);
+    let signs = content.chars().count() - bare.chars().count();
+    let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+    let plain = signs == 0 && bare.chars().all(|c| c.is_ascii_digit() || c == '.');
+    if signs > 1 || plain || !digit(bare.chars().next()) || !digit(bare.chars().last()) {
+        return None;
+    }
+    let mut tex = String::new();
+    if signs == 1 {
+        let sign = match content.chars().next()? {
+            '±' => "\\pm",
+            '+' => "+",
+            _ => "-",
+        };
+        // Between two things it would be taken for an operation.
+        let prev = before.iter().rev().find(|r| !matches!(r, Raw::Space));
+        let alone = match prev {
+            Some(Raw::Item(p)) => matches!(
+                p.rclass,
+                MathClass::Relation | MathClass::Opening | MathClass::Punctuation
+            ),
+            _ => true,
+        };
+        tex = if alone {
+            sign.into()
+        } else {
+            format!("{{{sign}}}")
+        };
+        if sign.ends_with('m') && alone {
+            tex.push(' ');
+        }
+    }
+    let mut last = '0';
+    for c in bare.chars() {
+        match c {
+            '0'..='9' => tex.push(c),
+            '.' => tex.push('.'),
+            ',' => tex.push_str("{,}"),
+            '\u{2009}' | '\u{202f}' => tex.push_str("\\,"),
+            _ => return None,
+        }
+        if !c.is_ascii_digit() && !last.is_ascii_digit() {
+            return None;
+        }
+        last = c;
+    }
+    Some(tex)
 }
 
 /// Words as LaTeX text; signs in them are set as maths.
