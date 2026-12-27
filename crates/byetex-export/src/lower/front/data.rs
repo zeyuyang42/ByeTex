@@ -231,6 +231,11 @@ pub fn fill(
     }
     people.share();
     notes(&mut people);
+    for line in std::mem::take(&mut people.later) {
+        if !people.ids_by_name(&line) {
+            front.unplaced.push(vec![Inline::Text(line)]);
+        }
+    }
     mails.append(&mut people.open);
     let mut open = people.mails(mails, None);
     correspondence(&mut people, corresponding, &mut open);
@@ -623,6 +628,15 @@ fn crowd(people: &mut People, data: Data) {
                             vec![("name".into(), Data::text(&key)), ("email".into(), value)],
                         )
                     }
+                    // By what they do: `editors: (record, record)`.
+                    Data::List(items)
+                        if !items.is_empty()
+                            && items.iter().all(|i| {
+                                matches!(i, Data::Map(f) if f.iter().any(|(k, _)| is_name_key(k)))
+                            }) =>
+                    {
+                        crowd(people, Data::List(items));
+                    }
                     value => person(
                         people,
                         vec![
@@ -820,6 +834,8 @@ fn person(people: &mut People, fields: Vec<(String, Data)>) {
                 let text = value.plain();
                 who.author.orcid = words::orcid(&text).or(Some(text));
             }
+            // `site: "North College"` is where somebody works.
+            Some(Role::Url) if words::is_place(&value.plain()) => places.push((key, value)),
             Some(Role::Url) => {
                 let url = match &value {
                     Data::Text(t) => t.iter().find_map(|i| match i {

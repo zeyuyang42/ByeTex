@@ -837,7 +837,10 @@ fn furniture(line: &str) -> String {
         && words
             .iter()
             .all(|w| ["page", "of", "seite", "von", "sur"].contains(&w.as_str()) || w.parse::<u32>().is_ok());
-    if !word || page || words.len() > 60 {
+    // A footnote that reaches down here.
+    let note = line.starts_with(|c: char| c.is_ascii_digit())
+        && line.trim_start_matches(|c: char| c.is_ascii_digit()).starts_with(char::is_alphabetic);
+    if !word || page || note || words.len() > 60 {
         return String::new();
     }
     line.trim().to_string()

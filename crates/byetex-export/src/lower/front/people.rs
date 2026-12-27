@@ -23,6 +23,10 @@ pub struct People {
     pub groups: Vec<(std::ops::Range<usize>, usize)>,
     /// E-mails that fit nobody.
     pub open: Vec<String>,
+    /// Lines about people that can be read once everybody is known.
+    pub later: Vec<String>,
+    /// What only the old page needs.
+    pub asides: Vec<String>,
     /// Hosts at which everybody is `first.last`.
     pub patterns: Vec<String>,
     /// Affiliations that became part of another one.
@@ -161,6 +165,43 @@ impl People {
         open
     }
 
+    /// Reads `AB, 0000-0001-…; CD, 0000-0002-…`. Returns whether everybody
+    /// was found.
+    pub fn ids_by_name(&mut self, line: &str) -> bool {
+        let listed: Vec<(String, String)> = words::orcids(line).collect();
+        let mut all = !listed.is_empty();
+        for (id, name) in listed {
+            let mut named = self
+                .persons
+                .iter_mut()
+                .filter(|p| refers(&name, &p.author.name));
+            match (named.next(), named.next()) {
+                (Some(person), None) => person.author.orcid = Some(id),
+                _ => all = false,
+            }
+        }
+        all
+    }
+
+    /// The same address in a second language, under the same number. The
+    /// class has room for one; the other is kept as a comment.
+    fn translated(&mut self) {
+        for at in 1..self.affiliations.len() {
+            let line = describe(&self.affiliations[at]);
+            let same = self.ids[..at].iter().enumerate().any(|(i, ids)| {
+                let other = describe(&self.affiliations[i]);
+                !ids.is_empty()
+                    && self.ids[at].iter().any(|id| ids.contains(id))
+                    && is_latin(&other) != is_latin(&line)
+            });
+            if same {
+                self.asides.push(line);
+                self.ids[at].clear();
+                self.gone.push(at);
+            }
+        }
+    }
+
     /// Affiliations without any author.
     pub fn unused(&self) -> Vec<usize> {
         (0..self.affiliations.len())
@@ -179,6 +220,7 @@ impl People {
     /// address has its authors for sure.
     pub fn settle(&mut self) -> bool {
         let mut sure = true;
+        self.translated();
         let before: Vec<bool> = self
             .persons
             .iter()
@@ -293,6 +335,11 @@ impl People {
         front
             .unplaced
             .extend(open.into_iter().map(|m| vec![Inline::Text(m)]));
+        for line in std::mem::take(&mut self.asides) {
+            if !front.asides.contains(&line) {
+                front.asides.push(line);
+            }
+        }
         front.affiliations = self.affiliations;
         front.authors = self.persons.into_iter().map(|p| p.author).collect();
         sure
@@ -385,6 +432,44 @@ pub fn byline(line: &str) -> Option<Vec<(String, String)>> {
         name.contains(' ') && place.split_whitespace().count() <= 14 && !place.ends_with('.')
     });
     (placed && good).then_some(out)
+}
+
+/// Whether text is in Latin letters.
+pub fn is_latin(text: &str) -> bool {
+    let mut letters = text.chars().filter(|c| c.is_alphabetic());
+    letters.all(|c| (c as u32) < 0x250 || (0x1E00..0x1F00).contains(&(c as u32)))
+}
+
+/// People with their degrees and places, each as the lines of an address:
+/// `Prof A. Bee, PhD (North College), a@x.org; Dr C. Dee (Old Museum)`.
+pub fn placed(line: &str) -> Option<Vec<Vec<String>>> {
+    let mut out = Vec::new();
+    for part in line.split(';').map(str::trim).filter(|p| !p.is_empty()) {
+        let (name, rest) = part.split_once(" (")?;
+        let (place, rest) = rest.split_once(')')?;
+        let (first, degrees) = name.split_once(", ").unwrap_or((name, ""));
+        let short = |d: &str| {
+            is_known_degree(d) || d.chars().all(|c| c.is_uppercase() || !c.is_alphabetic())
+        };
+        let fits = words::is_name(first)
+            && words::without_title(first).contains(' ')
+            && degrees.split(", ").all(|d| d.is_empty() || short(d));
+        if !fits {
+            return None;
+        }
+        let mut lines = vec![name.to_string(), place.to_string()];
+        let (mails, more) = words::emails(rest);
+        if more.chars().any(char::is_alphanumeric) {
+            return None;
+        }
+        lines.extend(mails);
+        out.push(lines);
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+fn is_known_degree(text: &str) -> bool {
+    words::is_degree(text)
 }
 
 /// An affiliation on one line.
@@ -545,11 +630,22 @@ fn tidy(name: &str) -> String {
     squeeze(&name)
 }
 
+/// `FRCX` after `PhD`: one more degree, even if we do not know it.
+fn goes_on(person: &Person, text: &str) -> bool {
+    let behind = person.author.name.rsplit_once(", ").map(|(_, d)| d);
+    behind.is_some_and(words::is_degree)
+        && !text.contains(' ')
+        && (2..=8).contains(&text.chars().count())
+        && text.chars().skip(1).any(char::is_uppercase)
+}
+
 /// What a line of authors is made of.
 enum Piece {
     Text(String),
     Mark(String),
     Note(Vec<Block>),
+    /// The name of a footnote that several persons share.
+    Key(String),
     Email(String),
     Orcid(String),
     Url(String),
@@ -571,7 +667,7 @@ pub fn persons(body: &[Inline]) -> Vec<Person> {
             if let Some(last) = out.last_mut() {
                 last.marks.append(&mut current.marks);
             }
-        } else if words::is_degree(text) {
+        } else if words::is_degree(text) || out.last().is_some_and(|p| goes_on(p, text)) {
             if let Some(last) = out.last_mut() {
                 last.author.name.push_str(&format!(", {text}"));
                 last.marks.append(&mut current.marks);
@@ -617,6 +713,7 @@ pub fn persons(body: &[Inline]) -> Vec<Person> {
                 name.push_str(&t);
             }
             Piece::Mark(m) => current.marks.extend(marks_of(&m)),
+            Piece::Key(k) => current.marks.push(k),
             Piece::Email(m) => current.author.email = Some(m),
             Piece::Orcid(o) => current.author.orcid = Some(o),
             Piece::Url(u) => current.author.url = Some(u),
@@ -659,7 +756,11 @@ fn cut(body: &[Inline], out: &mut Vec<Piece>) {
                 }
             }
             Inline::Math(m) => out.push(Piece::Mark(math_mark(m))),
-            Inline::Footnote { body, .. } => out.push(Piece::Note(body.clone())),
+            Inline::Footnote { body, label } => {
+                out.push(Piece::Note(body.clone()));
+                out.extend(label.clone().map(|l| Piece::Key(format!("note {l}"))));
+            }
+            Inline::FootnoteRef(label) => out.push(Piece::Key(format!("note {label}"))),
             Inline::Link { url, body } => {
                 let text = text::plain(body);
                 if let Some(id) = words::orcid(url) {
@@ -840,6 +941,7 @@ pub fn read_note(person: &mut Person, people_affiliations: &mut Vec<(Affiliation
             continue;
         }
         if words::is_place(sentence)
+            && !words::is_status(sentence)
             && sentence.split_whitespace().count() <= 16
             && !is_sentence(sentence)
         {
@@ -873,6 +975,12 @@ fn is_sentence(text: &str) -> bool {
         "unterstützt",
         "financé",
         "work",
+        "are",
+        "were",
+        "views",
+        "ist",
+        "sind",
+        "est",
     ]
     .iter()
     .any(|w| words.iter().any(|t| t == w))

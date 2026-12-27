@@ -68,6 +68,12 @@ pub struct Look {
     /// Where somebody is now, or what else is true of him.
     pub status: bool,
     pub orcid: bool,
+    /// Names that carry marks, as in no title.
+    pub marked: bool,
+    /// How many places with marks of their own the line has.
+    pub places: usize,
+    /// The paragraph before `Introduction.` typed in bold.
+    pub summary: bool,
     /// Set like the text of the paper, and how many paragraphs are.
     pub plain: usize,
     /// From 0 to 1.
@@ -138,7 +144,12 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
             let text = squeeze(&plain(&line.body));
             let count = tokens(&text).len();
             let found = lead(line);
-            let source = |i: &Item| i.line().is_some() && i.text().starts_with(['—', '–', '―']);
+            let source = |i: &Item| {
+                let text = i.text();
+                i.line().is_some()
+                    && text.starts_with(['—', '–', '―'])
+                    && text.chars().any(char::is_alphabetic)
+            };
             let next = items.get(at + 1);
             let beside = next.filter(|n| n.par == item.par || n.boxes == item.boxes);
             let epigraph = count <= 60
@@ -153,6 +164,22 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
             let mut without = line.body.clone();
             super::page::without_head(&mut without);
             let names = name_share(&without);
+            let marked = names > 0.9 && {
+                let found = people::persons(&without);
+                found.iter().any(|p| !p.marks.is_empty())
+            };
+            let own = super::page::marked_parts(&line.body);
+            let own = own.iter().filter(|(m, p)| m.is_some() && words::is_place(&plain(p)));
+            let first = |i: &Item| {
+                i.line().is_some_and(|l| opens_part(l) && !l.bold && starts_paper(&i.text()))
+            };
+            let unlabelled = |i: &Item| {
+                i.line().is_some_and(|l| {
+                    lead(l).is_none() && !opens_part(l) && tokens(&i.text()).len() >= 25
+                })
+            };
+            let summary = next.is_some_and(|n| first(n) && unlabelled(item));
+            let opened = first(item) && at > 0 && unlabelled(&items[at - 1]);
             let orcid = words::orcid(&text).is_some() || words::orcids(&text).next().is_some();
             let (mails, rest) = super::page::line_mails(&line.body);
             let folded = fold(&text);
@@ -163,13 +190,19 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 largest: line.size > 0.0 && (line.size - top).abs() < 0.05,
                 part: opens_part(line),
                 names,
-                section: count <= 8
-                    && (line.bold || line.size > usual * 1.05)
-                    && words::is_section(&text),
+                section: opened
+                    || count <= 8
+                        && (line.bold || line.size > usual * 1.05)
+                        && words::is_section(&text),
+                marked,
+                places: own.count(),
+                summary,
                 reference: words::is_reference(&text),
                 status: words::is_status(&super::page::leading_mark(&text).1),
                 orcid,
-                byline: people::byline(&text).is_some(),
+                // `La Quebrada, Perú` below a name is no person.
+                byline: people::byline(&text)
+                    .is_some_and(|b| item.cell.is_none() || b.iter().any(|(_, p)| words::is_place(p))),
                 post: words::is_post(&text),
                 street: !orcid && words::is_street(&rest),
                 dedication: words::is_dedication(&text),
@@ -246,6 +279,7 @@ fn name_share(body: &[Inline]) -> f64 {
         let name = &p.author.name;
         let count = name.split_whitespace().count();
         match words::is_name(name) {
+            false if found.len() > 2 && words::is_group(name) => 1.0,
             true if count >= 2 || !p.marks.is_empty() => 1.0,
             true if name.contains(['.', '-']) || found.len() > 2 => 0.7,
             true => 0.4,
@@ -273,6 +307,12 @@ fn names_out(rest: &str) -> String {
 fn ends_in_country(text: &str) -> bool {
     let last = text.rsplit(',').next().unwrap_or_default();
     words::is_country(last.trim().trim_end_matches('.'))
+}
+
+/// `Introduction. Coffee contains`: the text of the paper, not of its abstract.
+fn starts_paper(text: &str) -> bool {
+    let head = text.split(['.', ':']).next().unwrap_or_default();
+    words::is_section(head)
 }
 
 fn is_web(text: &str) -> bool {
@@ -366,6 +406,7 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 - flag(words > 30.0, (words - 30.0) * 0.3)
                 - flag(look.known_names, 6.0)
                 - flag(look.names > 0.9 && size < 1.0 && look.mark.is_none(), 2.0)
+                - flag(look.marked, 10.0)
                 - flag(contact, 5.0)
                 - flag(look.date && words < 8.0, 3.0)
                 - flag(look.old && size < 1.0, 3.0)
@@ -414,7 +455,9 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
             flag(look.place, 3.5)
                 + flag(look.country, 2.5)
                 + flag(numbered(look), 2.0)
+                + flag(look.places > 1, 9.0)
                 + flag(look.post, 3.0)
+                - flag(look.marked, 6.0)
                 + flag(look.street, 3.0)
                 - flag(look.only_mail, 5.0)
                 - flag(look.known_names && !look.place, 5.0)
@@ -482,6 +525,8 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
         }
         Abstract => {
             flag(look.part, 5.0)
+                + flag(look.summary, 9.0)
+                - flag(look.places > 1, 6.0)
                 + flag(look.prose, 2.0)
                 + flag(words > 45.0, 2.0)
                 // One plain paragraph above the first section is a summary,

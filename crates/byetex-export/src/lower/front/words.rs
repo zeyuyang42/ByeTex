@@ -245,6 +245,10 @@ const ROLES: &[(Role, &[&str])] = &[
             "korrespondenzautor",
             "korrespondenzautorin",
             "korrespondierend",
+            "authorforcorr",
+            "authorforcorrespondence",
+            "corrauthor",
+            "correspondingemail",
             "autordecorrespondencia",
             "autoradecorrespondencia",
             "correspondencia",
@@ -912,7 +916,10 @@ pub const FILLER: &[&str] = &[
 /// Whether a note names the corresponding author.
 pub fn says_corresponding(text: &str) -> bool {
     let text = text.to_lowercase();
-    ["correspond", "korrespond", "to whom", "contact author"]
+    [
+        "correspond", "korrespond", "to whom", "contact author", "通信作者", "通讯作者",
+        "通訊作者", "責任著者", "교신저자",
+    ]
         .iter()
         .any(|w| text.contains(w))
 }
@@ -957,6 +964,11 @@ pub const STAGES: &[(&str, Stage)] = &[
     ("aanvaard", Stage::Accepted),
     ("geliş", Stage::Received),
     ("kabul", Stage::Accepted),
+    ("收稿日期", Stage::Received),
+    ("修回日期", Stage::Revised),
+    ("录用日期", Stage::Accepted),
+    ("接受日期", Stage::Accepted),
+    ("出版日期", Stage::Published),
 ];
 
 /// `Received 3 June 2025; accepted 14 August 2025`, taken apart, and the few
@@ -968,10 +980,10 @@ pub fn history(line: &str) -> Option<(String, Vec<HistoryDate>)> {
     let mut before = String::new();
     let mut found: Vec<HistoryDate> = Vec::new();
     // `收稿日期:2025-10-20` has no space inside.
-    let spaced = line
-        .replace("收稿日期", " received ")
-        .replace("修回日期", " revised ")
-        .replace("录用日期", " accepted ");
+    let mut spaced = line.to_string();
+    for (word, _) in STAGES.iter().filter(|(w, _)| w.contains('日')) {
+        spaced = spaced.replace(word, &format!(" {word} "));
+    }
     for word in spaced.split_whitespace() {
         let bare = word.trim_matches(|c: char| !c.is_alphanumeric());
         let bare = bare.to_lowercase();
@@ -1218,7 +1230,8 @@ const HEADS: &[(Head, &[&str])] = &[
             "author", "authors", "by", "autor", "autores", "autora", "autoras", "auteur",
             "auteurs", "autoren", "autorin", "autorinnen", "verfasser", "autore", "autori",
             "автор", "авторы", "выполнил", "выполнили", "作者", "著者", "name", "names",
-            "written by", "prepared by", "von", "par", "por",
+            "written by", "prepared by", "von", "par", "por", "investigators", "study team",
+            "the authors", "about the authors", "research team",
         ],
     ),
     (
@@ -1247,6 +1260,13 @@ const HEADS: &[(Head, &[&str])] = &[
             "correspondence",
             "corresponding author",
             "corresponding authors",
+            "address correspondence to",
+            "autora de correspondencia",
+            "autor de correspondencia",
+            "auteur correspondant",
+            "autrice correspondante",
+            "korrespondierender autor",
+            "korrespondierende autorin",
             "author for correspondence",
             "address for correspondence",
             "contact author",
@@ -1352,7 +1372,8 @@ pub fn is_post(text: &str) -> bool {
         "researcher", "student", "scientist", "engineer", "director", "curator", "keeper",
         "reader", "candidate", "postdoc", "librarian", "manager", "head", "doctorant",
         "doctorante", "doktorand", "doktorandin", "доцент", "профессор", "аспирант", "independent",
-        "analyst", "consultant", "assistant", "associate",
+        "analyst", "consultant", "assistant", "associate", "investigator", "investigators",
+        "statistician", "partner", "coordinator", "chair", "lead",
     ];
     let words = tokens(text);
     let post = |w: Option<&String>| w.is_some_and(|w| POSTS.contains(&w.as_str()));
@@ -1639,6 +1660,61 @@ pub fn is_status(text: &str) -> bool {
     ]
     .iter()
     .any(|w| lower.starts_with(w))
+}
+
+/// Whether a line of authors names a group instead of a person: `the X
+/// Consortium`, `for the Y Study Group`.
+pub fn is_group(text: &str) -> bool {
+    const GROUPS: &[&str] = &[
+        "consortium", "collaboration", "group", "network", "investigators", "team", "initiative",
+        "committee", "collaborators", "konsortium", "gruppe",
+    ];
+    let words = tokens(text);
+    (2..=9).contains(&words.len())
+        && words.last().is_some_and(|w| GROUPS.contains(&w.as_str()))
+        && text.contains(char::is_uppercase)
+}
+
+/// The language of a title or a sentence, by its small words or its script.
+pub fn language(text: &str) -> Option<&'static str> {
+    const SMALL: &[(&str, &[&str])] = &[
+        ("en", &["the", "of", "and", "in", "for", "with", "from", "to", "on", "by", "is", "an"]),
+        ("es", &["el", "los", "las", "del", "y", "en", "una", "con", "por", "para", "la", "de"]),
+        ("fr", &["le", "les", "des", "du", "et", "une", "dans", "pour", "sur", "la", "de", "au"]),
+        ("de", &["der", "die", "das", "und", "im", "von", "mit", "für", "auf", "ein", "eine", "zur"]),
+        ("pt", &["os", "das", "dos", "e", "uma", "com", "para", "na", "no", "em", "do", "da"]),
+        ("it", &["il", "gli", "della", "del", "e", "un", "con", "per", "nella", "di", "la", "le"]),
+        ("nl", &["het", "een", "van", "en", "voor", "met", "op", "de", "in", "door", "bij", "te"]),
+    ];
+    let han = |c: char| ('\u{4E00}'..='\u{9FFF}').contains(&c);
+    let kana = |c: char| ('\u{3040}'..='\u{30FF}').contains(&c);
+    let hangul = |c: char| ('\u{AC00}'..='\u{D7AF}').contains(&c);
+    let cyrillic = |c: char| ('\u{0400}'..='\u{04FF}').contains(&c);
+    let letters = text.chars().filter(|c| c.is_alphabetic()).count();
+    let much = |f: &dyn Fn(char) -> bool| text.chars().filter(|c| f(*c)).count() * 2 > letters;
+    if letters == 0 {
+        return None;
+    }
+    if text.chars().any(kana) {
+        return Some("ja");
+    }
+    if much(&han) {
+        return Some("zh");
+    }
+    if much(&hangul) {
+        return Some("ko");
+    }
+    if much(&cyrillic) {
+        return Some("ru");
+    }
+    let words = tokens(text);
+    let count = |list: &[&str]| words.iter().filter(|w| list.contains(&w.as_str())).count();
+    let mut found: Vec<(usize, &str)> = SMALL.iter().map(|(l, w)| (count(w), *l)).collect();
+    found.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
+    match found.as_slice() {
+        [(first, language), (second, _), ..] if first > second => Some(language),
+        _ => None,
+    }
 }
 
 /// Whether some text names an organisation.

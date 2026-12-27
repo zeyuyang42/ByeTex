@@ -139,7 +139,8 @@ impl Lines {
                     }
                 }
                 for line in text::split(body, &|_| false, true) {
-                    for (n, part) in split_leads(line).into_iter().enumerate() {
+                    for (n, part) in split_leads(line).into_iter().flat_map(split_roles).enumerate()
+                    {
                         let len = self.items.len();
                         self.line(part, None, top, from_body, centered, runs);
                         if let (true, Some(item)) = (n > 0, self.items.get_mut(len)) {
@@ -175,6 +176,32 @@ impl Lines {
                     self.cell = Some(self.next_cell);
                     for line in lines {
                         self.line(line, None, top, from_body, centered, runs);
+                    }
+                }
+                self.cell = None;
+            }
+            Block::Terms(items) => {
+                let lines: Option<Vec<_>> = items
+                    .iter()
+                    .map(|(word, body)| {
+                        let text = body.iter().map(text::block_text).collect::<Vec<_>>().join(" ");
+                        Some((squeeze(&plain(word)), people::placed(&squeeze(&text))?))
+                    })
+                    .collect();
+                let Some(lines) = lines else {
+                    self.push(What::Block(block.clone()), top, from_body, centered);
+                    return;
+                };
+                for (word, people) in lines {
+                    for mut person in people {
+                        self.next_cell += 1;
+                        self.par += 1;
+                        self.cell = Some(self.next_cell);
+                        person.insert(1, word.clone());
+                        for line in person {
+                            let line = vec![Inline::Text(line)];
+                            self.line(line, None, top, from_body, centered, runs);
+                        }
                     }
                 }
                 self.cell = None;
@@ -402,6 +429,33 @@ fn split_leads(line: Inlines) -> Vec<Inlines> {
         if let Some(last) = parts.last_mut() {
             last.push(inline);
         }
+    }
+    parts
+}
+
+/// Cuts `Contact: A. Bee · Manuscript of 21 April · 2,140 words`, where each
+/// part tells something else.
+fn split_roles(line: Inlines) -> Vec<Inlines> {
+    const MARKS: &[char] = &['·', '|', '•'];
+    let all = plain(&line);
+    if !all.contains(MARKS) || lead(&Line::of(line.clone())).is_some() {
+        return vec![line];
+    }
+    let parts = text::split(&line, &|c| MARKS.contains(&c), false);
+    let parts: Vec<Inlines> = parts
+        .into_iter()
+        .map(|p| text::trim(p, &[]))
+        .filter(|p| !text::is_blank(p))
+        .collect();
+    let texts: Vec<String> = parts.iter().map(|p| squeeze(&plain(p))).collect();
+    let date = |t: &String| words::is_version(t) || words::history(t).is_some();
+    let headed = |t: &String| {
+        matches!(words::head_prefix(t), Some((words::Head::Contact, _))) && !t.contains('@')
+    };
+    let label = |t: &String| words::is_kind_of_text(t) || words::submission(t).is_some();
+    let apart = texts.iter().any(|t| headed(t) || label(t)) || texts.iter().any(date);
+    if texts.len() < 2 || !apart || texts.iter().all(date) || texts.iter().all(label) {
+        return vec![line];
     }
     parts
 }
@@ -799,6 +853,13 @@ fn counted(body: &Inlines) -> Option<Inlines> {
     })
 }
 
+/// A number or a sign, alone.
+fn is_bare_mark(text: &str) -> bool {
+    let text = text.trim();
+    people::is_symbol(text)
+        || (1..=2).contains(&text.len()) && text.chars().all(|c| c.is_ascii_digit())
+}
+
 fn body_text(body: &Inlines) -> String {
     plain(body).trim().to_string()
 }
@@ -807,7 +868,8 @@ fn body_text(body: &Inlines) -> String {
 pub fn marked_parts(body: &Inlines) -> Vec<(Option<String>, Inlines)> {
     let mut out: Vec<(Option<String>, Inlines)> = Vec::new();
     // An address line is often all in italics.
-    let body = text::unstyled(text::trim(body.clone(), &[]));
+    let set = body.iter().any(|i| matches!(i, Inline::Strong(b) if is_bare_mark(&plain(b))));
+    let body = if set { body.clone() } else { text::unstyled(text::trim(body.clone(), &[])) };
     let body = counted(&body).unwrap_or(body);
     let body = body.into_iter().flat_map(|inline| match inline {
         Inline::Text(t) => typed_marks(&t),
@@ -821,6 +883,11 @@ pub fn marked_parts(body: &Inlines) -> Vec<(Option<String>, Inlines)> {
                     out.push((Some(people::marks_of(&mark).join(",")), Vec::new()));
                     continue;
                 }
+            }
+            // `**1** North College **2** South College`
+            Inline::Strong(b) if is_bare_mark(&plain(b)) => {
+                out.push((Some(people::marks_of(&squeeze(&plain(b))).join(",")), Vec::new()));
+                continue;
             }
             Inline::Emph(b) | Inline::Strong(b)
                 if matches!(b.first(), Some(Inline::Super(_))) && b.len() > 1 =>
@@ -859,6 +926,11 @@ pub fn affiliation_lines(people: &mut People, lines: Vec<Inlines>) {
         .iter()
         .any(|l| marked_parts(l).iter().any(|(m, _)| m.is_some()));
     for line in lines {
+        let text = squeeze(&plain(&line));
+        if words::orcids(&text).next().is_some() && !words::is_place(&text) {
+            people.later.push(text);
+            continue;
+        }
         for (mark, part) in marked_parts(&line) {
             let text = squeeze(&plain(&part));
             match mark {

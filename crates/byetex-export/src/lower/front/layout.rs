@@ -70,6 +70,18 @@ pub struct Layout {
     margins: Vec<f64>,
 }
 
+/// Prints on one line at the edge of the page.
+struct Row {
+    y: f64,
+    start: f64,
+    end: f64,
+    text: String,
+    size: f64,
+    /// Letters, and those that nothing in the paper accounts for.
+    all: usize,
+    free: usize,
+}
+
 impl Layout {
     fn new(world: &dyn World) -> Self {
         let mut out = Self::default();
@@ -267,7 +279,7 @@ impl Layout {
                 from += at + part.len();
             }
         }
-        let mut rows: Vec<(f64, f64, String, usize, usize)> = Vec::new();
+        let mut rows: Vec<Row> = Vec::new();
         for (index, print) in self.prints.iter().enumerate() {
             // Only what stands at the edges is not part of the text.
             let left = self.margins.iter().copied().fold(f64::INFINITY, f64::min);
@@ -280,28 +292,52 @@ impl Layout {
             let range = self.of.partition_point(|o| *o < index)
                 ..self.of.partition_point(|o| *o <= index);
             let open = covered[range.clone()].iter().filter(|c| !**c).count();
-            match rows.last_mut() {
-                Some((y, end, text, all, free)) if (*y - print.y).abs() < 2.0 => {
-                    if print.x.start > *end + 0.5 {
-                        text.push(' ');
+            let same = |row: &&mut Row| (row.y - print.y).abs() < 2.0;
+            match rows.last_mut().filter(same) {
+                Some(row) => {
+                    if print.x.start > row.end + 0.5 {
+                        row.text.push(' ');
                     }
-                    text.push_str(&print.text);
-                    *end = print.x.end;
-                    *all += range.len();
-                    *free += open;
+                    row.text.push_str(&print.text);
+                    row.end = print.x.end;
+                    row.all += range.len();
+                    row.free += open;
                 }
-                _ => rows.push((
-                    print.y,
-                    print.x.end,
-                    print.text.clone(),
-                    range.len(),
-                    open,
-                )),
+                None => rows.push(Row {
+                    y: print.y,
+                    start: print.x.start,
+                    end: print.x.end,
+                    text: print.text.clone(),
+                    size: print.size,
+                    all: range.len(),
+                    free: open,
+                }),
             }
         }
-        rows.into_iter()
-            .filter(|(_, _, _, all, free)| *all > 0 && free * 2 > *all)
-            .map(|(_, _, text, ..)| super::text::squeeze(&text))
+        // A sentence over several lines.
+        let mut joined: Vec<Row> = Vec::new();
+        for row in rows {
+            let below = |last: &&mut Row| {
+                (last.start - row.start).abs() < 1.0
+                    && (last.size - row.size).abs() < 0.05
+                    && row.y > last.y
+                    && row.y - last.y < row.size * 1.6
+            };
+            match joined.last_mut().filter(below) {
+                Some(last) => {
+                    last.text.push(' ');
+                    last.text.push_str(&row.text);
+                    last.y = row.y;
+                    last.all += row.all;
+                    last.free += row.free;
+                }
+                None => joined.push(row),
+            }
+        }
+        joined
+            .into_iter()
+            .filter(|row| row.all > 0 && row.free * 3 > row.all)
+            .map(|row| super::text::squeeze(&row.text))
             .collect()
     }
 

@@ -77,7 +77,13 @@ pub fn tidy(items: &mut Vec<Item>) {
         let word = a.text();
         let named = words::head(&word).is_some()
             || words::lead(&word).is_some()
-            || tokens(&word).len() <= 2 && word.ends_with(':');
+            || tokens(&word).len() <= 2 && word.ends_with(':')
+            // `Data | https://…`
+            || tokens(&word).len() == 1 && word.chars().all(char::is_alphabetic) && {
+                let text = b.text();
+                let person = words::is_place(&text) || words::is_post(&text);
+                !person && !words::is_country(&text) && !text.contains('@')
+            };
         let alone = at == 0 || items[at - 1].cell != a.cell;
         if beside && named && alone && a.cell.is_some() && a.cell != b.cell && b.cell.is_some() {
             if let (What::Line(head), What::Line(line)) = (&a.what, &b.what) {
@@ -98,6 +104,11 @@ pub fn tidy(items: &mut Vec<Item>) {
         }
         at += 1;
     }
+    // `–` in the cell of an address that somebody does not have.
+    items.retain(|i| {
+        let empty = i.cell.is_some() && i.text().chars().all(|c| "–—-/ ".contains(c));
+        i.line().is_none() || !empty
+    });
     let texts: Vec<String> = items.iter().map(|i| fold_words(&i.text())).collect();
     let size = |i: &Item| i.line().map_or(0.0, |l| l.size);
     let again = |at: usize| {
@@ -148,6 +159,14 @@ pub fn read(front: &mut ir::Front, items: &mut [Item], known: &Known, linked: bo
         } // DEBUG
     } // DEBUG
     let title: Vec<usize> = first_run(&tags, items, Tag::Title);
+    if joined(items, &title).iter().any(|i| matches!(i, Inline::Text(_))) {
+        let given = fold_words(&text::plain_no_marks(&front.title));
+        let printed = joined(items, &title);
+        let line = fold_words(&text::plain_no_marks(&printed));
+        if !given.is_empty() && line.len() > given.len() && line.ends_with(&given) {
+            front.title = printed;
+        }
+    }
     let subtitle: Vec<usize> = first_run(&tags, items, Tag::Subtitle);
     if front.title.is_empty() {
         front.title = joined(items, &title);
@@ -251,6 +270,16 @@ fn known_title(front: &ir::Front, items: &[Item], known: &Known) -> Option<Range
                 break;
             }
         }
+    }
+    if found.is_empty() {
+        // `TIDE: The title`, with the short name that only the page has.
+        let longer = |i: &usize| {
+            let have = of(&items[*i]);
+            have.ends_with(&wanted) && have.chars().count() * 2 < wanted.chars().count() * 3
+        };
+        let size = |i: usize| items[i].line().map_or(0.0, |l| l.size);
+        let whole = (0..items.len()).filter(longer).map(|i| (i..i + 1, size(i)));
+        found.extend(whole.filter(|(_, size)| *size > known.usual));
     }
     // The running head may say it first, in small type.
     let best = found
@@ -513,7 +542,8 @@ fn crowd(
         let other = !again
             && whole.len() == people.persons.len()
             && whole.iter().zip(&people.persons).all(|(b, a)| {
-                is_latin(&b.author.name) && !is_latin(&a.author.name)
+                let plain = |c: char| c.is_ascii_alphabetic();
+                people::is_latin(&b.author.name) && !a.author.name.contains(plain)
             });
         if other {
             for (new, old) in whole.iter().zip(&mut people.persons) {
@@ -686,10 +716,30 @@ fn crowd(
             }
         }
     }
+    // `the second one (corresponding author), E-mail: …` in a longer note.
+    for look in looks.iter().filter(|l| words::says_corresponding(&l.text)) {
+        for part in look.text.split([';', '；', '。']) {
+            let part = Some(fold_words(part)).filter(|_| words::says_corresponding(part));
+            let Some(part) = part else { continue };
+            let mut named = people.persons.iter_mut().filter(|p| {
+                let name = p.author.name.split([',', '(']).next().unwrap_or_default();
+                let name = fold_words(words::without_title(name));
+                !name.is_empty() && part.contains(&name)
+            });
+            if let (Some(one), None) = (named.next(), named.next()) {
+                one.author.corresponding = true;
+            }
+        }
+    }
     // Those who are left at the end go by the pattern.
     for domain in std::mem::take(&mut people.patterns) {
         for person in people.persons.iter_mut().filter(|p| p.author.email.is_none()) {
             let name = person.author.name.split([',', '(']).next().unwrap_or_default();
+            if name.contains(['\'', '’', '‘']) {
+                // Nobody can say how this is spelt in an address.
+                people.asides.push(format!("[first].[last]@{domain}"));
+                continue;
+            }
             let words = tokens(&fold(words::without_title(name)));
             if let (Some(first), Some(last)) = (words.first(), words.last()) {
                 person.author.email = Some(format!("{first}.{last}@{domain}"));
@@ -698,6 +748,11 @@ fn crowd(
     }
     page::merge_same(&mut people);
     data::notes(&mut people);
+    // A second mark for the footnote of somebody before.
+    people.share();
+    for person in &mut people.persons {
+        person.marks.retain(|m| !m.starts_with("note "));
+    }
     // Spelling of names as the author gave them to the PDF.
     for person in &mut people.persons {
         let name = fold(&person.author.name);
@@ -706,11 +761,6 @@ fn crowd(
         }
     }
     people
-}
-
-fn is_latin(name: &str) -> bool {
-    let mut letters = name.chars().filter(|c| c.is_alphabetic());
-    letters.all(|c| (c as u32) < 0x250 || (0x1E00..0x1F00).contains(&(c as u32)))
 }
 
 /// Text under `Correspondence`: who it is, and the address. Returns whether
@@ -1016,23 +1066,8 @@ fn reach(
     if by_name(people, &whole) {
         return true;
     }
-    let listed: Vec<(String, String)> = words::orcids(&whole).collect();
-    if !listed.is_empty() && !listed.iter().all(|(_, name)| people::only_filler(name)) {
-        // `AB, 0000-…; CD, 0000-…`
-        let mut all = true;
-        for (id, name) in listed {
-            let mut named = people
-                .persons
-                .iter_mut()
-                .filter(|p| people::refers(&name, &p.author.name));
-            match named.next() {
-                Some(person) => person.author.orcid = Some(id),
-                None => all = false,
-            }
-        }
-        if all {
-            return true;
-        }
+    if people.ids_by_name(&whole) {
+        return true;
     }
     let (found, rest) = line_mails(body);
     let rest = squeeze(&rest);
