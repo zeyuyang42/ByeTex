@@ -249,6 +249,7 @@ pub fn read(
     };
     if !known.closed && !tags.contains(&Tag::Body) && front.abstract_.is_empty() {
         let first = tags.iter().zip(items.iter()).position(opening);
+        let first = first.filter(|&i| !looks[i].summary);
         if let Some(first) = first.filter(|&i| !tags[..i].contains(&Tag::Abstract)) {
             for (tag, item) in tags[first..].iter_mut().zip(&items[first..]) {
                 if item.from_body {

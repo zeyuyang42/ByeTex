@@ -1281,3 +1281,38 @@ fn a_chinese_title_page() {
     assert_eq!(p.front.affiliations.len(), 2);
     assert_eq!(p.front.history.len(), 1, "{:?}", p.front.history);
 }
+
+#[test]
+fn a_paper_without_sections() {
+    let p = one("#text(17pt)[*A Fine Title*]\n\nAnn Bee and Cid Dee\n\n\
+         *Toast falls in kitchens and in offices. Here we show that it falls on the buttered side. Nobody at our institute knows why it does so.*\n\n\
+         Toast is thin. This text begins without a heading, as is usual in this journal. It goes on for some lines so that it looks like a text.\n\n\
+         *Results*\n\nThe butter matters.");
+    assert!(said(&p.front.abstract_).starts_with("Toast falls"), "{:?}", p.front);
+    assert!(said(&p.body).starts_with("Toast is thin."));
+    assert!(said(&p.body).ends_with("Results\nThe butter matters.\n"), "{}", said(&p.body));
+}
+
+#[test]
+fn a_letter_to_the_editor() {
+    let p = one("#text(15pt)[*Letter to the Editor: Toast Falls on Mondays*]\n\nDear Editor,\n\n\
+         We read the article by Knot and Bow with interest. In our clinic we counted 300 slices of toast.\n\n\
+         Sincerely,\n\nAnn Bee \\\nNorth University, Oslo, Norway \\\nann\\@north.org");
+    assert_eq!(names(&p.front), ["Ann Bee"]);
+    assert_eq!(homes(&p, 0), ["North University, Oslo, Norway"]);
+    assert!(said(&p.body).starts_with("Dear Editor,\nWe read the article"), "{}", said(&p.body));
+}
+
+#[test]
+fn headings_typed_into_the_text() {
+    let p = one("#align(center)[*ON FINE TOAST*\n\n#smallcaps[A. Bee] AND #smallcaps[C. Dee]\n\n_Communicated by E. Fox_]\n\n\
+         #text(9pt)[#smallcaps[Abstract]. We show something short here.]\n\n\
+         *1. Introduction.* Let $C$ be a slice. We say that $C$ is _fine_ if it falls.\n\n*2. The proof.* Suppose not.\n\n#v(1cm)\n\
+         #smallcaps[North University, Oslo, Norway]\\\n_Email address_: `bee@north.org`\n\n\
+         #smallcaps[South College, Lyon, France]\\\n_Email address_: `dee@south.org`");
+    assert_eq!(names(&p.front), ["A. Bee", "C. Dee"]);
+    assert_eq!(homes(&p, 0), ["North University, Oslo, Norway"]);
+    assert_eq!(homes(&p, 1), ["South College, Lyon, France"]);
+    assert!(said(&p.body).starts_with("1. Introduction."), "{}", said(&p.body));
+    assert_eq!(p.front.asides, ["Communicated by E. Fox"]);
+}

@@ -769,7 +769,14 @@ pub fn coverage(words: &[String], texts: &[Vec<String>]) -> usize {
 /// Lines that were read, but of which more than a word is nowhere now: they
 /// stay as comments, because no word of the title page may get lost.
 fn lost(front: &mut ir::Front, items: &[Item], kept: &[Block], body: &[String]) {
-    let mut bag: std::collections::HashSet<String> = front_texts(front).into_iter().flatten().collect();
+    let mut seen = front.clone();
+    // An address of nobody is printed nowhere.
+    let mut at = 0;
+    seen.affiliations.retain(|_| {
+        at += 1;
+        front.authors.iter().any(|a| a.affiliations.contains(&(at - 1)))
+    });
+    let mut bag: std::collections::HashSet<String> = front_texts(&seen).into_iter().flatten().collect();
     bag.extend(front.unplaced.iter().flat_map(|l| text::words(l)));
     bag.extend(kept.iter().flat_map(text::block_words));
     for step in &front.history {

@@ -95,6 +95,8 @@ pub struct Look {
     /// The mark at its start.
     pub mark: Option<String>,
     pub prose: bool,
+    /// Several sentences of ordinary text.
+    pub talk: bool,
     pub thanks: bool,
     pub licence: bool,
     pub web: bool,
@@ -210,7 +212,18 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                     lead(l).is_none() && !opens_part(l) && tokens(&i.text()).len() >= 25
                 })
             };
-            let summary = next.is_some_and(|n| first(n) && unlabelled(item));
+            // All in bold above ordinary text, as in Nature.
+            let bold = |i: &Item| {
+                let line = i.line().filter(|l| l.bold && lead(l).is_none());
+                line.is_some() && words::is_talk(&i.text()) && tokens(&i.text()).len() >= 20
+            };
+            let below = |i: &Item| {
+                let line = i.line().filter(|l| !l.bold && lead(l).is_none());
+                i.from_body && line.is_some() && words::is_talk(&i.text())
+            };
+            let begins = below(item) && items[..at].iter().any(bold);
+            let summary = next.is_some_and(|n| first(n) && unlabelled(item))
+                || bold(item) && items[at + 1..].iter().any(below);
             let opened = first(item) && at > 0 && unlabelled(&items[at - 1]);
             let orcid = words::orcid(&text).is_some() || words::orcids(&text).next().is_some();
             let (mails, rest) = super::page::line_mails(&line.body);
@@ -224,6 +237,8 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 part: opens_part(line),
                 names,
                 section: opened
+                    || begins
+                    || item.from_body && (runs_in(line) || words::is_salutation(&text))
                     || count <= 8
                         && (line.bold || line.size > usual * 1.05)
                         && words::is_section(&text)
@@ -262,6 +277,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 date: words::is_version(&text) || words::history(&text).is_some(),
                 old: words::is_kind_of_text(&text) || words::submission(&text).is_some(),
                 mark: leading_mark(&line.body),
+                talk: count >= 20 && !text.contains('@') && words::is_talk(&text),
                 prose: count >= 12
                     && names < 0.9
                     && (text.ends_with(['.', ':', '?', '!', '。']) || text.contains(". ") || count > 45),
@@ -404,6 +420,21 @@ fn starts_paper(text: &str) -> bool {
 }
 
 /// `2. Methods`
+/// `*1. Introduction.* Let C be …`: a heading typed into the paragraph.
+fn runs_in(line: &super::page::Line) -> bool {
+    let (Some(Inline::Strong(b) | Inline::Emph(b)), true) = (line.body.first(), line.body.len() > 1)
+    else {
+        return false;
+    };
+    let head = plain(b);
+    let head = head.trim();
+    tokens(head).len() <= 8
+        && head.ends_with(['.', ':'])
+        && (numbered_word(head) || words::is_section(head.trim_end_matches(['.', ':'])))
+        && !words::is_place(head)
+        && !ends_in_country(head)
+}
+
 fn numbered_word(text: &str) -> bool {
     let rest = text.trim_start_matches(|c: char| c.is_ascii_digit());
     let number = text.len() - rest.len();
@@ -591,6 +622,7 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 // The template told who they are.
                 - flag(!look.known_names && !known.told.is_empty(), 5.0)
                 + flag(look.byline && words < 45.0, 8.0)
+                - flag(look.talk, 9.0)
                 + flag(look.mail && !look.only_mail && look.names > 0.9, 4.0)
                 - flag(look.post, 4.0)
                 - flag(look.place && look.names < 1.0, 1.5)
@@ -612,6 +644,7 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 + flag(look.places > 1, 9.0)
                 + flag(look.post, 3.0)
                 - flag(look.marked, 6.0)
+                - flag(look.talk && look.mark.is_none(), 9.0)
                 + flag(look.street, 3.0)
                 - flag(look.only_mail, 5.0)
                 - flag(look.known_names && !look.place, 5.0)

@@ -1238,6 +1238,11 @@ pub fn is_kind_of_text(line: &str) -> bool {
         "anno accademico", "academic year", "année universitaire", "année académique",
         "curso académico", "studienjahr", "ano letivo", "учебный год", "a a 20",
     ];
+    let whole = tokens(line).join(" ");
+    const PEOPLE: &[&str] = &["communicated by ", "edited by ", "handled by ", "recommended by "];
+    if words_start(&whole, PEOPLE) && tokens(line).len() <= 12 {
+        return true;
+    }
     if words_start(&before, YEARS) || before.starts_with("digital object identifier") || is_issue(line) {
         return true;
     }
@@ -1618,6 +1623,27 @@ const PARTICLES: &[&str] = &[
     "van", "von", "vom", "zu", "zur", "ten", "ter", "el", "al", "bin", "ibn", "ben", "af", "av",
     "y", "e", "und", "of", "st", "san", "op", "'t", "‘t", "’t", "ní", "ó", "zum", "d", "l", "al-", "dalla", "dello",
 ];
+
+/// Two sentences or more in which most words are small.
+pub fn is_talk(text: &str) -> bool {
+    let words = text.split_whitespace().filter_map(|w| w.chars().find(|c| c.is_alphabetic()));
+    let (small, large): (Vec<char>, Vec<char>) = words.partition(|c| c.is_lowercase());
+    let ends = text.matches(['.', '?', '!']).count();
+    let stop = text.trim_end().ends_with(['.', '?', '!']);
+    small.len() > 2 * large.len() && ends > 1 && stop && is_with(text).is_none()
+}
+
+/// `Dear Editor,` begins the text of a letter.
+pub fn is_salutation(text: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "dear", "sehr", "liebe", "lieber", "cher", "chère", "chers", "estimado", "estimada",
+        "gentile", "egregio", "prezado", "уважаемый", "уважаемая",
+    ];
+    let words = tokens(text);
+    words.len() <= 8
+        && text.trim_end().ends_with([',', ':', '!'])
+        && words.first().is_some_and(|w| WORDS.contains(&w.as_str()))
+}
 
 /// Whether most words are small, as in a sentence and not in an address.
 pub fn is_plain_talk(text: &str) -> bool {
