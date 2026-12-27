@@ -25,6 +25,8 @@ impl Writer<'_> {
                 let text = self.text(text);
                 out.push_str(&text);
             }
+            // `\\\\` would end the row.
+            Inline::Break if self.in_table => out.push_str("\\newline\n"),
             Inline::Break => out.push_str(" \\\\\n"),
             Inline::NoBreakSpace => out.push('~'),
             Inline::Strong(b) => self.wrap("textbf", b, out),
