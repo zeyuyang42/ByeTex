@@ -1049,6 +1049,7 @@ fn vietnamese_letters_are_letters() {
         &export.tex,
         &[
             "\\DeclareFontEncoding{T5}",
+            "\\vnletter}[1]{{\\let\\MT@setupfont\\relax",
             "\\DeclareUnicodeCharacter{01B0}{\\vnletter{",
             // For headings in capitals.
             "\\DeclareUnicodeCharacter{01AF}",

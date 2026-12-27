@@ -1144,8 +1144,9 @@ pub fn extras(
         extras.lines.push(
             "% Vietnamese letters from Latin Modern, which has them on every system.\n\
              \\DeclareFontEncoding{T5}{}{}\\DeclareFontSubstitution{T5}{lmr}{m}{n}\n\
-             \\DeclareRobustCommand{\\vnletter}[1]{{\\fontencoding{T5}\\fontfamily{lmr}\\selectfont\\symbol{#1}}}\n\
-             \\makeatletter\\AtBeginDocument{\\ifdefined\\pdfstringdefDisableCommands\
+             \\makeatletter % microtype would print letters of its own at the first of these\n\
+             \\DeclareRobustCommand{\\vnletter}[1]{{\\let\\MT@setupfont\\relax\\fontencoding{T5}\\fontfamily{lmr}\\selectfont\\symbol{#1}}}\n\
+             \\AtBeginDocument{\\ifdefined\\pdfstringdefDisableCommands\
              \\pdfstringdefDisableCommands{\\let\\vnletter\\@gobble}\\fi}\\makeatother % for bookmarks"
                 .into(),
         );

@@ -267,7 +267,11 @@ fn rights(w: &mut Writer, event: &Event) -> String {
         .chain(front.unplaced.iter().map(parts::text_of));
     let licence = lines.into_iter().find_map(|line| creative_commons(&line));
     let mut out = match licence {
-        Some(kind) => format!("\\setcopyright{{cc}}\n\\setcctype{{{kind}}}\n"),
+        Some(kind) => format!(
+            "\\makeatletter\\def\\@ACM@copyright@check@cc{{}}\\makeatother \
+             % older versions of the class refuse the licence\n\
+             \\setcopyright{{cc}}\n\\setcctype{{{kind}}}\n"
+        ),
         None => "\\setcopyright{acmlicensed} % TODO: ACM's rights form says which\n".into(),
     };
     if event.year.is_empty() {
