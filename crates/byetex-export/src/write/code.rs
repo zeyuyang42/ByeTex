@@ -44,7 +44,14 @@ impl Writer<'_> {
                 self.need("fvextra");
                 options.push("fontsize=\\footnotesize".into());
                 options.push("breaklines".into());
-                options.push("breakanywhere".into());
+                // Without the marks at the line ends, the code stays copyable.
+                self.define("\\fvset{breakanywheresymbolpre={},breakaftersymbolpre={}}");
+                // "Anywhere" could cut a character of several bytes in two.
+                options.push(if text.is_ascii() {
+                    "breakanywhere".into()
+                } else {
+                    "breakafter={/_.,;:=(}".into()
+                });
             }
         }
         if text.contains('\t') {
