@@ -181,6 +181,18 @@ fn code_survives_exactly() {
 }
 
 #[test]
+fn long_code_lines_break_between_characters() {
+    let line = "x".repeat(120);
+    has(
+        &run(&format!("```\n{line}\n```")),
+        &["breaklines,breakanywhere]", &line],
+    );
+    let greek = run(&format!("```\nβ = {line}\n```"));
+    has(&greek, &["breaklines,breakafter="]);
+    lacks(&greek, &["breaklines,breakanywhere"]);
+}
+
+#[test]
 fn code_in_a_footnote_has_no_verbatim() {
     let out = run("Text#footnote[Run\n```sh\nmake a_b\n  make c\n```\nfirst.] here.");
     lacks(&out, &["erbatim"]);
