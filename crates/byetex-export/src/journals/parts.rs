@@ -180,6 +180,20 @@ pub fn split_name(name: &str) -> (String, String) {
     (parts[..at].join(" "), parts[at..].join(" "))
 }
 
+/// Which names start a new line, where a class ends none by itself.
+pub fn name_breaks<'a>(authors: impl IntoIterator<Item = &'a Author>, most: usize) -> Vec<bool> {
+    let mut used = 0;
+    authors
+        .into_iter()
+        .map(|a| {
+            let long = a.name.chars().count() + 2;
+            let next = used > 0 && used + long > most;
+            used = if next { long } else { used + long };
+            next
+        })
+        .collect()
+}
+
 /// Splits text behind a comma or semicolon before a line gets longer than
 /// `most`, for the classes that end no line of the authors' block by themselves.
 pub fn in_lines(text: &str, most: usize) -> Vec<String> {

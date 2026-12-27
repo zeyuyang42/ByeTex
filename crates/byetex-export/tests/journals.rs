@@ -546,3 +546,14 @@ fn long_lines_of_authors_end_in_mnras() {
     let long = tex.lines().find(|l| l.contains("Department of Physics"));
     assert!(long.unwrap().ends_with("\\\\"), "{tex}");
 }
+
+#[test]
+fn asce_name_tag_fits_the_foot() {
+    let paper = "#align(center)[#text(18pt)[*A title*]\n\n\
+        Alexandra Montgomery-Featherstone and Demetrius Papadopoulos-Lindqvist]\n= One\nText.";
+    let tex = exported("asce", &[("p.typ", paper)]);
+    assert!(
+        tex.contains("\\NameTag{A. Montgomery-Featherstone et al.}"),
+        "{tex}"
+    );
+}

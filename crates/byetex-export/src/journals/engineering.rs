@@ -67,13 +67,11 @@ fn aiaa(w: &mut Writer) -> String {
     let mut notes =
         parts::thanks_behind(w, parts::Say::ALL, before, "\\textsuperscript{,}").into_iter();
     for group in parts::groups(&front.authors) {
-        let mut used = 0;
+        let breaks = parts::name_breaks(group.iter().copied(), 75);
         let names: Vec<String> = group
             .iter()
-            .map(|a| {
-                let long = a.name.chars().count() + 2;
-                let next = used > 0 && used + long > 75;
-                used = if next { long } else { used + long };
+            .zip(breaks)
+            .map(|(a, next)| {
                 let gap = if next { "\\\\\n  " } else { "" };
                 let thanks = notes.next().unwrap_or_default();
                 // The command would swallow the space after it.
@@ -113,7 +111,11 @@ fn asce(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
     let mut out = String::new();
-    let short = parts::short_authors(w);
+    let mut short = parts::short_authors(w);
+    if short.chars().count() > 36 && front.authors.len() > 1 {
+        // The line at the foot has the number of the page in its middle.
+        short = format!("{} et al.", parts::short_name(w, &front.authors[0]));
+    }
     out.push_str(&format!("\\NameTag{{{short}}}\n"));
     let title = parts::title(w);
     out.push_str(&format!("\\title{{{title}}}\n"));
