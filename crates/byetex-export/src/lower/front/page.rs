@@ -154,6 +154,14 @@ impl Lines {
         if text::is_blank(&body) {
             return;
         }
+        let mut body = body;
+        for inline in &mut body {
+            if let Inline::Math(tex) = inline {
+                if let Some(mark) = people::raised(tex) {
+                    *inline = Inline::Super(vec![Inline::Text(mark)]);
+                }
+            }
+        }
         let (size, bold) = look(&plain(&body), runs);
         let line = Line {
             body,
@@ -545,7 +553,7 @@ fn unnamed_abstract(front: &mut ir::Front, items: &mut [Item], title_boxes: &[us
         !i.used
             && i.boxes.iter().any(|b| !title_boxes.contains(b))
             && i.line().is_some_and(|l| l.heading.is_none())
-            && tokens(&i.text()).len() >= 40
+            && tokens(&i.text()).len() >= 25
     });
     let Some(at) = found else { return };
     let Some(&b) = items[at].boxes.iter().find(|b| !title_boxes.contains(b)) else {

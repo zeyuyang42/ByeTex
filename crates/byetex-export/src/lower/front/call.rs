@@ -52,6 +52,17 @@ pub fn observe(func: &Func, args: &Args, sink: &mut TrackedMut<Sink>) {
         if matches!(&arg.value.v, Value::Content(c) if starts_with_marker(c, 0)) {
             continue;
         }
+        // `metadata: (title: …, authors: …)`.
+        if let (None, Value::Dict(inner)) = (words::role(&name), &arg.value.v) {
+            let title = |k: &Str| matches!(words::role(k), Some(Role::Title | Role::Authors));
+            if inner.iter().any(|(k, _)| title(k)) {
+                for (key, value) in inner.iter() {
+                    roles.extend(words::role(key));
+                    named.insert(key.clone(), value.clone());
+                }
+                continue;
+            }
+        }
         roles.extend(words::role(&name));
         // The last one wins, as in Typst.
         named.insert(Str::from(name), arg.value.v.clone());

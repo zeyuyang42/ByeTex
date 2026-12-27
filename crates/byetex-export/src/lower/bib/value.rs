@@ -136,17 +136,17 @@ impl Cleaner {
                 }
                 let arg = match self.peek(0) {
                     Some('{') => self.group(),
-                    Some('\\') => {
+                    Some('\\') if self.peek(1).is_some_and(|c| c.is_ascii_alphabetic()) => {
                         let inner = self.command_name(self.at);
                         self.at += 1 + inner.chars().count();
                         self.skip_end_of_word();
                         format!("\\{inner}")
                     }
-                    Some(c) => {
+                    Some(c) if !matches!(c, '}' | '\\') => {
                         self.at += 1;
                         c.to_string()
                     }
-                    None => String::new(),
+                    _ => String::new(),
                 };
                 self.out.push_str(&format!("{{\\{name}{{{arg}}}}}"));
             }
@@ -216,6 +216,9 @@ impl Cleaner {
             }
             body.push(c);
         }
+        if !balanced(&body) {
+            body.retain(|c| !matches!(c, '{' | '}'));
+        }
         body
     }
 
@@ -242,8 +245,16 @@ impl Cleaner {
             self.push('$');
             return;
         }
+        let body: String = self.chars[self.at + 1..end].iter().collect();
+        // BibTeX counts escaped braces too.
+        let body = body.replace("\\{", "\\lbrace ").replace("\\}", "\\rbrace ");
+        if !balanced(&body) {
+            self.out.push('\\');
+            self.push('$');
+            return;
+        }
         self.out.push('$');
-        let body: Vec<char> = self.chars[self.at + 1..end].to_vec();
+        let body: Vec<char> = body.chars().collect();
         for (i, c) in body.iter().enumerate() {
             match symbol(*c) {
                 Some(tex) => {
@@ -289,6 +300,14 @@ impl Cleaner {
             None => self.out.push_str(&whole),
         }
     }
+}
+
+fn balanced(text: &str) -> bool {
+    let mut depth = 0i32;
+    text.chars().all(|c| {
+        depth += i32::from(c == '{') - i32::from(c == '}');
+        depth >= 0
+    }) && depth == 0
 }
 
 fn is_wide_space(c: char) -> bool {
@@ -796,4 +815,28 @@ fn has_own_braces(title: &str) -> bool {
         at = closing(title, i);
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whatever_comes_in_the_braces_match() {
+        let pieces = [
+            "{", "}", "\\", "$", "\"", "a", "B", "é", "ß", "\\\"", "\\'", " ", "-", ":", ".", "α",
+            "²", "\\url", "\\v", "\\{", "%", "_", "^", "\u{301}", "漢", "\\ss", "#", "~",
+        ];
+        let mut seed = 7u32;
+        for _ in 0..20_000 {
+            let mut text = String::new();
+            for _ in 0..12 {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                text.push_str(pieces[(seed >> 16) as usize % pieces.len()]);
+            }
+            for out in [protect(&latex(&text)), protect(&plain(&text)), url(&text)] {
+                assert!(balanced(&out), "{text} -> {out}");
+            }
+        }
+    }
 }

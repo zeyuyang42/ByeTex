@@ -111,7 +111,7 @@ pub fn resolve(
     let Parts {
         before,
         mut body,
-        after,
+        mut after,
         ..
     } = parts;
     let end = front_end(&body);
@@ -184,6 +184,27 @@ pub fn resolve(
     }
     if lone && titled {
         raise_headings(&mut body);
+    }
+    if by_template {
+        // Addresses at the end of the paper, as the AMS sets them.
+        let printed = front_texts(&front);
+        let own: Vec<Vec<String>> = front
+            .affiliations
+            .iter()
+            .map(|a| tokens(&a.institution))
+            .chain(
+                front
+                    .authors
+                    .iter()
+                    .flat_map(|a| &a.email)
+                    .map(|m| tokens(m)),
+            )
+            .filter(|t| !t.is_empty())
+            .collect();
+        after.retain(|block| {
+            let words = text::block_words(block);
+            !own.iter().any(|t| contains(&words, t)) || coverage(&words, &printed) < words.len()
+        });
     }
     body.extend(after);
     clean(&mut front, &mut body);

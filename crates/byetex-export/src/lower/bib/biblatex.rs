@@ -261,7 +261,7 @@ fn person(name: &str) -> String {
     let parts = commas(&name);
     // BibTeX rejects more than two commas: `Roe, A., Doe, J., Poe, B.`
     if parts.len() > 3 {
-        let pairs = parts.len() % 2 == 0
+        let pairs = parts.len().is_multiple_of(2)
             && parts
                 .chunks(2)
                 .all(|p| p[1].contains('.') || p[1].chars().count() <= 3);

@@ -263,7 +263,8 @@ pub fn one_line(body: Inlines) -> Inlines {
 
 /// Removes markup that covers all of the text: how a title looks is the
 /// class's business.
-pub fn unstyled(mut body: Inlines) -> Inlines {
+pub fn unstyled(body: Inlines) -> Inlines {
+    let mut body = unbold(body);
     while body.len() == 1 {
         match body.pop() {
             Some(
@@ -280,7 +281,11 @@ pub fn unstyled(mut body: Inlines) -> Inlines {
 pub fn unbold(body: Inlines) -> Inlines {
     let all = body.iter().any(|i| matches!(i, Inline::Strong(_)))
         && body.iter().all(|i| match i {
-            Inline::Strong(_) | Inline::Math(_) | Inline::NoBreakSpace | Inline::Anchor(_) => true,
+            Inline::Strong(_)
+            | Inline::Math(_)
+            | Inline::NoBreakSpace
+            | Inline::Break
+            | Inline::Anchor(_) => true,
             Inline::Text(t) => t.trim().is_empty(),
             _ => false,
         });

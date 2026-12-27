@@ -366,3 +366,46 @@ fn dev_fixture_has_all_its_authors() {
     assert!(!p.front.authors.is_empty());
     assert!(!p.front.abstract_.is_empty());
 }
+
+#[test]
+fn addresses_below_the_paper_are_not_said_twice() {
+    let p = with_template(
+        r#"#let ams(title: none, authors: (), abstract: none, body) = {
+  align(center, strong(title))
+  [Abstract. #abstract]
+  body
+  for a in authors { block[#a.department, #a.organization \ _Email address:_ #a.email] }
+  [Typeset with care.]
+}"#,
+        r#"#import "template.typ": *
+#show: ams.with(title: [T], abstract: [Short.], authors: ((name: "Ada One", department: [Department of Maths], organization: [University of Alba], email: "ada@alba.org"),))
+= A
+B"#,
+    );
+    assert_eq!(said(&p.body), "A\nB\nTypeset with care.\n");
+}
+
+#[test]
+fn data_in_one_dictionary() {
+    let p = with_template(
+        "#let paper(metadata: (:), body) = { [#metadata.title]; body }",
+        r#"#import "template.typ": *
+#show: paper.with(metadata: (title: "T", authors: ((name: "Ada One", affiliations: ("a",)),), affiliations: ((id: "a", name: "University of Alba"),), abstract: [Short.]))
+= A
+B"#,
+    );
+    assert_eq!(words(&p.front.title), "T");
+    assert_eq!(houses(&p.front, 0), ["University of Alba"]);
+}
+
+#[test]
+fn an_id_shared_with_another_author() {
+    let p = with_template(
+        &template("title: none, authors: ()", "#title"),
+        r#"#import "template.typ": *
+#show: paper.with(title: "T", authors: ((name: "Ada One", affiliation: "University of Alba", id: "a"), (name: "Bo Two", id: "a")))
+= A
+B"#,
+    );
+    assert_eq!(houses(&p.front, 1), ["University of Alba"]);
+}
