@@ -441,7 +441,11 @@ fn by_size(line: Inlines, runs: &[Run]) -> Vec<Inlines> {
     let Some(head) = head.filter(|h| !has_math && h.split_whitespace().count() > 1) else {
         return vec![line];
     };
-    let far = count(&head);
+    cut_behind(line, count(&head))
+}
+
+/// Two lines, cut at the space behind so many letters.
+fn cut_behind(line: Inlines, far: usize) -> Vec<Inlines> {
     let seen = std::cell::Cell::new(0);
     let cut = |c: char| {
         let blank = c.is_whitespace();
@@ -456,6 +460,30 @@ fn by_size(line: Inlines, runs: &[Run]) -> Vec<Inlines> {
     }
 }
 
+/// Where a line goes over to something else: behind so many letters.
+fn turns(line: &str) -> Option<usize> {
+    let count = |s: &str| s.chars().filter(|c| !c.is_whitespace()).count();
+    // `JEL classification: Q57. Keywords: pigeons, monuments.`
+    let known = words::lead_prefix(line).is_some() || words::head_prefix(line).is_some();
+    let label = |at: usize| {
+        let rest = &line[at..];
+        let word = rest.split(':').next().unwrap_or_default();
+        rest.len() > word.len() && word.split_whitespace().count() <= 4 && words::lead(word).is_some()
+    };
+    if let Some((at, _)) = line.match_indices(". ").find(|(at, _)| known && label(at + 2)) {
+        return Some(count(&line[..at + 1]));
+    }
+    // `Vera Lindholm, 12 Jan 2026`
+    if let Some((name, date)) = line.split_once(", ") {
+        if words::is_name(name) && name.contains(' ') && words::date(date).is_some() {
+            return Some(count(&line[..name.len() + 1]));
+        }
+    }
+    // `Ann Bee and Cid Dee (Received 3 June 2025)`
+    let at = line.rfind(" (").filter(|_| line.ends_with(')'))?;
+    (at > 0 && words::history(&line[at..]).is_some()).then(|| count(&line[..at]))
+}
+
 /// `收稿日期：…；基金项目：…；通信作者：…`: one line per label.
 fn labelled(line: Inlines) -> Vec<Inlines> {
     // `Written by Ann Bee` on the left, the date on the right.
@@ -467,6 +495,11 @@ fn labelled(line: Inlines) -> Vec<Inlines> {
         if date(a) != date(b) && !history {
             return halves.into_iter().map(|p| text::trim(p, &[])).collect();
         }
+    }
+    let plain_line = plain(&line);
+    let has_math = line.iter().any(|i| matches!(i, Inline::Math(_) | Inline::Ref { .. }));
+    if let Some(far) = turns(&plain_line).filter(|_| !has_math) {
+        return cut_behind(line, far).into_iter().map(|p| text::trim(p, &[','])).collect();
     }
     let parts = text::split(&line, &|c| matches!(c, ';' | '；'), false);
     let word = |part: &Inlines| {

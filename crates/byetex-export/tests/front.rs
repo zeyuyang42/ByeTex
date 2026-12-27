@@ -1348,3 +1348,29 @@ fn two_names_above_the_title() {
     assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
     assert_eq!(words(&p.front.title), "FINE TOAST");
 }
+
+#[test]
+fn a_page_with_a_date_behind_the_name() {
+    let p = one("#text(20pt)[*A Fine Title*]\n\n*DRAFT v0.3* — not for circulation\n\nAnn Bee, 12 Jan 2026\n\n\
+         We show something short here. It is about toast, and toast falls on its buttered side.\n\n= One\nText.");
+    assert_eq!(words(&p.front.title), "A Fine Title");
+    assert_eq!(names(&p.front), ["Ann Bee"]);
+    assert_eq!(homes(&p, 0), [""; 0]);
+    assert!(p.front.asides.iter().any(|a| a.contains("DRAFT")));
+}
+
+#[test]
+fn words_by_one_and_data_by_another() {
+    let p = one("#text(28pt)[Fog.]\n#text(14pt)[What keepers wrote down]\n\nWords by Ann Bee\\\nData by Cid Dee and Lena Voss\n\n\
+         = One\nText.");
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee", "Lena Voss"]);
+}
+
+#[test]
+fn a_note_ends_with_whose_address_it_is() {
+    let p = one("#align(center)[#text(16pt)[*A Fine Title*]\n\nAnn Bee#footnote[Corresponding author. E-mail address: ann\\@north.org (A. Bee).], Cid Dee]\n\n\
+         *Abstract.* We show something short here.\n\n= One\nText.");
+    assert_eq!(p.front.authors[0].email.as_deref(), Some("ann@north.org"));
+    assert!(p.front.authors[0].corresponding);
+    assert!(p.front.authors[0].note.is_none());
+}

@@ -1329,7 +1329,8 @@ fn restore(items: &[Item]) -> Vec<Block> {
 fn old_text(front: &mut ir::Front, line: &Inlines) -> bool {
     let line = squeeze(&plain(line).replace(text::GAP, " "));
     if let Some((before, found)) = words::history(&line) {
-        if !before.is_empty() && !front.asides.contains(&before) {
+        let said = !matches!(before.to_lowercase().as_str(), "manuscript" | "paper" | "article");
+        if said && !before.is_empty() && !front.asides.contains(&before) {
             front.asides.push(before);
         }
         for step in found {

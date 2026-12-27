@@ -1518,7 +1518,12 @@ fn addressed(front: &mut ir::Front, items: &mut [Item]) -> bool {
             return false;
         };
         if place {
-            places.push(rest.to_string());
+            // `A. Bee, North College`: the name says it already.
+            let own = rest.split_once(", ").filter(|(name, _)| {
+                let same = |a: &ir::Author| fold_words(&a.name) == fold_words(name);
+                front.authors.iter().any(same)
+            });
+            places.push(own.map_or(rest, |(_, place)| place).to_string());
         }
         list.extend(mails);
     }

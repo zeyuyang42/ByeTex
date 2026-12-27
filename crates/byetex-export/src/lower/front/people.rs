@@ -909,7 +909,7 @@ fn cut_text(text: &str, out: &mut Vec<Piece>) {
     for word in ["and", "AND", "und", "UND", "et", "ET", "with", "&"] {
         text = text.replace(&format!(" {word} "), &format!(" {GAP} "));
     }
-    for word in ["y", "e", "og", "och", "en"] {
+    for word in ["y", "e", "og", "och", "en", "a", "i", "és", "ja", "ve", "și", "и", "і", "та"] {
         // These also stand inside names, as in `Ortega y Gasset`.
         let at = format!(" {word} ");
         if let Some((before, after)) = text.clone().split_once(&at) {
@@ -986,6 +986,17 @@ pub fn read_note(person: &mut Person, people_affiliations: &mut Vec<(Affiliation
     if words::says_equal(&rest) {
         person.author.equal_contribution = true;
     }
+    // `E-mail address: a@b.org (A. Bee)`, as Elsevier's notes end.
+    let rest = match rest.trim_end_matches(['.', ' ']).rsplit_once('(') {
+        Some((before, inside))
+            if person.author.email.is_some()
+                && inside.ends_with(')')
+                && refers(inside, &person.author.name) =>
+        {
+            before.trim_end().to_string()
+        }
+        _ => rest,
+    };
     // The parts that say more than who to write to.
     let mut left = Vec::new();
     for sentence in rest.split(". ") {

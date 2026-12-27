@@ -844,7 +844,8 @@ pub fn lead(text: &str) -> Option<Lead> {
         .trim_start_matches(|c: char| c.is_ascii_digit() || c.is_whitespace())
         .split(" (")
         .next()
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .trim_end_matches(|c: char| c.is_ascii_digit() || c == ' ');
     LEADS
         .iter()
         .find(|(_, words)| words.contains(&text))
@@ -1187,6 +1188,13 @@ fn words_start(text: &str, list: &[&str]) -> bool {
 fn is_issue(line: &str) -> bool {
     let year = |w: &String| w.len() == 4 && (w.starts_with("19") || w.starts_with("20"));
     let words = tokens(line);
+    // `v. 11, n. 3, set./dez. 2025`
+    const PARTS: &[&str] = &["v", "vol", "volume", "n", "nr", "no", "núm", "num", "issue", "iss", "jg", "heft", "tome", "nº", "т", "№"];
+    let digits = |w: &String| w.len() <= 4 && w.parse::<u32>().is_ok();
+    let parts = words.windows(2).filter(|w| PARTS.contains(&w[0].as_str()) && digits(&w[1]));
+    if parts.count() > 1 && words.len() <= 16 {
+        return true;
+    }
     // `nr 44 (2025), s. 5–12`
     let pages = line.split(|c: char| c.is_whitespace() || c == ',').any(|w| {
         w.trim_end_matches('.').split_once(['–', '-']).is_some_and(|(a, b)| {
@@ -1245,6 +1253,12 @@ pub fn is_kind_of_text(line: &str) -> bool {
     ];
     let before = line.split([':', '：']).next().unwrap_or_default();
     let before = tokens(before).join(" ");
+    // `DRAFT v0.3, not for circulation`
+    let first = tokens(line).into_iter().next().unwrap_or_default();
+    let draft = ["draft", "entwurf", "borrador", "brouillon", "bozza", "черновик"];
+    if draft.contains(&first.as_str()) && tokens(line).len() <= 10 {
+        return true;
+    }
     // `Digital Object Identifier 10.1109/…`; `Boletín de Ecología, 14(2), 2025`
     const YEARS: &[&str] = &[
         "anno accademico", "academic year", "année universitaire", "année académique",
@@ -1411,6 +1425,8 @@ const HEADS: &[(Head, &[&str])] = &[
             "автор", "авторы", "выполнил", "выполнили", "作者", "著者", "name", "names",
             "candidato", "candidata", "candidate", "laureando", "laureanda", "student", "studente",
             "студент", "студентка", "étudiant", "étudiante", "submitted by the student",
+            "words by", "text by", "story by", "data by", "photos by", "illustrated by",
+            "research by", "reported by", "a paper by", "an essay by",
             "written by", "prepared by", "vorgelegt von", "eingereicht von", "submitted by",
             "presented by", "présenté par", "presentado por", "presentata da", "apresentado por", "von", "par", "por", "investigators", "study team",
             "the authors", "about the authors", "research team",
@@ -1577,7 +1593,20 @@ pub fn is_post(text: &str) -> bool {
         "investigador", "investigadora", "becario", "becaria", "dottoranda", "dottorando",
         "ricercatore", "ricercatrice", "chercheur", "chercheuse",
     ];
+    // `Doutor em Física (UFCY)`
+    const GRADES: &[&str] = &[
+        "doutor", "doutora", "mestre", "mestra", "doctor", "doctora", "licenciado", "licenciada",
+        "graduado", "graduada", "bacharel", "especialista", "máster", "magíster", "ingeniero",
+        "ingeniera",
+    ];
     let words = tokens(text);
+    if words.len() > 1
+        && words.len() <= 16
+        && words.first().is_some_and(|w| GRADES.contains(&w.as_str()))
+        && matches!(words[1].as_str(), "em" | "en" | "in" | "of" | "de" | "por")
+    {
+        return true;
+    }
     let post = |w: Option<&String>| w.is_some_and(|w| POSTS.contains(&w.as_str()));
     let inside = words.iter().any(|w| POSTS.contains(&w.as_str())) && text.contains(" of ");
     words.len() <= 12 && (post(words.first()) || post(words.last()) || inside)
@@ -1700,6 +1729,15 @@ pub fn is_name(text: &str) -> bool {
     let caseless = |c: char| c.is_alphabetic() && !c.is_lowercase() && !c.is_uppercase();
     if text.chars().any(caseless) {
         return text.chars().count() <= 20;
+    }
+    // `Revista Brasileira de Redes`
+    const JOURNALS: &[&str] = &[
+        "revista", "journal", "annals", "zeitschrift", "bulletin", "boletín", "boletim", "revue",
+        "rivista", "zeszyty", "proceedings", "transactions", "archives", "anais", "acta",
+    ];
+    let edge = |w: Option<&&str>| w.is_some_and(|w| JOURNALS.contains(&w.to_lowercase().as_str()));
+    if words.len() > 1 && (edge(words.first()) || edge(words.last())) {
+        return false;
     }
     // `TRAM VIBRATIONS IN CURVES`
     const SMALL: &[&str] = &["IN", "OF", "THE", "ON", "FOR", "WITH", "AND", "TO", "AT", "FROM", "BY"];
