@@ -277,13 +277,17 @@ impl Writer<'_> {
         let lettering = self.lettering();
         if named {
             match lettering {
-                Lettering::Subcaption => self.need("subcaption"),
-                Lettering::Subfig => self.need_with("subfig", "caption=false"),
+                Lettering::Subcaption => {
+                    self.need("subcaption");
+                }
+                Lettering::Subfig => {
+                    self.need_with("subfig", "caption=false");
+                }
                 Lettering::Own => {
                     let kind = if env == "table" { "table" } else { "figure" };
                     self.define(&own_lettering(kind));
                 }
-            };
+            }
         }
         let columns = columns.max(1);
         // Panels next to each other share the line, with a little air.
