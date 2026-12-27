@@ -97,6 +97,28 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// Emit the `{…}` groups the grammar attached to a symbol command. A symbol
+    /// takes no arguments, so in `\log {n}` or `\exp{-x^2}` the group is just the
+    /// next thing in the formula. The braces only group; Typst would print them.
+    pub(in crate::emit) fn emit_groups_after_symbol(&mut self, node: Node<'_>) {
+        let mut cursor = node.walk();
+        let groups: Vec<Node<'_>> = node
+            .children(&mut cursor)
+            .filter(|c| c.kind() == "curly_group")
+            .collect();
+        for group in groups {
+            let inner = self.render_math_group(group);
+            let inner = inner.trim();
+            if inner.is_empty() {
+                continue;
+            }
+            if !self.out.ends_with([' ', '(', '$']) {
+                self.out.push(' ');
+            }
+            self.out.push_str(inner);
+        }
+    }
+
     /// Insert a single space into `self.out` when needed to keep a letter
     /// at the end of the current output from fusing with a letter at the
     /// start of `next`. The same fusion bites every math emitter that
@@ -718,7 +740,7 @@ impl<'a> Emitter<'a> {
         if let Some(g) = first_curly_group(node) {
             let inner = self.render_math_group(g);
             self.ensure_math_letter_boundary("sqrt(");
-            let _ = write!(self.out, "sqrt({})", inner.trim());
+            let _ = write!(self.out, "sqrt({})", protect_top_level_commas(inner.trim()));
             return node.end_byte();
         }
         // Brace-less: consume one token from raw source. `try_consume_math_arg`
@@ -738,7 +760,7 @@ impl<'a> Emitter<'a> {
                 let inner = self.render_in_sub_emitter(frag, true, true);
                 self.skip_until = self.skip_until.max(end);
                 self.ensure_math_letter_boundary("sqrt(");
-                let _ = write!(self.out, "sqrt({})", inner.trim());
+                let _ = write!(self.out, "sqrt({})", protect_top_level_commas(inner.trim()));
                 let _ = cmd;
                 end
             }
@@ -748,7 +770,7 @@ impl<'a> Emitter<'a> {
                     self.skip_until = self.skip_until.max(end);
                 }
                 self.ensure_math_letter_boundary("sqrt(");
-                let _ = write!(self.out, "sqrt({})", inner.trim());
+                let _ = write!(self.out, "sqrt({})", protect_top_level_commas(inner.trim()));
                 end
             }
             None => {
