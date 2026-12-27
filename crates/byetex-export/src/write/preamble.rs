@@ -199,7 +199,7 @@ impl Writer<'_> {
         }
         if journal.class == "ecca" && self.packages.contains_key("amssymb") {
             self.setup.push(
-                "\\let\\hbar\\relax\\DeclareMathSymbol{\\hbar}{\\mathord}{AMSb}{\"7E} % lost between mathptmx and amssymb".into(),
+                "\\AtBeginDocument{\\let\\hbar\\relax\\DeclareMathSymbol{\\hbar}{\\mathord}{AMSb}{\"7E}} % lost between mathptmx and amssymb".into(),
             );
         }
         if journal.class == "aastex631" {
