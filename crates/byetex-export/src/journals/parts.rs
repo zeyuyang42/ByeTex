@@ -750,7 +750,7 @@ pub fn spelled(w: &mut Writer, lines: &[Inlines]) -> String {
     let mut out = String::new();
     for text in lines {
         if let (Some(items), Some(head)) = (highlights(text), text.first()) {
-            let word = w.inlines(&vec![head.clone()]);
+            let word = w.inlines(std::slice::from_ref(head));
             out.push_str(&format!("\\noindent {}\n", word.trim()));
             out.push_str(&items_env(w, "itemize", &items));
             out.push('\n');
