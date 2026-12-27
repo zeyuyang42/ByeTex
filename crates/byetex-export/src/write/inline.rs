@@ -184,6 +184,8 @@ impl Writer<'_> {
             text.push_str(&part);
             short.push_str(&part);
         }
+        text = self.keep_case(text);
+        short = self.keep_case(short);
         let option = if notes {
             format!("[{{{}}}]", short.trim())
         } else {

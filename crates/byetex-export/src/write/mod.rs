@@ -45,6 +45,8 @@ pub struct Writer<'a> {
     before: Option<String>,
     known: Known,
     equation_numbers: math::Numbering,
+    /// Languages of foreign words, by babel's names.
+    languages: BTreeSet<&'static str>,
 }
 
 /// What a first pass over the paper found out, for decisions that depend on
@@ -115,6 +117,7 @@ impl<'a> Writer<'a> {
             before: None,
             known,
             equation_numbers: Default::default(),
+            languages: BTreeSet::new(),
         }
     }
 
@@ -138,7 +141,12 @@ impl<'a> Writer<'a> {
             // bibliography breakable.
             self.need("hyperref");
         }
-        let text = format!("{front}{body}{tail}");
+        let mut text = format!("{front}{body}{tail}");
+        if let Some(family) = paper.cjk.filter(|_| self.need("CJKutf8")) {
+            text = format!(
+                "\\CJK{{UTF8}}{{{family}}} % sets the Chinese and Japanese characters\n\n{text}"
+            );
+        }
         let preamble = self.finish_preamble(&text);
         format!("{preamble}\n\\begin{{document}}\n\n{text}\\end{{document}}\n")
     }
@@ -202,6 +210,24 @@ impl Writer<'_> {
         }
     }
 
+    /// Whether the class sets some section titles in capitals.
+    pub(crate) fn shouts(&self) -> bool {
+        matches!(self.journal.class, "acmart" | "revtex4-2")
+    }
+
+    /// Text that the class may turn into capitals.
+    pub(crate) fn keep_case(&self, text: String) -> String {
+        match self.paper.cjk.filter(|_| self.shouts()) {
+            Some(family) => tex::keep_case(&text, family),
+            None => text,
+        }
+    }
+
+    /// The script of the paper's language, unless it is Latin.
+    pub(crate) fn script(&self) -> Option<tex::Script> {
+        tex::Script::of_language(self.lang())
+    }
+
     pub fn warn(&mut self, message: impl Into<String>) {
         let message = message.into();
         if !self.warnings.contains(&message) {
@@ -211,7 +237,12 @@ impl Writer<'_> {
 
     /// Escapes plain text.
     pub fn text(&mut self, text: &str) -> String {
-        let text = tex::escape(text);
+        let mut text = tex::escape(text);
+        if self.journal.babel && self.can("babel") {
+            let (marked, used) = tex::foreign_words(&text, self.script());
+            text = marked;
+            self.languages.extend(used);
+        }
         if self.lang() == "en" {
             return text;
         }

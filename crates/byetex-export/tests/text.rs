@@ -51,13 +51,16 @@ fn unicode_stays_readable() {
         "= A\nCafé naïve Łódź, 25 °C, 3 × 4 → ok, π and Ελλάδα.",
     )
     .tex;
-    has(&tex, &["Café naïve Łódź", "{alphabeta}", "Ελλάδα"]);
+    has(
+        &tex,
+        &["Café naïve Łódź", "\\foreignlanguage{greek}{Ελλάδα}"],
+    );
 }
 
 #[test]
 fn letters_without_a_font_become_pictures() {
-    let out = run("arxiv", "= A\nThe word 漢字 and Привет.");
-    has(&out.tex, &["漢字", "\\DeclareUnicodeCharacter{6F22}"]);
+    let out = run("arxiv", "= A\nThe word 한글.");
+    has(&out.tex, &["한글", "\\DeclareUnicodeCharacter{D55C}"]);
     assert!(out.assets.iter().any(|a| a.path == "figures/letters.pdf"));
     assert!(out.warnings.iter().any(|w| w.contains("pictures")));
 }
@@ -251,4 +254,67 @@ fn notes_can_be_referred_to() {
 fn labels_keep_their_names() {
     let tex = text("arxiv", "= A <sec:my_größe>\nIn @sec:my_größe[Part].");
     has(&tex, &["\\label{sec:my_grosse}", "\\ref{sec:my_grosse}"]);
+}
+
+#[test]
+fn words_in_other_scripts_have_their_language() {
+    let out = run(
+        "arxiv",
+        "The city of Москва-Сити, the word λόγος and `Код`.",
+    )
+    .tex;
+    has(
+        &out,
+        &[
+            "\\usepackage[LGR,T2A,T1]{fontenc}",
+            "\\usepackage[greek,russian,english]{babel}",
+            "of \\foreignlanguage{russian}{Москва-Сити}, the",
+            "word \\foreignlanguage{greek}{λόγος} and",
+            // Code has no language, so its letters find the encoding alone.
+            "\\@tfor\\letter:=\\CYRK\\cyrd\\cyro\\do",
+        ],
+    );
+    let plain = run("arxiv", "Nothing foreign, only an $alpha$ and a β.").tex;
+    assert!(
+        !plain.contains("babel") && !plain.contains("LGR"),
+        "{plain}"
+    );
+}
+
+#[test]
+fn whole_papers_in_other_scripts() {
+    let russian = run(
+        "arxiv",
+        "#set text(lang: \"ru\")\n= Введение\nТекст и word.",
+    )
+    .tex;
+    has(
+        &russian,
+        &[
+            "[T1,T2A]{fontenc}",
+            "[russian]{babel}",
+            "section*{Введение}",
+        ],
+    );
+    assert!(!russian.contains("\\foreignlanguage"), "{russian}");
+    let greek = run("arxiv", "#set text(lang: \"el\")\nΟ λόγος.").tex;
+    has(
+        &greek,
+        &[
+            "[LGR,T1]{fontenc}",
+            "[greek]{babel}",
+            "\\latintext",
+            "Ο λόγος.",
+        ],
+    );
+}
+
+#[test]
+fn chinese_and_japanese_words_use_the_font_that_has_them() {
+    has(
+        &run("arxiv", "The city of 北京.").tex,
+        &["{CJKutf8}", "\\CJK{UTF8}{gbsn}", "of 北京."],
+    );
+    has(&run("arxiv", "In 臺灣 and 香港.").tex, &["{UTF8}{bsmi}"]);
+    has(&run("arxiv", "The word 日本語の.").tex, &["{UTF8}{min}"]);
 }

@@ -93,6 +93,7 @@ fn front(w: &mut Writer) -> String {
     let mut out = String::new();
     let short = parts::short_title(w, 60).map_or(String::new(), |s| format!("[{s}]"));
     let title = w.inlines(&front.title);
+    let title = w.keep_case(title);
     out.push_str(&format!("\\title{short}{{{title}}}\n"));
     let subtitle = w.inlines(&front.subtitle);
     if !subtitle.is_empty() {
@@ -105,7 +106,8 @@ fn front(w: &mut Writer) -> String {
         ..Default::default()
     };
     for author in &front.authors {
-        out.push_str(&format!("\\author{{{}}}\n", w.text(&author.name)));
+        let name = w.text(&author.name);
+        out.push_str(&format!("\\author{{{}}}\n", w.keep_case(name)));
         for note in parts::remarks(w, author, say) {
             out.push_str(&format!("\\authornote{{{note}}}\n"));
         }

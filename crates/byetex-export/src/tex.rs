@@ -337,6 +337,31 @@ const GREEK: &[(char, &str)] = &[
     ('Ω', "\\Omega"),
 ];
 
+/// The Cyrillic letters of the T2A encoding with their LaTeX names.
+const CYRILLIC: &str = "\
+    ЁCYRYO ЂCYRDJE ЄCYRIE ЅCYRDZE ІCYRII ЇCYRYI ЈCYRJE ЉCYRLJE ЊCYRNJE ЋCYRTSHE ЎCYRUSHRT \
+    ЏCYRDZHE АCYRA БCYRB ВCYRV ГCYRG ДCYRD ЕCYRE ЖCYRZH ЗCYRZ ИCYRI ЙCYRISHRT КCYRK ЛCYRL \
+    МCYRM НCYRN ОCYRO ПCYRP РCYRR СCYRS ТCYRT УCYRU ФCYRF ХCYRH ЦCYRC ЧCYRCH ШCYRSH ЩCYRSHCH \
+    ЪCYRHRDSN ЫCYRERY ЬCYRSFTSN ЭCYREREV ЮCYRYU ЯCYRYA аcyra бcyrb вcyrv гcyrg дcyrd еcyre \
+    жcyrzh зcyrz иcyri йcyrishrt кcyrk лcyrl мcyrm нcyrn оcyro пcyrp рcyrr сcyrs тcyrt уcyru \
+    фcyrf хcyrh цcyrc чcyrch шcyrsh щcyrshch ъcyrhrdsn ыcyrery ьcyrsftsn эcyrerev юcyryu \
+    яcyrya ёcyryo ђcyrdje єcyrie ѕcyrdze іcyrii їcyryi јcyrje љcyrlje њcyrnje ћcyrtshe \
+    ўcyrushrt џcyrdzhe ҐCYRGUP ґcyrgup ҒCYRGHCRS ғcyrghcrs ҖCYRZHDSC җcyrzhdsc ҘCYRZDSC \
+    ҙcyrzdsc ҚCYRKDSC қcyrkdsc ҜCYRKVCRS ҝcyrkvcrs ҠCYRKBEAK ҡcyrkbeak ҢCYRNDSC ңcyrndsc \
+    ҤCYRNG ҥcyrng ҪCYRSDSC ҫcyrsdsc ҮCYRY үcyry ҰCYRYHCRS ұcyryhcrs ҲCYRHDSC ҳcyrhdsc \
+    ҶCYRCHRDSC ҷcyrchrdsc ҸCYRCHVCRS ҹcyrchvcrs ҺCYRSHHA һcyrshha ӀCYRpalochka ӔCYRAE ӕcyrae \
+    ӘCYRSCHWA әcyrschwa ӨCYROTLD өcyrotld";
+
+/// The LaTeX command for a Cyrillic letter that T2A has.
+fn cyrillic(c: char) -> Option<&'static str> {
+    if !matches!(c, '\u{400}'..='\u{52f}') {
+        return None;
+    }
+    CYRILLIC
+        .split_whitespace()
+        .find_map(|entry| entry.strip_prefix(c))
+}
+
 fn lookup(table: &[(char, &'static str)], c: char) -> Option<&'static str> {
     table.iter().find(|(k, _)| *k == c).map(|(_, v)| *v)
 }
@@ -354,6 +379,141 @@ fn script(table: &str, c: char) -> Option<char> {
 
 fn is_greek(c: char) -> bool {
     matches!(c, '\u{370}'..='\u{3ff}' | '\u{1f00}'..='\u{1fff}')
+}
+
+/// Scripts that pdfLaTeX sets in an encoding of their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Script {
+    Cyrillic,
+    Greek,
+}
+
+impl Script {
+    fn of(c: char) -> Option<Self> {
+        if is_greek(c) {
+            Some(Self::Greek)
+        } else {
+            cyrillic(c).map(|_| Self::Cyrillic)
+        }
+    }
+
+    /// The script a language is written in, unless it is Latin.
+    pub fn of_language(lang: &str) -> Option<Self> {
+        match lang {
+            "el" => Some(Self::Greek),
+            "ru" | "uk" | "be" | "bg" | "sr" | "mk" => Some(Self::Cyrillic),
+            _ => None,
+        }
+    }
+
+    pub fn encoding(self) -> &'static str {
+        match self {
+            Self::Cyrillic => "T2A",
+            Self::Greek => "LGR",
+        }
+    }
+}
+
+/// Puts words of a foreign script, in text that is escaped already, into
+/// `\foreignlanguage`. `main` is the script of the paper itself. Also returns
+/// babel's names of the languages used.
+pub fn foreign_words(text: &str, main: Option<Script>) -> (String, Vec<&'static str>) {
+    let mut out = String::with_capacity(text.len());
+    let mut used = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(|c| Script::of(c).is_some_and(|s| Some(s) != main)) {
+        let script = rest[start..].chars().next().and_then(Script::of);
+        let mut end = start;
+        for (i, c) in rest[start..].char_indices() {
+            if Script::of(c) == script {
+                end = start + i + c.len_utf8();
+            } else if !matches!(c, ' ' | '-' | ',' | '.') {
+                break;
+            }
+        }
+        let words = &rest[start..end];
+        let language = match script {
+            Some(Script::Greek) => "greek",
+            _ if words.contains(['і', 'ї', 'є', 'ґ', 'І', 'Ї', 'Є', 'Ґ']) => "ukrainian",
+            _ => "russian",
+        };
+        if !used.contains(&language) {
+            used.push(language);
+        }
+        out.push_str(&rest[..start]);
+        out.push_str(&format!("\\foreignlanguage{{{language}}}{{{words}}}"));
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    (out, used)
+}
+
+/// The letters of other scripts that are not inside `\foreignlanguage`.
+fn strays(texts: &[&str]) -> BTreeSet<char> {
+    let mut out = BTreeSet::new();
+    for text in texts {
+        for (i, part) in text.split("\\foreignlanguage{").enumerate() {
+            let part = match part.split_once('}') {
+                Some((_, rest)) if i > 0 => rest.split_once('}').map_or("", |(_, rest)| rest),
+                _ => part,
+            };
+            out.extend(part.chars().filter(|c| Script::of(*c).is_some()));
+        }
+    }
+    out
+}
+
+/// Families of the CJK package with the characters they have: one bit each for
+/// U+3000–30FF, U+4E00–9FFF and U+FF00–FFFF, read from the font metrics.
+const CJK_FAMILIES: [&str; 3] = ["gbsn", "bsmi", "min"];
+const CJK_COVERAGE: &[u8] = include_bytes!("cjk.bin");
+
+/// Whether a family of the CJK package has a character.
+pub fn in_cjk(family: &str, c: char) -> bool {
+    let code = c as usize;
+    let bit = match code {
+        0x3001..=0x30ff => code - 0x3000,
+        0x4e00..=0x9fff => code - 0x4e00 + 0x100,
+        0xff00..=0xffff => code - 0xff00 + 0x5300,
+        _ => return false,
+    };
+    let size = CJK_COVERAGE.len() / CJK_FAMILIES.len();
+    let font = CJK_FAMILIES.iter().position(|f| *f == family);
+    font.and_then(|font| CJK_COVERAGE.get(font * size + bit / 8))
+        .is_some_and(|byte| byte >> (bit % 8) & 1 == 1)
+}
+
+/// Keeps capitals away from CJK characters: LaTeX's change of case takes their
+/// bytes apart.
+pub fn keep_case(text: &str, family: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut inside = false;
+    for c in text.chars() {
+        if in_cjk(family, c) != inside {
+            out.push_str(if inside { "}" } else { "\\NoCaseChange{" });
+            inside = !inside;
+        }
+        out.push(c);
+    }
+    if inside {
+        out.push('}');
+    }
+    out
+}
+
+/// The family that has most of these characters, if any has one.
+pub fn cjk_family(chars: &BTreeSet<char>) -> Option<&'static str> {
+    let kana = chars.iter().any(|c| matches!(c, '\u{3041}'..='\u{30ff}'));
+    let score = |family: &str| {
+        let count = chars.iter().filter(|c| in_cjk(family, **c)).count();
+        // Every family has some kana, but only one is Japanese.
+        (count, kana == (family == "min"))
+    };
+    CJK_FAMILIES
+        .into_iter()
+        .rev()
+        .max_by_key(|f| score(f))
+        .filter(|f| score(f).0 > 0)
 }
 
 /// Marks without a shape of their own: variation selectors, direction marks.
@@ -737,6 +897,7 @@ pub fn needs_picture(c: char) -> bool {
         && !c.is_whitespace()
         && !KNOWN.contains(c)
         && !is_greek(c)
+        && cyrillic(c).is_none()
         && !is_invisible(c)
         && !is_combining_mark(c)
         && lookup(COMMANDS, c).is_none()
@@ -753,27 +914,51 @@ pub fn needs_picture(c: char) -> bool {
 #[derive(Debug, Default)]
 pub struct Extras {
     pub packages: Vec<&'static str>,
+    /// Font encodings beside the paper's own.
+    pub encodings: Vec<Script>,
     pub lines: Vec<String>,
     /// Characters nobody could print.
     pub lost: Vec<char>,
 }
 
-/// Looks through the finished LaTeX. `pictures` are the characters that were
+/// Looks through the finished LaTeX. `main` is the script of the paper, `cjk`
+/// the family for its Chinese or Japanese characters and `pictures` are the characters that were
 /// drawn, one per page of the file at `path`.
-pub fn extras(texts: &[&str], pictures: &[char], path: &str) -> Extras {
+pub fn extras(
+    texts: &[&str],
+    main: Option<Script>,
+    cjk: Option<&str>,
+    pictures: &[char],
+    path: &str,
+) -> Extras {
     let mut extras = Extras::default();
     let used: BTreeSet<char> = texts
         .iter()
         .flat_map(|t| t.chars())
         .filter(|c| !c.is_ascii() && !KNOWN.contains(*c))
         .collect();
-    if used.iter().any(|c| is_greek(*c)) {
+    let strays = strays(texts);
+    if strays.iter().any(|c| is_greek(*c)) {
         extras.packages.push("alphabeta");
+    }
+    if main != Some(Script::Cyrillic) {
+        // Code and bibliography files, where nothing marks the language.
+        let names = strays.iter().filter_map(|c| cyrillic(*c));
+        let names: Vec<String> = names.map(|n| format!("\\{n}")).collect();
+        if !names.is_empty() {
+            extras.encodings.push(Script::Cyrillic);
+            extras.lines.push(format!(
+                "\\makeatletter % Cyrillic letters in any text\n\
+                 \\@tfor\\letter:={}\\do{{\\expandafter\\DeclareTextSymbolDefault\\expandafter{{\\letter}}{{T2A}}}}\n\
+                 \\makeatother",
+                names.concat()
+            ));
+        }
     }
     let mut drawn = false;
     let mut lines = Vec::new();
     for c in used {
-        if is_greek(c) {
+        if is_greek(c) || cyrillic(c).is_some() || cjk.is_some_and(|f| in_cjk(f, c)) {
             continue;
         }
         let page = pictures.iter().position(|p| *p == c);

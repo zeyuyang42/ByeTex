@@ -26,7 +26,8 @@ pub fn short_title(w: &mut Writer, max: usize) -> Option<String> {
     }
     if let Some((head, _)) = plain.split_once(": ") {
         if head.contains(' ') && head.chars().count() <= max {
-            return Some(w.text(head));
+            let head = w.text(head);
+            return Some(w.keep_case(head));
         }
     }
     let mut short = String::new();
@@ -39,8 +40,12 @@ pub fn short_title(w: &mut Writer, max: usize) -> Option<String> {
         }
         short.push_str(word);
     }
+    if short.is_empty() {
+        // Languages without spaces.
+        short = plain.chars().take(max / 2).collect();
+    }
     let short = w.text(short.trim_end_matches([',', ':', ';']));
-    Some(format!("{short}\\ldots"))
+    Some(format!("{}\\ldots", w.keep_case(short)))
 }
 
 fn words(body: &Inlines, out: &mut String) {
@@ -112,7 +117,8 @@ pub fn short_authors(w: &mut Writer) -> String {
         [one, two] => format!("{one} {and} {two}"),
         [one, ..] => format!("{one} et al."),
     };
-    w.text(&line)
+    let line = w.text(&line);
+    w.keep_case(line)
 }
 
 /// The word `and` in the paper's language.
