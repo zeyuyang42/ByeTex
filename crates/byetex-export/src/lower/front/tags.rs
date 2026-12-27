@@ -472,6 +472,7 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
     let text = match tag {
         Body => 0.0,
         Abstract if known.closed && look.plain == 2 => 0.0,
+        _ if look.plain > 3 => 12.0,
         _ => flag(own, 7.0),
     };
     let bold = flag(line.bold, 1.0);
@@ -680,7 +681,7 @@ pub fn is_title_page(items: &[Item], looks: &[Look], tags: &[Tag], sure: bool) -
             return lead(&looks[i]);
         };
         let title = tags[i] == Title
-            && (looks[i].ratio > 1.3
+            && (looks[i].ratio > 1.5
                 || looks[i].ratio > 1.15 && !looks[i].text.ends_with('.')
                 || line.heading.is_some()
                 || (line.bold || items[i].centered)

@@ -45,6 +45,16 @@ pub fn read(front: &mut Front) -> Vec<String> {
     for line in front.unplaced.iter().flat_map(lines) {
         note(&mut event, &plain(&line));
     }
+    front.asides.retain(|line| {
+        let rights = is_permission(line);
+        if rights {
+            dropped.push(line.clone());
+        }
+        !rights && !note(&mut event, line)
+    });
+    if note(&mut event, &plain(&front.date)) {
+        front.date.clear();
+    }
     if event != Event::default() {
         front.event = Some(event);
     }

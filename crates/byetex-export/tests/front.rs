@@ -216,11 +216,8 @@ fn text_without_a_role_is_kept_once() {
         "#let paper(title: none, report-line: none, abstract: none, body) = { [#title]; parbreak(); report-line; parbreak(); [*Abstract* #abstract]; body }",
         "#import \"template.typ\": *\n#show: paper.with(title: [T], report-line: [Report of the Harbour Committee], abstract: [Short.])\n= A\nB",
     );
-    assert_eq!(p.front.unplaced.len(), 1);
-    assert_eq!(
-        words(&p.front.unplaced[0]),
-        "Report of the Harbour Committee"
-    );
+    assert_eq!(p.front.asides, ["Report of the Harbour Committee"]);
+    assert!(p.front.unplaced.is_empty());
     assert_eq!(said(&p.body), "A\nB\n");
 }
 

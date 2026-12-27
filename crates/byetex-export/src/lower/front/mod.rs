@@ -206,7 +206,8 @@ pub fn resolve(
     let reading = reader::read(&mut front, &mut items, &known, linked);
     let start = reading.start;
     if front.affiliations.is_empty() && !front.anonymous {
-        signature(&mut front, &mut body, end, &known, layout, &runs);
+        let from = items.get(start).filter(|i| i.from_body).map_or(end, |i| i.top);
+        signature(&mut front, &mut body, from, &known, layout, &runs);
     }
     contacts(&mut front, &mut items[..start]);
     page::translations(&mut front, &mut items[..start], &reading);
