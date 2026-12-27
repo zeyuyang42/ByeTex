@@ -138,7 +138,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
             let text = plain(&l.body);
             let count = text::count(&text);
             let ends = text.trim_end().ends_with(['.', '?', ':', '!', '。']);
-            (count >= 12 || count >= 3 && ends && !l.bold && !item.centered)
+            (count >= 12 || count >= 2 && ends && !l.bold && !item.centered)
                 && item.from_body
                 && item.cell.is_none()
                 && !set_off(item)
@@ -680,7 +680,8 @@ pub fn is_title_page(items: &[Item], looks: &[Look], tags: &[Tag], sure: bool) -
             return lead(&looks[i]);
         };
         let title = tags[i] == Title
-            && (looks[i].ratio > 1.15
+            && (looks[i].ratio > 1.3
+                || looks[i].ratio > 1.15 && !looks[i].text.ends_with('.')
                 || line.heading.is_some()
                 || (line.bold || items[i].centered)
                     && (looks[i].count > 2 && !looks[i].text.ends_with('.') || people()));
@@ -776,6 +777,8 @@ fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 
                 5.0
             } else if near {
                 2.0
+            } else if before == Extra && a.boxes == b.boxes && !a.boxes.is_empty() {
+                4.0
             } else if before == Extra && same_look && a.boxes == b.boxes {
                 1.0
             } else {

@@ -212,6 +212,13 @@ pub fn read(
         .iter()
         .position(|t| *t == Tag::Body)
         .unwrap_or(items.len());
+    // No class takes a figure with a caption in its abstract.
+    for (tag, item) in tags[..start].iter_mut().zip(items.iter()) {
+        let floats = |f: &ir::Figure| f.caption.is_some() || f.label.is_some();
+        if matches!(&item.what, What::Block(Block::Figure(f)) if floats(f)) {
+            *tag = Tag::Label;
+        }
+    }
 
     let above = titles_above(items, &mut tags, start);
     if std::env::var_os("BYETEX_TAGS").is_some() { // DEBUG
