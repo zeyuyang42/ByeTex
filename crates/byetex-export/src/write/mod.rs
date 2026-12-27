@@ -61,7 +61,6 @@ pub struct Writer<'a> {
     /// sentence, e.g. the inside of `\emph`.
     before: Option<String>,
     known: Known,
-    equation_numbers: math::Numbering,
 }
 
 /// What a first pass over the paper found out, for decisions that depend on
@@ -139,7 +138,6 @@ impl<'a> Writer<'a> {
             targets: HashSet::new(),
             before: None,
             known,
-            equation_numbers: Default::default(),
         }
     }
 
