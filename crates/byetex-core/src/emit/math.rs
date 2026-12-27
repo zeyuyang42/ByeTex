@@ -740,7 +740,7 @@ impl<'a> Emitter<'a> {
         if let Some(g) = first_curly_group(node) {
             let inner = self.render_math_group(g);
             self.ensure_math_letter_boundary("sqrt(");
-            let _ = write!(self.out, "sqrt({})", inner.trim());
+            let _ = write!(self.out, "sqrt({})", protect_top_level_commas(inner.trim()));
             return node.end_byte();
         }
         // Brace-less: consume one token from raw source. `try_consume_math_arg`
@@ -760,7 +760,7 @@ impl<'a> Emitter<'a> {
                 let inner = self.render_in_sub_emitter(frag, true, true);
                 self.skip_until = self.skip_until.max(end);
                 self.ensure_math_letter_boundary("sqrt(");
-                let _ = write!(self.out, "sqrt({})", inner.trim());
+                let _ = write!(self.out, "sqrt({})", protect_top_level_commas(inner.trim()));
                 let _ = cmd;
                 end
             }
@@ -770,7 +770,7 @@ impl<'a> Emitter<'a> {
                     self.skip_until = self.skip_until.max(end);
                 }
                 self.ensure_math_letter_boundary("sqrt(");
-                let _ = write!(self.out, "sqrt({})", inner.trim());
+                let _ = write!(self.out, "sqrt({})", protect_top_level_commas(inner.trim()));
                 end
             }
             None => {

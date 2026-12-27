@@ -49,3 +49,15 @@ fn delimiter_sizing_commands_still_emit_nothing_themselves() {
     assert_eq!(math(r"\left(x\right)"), "(x)");
     assert_eq!(math(r"\big\{x\big\}"), r"\{x\}");
 }
+
+#[test]
+fn a_comma_that_survives_does_not_split_the_root() {
+    // `sqrt(a, b)` is a compile error. Keeping `{X,X}` brought this one to light:
+    // corpus 2605.22736 compiled only because its content had been deleted.
+    assert_eq!(
+        math(r"\sqrt{\langle{X,X}\rangle}"),
+        "sqrt(chevron.l X\",\"X chevron.r)"
+    );
+    assert_eq!(math(r"\sqrt{a,b}"), "sqrt(a\",\"b)");
+    assert_eq!(math(r"\sqrt{f(a,b)}"), "sqrt(f(a,b))");
+}
