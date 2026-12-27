@@ -436,7 +436,8 @@ impl Writer<'_> {
         let columns = eq.rows.iter().map(|r| points(&r.tex)).max().unwrap_or(0);
         let mut label = eq.label.clone();
         // `(1a)`, `(1b)`, …
-        let letters = lettered(eq);
+        let dots = self.series.dotted && dotted(eq).is_some();
+        let letters = dots || lettered(eq);
         let mut lines = Vec::new();
         for row in &eq.rows {
             let mut parts = match columns {
@@ -472,7 +473,11 @@ impl Writer<'_> {
                 Some(label) => format!("\\label{{{}}}", self.label(&label)),
                 None => String::new(),
             };
-            text = format!("\\begin{{subequations}}{label}\n{text}\\end{{subequations}}\n");
+            let form = match dots {
+                true => "\\renewcommand{\\theequation}{\\theparentequation.\\arabic{equation}}\n",
+                false => "",
+            };
+            text = format!("\\begin{{subequations}}{label}\n{form}{text}\\end{{subequations}}\n");
         }
         out.push_str(&text);
         if eq.ends_par {
@@ -533,10 +538,14 @@ impl Writer<'_> {
     pub(super) fn number_equations(&mut self) {
         let mut seen = Seen::default();
         seen.blocks(&self.paper.body);
+        self.series.dotted = seen.counts_rows();
         let numbering = seen.decide();
         self.equation_numbers = numbering;
         self.series.prefixed = seen.prefixed;
-        for (whole, row) in seen.shared {
+        for (whole, row, dots) in seen.shared {
+            if dots && self.series.dotted {
+                continue;
+            }
             let row = self.label(&row);
             self.labels.insert(whole, row);
         }
@@ -1036,6 +1045,18 @@ fn lettered(eq: &Equation) -> bool {
         .all(|r| r.number.as_deref().and_then(sub_number).is_some())
 }
 
+/// The 3 of rows that are numbered `(3.1)`, `(3.2)`, …
+fn dotted(eq: &Equation) -> Option<usize> {
+    let mut rows = eq.rows.iter().filter(|r| r.numbered);
+    let (count, _) = bare(rows.clone().next()?.number.as_deref()?).split_once('.')?;
+    let fits = |(i, row): (usize, &EquationRow)| {
+        let number = row.number.as_deref().map(bare);
+        number.is_some_and(|n| n == format!("{count}.{}", i + 1))
+    };
+    rows.by_ref().enumerate().all(fits).then_some(())?;
+    count.parse().ok()
+}
+
 /// The digits and the letter of `(3b)`.
 fn sub_number(number: &str) -> Option<(&str, char)> {
     let bare = number.trim_matches(|c| "()[]".contains(c));
@@ -1072,6 +1093,8 @@ pub(super) struct Series {
     prefix: String,
     /// In `(3a)`, `(3b)`, …
     pub(super) lettered: bool,
+    /// Rows go `(3.1)`, `(3.2)`, …
+    dotted: bool,
 }
 
 /// Where in a list of blocks a run of `(1a)`, `(1b)`, … starts and ends.
@@ -1128,9 +1151,12 @@ struct Seen {
     appendix: [usize; 3],
     /// Labels of whole blocks whose rows all have labels of their own, and the
     /// first of those: LaTeX allows one label per number.
-    shared: Vec<(String, String)>,
+    /// Whether the rows have numbers as in [`dotted`].
+    shared: Vec<(String, String, bool)>,
     /// See [`Series`].
     prefixed: HashSet<String>,
+    /// Displays with rows `(3.1)`, `(3.2)`, …: the 3, and the section.
+    dotted: Vec<(usize, usize)>,
 }
 
 impl Seen {
@@ -1161,7 +1187,11 @@ impl Seen {
                         if let (Some(whole), Some(row), true, false) =
                             (&eq.label, first, full, lettered(eq))
                         {
-                            self.shared.push((whole.clone(), row));
+                            self.shared.push((whole.clone(), row, dotted(eq).is_some()));
+                        }
+                        if let Some(count) = dotted(eq) {
+                            self.dotted.push((count, self.section));
+                            continue;
                         }
                         for row in &eq.rows {
                             self.number(row.number.as_deref());
@@ -1227,6 +1257,16 @@ impl Seen {
         if fits && count.len() < bare.len() {
             self.prefixed.insert(bare.to_string());
         }
+    }
+
+    /// Whether the 3 in `(3.1)` counts displays rather than sections.
+    fn counts_rows(&mut self) -> bool {
+        let other = self.main[0] == 0 && self.dotted.iter().any(|(count, at)| count != at);
+        if !self.dotted.is_empty() && (self.main[2] > 0 || other) {
+            return true;
+        }
+        self.main[0] += self.dotted.len();
+        false
     }
 
     fn decide(&self) -> Numbering {

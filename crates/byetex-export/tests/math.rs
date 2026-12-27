@@ -994,3 +994,22 @@ L'inégalité (1), appliquée à (2), suffit. Into (2) we put it."
     assert!(out.contains("appliquée à \\eqref{eq:2}"), "{out}");
     assert!(out.contains("Into \\eqref{eq:2}"), "{out}");
 }
+
+#[test]
+fn rows_with_dotted_numbers() {
+    let tex = body(
+        "dotted",
+        &format!(
+            "{PER_ROW}#show: rows.with(\"(1.1)\")\n\
+             $ a &= b #<first> \\ c &= d #<second> $ <both>\n\
+             $ e &= f #<third> \\ g &= h #<fourth> $ <again>\n@first @fourth @both"
+        ),
+    );
+    assert!(
+        tex.contains(
+            "\\begin{subequations}\\label{both}\n\\renewcommand{\\theequation}{\\theparentequation.\\arabic{equation}}\n\\begin{align}\na &= b \\label{first}"
+        ),
+        "{tex}"
+    );
+    assert!(!tex.contains("numberwithin"), "{tex}");
+}

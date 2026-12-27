@@ -261,9 +261,8 @@ pub fn settle(body: &mut Vec<Block>) {
     adopt(body, &mut moved);
     let mut count = Count::new(body);
     count.blocks(body);
-    if count.typed.is_empty() && moved.is_empty() {
-        return;
-    }
+    // Packages hang labels on something of their own.
+    moved.extend(count.taken);
     let mut mentions = Mentions {
         labels: count.typed,
         used: HashSet::new(),
@@ -768,7 +767,7 @@ fn inside(body: &mut Inlines, f: &mut dyn FnMut(&mut Inlines)) {
 struct Mentions {
     labels: HashMap<String, String>,
     used: HashSet<String>,
-    /// Labels that were on figures and are on equations now.
+    /// Labels of equations, whatever the paper has them on.
     moved: HashSet<String>,
     /// The paper has lists with items `(1)`, `(2)`.
     lists: bool,
