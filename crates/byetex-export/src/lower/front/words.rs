@@ -1170,6 +1170,10 @@ pub fn history(line: &str) -> Option<(String, Vec<HistoryDate>)> {
             if matches!(bare.as_str(), "originally" | "first" | "finally") {
                 continue;
             }
+            // `Submitted to Journal of Sleep, 3 May` tells of the old journal.
+            if open && matches!(bare.as_str(), "to" | "à" | "bei" | "an" | "a" | "в") {
+                return None;
+            }
         }
         if let Some((_, stage)) = STAGES.iter().find(|(w, _)| *w == bare) {
             let word = word.trim_matches(|c: char| !c.is_alphanumeric());
@@ -1464,6 +1468,16 @@ pub fn is_kind_of_text(line: &str) -> bool {
     }
     let before = line.split([':', '：']).next().unwrap_or_default();
     let before = tokens(before).join(" ");
+    // `Submitted to Journal of Fog, 11 August`
+    let known = [
+        "submitted to ",
+        "soumis à ",
+        "eingereicht bei ",
+        "enviado a ",
+    ];
+    if known.iter().any(|k| format!("{before} ").starts_with(k)) && tokens(line).len() <= 16 {
+        return true;
+    }
     // `DRAFT v0.3, not for circulation`
     let first = tokens(line).into_iter().next().unwrap_or_default();
     let draft = [
@@ -2044,7 +2058,18 @@ pub fn without_title(name: &str) -> &str {
             .chars()
             .filter(|c| c.is_alphanumeric())
             .collect();
-        let full = ["prof", "professor", "dr", "sir", "dame", "mr", "mrs"];
+        let full = [
+            "prof",
+            "professor",
+            "dr",
+            "sir",
+            "dame",
+            "mr",
+            "mrs",
+            "ms",
+            "assoc",
+            "asst",
+        ];
         let short = first.ends_with('.') || first.contains(".-") || full.contains(&bare.as_str());
         if !short || !TITLES.contains(&bare.as_str()) && bare != "professor" {
             break;

@@ -1846,3 +1846,18 @@ fn several_notes_of_one_author_at_elsevier() {
     // The class keeps only the last of several.
     assert!(tex.contains("\\fnref{fn1,fn2}"), "{tex}");
 }
+
+#[test]
+fn submitted_to_a_journal_is_no_date() {
+    let p = one(&format!(
+        "#text(18pt)[*Firms and Fog*]\n\nMs Ann Bee, Cid Dee\n\nNorth College, Oslo\n\nSubmitted to Journal of Fog 11 August 2026{BELOW}"
+    ));
+    assert!(p.front.history.is_empty(), "{:?}", p.front.history);
+    assert!(
+        p.front.asides.iter().any(|a| a.contains("Journal of Fog")),
+        "{:?}",
+        p.front
+    );
+    let tex = byetex_export::write::write(&p, find("ieee").unwrap()).tex;
+    assert!(!tex.contains("M. A. Bee"), "{tex}");
+}
