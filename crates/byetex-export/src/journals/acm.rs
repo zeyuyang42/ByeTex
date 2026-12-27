@@ -150,6 +150,12 @@ fn front(w: &mut Writer) -> String {
     let conference = ["sigconf", "sigplan", "manuscript"];
     let conference = conference.iter().any(|o| w.journal.options.contains(o));
     let event = front.event.as_ref();
+    // A paper that was in this class before brings such lines along.
+    let own = w.paper.own.as_ref();
+    let brings = |command: &str| {
+        own.is_some_and(|own| own.lines(w.journal).any(|line| line.contains(command)))
+    };
+    let (has_event, has_concepts) = (brings("\\acmConference"), brings("\\ccsdesc"));
     match event.filter(|e| conference && !e.name.is_empty()) {
         Some(event) => {
             out.push_str(&rights(w, event));
@@ -163,15 +169,16 @@ fn front(w: &mut Writer) -> String {
                     && !line.starts_with("Permission to make digital")
             });
         }
+        None if has_event => {}
         None => {
             w.option("nonacm");
-            if !concepts.is_empty() {
+            if has_concepts || !concepts.is_empty() {
                 out.push_str("\\settopmatter{printccs=true}\n");
             }
         }
     }
     out.push_str(&parts::abstract_env(w));
-    if concepts.is_empty() {
+    if concepts.is_empty() && !has_concepts {
         out.push_str(
             "% TODO: ACM asks for concepts from https://dl.acm.org/ccs, for example\n\
              % \\ccsdesc[500]{Software and its engineering~Compilers}\n",

@@ -214,3 +214,44 @@ fn a_very_long_table_in_two_columns_goes_on_in_a_second_float() {
     assert!(out.tex.matches("Name & Value").count() > 1);
     lacks(&out, &["adjustbox"]);
 }
+
+#[test]
+fn rows_set_in_stay_set_in() {
+    let out = run(
+        "#table(columns: 2, [Job], [n], [#h(1em)Nurse], [82], [ #h(0.5em) Cook], [3], pad(left: 2em)[Clerk], [9])",
+    );
+    has(
+        &out,
+        &[
+            "\\quad{}Nurse &",
+            "\\enspace{}Cook &",
+            "\\quad{}\\quad{}Clerk &",
+        ],
+    );
+}
+
+#[test]
+fn a_note_across_the_table_wraps() {
+    let out = run(
+        "#table(columns: 3, stroke: none, [], [(1)], [(2)], [Age], [0.1], [0.2], \
+         table.cell(colspan: 3, align: left)[_Notes._ Standard errors in parentheses, clustered by firm, with stars for significance at the usual levels.])",
+    );
+    has(
+        &out,
+        &["\\multicolumn{3}{>{\\raggedright\\arraybackslash}p{"],
+    );
+}
+
+#[test]
+fn upright_names_stay_upright() {
+    let out = run(
+        "#table(columns: 2, [Name], rotate(-90deg, reflow: true)[Dropout], table.cell(rowspan: 2, rotate(-90deg, reflow: true)[*Seen*]), [1], [2])",
+    );
+    has(
+        &out,
+        &[
+            "\\rotatebox{90}{Dropout}",
+            "\\multirow{2}{*}{\\rotatebox[origin=c]{90}{\\textbf{Seen}}}",
+        ],
+    );
+}

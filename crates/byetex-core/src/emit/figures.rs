@@ -252,6 +252,49 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// Typst reads no PostScript, but the exporter only has to pass it on: an
+    /// empty picture of the same size stands for it and names the file.
+    fn emit_postscript(&mut self, node: Node<'_>, path: &str) -> Option<usize> {
+        let roots: Vec<PathBuf> = self.base_dir.iter().chain(&self.root_dir).cloned().collect();
+        let mut dirs = roots.clone();
+        for root in &roots {
+            dirs.extend(self.graphics_paths.iter().map(|p| root.join(p)));
+        }
+        if dirs.iter().any(|d| {
+            probe_image_on_disk(d, path)
+                .is_some_and(|p| p.extension().is_some_and(|e| !e.eq_ignore_ascii_case("eps")))
+        }) {
+            return None;
+        }
+        let name = match path.to_ascii_lowercase().ends_with(".eps") {
+            true => path.to_string(),
+            false => format!("{path}.eps"),
+        };
+        let source_path = dirs.iter().map(|d| d.join(&name)).find(|p| p.is_file())?;
+        let data = std::fs::read(&source_path).ok()?;
+        let (width, height) = bounding_box(&String::from_utf8_lossy(&data))?;
+        self.asset_refs.push(crate::AssetRef {
+            kind: crate::AssetKind::Image,
+            typst_path: name.clone(),
+            source_path,
+        });
+        let options = extract_graphics_options(node, self.src);
+        let mut size = String::new();
+        for key in ["width", "height"] {
+            if let Some((_, value)) = options.iter().find(|(k, _)| k == key) {
+                let _ = write!(size, ", {key}: {}", normalize_graphics_length(value));
+            }
+        }
+        let _ = write!(
+            self.out,
+            "{}image(bytes(\"<svg xmlns='http://www.w3.org/2000/svg' width='{width}pt' \
+             height='{height}pt'></svg>\"), format: \"svg\", alt: \"byetex:file:{}\"{size})",
+            self.graphics_sigil(),
+            name.replace(['"', '\\'], ""),
+        );
+        Some(node.end_byte())
+    }
+
     pub(in crate::emit) fn emit_graphics_include(&mut self, node: Node<'_>) -> usize {
         let path = extract_graphics_path(node, self.src).unwrap_or_default();
         // Typst supports PNG/JPG/GIF/SVG and PDF (>=0.10), but NOT EPS or
@@ -259,6 +302,11 @@ impl<'a> Emitter<'a> {
         // labelled placeholder rect rather than a hard image() call so
         // the rest of the document compiles. Same fallback for `.ps`
         // and `.tikz`-style includes that masquerade as graphics.
+        if self.for_export {
+            if let Some(end) = self.emit_postscript(node, &path) {
+                return end;
+            }
+        }
         let lower = path.to_ascii_lowercase();
         if lower.ends_with(".eps")
             || lower.ends_with(".ps")
@@ -534,8 +582,19 @@ impl<'a> Emitter<'a> {
         let mut depth: i32 = 0;
         let mut cur: Option<LineSpec<'_>> = None;
         let mut seen_opt = false;
+        // Words and the commands between them are one `text` node; a `\State`
+        // can be inside: `x by \eqref{a} \State y`.
+        let mut children: Vec<Node<'_>> = Vec::new();
         let mut cursor = env.walk();
         for child in env.children(&mut cursor) {
+            if child.kind() == "text" && child.child_count() > 0 {
+                let mut inner = child.walk();
+                children.extend(child.children(&mut inner));
+            } else {
+                children.push(child);
+            }
+        }
+        for child in children {
             match child.kind() {
                 "begin" | "end" => continue,
                 // The `[1]` line-numbering option directly after `\begin`.
@@ -1016,8 +1075,11 @@ impl<'a> Emitter<'a> {
         parent_caption: Option<&str>,
         parent_labels: &[String],
     ) {
-        self.used_subpar = true;
         self.ensure_paragraph_break();
+        if self.for_export {
+            return self.emit_figure_grid(panels, cols, parent_kind, parent_caption, parent_labels);
+        }
+        self.used_subpar = true;
         self.out.push_str("#subpar.grid(\n");
         for (inner, label, _w) in panels {
             self.out.push_str("  ");
@@ -1053,6 +1115,36 @@ impl<'a> Emitter<'a> {
                 && self.label_first_use(l)
             {
                 let _ = write!(self.out, "\n#hide[#figure([]) <{}>]", l);
+            }
+        }
+    }
+
+    /// [`Self::emit_subpar_grid`] without the package: figures in a grid in a
+    /// figure, which the exporter reads as panels.
+    fn emit_figure_grid(
+        &mut self,
+        panels: &[(String, Option<String>, Option<f32>)],
+        cols: usize,
+        parent_kind: Option<&str>,
+        parent_caption: Option<&str>,
+        parent_labels: &[String],
+    ) {
+        let kind = parent_kind.unwrap_or("image");
+        let columns = vec!["1fr"; cols].join(", ");
+        let _ = writeln!(self.out, "#figure(grid(columns: ({columns},), gutter: 1em,");
+        for (inner, label, _) in panels {
+            let label = label.as_ref().filter(|l| self.label_first_use(l));
+            let label = label.map(|l| format!(" <{l}>")).unwrap_or_default();
+            let _ = writeln!(self.out, "  [#{inner}{label}],");
+        }
+        let _ = write!(self.out, "), kind: {kind}");
+        if let Some(caption) = parent_caption {
+            let _ = write!(self.out, ", caption: [{caption}]");
+        }
+        self.out.push(')');
+        if let Some(label) = self.pick_label_to_attach(parent_labels) {
+            if self.label_first_use(&label) {
+                let _ = write!(self.out, " <{label}>");
             }
         }
     }
@@ -1628,6 +1720,22 @@ pub(in crate::emit) fn width_fraction_of(node: Node<'_>, src: &str) -> Option<f3
 /// Probe the base directory for an image asset with the given stem/path.
 /// Tries the path as-is first; if it has no extension, probes common formats.
 /// Returns the resolved path on disk, or `None` if nothing is found.
+/// Width and height of an EPS picture in points.
+fn bounding_box(eps: &str) -> Option<(f64, f64)> {
+    eps.lines()
+        .filter_map(|line| line.strip_prefix("%%BoundingBox:"))
+        .find_map(|line| {
+            let sides: Vec<f64> = line
+                .split_whitespace()
+                .filter_map(|n| n.parse().ok())
+                .collect();
+            let [left, bottom, right, top] = sides[..] else {
+                return None;
+            };
+            (right > left && top > bottom).then_some((right - left, top - bottom))
+        })
+}
+
 fn probe_image_on_disk(base: &Path, path: &str) -> Option<PathBuf> {
     let direct = base.join(path);
     if direct.is_file() {

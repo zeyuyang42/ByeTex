@@ -400,6 +400,8 @@ fn cut(body: &[Inline], out: &mut Vec<Piece>) {
             | Inline::Emph(b)
             | Inline::SmallCaps(b)
             | Inline::Underline(b)
+            | Inline::Overline(b)
+            | Inline::Turned(_, b)
             | Inline::Colored(_, b)
             | Inline::Highlight(b) => cut(b, out),
             Inline::Super(b) => {
@@ -572,6 +574,10 @@ pub fn read_note(person: &mut Person, people_affiliations: &mut Vec<(Affiliation
     for sentence in rest.split(". ") {
         let sentence = sentence.trim().trim_end_matches(['.', ':', ',', ';', ' ']);
         if sentence.is_empty() {
+            continue;
+        }
+        if words::says_equal(sentence) {
+            // The flag says it.
             continue;
         }
         if words::is_place(sentence)

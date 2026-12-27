@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::emit::MacroDef;
-use crate::{convert_with_macros, AssetKind, AssetRef, ConvertOptions, Warning};
+use crate::{convert_as, convert_with_macros, AssetKind, AssetRef, ConvertOptions, Warning};
 
 /// A single file that must be copied from the source project into the output.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -321,6 +321,68 @@ fn source_declares_documentclass(source: &str) -> bool {
         }
     }
     false
+}
+
+/// A plan for `byetex-export`, which moves the paper to another journal.
+#[derive(Debug)]
+pub struct ExportPlan {
+    pub plan: ProjectPlan,
+    /// What belongs to the class the paper was written for.
+    pub origin: crate::front::Origin,
+    /// The LaTeX as it was converted, line by line that of the main file.
+    pub source: String,
+    /// What the title page lost on purpose, in plain words.
+    pub notes: Vec<String>,
+}
+
+/// [`plan_project`] for a paper that goes on to another class. The Typst is
+/// not meant to be looked at: the title page comes as data, and formulas carry
+/// marks for what only LaTeX can say.
+pub fn plan_for_export(
+    main_tex: &Path,
+    record_source_map: bool,
+) -> Result<ExportPlan, ProjectError> {
+    let source = std::fs::read_to_string(main_tex)?;
+    let base_dir = match main_tex.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    let opts = ConvertOptions {
+        source_name: Some(main_tex.display().to_string()),
+        base_dir: Some(base_dir.clone()),
+    };
+    let refs = harvest_referenced_labels_in_input_closure(main_tex, &base_dir);
+    let macros = harvest_macros_in_input_closure(main_tex, &base_dir);
+    let source = crate::respell::with_title_page(&source, &base_dir);
+    let mut names = Default::default();
+    let source = crate::respell::respell(&source, &mut names);
+    let (body, front, origin) = crate::front::take(&source);
+    let out = convert_as(&body, &opts, macros, refs, record_source_map, Some(names));
+    let (typst, notes) = match front {
+        Some(front) => (front.finish(&out.typst), front.notes),
+        None => (out.typst, Vec::new()),
+    };
+    // An empty figure numbers one line of an equation.
+    let typst = format!(
+        "#show figure.where(kind: math.equation): none\n\
+         #show <byetex:starred>: set math.equation(numbering: none)\n{typst}"
+    );
+    let typst = typst.replace(crate::emit::FRACTION, "/");
+    let assets = out.asset_refs.iter();
+    let assets = assets.map(|r| asset_ref_to_copy(r, &base_dir)).collect();
+    Ok(ExportPlan {
+        plan: ProjectPlan {
+            main_typst: typst,
+            assets,
+            warnings: out.warnings,
+            manifest: None,
+            entry_tex: main_tex.to_path_buf(),
+            source_map: out.source_map,
+        },
+        origin,
+        notes,
+        source: body,
+    })
 }
 
 /// Find the single `.tex` file under `dir` that declares `\documentclass`.

@@ -176,6 +176,9 @@ pub fn figure(
     locator: &mut SplitLocator,
     out: &mut Vec<Block>,
 ) -> SourceResult<()> {
+    if super::refs::numbers_a_row(elem) && elem.body.plain_text().is_empty() {
+        return Ok(());
+    }
     let label = elem.label().map(label_name);
     let numbered = elem.numbering.get_ref(styles).is_some();
     let caption = match elem.caption.get_ref(styles) {
@@ -515,6 +518,8 @@ pub fn words_inline(body: &[Inline]) -> usize {
             | Inline::Emph(b)
             | Inline::SmallCaps(b)
             | Inline::Underline(b)
+            | Inline::Overline(b)
+            | Inline::Turned(_, b)
             | Inline::Highlight(b)
             | Inline::Quoted(b)
             | Inline::Colored(_, b)

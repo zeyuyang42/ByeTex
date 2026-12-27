@@ -12,11 +12,13 @@ use typst::layout::{
 };
 use typst::loading::DataSource;
 use typst::model::DocumentInfo;
+use typst::syntax::RootedPath;
 use typst::text::{BottomEdge, TextDir, TextElem, TextSize, TopEdge};
 use typst::utils::hash128;
 use typst::visualize::{
     ExchangeFormat, ImageElem, ImageFit, ImageFormat, RasterFormat, VectorFormat,
 };
+use typst::World;
 use typst_html::{HtmlFrame, HtmlNode};
 use typst_layout::{Page, PagedDocument};
 
@@ -63,6 +65,40 @@ fn available(ctx: &Ctx, styles: StyleChain) -> f64 {
     (column_width(styles) * ctx.share).max(20.0)
 }
 
+/// The share of the room here that a box of this width takes.
+pub fn part(ctx: &Ctx, width: Option<Rel<typst::layout::Length>>, styles: StyleChain) -> f64 {
+    let full = available(ctx, styles);
+    let width = width.map(|w| w.rel.get() + w.abs.resolve(styles).to_pt() / full);
+    width.filter(|w| (0.01..1.0).contains(w)).unwrap_or(1.0)
+}
+
+/// Pictures that count their width from a box now count it from the line.
+pub fn shrink(blocks: &mut [ir::Block], part: f64) {
+    for block in blocks {
+        match block {
+            ir::Block::Graphic(g) => shrink_one(g, part),
+            ir::Block::Par(text) => shrink_inline(text, part),
+            ir::Block::Align(_, inner) => shrink(inner, part),
+            ir::Block::Figure(figure) => shrink(&mut figure.body, part),
+            _ => {}
+        }
+    }
+}
+
+pub fn shrink_inline(text: &mut ir::Inlines, part: f64) {
+    for inline in text {
+        if let ir::Inline::Graphic(g) = inline {
+            shrink_one(g, part);
+        }
+    }
+}
+
+fn shrink_one(graphic: &mut ir::Graphic, part: f64) {
+    if let Some(ir::Size::Relative(share)) = &mut graphic.width {
+        *share *= part;
+    }
+}
+
 pub fn image(
     ctx: &mut Ctx,
     elem: &Packed<ImageElem>,
@@ -79,6 +115,8 @@ pub fn image(
         DataSource::Bytes(_) => None,
     };
     let alt: Option<String> = elem.alt.get_cloned(styles).map(Into::into);
+    let passed = alt.as_deref().and_then(|alt| passed_on(ctx, elem, alt));
+    let alt = alt.filter(|_| passed.is_none());
     let full = available(ctx, styles);
 
     let format = match elem.format.get(styles) {
@@ -92,6 +130,10 @@ pub fn image(
             Some("pdf")
         }
         _ => None,
+    };
+    let extension = match passed {
+        Some(_) => Some("eps"),
+        None => extension,
     };
 
     // The size it has on the page: what is not given follows from the picture.
@@ -145,7 +187,10 @@ pub fn image(
         },
     };
 
-    let data = loaded.data.to_vec();
+    let (name, data) = match passed {
+        Some((name, data)) => (Some(name), data),
+        None => (name, loaded.data.to_vec()),
+    };
     let key = hash128(&data);
     let asset = match ctx.drawn.get(&key) {
         Some(&index) => index,
@@ -165,6 +210,21 @@ pub fn image(
         width: Some(size),
         alt,
     }))
+}
+
+/// A picture that Typst cannot read came from LaTeX and goes back to it as it
+/// is: `byetex-core` put an empty one there that names the file.
+fn passed_on(ctx: &mut Ctx, elem: &Packed<ImageElem>, alt: &str) -> Option<(String, Vec<u8>)> {
+    let path = alt.strip_prefix("byetex:file:")?;
+    let here = elem.span().id()?;
+    let file = here.get().vpath().parent()?.join(path).ok()?;
+    let file = RootedPath::new(here.get().root().clone(), file).intern();
+    let data = ctx.engine.world.file(file).ok()?;
+    let name = path.rsplit('/').next().unwrap_or(path);
+    ctx.warn(format!(
+        "{name} is passed on as it is; pdfLaTeX needs Ghostscript to show it, so a PDF of it is safer."
+    ));
+    Some((name.to_string(), data.to_vec()))
 }
 
 /// Lays out content and keeps it as a picture. `None` when there is nothing to

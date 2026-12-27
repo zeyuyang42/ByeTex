@@ -21,6 +21,8 @@ pub struct Paper {
     /// Text-level content inside formulas. LaTeX maths in this model refers to
     /// entry `n` as [`MATH_PART`]` n `[`MATH_PART_END`].
     pub math_parts: Vec<Inlines>,
+    /// The class this paper had in LaTeX.
+    pub own: Option<crate::Own>,
 }
 
 /// See [`Paper::math_parts`].
@@ -122,6 +124,8 @@ pub enum Block {
         body: Inlines,
         label: Option<String>,
         numbered: bool,
+        /// The author's number, level by level; empty when there is none.
+        count: Vec<u64>,
     },
     /// Everything after this is an appendix.
     AppendixStart,
@@ -442,6 +446,9 @@ pub enum Inline {
     Emph(Inlines),
     SmallCaps(Inlines),
     Underline(Inlines),
+    Overline(Inlines),
+    /// Set at an angle, in degrees counted against the clock.
+    Turned(i32, Inlines),
     Strike(Inlines),
     Sub(Inlines),
     Super(Inlines),

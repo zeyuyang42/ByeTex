@@ -343,7 +343,15 @@ impl Writer<'_> {
                 }
                 Lettering::Own => {
                     let kind = if env == "table" { "table" } else { "figure" };
-                    self.define(&own_lettering(kind));
+                    let mut line = own_lettering(kind);
+                    if self.journal.class == "tufte-handout" {
+                        // Labels in its floats go to the caption otherwise.
+                        line.truncate(line.trim_end_matches('}').len());
+                        line.push_str(
+                            "}%\n  \\expandafter\\let\\expandafter\\label\\csname @tufte@orig@label\\endcsname}",
+                        );
+                    }
+                    self.define(&line);
                 }
             }
         }
@@ -483,7 +491,16 @@ impl Writer<'_> {
             let body = self.panel_body(&cell.body, width);
             self.in_box = line;
             self.panel = outer;
-            out.push_str(&minipage(width, &body));
+            // Names of rows stand at the middle of their pictures.
+            let named = grid
+                .cells
+                .iter()
+                .any(|c| c.y == cell.y && matches!(c.body.as_slice(), [Block::Par(_)]));
+            let (body, at) = match named {
+                true => (body.replace("\\rotatebox{", "\\rotatebox[origin=c]{"), "c"),
+                false => (body, "t"),
+            };
+            out.push_str(&minipage(width, &body).replacen("[t]", &format!("[{at}]"), 1));
         }
         out.push('\n');
         out

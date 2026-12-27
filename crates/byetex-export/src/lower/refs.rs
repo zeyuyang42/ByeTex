@@ -146,7 +146,7 @@ pub fn is_jump_target(ctx: &mut Ctx, label: typst::foundations::Label) -> bool {
 
 /// Packages that number the rows of an equation set an empty figure next to
 /// each, which carries the label.
-fn numbers_a_row(figure: &Packed<FigureElem>) -> bool {
+pub fn numbers_a_row(figure: &Packed<FigureElem>) -> bool {
     matches!(
         figure.kind.get_ref(StyleChain::default()),
         Smart::Custom(FigureKind::Elem(elem)) if *elem == EquationElem::ELEM

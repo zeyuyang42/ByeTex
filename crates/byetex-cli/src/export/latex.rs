@@ -4,9 +4,9 @@
 use std::path::Path;
 
 use anyhow::{anyhow, bail, Context, Result};
-use byetex_core::project::{materialize_project, plan_project};
+use byetex_core::project::{materialize_project, plan_for_export, ExportPlan};
 use byetex_core::{Category, Severity, Warning};
-use byetex_export::{Error, Export, Options};
+use byetex_export::{Error, Export, Options, Own};
 
 pub fn export(input: &Path, options: &mut Options) -> Result<Export> {
     if byetex_export::journals::find(&options.journal).is_none() {
@@ -18,7 +18,12 @@ pub fn export(input: &Path, options: &mut Options) -> Result<Export> {
     if !source.contains("\\documentclass") && !source.contains("\\documentstyle") {
         bail!("{name} has no \\documentclass; pass the main file of the paper");
     }
-    let plan = plan_project(input, true, false)
+    let ExportPlan {
+        plan,
+        notes,
+        source,
+        origin,
+    } = plan_for_export(input, false)
         .with_context(|| format!("converting {}", input.display()))?;
     let project = tempfile::tempdir().context("making a temporary folder")?;
     let base = match input.parent() {
@@ -28,8 +33,15 @@ pub fn export(input: &Path, options: &mut Options) -> Result<Export> {
     materialize_project(&plan, project.path(), base, true)
         .with_context(|| format!("converting {}", input.display()))?;
 
-    let notes = notes(&plan.warnings, &source, &name);
+    let left_out = notes.into_iter().map(|n| format!("{name}: {n}"));
+    let mut notes: Vec<String> = left_out.collect();
+    notes.extend(told(&plan.warnings, &source, &name));
     options.root = None;
+    options.own = Some(Own {
+        class: origin.class,
+        options: origin.options,
+        lines: origin.lines,
+    });
     match byetex_export::export(&project.path().join("main.typ"), options) {
         Ok(mut export) => {
             export.warnings.splice(0..0, notes);
@@ -62,7 +74,7 @@ fn rejected(input: &Path, source: &str, name: &str, error: &str, typst: &str) ->
             .and_then(|n| typst.lines().nth(n.saturating_sub(1)));
         // Only now is it worth converting again with the source map.
         let span = text.and_then(|text| {
-            let plan = plan_project(input, true, true).ok()?;
+            let plan = plan_for_export(input, true).ok()?.plan;
             byetex_core::resolve_error_line(&plan.source_map, text)
         });
         if let Some(at) = span.and_then(|(start, _)| line_of(source, start)) {
@@ -80,10 +92,15 @@ fn line_of(source: &str, byte: usize) -> Option<usize> {
 }
 
 /// The converter's warnings, equal ones once with all their lines.
-fn notes(warnings: &[Warning], source: &str, name: &str) -> Vec<String> {
+fn told(warnings: &[Warning], source: &str, name: &str) -> Vec<String> {
     let mut found: Vec<(String, Vec<usize>)> = Vec::new();
     for warning in warnings {
         if warning.severity == Severity::Info {
+            continue;
+        }
+        // The journal's class and what the paper uses decide about packages.
+        if matches!(&warning.category, Category::UnsupportedCommand { name } if name.starts_with("usepackage:"))
+        {
             continue;
         }
         let what = describe(warning);

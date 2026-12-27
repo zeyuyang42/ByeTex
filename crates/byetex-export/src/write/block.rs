@@ -100,7 +100,12 @@ impl Writer<'_> {
                 body,
                 label,
                 numbered,
+                count,
             } => {
+                if *numbered {
+                    let jump = self.jump(*level, count);
+                    out.push_str(&jump);
+                }
                 let commands = self.headings();
                 let command = commands[level.saturating_sub(1).min(commands.len() - 1)];
                 let star = if *numbered { "" } else { "*" };
@@ -113,6 +118,7 @@ impl Writer<'_> {
                 out.push_str("\n\n");
             }
             Block::AppendixStart => {
+                self.counts = [0; 3];
                 out.push_str(self.journal.appendix);
                 out.push('\n');
                 out.push_str(&self.theorems_in_appendix());
@@ -204,6 +210,31 @@ impl Writer<'_> {
                 out.push_str(&bib);
             }
         }
+    }
+
+    /// Sets the section counters where the author's numbers jump.
+    fn jump(&mut self, level: usize, count: &[u64]) -> String {
+        let mut out = String::new();
+        if !(1..=3).contains(&level) {
+            return out;
+        }
+        let mut due = self.counts;
+        due[level - 1] += 1;
+        due[level..].fill(0);
+        if count.len() == level && count[level - 1] > 0 {
+            for (i, (&shown, due)) in count.iter().zip(&mut due).enumerate() {
+                let Some(name) = self.headings().get(i).filter(|n| n.ends_with("section")) else {
+                    break;
+                };
+                if shown != *due {
+                    let before = shown - u64::from(i + 1 == level);
+                    out.push_str(&format!("\\setcounter{{{name}}}{{{before}}}\n"));
+                    *due = shown;
+                }
+            }
+        }
+        self.counts = due;
+        out
     }
 
     /// Floats, headings and the like place themselves; only text is aligned.

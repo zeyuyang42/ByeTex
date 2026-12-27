@@ -236,3 +236,106 @@ fn a_sign_that_latex_lacks_ends_a_proof() {
     has(&out, &["\\begin{proof}\nTrivial.\n\\end{proof}"]);
     lacks(&out, &["\\includegraphics"]);
 }
+
+fn run_for(source: &str, journal: &str) -> Export {
+    let dir = tempfile::tempdir().unwrap();
+    let paper = dir.path().join("paper.typ");
+    std::fs::write(&paper, source).unwrap();
+    let options = Options {
+        journal: journal.into(),
+        ..Options::default()
+    };
+    export(&paper, &options).unwrap()
+}
+
+const FRENCH: &str = "#set text(lang: \"fr\")\n#set heading(numbering: \"1.\")\n= Un\n\
+     *Théorème 1.1.* _Soit $x$._\n\n*Lemme 1.2.* _Soit $y$._\n";
+
+#[test]
+fn words_of_the_class_give_way_to_the_authors() {
+    let acm = run_for(FRENCH, "acm-sigconf");
+    has(
+        &acm,
+        &[
+            "\\newtheorem{theorem}{Théorème}[section]",
+            "\\newtheorem{lemma}[theorem]{Lemme}",
+            "\\begin{theorem}",
+        ],
+    );
+    // The names are taken here.
+    let jmlr = run_for(FRENCH, "jmlr");
+    has(&jmlr, &["\\newtheorem{theoreme}", "\\begin{theoreme}"]);
+    let english = run_for(
+        "#set heading(numbering: \"1.\")\n= One\n*Theorem 1.1.* _Let $x$._",
+        "acm-sigconf",
+    );
+    lacks(&english, &["\\newtheorem"]);
+}
+
+#[test]
+fn sections_keep_numbers_that_the_author_set() {
+    let out = run(
+        "#set heading(numbering: \"1.1\")\n#counter(heading).update(2)\n= Methods\n== Data\n\
+         *Theorem 3.1.* _Let $x$._\n\n= Results\nText.",
+    );
+    has(
+        &out,
+        &[
+            "\\setcounter{section}{2}\n\\section{Methods}",
+            "\n\\subsection{Data}",
+            "\\newtheorem{theorem}{Theorem}[section]",
+        ],
+    );
+    assert_eq!(out.tex.matches("\\setcounter").count(), 1, "{}", out.tex);
+    let plain = run("#set heading(numbering: \"1.1\")\n= A\n== B\n= C\n== D\nText.");
+    lacks(&plain, &["\\setcounter"]);
+    // Counts on, and only prints letters.
+    let appendix = run("#set heading(numbering: \"1.1\")\n= A\n= B\n\
+         #set heading(numbering: (..n) => numbering(\"A.1\", n.pos().first() - 2, ..n.pos().slice(1)))\n\
+         = C\n== D\nText.");
+    has(&appendix, &["\\append"]);
+    lacks(&appendix, &["\\setcounter{section}"]);
+}
+
+#[test]
+fn a_theorem_is_not_the_papers_template() {
+    let out = run(
+        "#let theorem(body) = block[*Theorem 1.* _#body _]\n\
+         #align(center)[#text(17pt)[*On sums*]\n\nAnna Berg]\n\n\
+         #theorem[Every even number that is greater than two is the sum of two primes, and every odd \
+         number that is greater than five is the sum of three primes, as far as anyone has looked.]",
+    );
+    has(&out, &["\\title{On sums}", "\\begin{theorem}"]);
+}
+
+#[test]
+fn springer_counts_as_the_author_does() {
+    let source = "#set heading(numbering: \"1.\")\n= One\n*Theorem 1.1.* _Let $x$._\n\n\
+         *Assumption 1.2.* _Let $y$._\n\n= Two\n*Lemma 2.1.* _Let $z$._\n\n#block[*Remark.* Fine.]";
+    let out = run_for(source, "lncs");
+    has(
+        &out,
+        &[
+            "envcountsect,envcountsame",
+            "\\spnewtheorem{assumption}[theorem]{Assumption}{\\bfseries}{\\rmfamily}",
+        ],
+    );
+    lacks(&out, &["\\setcounter", "\\renewcommand{\\the"]);
+    let own = run_for(
+        "#set heading(numbering: \"1.\")\n= One\n*Theorem 1.* _Let $x$._\n\n*Lemma 1.* _Let $z$._\n\n*Lemma 2.* _Let $z$._",
+        "lncs",
+    );
+    lacks(&own, &["envcount", "\\spnewtheorem"]);
+    // This class counts by section, unless told otherwise.
+    let acm = run_for(
+        "#set heading(numbering: \"1.\")\n= One\n*Theorem 1.* _Let $x$._\n\n*Lemma 1.* _Let $z$._\n\n*Lemma 2.* _Let $z$._",
+        "acm-sigconf",
+    );
+    has(
+        &acm,
+        &[
+            "\\newtheorem{theorem}{Theorem}\n",
+            "\\newtheorem{lemma}{Lemma}\n",
+        ],
+    );
+}

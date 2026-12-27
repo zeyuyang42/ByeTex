@@ -239,7 +239,12 @@ fn paper_block(call: &LinkedNode, len: usize) -> Option<std::ops::Range<usize>> 
                 | "stack" | "rect" | "move" | "par" | "table" | "columns" | "page"
         )
     );
-    let big = block.range().len() * 2 >= len;
+    // A theorem or an abstract can be most of a short file.
+    let whole = args.children().any(|n| n.kind() == SyntaxKind::Named)
+        || block
+            .children()
+            .any(|markup| markup.children().any(|n| n.kind() == SyntaxKind::Parbreak));
+    let big = whole && block.range().len() * 2 >= len;
     (has_sections && (big || !is_layout) || big && !is_layout).then(|| block.range())
 }
 

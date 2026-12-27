@@ -273,6 +273,8 @@ fn cut_start(body: &mut Inlines, mut len: usize) -> usize {
             | Inline::Emph(b)
             | Inline::SmallCaps(b)
             | Inline::Underline(b)
+            | Inline::Overline(b)
+            | Inline::Turned(_, b)
             | Inline::Colored(_, b) => {
                 len = cut_start(b, len);
                 if !b.is_empty() {

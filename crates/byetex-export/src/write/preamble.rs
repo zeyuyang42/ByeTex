@@ -233,6 +233,12 @@ impl Writer<'_> {
             ));
         }
         self.class_words();
+        if self.stiff || self.has_long_maths(text) {
+            self.setup.push(
+                "\\setlength{\\emergencystretch}{6em} % keeps long formulas in the text out of the margin"
+                    .into(),
+            );
+        }
 
         // Characters that need a definition, wherever they ended up.
         let mut texts = vec![text, block.as_str()];
@@ -295,7 +301,16 @@ impl Writer<'_> {
             .split(',')
             .filter(|o| !o.is_empty())
             .collect();
-        options.extend(self.options.iter().map(String::as_str));
+        let own = self.paper.own.as_ref().filter(|own| own.fits(journal));
+        if let Some(own) = own {
+            options = own.options.iter().map(String::as_str).collect();
+            options.retain(|o| !o.is_empty());
+        }
+        for option in &self.options {
+            if !options.contains(&option.as_str()) {
+                options.push(option);
+            }
+        }
         let options = if options.is_empty() {
             String::new()
         } else {
@@ -345,10 +360,30 @@ impl Writer<'_> {
             out.push_str(line);
             out.push('\n');
         }
+        for line in self.paper.own.iter().flat_map(|own| own.lines(journal)) {
+            out.push_str(line);
+            out.push('\n');
+        }
         if !block.is_empty() {
             out.push_str(&format!("\n{block}"));
         }
         out
+    }
+
+    /// Whether a formula in the text takes a good part of a line. TeX breaks
+    /// few of them.
+    fn has_long_maths(&self, text: &str) -> bool {
+        let page = self.page();
+        let most = page.line / page.sizes[0] / 5.0;
+        text.split("\n\n").any(|par| {
+            let par = par.replace("\\$", "");
+            let long = par
+                .split('$')
+                .skip(1)
+                .step_by(2)
+                .any(|tex| super::measure::math(tex) > most);
+            long
+        })
     }
 
     /// Fixed words of the class that babel leaves in English.
@@ -461,6 +496,17 @@ impl Writer<'_> {
                 "\\AddToHook{begindocument/end}{\\sfcode`\\.=1001 } % for the cite package".into(),
             ),
             _ => {}
+        }
+        // apacite's words use commands of babel's older language files.
+        let missing = match lang.as_str() {
+            "es" => Some(("sptext", "[1]{\\textsuperscript{#1}}")),
+            "fr" => Some(("ieme", "{\\textsuperscript{e}}")),
+            _ => None,
+        };
+        if let Some((name, meaning)) = missing.filter(|_| self.journal.class == "apa7") {
+            lines.push(format!(
+                "\\providecommand{{\\{name}}}{meaning} % for apacite"
+            ));
         }
         let floats = babel_floats(&lang);
         for (kind, theirs) in ["figure", "table"].into_iter().zip(floats) {

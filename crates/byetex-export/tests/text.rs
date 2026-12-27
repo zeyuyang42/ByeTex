@@ -152,6 +152,18 @@ fn typed_words_are_not_doubled() {
 }
 
 #[test]
+fn parentheses_around_equation_numbers_are_not_doubled() {
+    let tex = refs(
+        "ieee",
+        "By (@eq[]), Eqs. (@eq[], @eq[]) and Eqs. (@eq[])--(@eq[]) (see @one[]).",
+    );
+    has(
+        &tex,
+        &["By \\eqref{eq}, Eqs. (\\ref{eq}, \\ref{eq}) and Eqs. \\eqref{eq}--\\eqref{eq} (see \\ref{one})."],
+    );
+}
+
+#[test]
 fn the_authors_own_supplement_stays() {
     let tex = refs("ieee", "In @one[Panel] and @two[Tables].");
     has(&tex, &["In Panel~\\ref{one} and Tables~\\ref{two}."]);
@@ -446,7 +458,7 @@ fn numbered_claims_keep_their_number_in_lncs() {
     has(
         &tex,
         &[
-            "\\newtheorem{claimenv}{Claim}",
+            "\\spnewtheorem{claimenv}{Claim}",
             "\\begin{claimenv}\nA is small.",
         ],
     );
@@ -483,4 +495,19 @@ fn captions_use_the_word_of_the_text() {
         ],
     );
     assert!(!tex.contains("{spanish}{figure}"), "{tex}");
+}
+
+#[test]
+fn a_line_over_text_stays() {
+    let out = run("ieee", "The mean #overline[AB] of both.");
+    has(&out.tex, &["$\\overline{\\mbox{AB}}$"]);
+}
+
+#[test]
+fn apa_in_spanish_has_what_its_bibliography_words_need() {
+    let tex = run("apa", "#set text(lang: \"es\")\nHola.").tex;
+    has(
+        &tex,
+        &["\\providecommand{\\sptext}[1]{\\textsuperscript{#1}}"],
+    );
 }

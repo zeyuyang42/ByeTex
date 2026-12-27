@@ -13,8 +13,14 @@ use crate::ir::{Block, Theorem};
 #[derive(Debug, Default)]
 pub struct Plan {
     class: &'static str,
+    /// Class options that set the scheme.
+    pub options: Vec<&'static str>,
+    /// Environments that the class defines, where their words are the author's.
+    theirs: &'static [&'static str],
     /// Environments in order of appearance.
     envs: Vec<Env>,
+    /// The class's environment whose counter all use.
+    base: Option<&'static str>,
     /// 0: counted through the paper, 1: by section, 2: by subsection.
     within: usize,
     /// Per theorem in document order.
@@ -52,9 +58,13 @@ enum Fix {
 }
 
 enum Event {
-    Section(usize),
+    /// Level and, where known, the number.
+    Section(usize, Option<u64>),
     Appendix,
-    Theorem { env: usize, number: Option<String> },
+    Theorem {
+        env: usize,
+        number: Option<String>,
+    },
 }
 
 const DEFINITIONS: &[&str] = &[
@@ -85,30 +95,66 @@ fn style(kind: &str) -> usize {
 
 impl Plan {
     /// `theirs` are the environments the class defines and counts itself.
-    pub fn new(body: &[Block], class: &'static str, theirs: &[&str]) -> Self {
+    pub fn new(body: &[Block], class: &'static str, theirs: &'static [&'static str]) -> Self {
         let mut plan = Self {
             class,
+            theirs,
             ..Self::default()
         };
         let mut events = Vec::new();
         plan.collect(body, &mut events);
-
-        let counted: Vec<usize> = (0..plan.envs.len())
-            .filter(|&e| plan.envs[e].numbered && !theirs.contains(&plan.envs[e].name.as_str()))
-            .collect();
-        let mut best = (usize::MAX, 0, vec![0; plan.envs.len()]);
-        for within in 0..3 {
-            for groups in groupings(&counted, plan.envs.len()) {
-                let wrong = simulate(&events, &groups, &counted, within)
-                    .iter()
-                    .filter(|f| **f != Fix::None)
-                    .count();
-                if wrong < best.0 {
-                    best = (wrong, within, groups);
+        // These two classes can count as the paper does.
+        let flexible = matches!(class, "acmart" | "llncs");
+        let find = |plan: &Self, theirs: &[&str]| {
+            let counted: Vec<usize> = (0..plan.envs.len())
+                .filter(|&e| plan.envs[e].numbered && !theirs.contains(&plan.envs[e].name.as_str()))
+                .collect();
+            let simple = class == "llncs";
+            let mut best = (usize::MAX, 0, vec![0; plan.envs.len()]);
+            for within in 0..if simple { 2 } else { 3 } {
+                let groups = groupings(&counted, plan.envs.len());
+                for groups in groups.into_iter().take(if simple { 2 } else { usize::MAX }) {
+                    let wrong = simulate(&events, &groups, &counted, within)
+                        .iter()
+                        .filter(|f| **f != Fix::None)
+                        .count();
+                    if wrong < best.0 {
+                        best = (wrong, within, groups);
+                    }
                 }
             }
+            (counted, best)
+        };
+        let (counted, (wrong, within, groups)) =
+            find(&plan, if flexible { &[] } else { plan.theirs });
+        let shared = counted.windows(2).all(|p| groups[p[0]] == groups[p[1]]);
+        match class {
+            // The class counts all of them together by section, and leaves
+            // alone what the paper defines first.
+            "acmart" => {
+                let reworded = plan.envs.iter().any(|e| plan.is_reworded(&e.name, &e.word));
+                let own = counted
+                    .iter()
+                    .any(|&e| !plan.theirs.contains(&plan.envs[e].name.as_str()));
+                let other = own || wrong > 0 || within != 1 || !shared;
+                if reworded || !counted.is_empty() && other {
+                    plan.theirs = &[];
+                }
+            }
+            "llncs" => {
+                let used = plan
+                    .envs
+                    .iter()
+                    .any(|e| e.numbered && plan.theirs.contains(&e.name.as_str()));
+                if used && within == 1 {
+                    plan.options.push("envcountsect");
+                }
+                if used && shared && counted.len() > 1 {
+                    plan.options.push("envcountsame");
+                }
+            }
+            _ => {}
         }
-        let (_, within, groups) = best;
         plan.within = within;
         for (used, fix) in plan
             .uses
@@ -134,7 +180,18 @@ impl Plan {
                 .filter(|_| counted.contains(&e))
                 .unwrap_or(e);
         }
+        // All of them count as the class's `theorem` then.
+        if plan.options.contains(&"envcountsame") {
+            plan.base = Some("theorem");
+        }
         plan
+    }
+
+    fn base(&self, env: &Env) -> &str {
+        match self.base {
+            Some(base) if env.numbered => base,
+            _ => &self.envs[env.base].name,
+        }
     }
 
     fn collect(&mut self, blocks: &[Block], events: &mut Vec<Event>) {
@@ -143,8 +200,12 @@ impl Plan {
                 Block::Heading {
                     level,
                     numbered: true,
+                    count,
                     ..
-                } => events.push(Event::Section(*level)),
+                } => events.push(Event::Section(
+                    *level,
+                    level.checked_sub(1).and_then(|i| count.get(i)).copied(),
+                )),
                 Block::AppendixStart => {
                     events.push(Event::Appendix);
                     self.in_appendix = false;
@@ -186,6 +247,11 @@ impl Plan {
         self.envs.iter().map(|e| e.name.as_str())
     }
 
+    /// Whether the class has this environment, but with another word.
+    fn is_reworded(&self, name: &str, word: &str) -> bool {
+        self.theirs.contains(&name) && !word.trim().eq_ignore_ascii_case(name)
+    }
+
     fn env(&mut self, t: &Theorem) -> usize {
         let same = |e: &Env| e.word == t.word && e.numbered == t.numbered;
         if let Some(found) = self.envs.iter().position(same) {
@@ -196,12 +262,15 @@ impl Plan {
         if !t.numbered && self.envs.iter().any(|e| e.name == name) {
             name.push('*');
         }
-        if self.envs.iter().any(|e| e.name == name) {
+        let class_numbers = !(self.class == "llncs" && name == "claim");
+        if self.theirs.contains(&name.as_str()) && t.numbered != class_numbers {
+            name.push_str(if t.numbered { "env" } else { "*" });
+        }
+        let fixed = !matches!(self.class, "acmart" | "llncs") && self.is_reworded(&name, &t.word);
+        if fixed || self.envs.iter().any(|e| e.name == name) {
             name = crate::lower::theorem::slug(&t.word);
         }
-        // llncs prints no numbers for claims.
-        let bare = self.class == "llncs" && name == "claim" && t.numbered;
-        if bare || super::class::is_taken(self.class, &name) {
+        if super::class::is_taken(self.class, &name) {
             name.push_str("env");
         }
         while self.envs.iter().any(|e| e.name == name) {
@@ -262,20 +331,20 @@ fn simulate(events: &[Event], groups: &[usize], counted: &[usize], within: usize
     let mut fixes = Vec::new();
     for event in events {
         match event {
-            Event::Section(1) => {
-                section += 1;
+            Event::Section(1, number) => {
+                section = number.unwrap_or(section + 1);
                 subsection = 0;
                 if within > 0 {
                     counters.clear();
                 }
             }
-            Event::Section(2) => {
-                subsection += 1;
+            Event::Section(2, number) => {
+                subsection = number.unwrap_or(subsection + 1);
                 if within > 1 {
                     counters.clear();
                 }
             }
-            Event::Section(_) => {}
+            Event::Section(..) => {}
             Event::Appendix => {
                 appendix = true;
                 section = 0;
@@ -321,28 +390,32 @@ impl Writer<'_> {
     /// `\newtheorem` lines for everything in use.
     pub(super) fn theorem_definitions(&mut self) -> String {
         let plan = &self.theorem_plan;
-        let class = self.journal.theorems;
+        let class = plan.theirs;
         let mut order: Vec<&Env> = plan
             .envs
             .iter()
             .filter(|e| !class.contains(&e.name.as_str()))
             .collect();
-        order.sort_by_key(|e| {
-            let base = &plan.envs[e.base].name;
-            (style(&e.kind), *base != e.name)
-        });
+        order.sort_by_key(|e| (style(&e.kind), plan.base(e) != e.name));
         let mut out = String::new();
         let mut current = 0;
         for env in order {
             let style = style(&env.kind);
-            if style != current && self.packages.contains_key("amsthm") {
-                let name = ["plain", "definition", "remark"][style];
+            let loaded =
+                self.packages.contains_key("amsthm") || self.journal.provides.contains(&"amsthm");
+            if style != current && loaded {
+                let name = match self.journal.class {
+                    "acmart" => ["acmplain", "acmdefinition", "acmdefinition"][style],
+                    _ => ["plain", "definition", "remark"][style],
+                };
                 out.push_str(&format!("\\theoremstyle{{{name}}}\n"));
                 current = style;
             }
             let (name, word) = (&env.name, crate::tex::escape(&env.word));
-            let base = &plan.envs[env.base].name;
-            if !env.numbered && !self.takes_amsthm() {
+            let base = plan.base(env);
+            if self.journal.class == "llncs" {
+                out.push_str(&springer(env, base, plan.within, style));
+            } else if !env.numbered && !self.takes_amsthm() {
                 out.push_str(&format!(
                     "\\newenvironment{{{name}}}[1][]{{\\par\\medskip\\noindent\\textbf{{{word}}}%\n  \
                      \\ifx\\relax#1\\relax\\else\\ (#1)\\fi\\textbf{{.}} }}{{\\par\\medskip}}\n"
@@ -372,7 +445,10 @@ impl Writer<'_> {
             .iter()
             .enumerate()
             .filter(|(i, e)| {
-                e.numbered && e.base == *i && !self.journal.theorems.contains(&e.name.as_str())
+                plan.class != "llncs"
+                    && e.numbered
+                    && e.base == *i
+                    && !plan.theirs.contains(&e.name.as_str())
             })
             .map(|(_, e)| number_format(&e.name, plan.within, "Alph"))
             .collect()
@@ -412,7 +488,7 @@ impl Writer<'_> {
             plan.next += 1;
             match plan.envs.get(used.env) {
                 Some(env) => {
-                    let base = plan.envs[env.base].name.clone();
+                    let base = plan.base(env).to_string();
                     let fix = match used.fix {
                         Fix::Set(n) => {
                             out.push_str(&format!(
@@ -491,6 +567,29 @@ fn bare_proof_name(name: String, word: &str) -> String {
         _ => rest,
     };
     format!("[{rest}]")
+}
+
+/// A definition for llncs, in the looks of its own ones.
+fn springer(env: &Env, base: &str, within: usize, style: usize) -> String {
+    let (name, word) = (&env.name, crate::tex::escape(&env.word));
+    let looks = [
+        "{\\bfseries}{\\itshape}",
+        "{\\bfseries}{\\rmfamily}",
+        "{\\itshape}{\\rmfamily}",
+    ][style.min(2)];
+    if !env.numbered {
+        format!("\\spnewtheorem*{{{name}}}{{{word}}}{looks}\n")
+    } else if base != name {
+        format!("\\spnewtheorem{{{name}}}[{base}]{{{word}}}{looks}\n")
+    } else if within > 0 {
+        let line = format!("\\spnewtheorem{{{name}}}{{{word}}}[section]{looks}\n");
+        format!(
+            "{line}{}",
+            number_format(name, 1, "arabic").replace("\\arabic{section}", "\\thesection")
+        )
+    } else {
+        format!("\\spnewtheorem{{{name}}}{{{word}}}{looks}\n")
+    }
 }
 
 /// Classes that print section numbers in Roman still get `2.1` here.
