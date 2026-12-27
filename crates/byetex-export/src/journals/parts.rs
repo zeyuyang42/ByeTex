@@ -258,6 +258,7 @@ pub fn and(w: &Writer) -> &'static str {
         "da" => "og",
         "tr" => "ve",
         "ru" => "и",
+        "vi" => "và",
         "uk" => "і",
         "el" => "και",
         "zh" => "和",

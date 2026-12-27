@@ -866,6 +866,7 @@ impl Writer<'_> {
                     "it" => "Equazione",
                     "pt" => "Equação",
                     "ru" => "Уравнение",
+                    "vi" => "Phương trình",
                     "uk" => "Рівняння",
                     _ => "Equation",
                 }
@@ -884,6 +885,17 @@ impl Writer<'_> {
             }
         }
         // Some classes print the word themselves.
+        let sign = self.paper.section_sign
+            && matches!(r.target, RefTarget::Heading { .. })
+            && !word.contains('§')
+            && !r.page;
+        let word = match word.as_str() {
+            _ if !sign => word,
+            "" => "§".to_string(),
+            // Elsewhere the class has its own look of the numbers.
+            _ if self.journal.class != "article" => word,
+            _ => format!("{word}~§"),
+        };
         let by_class =
             matches!(r.target, RefTarget::Appendix { .. }) && self.journal.appendix_word && !r.page;
         if by_class && word_is_appendix(&word) {

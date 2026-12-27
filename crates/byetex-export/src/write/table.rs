@@ -34,7 +34,56 @@ const SIZES: [Option<&str>; 4] = [
 ];
 
 impl Writer<'_> {
+    /// A citation as `(Knuth et al., 1984)` is much wider than `[1]`.
+    fn as_cited(&self, table: &Table) -> Option<Table> {
+        let names = matches!(
+            self.journal.citations,
+            crate::journals::Citations::Natbib { author_year: true }
+        );
+        if !names || self.paper.bib.is_empty() {
+            return None;
+        }
+        let mut table = table.clone();
+        for cell in table.rows.iter_mut().flat_map(|r| &mut r.cells) {
+            crate::lower::front::text::visit(&mut cell.body, &mut |body| {
+                for inline in body {
+                    if let Inline::Cite(cite) = inline {
+                        let works: Vec<_> = cite.items.iter().map(|i| self.short(&i.key)).collect();
+                        *inline = Inline::Text(format!("({})", works.join("; ")));
+                    }
+                }
+            });
+        }
+        Some(table)
+    }
+
+    /// `Knuth et al., 1984` for the work with this key, as far as we can tell.
+    fn short(&self, key: &str) -> String {
+        let entry = self.paper.bib.iter().find_map(|file| {
+            let (_, rest) = file.text.split_once(&format!("{{{key},"))?;
+            rest.split("\n}").next()
+        });
+        let field = |name: &str| {
+            let (_, rest) = entry?.split_once(&format!("{name} = {{"))?;
+            Some(rest.lines().next()?.trim_end_matches([',', '}']))
+        };
+        let people = field("author").or(field("editor")).unwrap_or("Someone");
+        let people: Vec<&str> = people.split(" and ").collect();
+        let family = |name: &str| match name.split_once(',') {
+            Some((family, _)) => family.to_string(),
+            None => name.split(' ').next_back().unwrap_or(name).to_string(),
+        };
+        let names = match people.as_slice() {
+            [one] => family(one),
+            [one, two] => format!("{} and {}", family(one), family(two)),
+            _ => format!("{} et al.", family(people[0])),
+        };
+        format!("{names}, 2000")
+    }
+
     pub(super) fn fit(&self, table: &Table, may_widen: bool, widened: bool) -> Fit {
+        let cited = self.as_cited(table);
+        let table = cited.as_ref().unwrap_or(table);
         let n = table.columns.len();
         // Width of each column on one line, in ems, and whether its cells are
         // paragraphs.

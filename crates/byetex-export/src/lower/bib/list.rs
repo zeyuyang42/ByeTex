@@ -30,7 +30,22 @@ const HEADINGS: &[&str] = &[
     "literatuur",
     "referenser",
     "referencer",
+    "literature references",
+    "references and notes",
+    "reference list",
+    "литература",
+    "список литературы",
+    "библиография",
+    "references cited",
+    "referências bibliográficas",
+    "参考文献",
+    "tài liệu tham khảo",
 ];
+
+/// Whether a title just means `References`.
+pub fn is_reference_word(title: &str) -> bool {
+    HEADINGS.contains(&title.to_lowercase().as_str())
+}
 
 /// Turns labelled lists into live ones. Lists without labels stay as text.
 pub fn references(paper: &mut ir::Paper) {

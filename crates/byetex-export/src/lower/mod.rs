@@ -58,6 +58,8 @@ pub struct Ctx<'a, 'e> {
     /// Elements whose start tag sat just before the current paragraph.
     pub open: Vec<Content>,
     pub in_appendix: bool,
+    /// See [`ir::Paper::section_sign`].
+    pub section_sign: bool,
     /// What the section counter showed before the first appendix.
     pub before_appendix: u64,
     /// Hash of already drawn pictures → asset index.
@@ -181,6 +183,7 @@ pub fn document(
         base: Look::default(),
         open: Vec::new(),
         in_appendix: false,
+        section_sign: false,
         before_appendix: 0,
         drawn: HashMap::new(),
         seen: figure::Seen::default(),
@@ -230,6 +233,7 @@ pub fn document(
         lang,
         warnings: std::mem::take(&mut ctx.warnings),
         math_parts: std::mem::take(&mut ctx.math_parts),
+        section_sign: ctx.section_sign,
         own: None,
     };
     Ok((paper, ctx.nodes))

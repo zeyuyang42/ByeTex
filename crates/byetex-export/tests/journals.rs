@@ -351,7 +351,7 @@ fn acm_prints_its_own_conference_data() {
     has(
         &tex,
         &[
-            "[sigconf,pbalance]",
+            "[sigconf]",
             "% TODO: ACM also wants the CCSXML block",
             "\\ccsdesc[300]{Human-centered computing~Touch screens}",
             "\\ccsdesc[500]{Human-centered computing~Field studies}",
@@ -370,7 +370,7 @@ fn acm_prints_its_own_conference_data() {
     has(
         &tex,
         &[
-            "[sigconf,pbalance]",
+            "[sigconf]",
             "\\acmConference[ENG '43]{Engines}{June 2--5, 1843}{London}",
             "\\acmDOI{10.1/x}",
             "Draft of a memoir",

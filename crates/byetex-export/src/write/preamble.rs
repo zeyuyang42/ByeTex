@@ -89,6 +89,15 @@ fn own_words(lang: &str) -> &'static [(&'static str, &'static str)] {
             ("abstractname", "概要"),
             ("refname", "参考文献"),
         ],
+        // babel's words come without the letters they need.
+        "vi" => &[
+            ("figurename", "Hình"),
+            ("tablename", "Bảng"),
+            ("abstractname", "Tóm tắt"),
+            ("refname", "Tài liệu"),
+            ("appendixname", "Phụ lục"),
+            ("proofname", "Chứng minh"),
+        ],
         _ => &[],
     }
 }
@@ -205,6 +214,12 @@ impl Writer<'_> {
                     .into(),
             );
         }
+        if self.lang() == "vi" {
+            for (name, word) in own_words("vi") {
+                let word = crate::tex::escape(word);
+                self.setup.push(format!("\\def\\{name}{{{word}}}"));
+            }
+        }
         if let Some(family) = self.paper.cjk {
             for (name, word) in own_words(self.lang()) {
                 let word = match *name {
@@ -233,6 +248,25 @@ impl Writer<'_> {
             ));
         }
         self.class_words();
+        self.reference_heading();
+        if journal.class == "aastex631" {
+            self.mend_aastex(text);
+        }
+        if journal.class == "acmart" && journal.columns > 1 && has_float(text) {
+            // `pbalance` would need more runs than latexmk makes.
+            self.setup.push(
+                "\\makeatletter\\AtBeginDocument{\\let\\plainbalance\\balance\n  \
+                 \\def\\balance{\\ifx\\@deferlist\\@empty\\plainbalance\\fi}}\\makeatother % it loses waiting floats"
+                    .into(),
+            );
+        }
+        if self.paper.section_sign && self.journal.class == "article" {
+            self.setup.push(
+                "\\makeatletter\\ifdefined\\@seccntformat\\let\\@seccntplain\\@seccntformat\n  \
+                 \\def\\@seccntformat#1{§\\,\\@seccntplain{#1}}\\fi\\makeatother % as in the paper"
+                    .into(),
+            );
+        }
         if self.stiff || self.has_long_maths(text) {
             // One such line is enough.
             self.preamble.retain(|d| !d.contains("\\emergencystretch"));
@@ -243,7 +277,8 @@ impl Writer<'_> {
         }
 
         // Characters that need a definition, wherever they ended up.
-        let mut texts = vec![text, block.as_str()];
+        let setup = self.setup.join("\n");
+        let mut texts = vec![text, block.as_str(), setup.as_str()];
         let bibs: Vec<String> = self
             .paper
             .bib
@@ -327,6 +362,10 @@ impl Writer<'_> {
                 "\\AtBeginDocument{\\let\\hbar\\relax\\DeclareMathSymbol{\\hbar}{\\mathord}{AMSb}{\"7E}} % lost between mathptmx and amssymb".into(),
             );
         }
+        if self.packages.contains_key("fontenc") && has_long_compound(text) {
+            // Has to come before the fonts are loaded.
+            out.push_str("\\defaulthyphenchar=127 % long-hyphenated words can be divided\n");
+        }
         if journal.class == "aastex631" {
             // The class loads or defines some of what these packages do.
             for (package, line) in [
@@ -399,6 +438,70 @@ impl Writer<'_> {
                 Block::Heading { level: 1, body, .. } => !plain(body),
                 _ => false,
             })
+    }
+
+    /// The class prints a dozen spaces before each table, and takes the
+    /// commands for notes away.
+    fn mend_aastex(&mut self, text: &str) {
+        if text.contains("\\begin{tabular}") {
+            self.need("etoolbox");
+            self.setup.push(
+                "\\makeatletter % no stray spaces beside tables\n\
+                 \\pretocmd\\@array@array@new{\\edef\\@tempspace{\\the\\spaceskip}\\spaceskip0pt plus1sp\\relax}{}{}\n\
+                 \\patchcmd\\@array@array@new{\\@arrayleft}{\\spaceskip\\@tempspace\\relax\\@arrayleft}{}{}\n\
+                 \\makeatother"
+                    .into(),
+            );
+        }
+        if text.contains("\\footnotemark") {
+            self.setup.push(
+                "\\makeatletter\\let\\old@foot@note@mark\\footnotemark\n\
+                 \\let\\old@foot@note@text\\footnotetext\\makeatother % the class loses them"
+                    .into(),
+            );
+        }
+    }
+
+    /// Physical Review and AIP print a rule, Nature nothing.
+    fn prints_reference_heading(&self) -> bool {
+        match self.journal.class {
+            "revtex4-2" => self.journal.id == "rmp",
+            class => class != "nature",
+        }
+    }
+
+    /// The author's title of the reference list, where it says more than the
+    /// class's own.
+    fn reference_heading(&mut self) {
+        let title = self.paper.body.iter().find_map(|block| match block {
+            Block::Bibliography { title } => title.as_ref(),
+            _ => None,
+        });
+        let Some(title) = title.filter(|_| self.prints_reference_heading()) else {
+            return;
+        };
+        let words = crate::journals::parts::text_of(title);
+        let words = words.trim().trim_end_matches([':', '.']);
+        let lang = self.lang().to_string();
+        let own = match lang.as_str() {
+            "de" => "Literatur",
+            "fr" => "Références",
+            "es" => "Referencias",
+            "pt" => "Referências",
+            "it" => "Riferimenti bibliografici",
+            "ru" => "Список литературы",
+            "vi" => "Tài liệu",
+            _ => "",
+        };
+        let own = own.to_lowercase() == words.to_lowercase();
+        let plain = crate::lower::bib::is_reference_word(words);
+        if words.is_empty() || own || lang == "en" && plain {
+            return;
+        }
+        let words = self.keep_case(crate::tex::escape(words));
+        self.setup.push(format!(
+            "\\AddToHook{{begindocument/end}}{{\\def\\refname{{{words}}}}} % as in the text"
+        ));
     }
 
     /// Fixed words of the class that babel leaves in English.
@@ -630,4 +733,25 @@ impl Writer<'_> {
         packages.sort_by_key(|(name, _)| (rank(name), name.to_string()));
         packages
     }
+}
+
+/// Whether there is a word like `propensity-score`, which TeX would not divide
+/// but at its hyphen.
+fn has_long_compound(text: &str) -> bool {
+    text.split(|c: char| !(c.is_alphabetic() || c == '-'))
+        .any(|word| {
+            let parts: Vec<usize> = word.split('-').map(|p| p.chars().count()).collect();
+            // Not a dash, nor a name in a command.
+            parts.len() > 1 && !parts.contains(&0) && parts.iter().any(|n| *n > 8)
+        })
+}
+
+/// Whether something in the text moves to its own place.
+fn has_float(text: &str) -> bool {
+    ["figure", "table", "algorithm", "listing"]
+        .iter()
+        .any(|kind| {
+            text.contains(&format!("\\begin{{{kind}}}"))
+                || text.contains(&format!("\\begin{{{kind}*}}"))
+        })
 }

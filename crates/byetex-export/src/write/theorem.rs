@@ -207,6 +207,15 @@ impl Plan {
                 .filter(|_| counted.contains(&e))
                 .unwrap_or(e);
         }
+        // acmart hangs what the paper lacks on a counter of this name.
+        if class == "acmart" && plan.theirs.is_empty() {
+            let main = |e: usize| plan.envs[e].name == "theorem";
+            if let Some(main) = counted.iter().copied().find(|&e| main(e)) {
+                for &e in counted.iter().filter(|&&e| groups[e] == groups[main]) {
+                    plan.envs[e].base = main;
+                }
+            }
+        }
         // All of them count as the class's `theorem` then.
         if plan.options.contains(&"envcountsame") {
             plan.base = Some("theorem");
@@ -489,7 +498,10 @@ impl Writer<'_> {
             .iter()
             .filter(|e| !class.contains(&e.name.as_str()))
             .collect();
-        order.sort_by_key(|e| (e.under.is_some(), e.style, plan.base(e) != e.name));
+        order.sort_by_key(|e| {
+            let base = self.journal.class == "acmart" && e.name == "theorem";
+            (e.under.is_some(), !base, e.style, plan.base(e) != e.name)
+        });
         let mut out = String::new();
         let mut current = 0;
         for env in order {
@@ -534,6 +546,15 @@ impl Writer<'_> {
                 out.push_str(&format!("\\newtheorem{{{name}}}{{{word}}}\n"));
             }
         }
+        for env in plan.envs.iter().filter(|e| {
+            self.journal.class == "llncs" && plan.is_reworded(&e.name.replace('*', ""), &e.word)
+        }) {
+            // The class knows its environments by their English names only.
+            if class.contains(&env.name.as_str()) {
+                let word = crate::tex::escape(&env.word);
+                out.push_str(&format!("\\def\\{}name{{{word}}}\n", env.name));
+            }
+        }
         out
     }
 
@@ -565,10 +586,12 @@ impl Writer<'_> {
         let spare = (theorem.kind == "proof" && self.journal.class == "llncs")
             .then(|| theorem.name.as_deref().map(after_proof))
             .flatten();
-        let own_word = spare.as_ref().is_some_and(|rest| rest.is_empty());
+        // "Sketch of proof" has no room for the class's word.
+        let odd = spare.is_some() && !theorem.name.as_deref().is_some_and(opens_with_proof);
+        let own_word = !odd && spare.as_ref().is_some_and(|rest| rest.is_empty());
         let name = match spare
             .as_ref()
-            .filter(|_| !own_word)
+            .filter(|_| !own_word && !odd)
             .or(theorem.name.as_ref())
         {
             // The class prints its word in front of what is in the brackets.
@@ -584,7 +607,7 @@ impl Writer<'_> {
             None => String::new(),
         };
         // The class's proof takes no other heading.
-        let titled = self.journal.class == "jmlr" && theorem.kind == "proof";
+        let titled = odd || self.journal.class == "jmlr" && theorem.kind == "proof";
         let titled = titled && !name.is_empty();
         if titled {
             self.define(
@@ -677,6 +700,14 @@ impl Writer<'_> {
             }
         }
     }
+}
+
+fn opens_with_proof(name: &[Inline]) -> bool {
+    let words = crate::journals::parts::text_of(&name.to_vec());
+    let first = words
+        .split(|c: char| !c.is_alphabetic())
+        .find(|w| !w.is_empty());
+    first.is_some_and(|word| crate::lower::theorem::family(word) == Some("proof"))
 }
 
 /// What stands after the first word of "Proof (sketch)" or "Proof of Lemma 2".

@@ -487,6 +487,7 @@ impl Writer<'_> {
             "da" => "Nøgleord",
             "tr" => "Anahtar kelimeler",
             "ru" => "Ключевые слова",
+            "vi" => "Từ khóa",
             "uk" => "Ключові слова",
             "el" => "Λέξεις-κλειδιά",
             "zh" => "关键词",

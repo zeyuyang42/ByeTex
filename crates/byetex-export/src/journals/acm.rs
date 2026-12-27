@@ -48,8 +48,6 @@ const ACM: Journal = Journal {
     ..BASE
 };
 
-/// `pbalance` instead of the default way to even out the last two columns,
-/// which loses floats that are still waiting at the end of the paper.
 pub static JOURNALS: &[Journal] = &[
     Journal {
         id: "acm",
@@ -66,21 +64,21 @@ pub static JOURNALS: &[Journal] = &[
     Journal {
         id: "acm-tog",
         name: "ACM Transactions on Graphics",
-        options: "acmtog,pbalance",
+        options: "acmtog",
         columns: 2,
         ..ACM
     },
     Journal {
         id: "acm-sigconf",
         name: "ACM conferences (SIGCONF)",
-        options: "sigconf,pbalance",
+        options: "sigconf",
         columns: 2,
         ..ACM
     },
     Journal {
         id: "acm-sigplan",
         name: "ACM SIGPLAN conferences",
-        options: "sigplan,pbalance",
+        options: "sigplan",
         columns: 2,
         ..ACM
     },

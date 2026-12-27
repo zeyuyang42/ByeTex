@@ -2,6 +2,7 @@
 
 mod biblatex;
 mod list;
+pub use list::is_reference_word;
 mod value;
 mod yaml;
 

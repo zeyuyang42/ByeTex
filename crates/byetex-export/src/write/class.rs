@@ -110,6 +110,7 @@ impl Writer<'_> {
             "quantumarticle" if two => (231.0, 483.0, 11),
             "philosophersimprint" => (297.0, 648.0, 10),
             "itaxpf" => (469.0, 469.0, 12),
+            "aastex631" => (242.0, 513.0, 10),
             "ltugboat" => (225.0, 468.0, 10),
             "aiaa-tc" => (469.0, 469.0, 10),
             "article" if has("11pt") && !two => (469.0, 469.0, 11),
@@ -127,6 +128,8 @@ impl Writer<'_> {
         };
         let sizes = match base {
             _ if self.journal.class == "llncs" => [10.0, 9.25, 9.25, 8.0],
+            _ if self.journal.class == "mnras" => [9.25, 8.5, 8.5, 7.4],
+            _ if self.journal.class == "oup-authoring-template" => [8.6, 8.0, 8.5, 8.0],
             10 if times => [10.0, 9.0, 8.0, 7.0],
             9 => [9.3, 8.5, 8.0, 7.4],
             11 => [10.9, 10.0, 9.25, 8.5],
