@@ -181,3 +181,41 @@ fn a_display_inside_emphasis_stays_a_display() {
         ],
     );
 }
+
+#[test]
+fn a_show_rule_that_prints_only_the_body() {
+    let out = run(&format!(
+        "{SHARED}#show figure.where(kind: \"theorem\"): it => [ #it.body #\"\" ]\n\
+         = One\n#theorem[Growth][Let $a = 1$. Then $ b = 2 $ ends.] <t>\n#lemma[Two.]\nSee @t."
+    ));
+    has(&out, &["\\begin{theorem}[Growth]\\label{t}"]);
+    assert_eq!(
+        out.tex.matches("\\begin{theorem}").count(),
+        1,
+        "{}",
+        out.tex
+    );
+}
+
+#[test]
+fn a_drawn_square_ends_a_proof() {
+    let out = run(
+        "#block[_Proof._ Trivial. #h(1fr) #box(baseline: 1pt, square(size: 6pt, stroke: 0.5pt))]",
+    );
+    has(&out, &["\\begin{proof}\nTrivial.\n\\end{proof}"]);
+    lacks(&out, &["\\includegraphics", "square"]);
+}
+
+#[test]
+fn terms_keep_clear_of_their_text() {
+    let short = run("/ Apples: a fruit\n/ Figs: also");
+    has(
+        &short,
+        &["\\begin{description}[\\IEEEsetlabelwidth{Apples}]"],
+    );
+    let long = run("/ A very long term indeed: one\n/ B: two");
+    has(
+        &long,
+        &["\\begin{LaTeXdescription}", "\\end{LaTeXdescription}"],
+    );
+}

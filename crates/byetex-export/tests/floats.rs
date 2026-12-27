@@ -365,3 +365,21 @@ fn run_in_headings_are_headings() {
         ],
     );
 }
+
+#[test]
+fn a_caption_alone_belongs_to_the_pictures_above_it() {
+    let out = run(r##"
+#let part(c) = figure(rect(width: 2cm, height: 1cm), caption: c, kind: "teaser", supplement: none, numbering: "(a)")
+#grid(columns: 3, part[One], part[Two], part[Three])
+#figure(none, caption: [All three.], kind: image) <t>
+See @t."##);
+    has(
+        &out,
+        &[
+            "\\subfloat[One]",
+            "\\subfloat[Three]",
+            "\\caption{All three.}\n\\label{t}",
+        ],
+    );
+    lacks(&out, &["{teaser}"]);
+}

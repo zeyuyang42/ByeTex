@@ -548,6 +548,16 @@ const QED_TEX: &[&str] = &[
 
 fn is_qed(inline: &Inline) -> bool {
     match inline {
+        // A square that the author drew.
+        Inline::Math(tex) if tex.contains("\\includegraphics[width=") => {
+            let only = tex
+                .trim()
+                .strip_prefix("\\vcenter{\\hbox{\\includegraphics[width=")
+                .and_then(|rest| rest.split_once("bp]{"));
+            matches!(only, Some((width, rest))
+                if width.parse::<f64>().is_ok_and(|w| w < 14.0)
+                    && rest.find('}') == Some(rest.len().saturating_sub(3)))
+        }
         Inline::Math(tex) => {
             let core: String = tex
                 .replace("\\mathop", "")
