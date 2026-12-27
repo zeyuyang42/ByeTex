@@ -179,7 +179,7 @@ fn text_in_formulas() {
         &[
             ("x \"if\" y", "x \\text{ if } y"),
             ("x_\"max\"", "x_{\\mathrm{max}}"),
-            ("5 \"kg\"", "5 \\text{ kg}"),
+            ("5 \"kg\"", "5 \\,\\mathrm{kg}"),
             ("#[some *bold* words]", "some \\textbf{bold} words"),
             (
                 "text(fill: #red, x) + 1",
@@ -511,5 +511,25 @@ fn the_source_reads_as_typed_by_hand() {
     assert!(
         tex.contains("\\begin{pmatrix} 1 \\\\ 2 \\end{pmatrix}"),
         "{tex}"
+    );
+}
+
+#[test]
+fn units_are_maths() {
+    check(
+        "units",
+        &[
+            ("77 \"GHz\"", "77 \\,\\mathrm{GHz}"),
+            ("77 thin \"GHz\"", "77 \\,\\mathrm{GHz}"),
+            ("8 thin \"g cm\"^(-3)", "8 \\,\\mathrm{g\\,cm}^{-3}"),
+            ("5 \"K\"", "5 \\,\\mathrm{K}"),
+            (
+                "\"kJ\"/(\"mol\" \"K\")",
+                "\\frac{\\mathrm{kJ}}{\\mathrm{mol} \\,\\mathrm{K}}",
+            ),
+            ("20 \"per site\"", "20 \\text{ per site}"),
+            ("\"pH\" = 7", "\\text{pH} = 7"),
+            ("\"MT\" = a", "\\text{MT} = a"),
+        ],
     );
 }

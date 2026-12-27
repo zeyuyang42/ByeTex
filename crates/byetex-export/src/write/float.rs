@@ -278,7 +278,10 @@ impl Writer<'_> {
             })
             .collect();
         let outer = std::mem::replace(&mut self.in_argument, true);
+        // Many classes set captions in bold or without serifs.
+        let around = std::mem::replace(&mut self.roman, false);
         let text = self.inlines(&caption);
+        self.roman = around;
         self.in_argument = outer;
         text.trim()
             .replace("\\footnotemark", "\\protect\\footnotemark")

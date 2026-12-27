@@ -3,7 +3,7 @@
 use typst::math::{Limits, MathSize};
 use unicode_math_class::MathClass;
 
-use super::symbols::Alphabet;
+use super::{symbols::Alphabet, units};
 use crate::ir::{Break, BreakKind, Color};
 
 /// Room a piece takes around the baseline, in em of the text size. Rough: good
@@ -191,6 +191,19 @@ fn styled(look: TextLook, tex: &str) -> String {
     format!("{before}{command}{{{bare}}}{after}")
 }
 
+/// Whether this is a unit in upright letters.
+fn is_unit(item: &Item) -> bool {
+    match &item.body {
+        Body::Text { look, plain, .. } => *look == TextLook::default() && units::is_unit(plain),
+        Body::Letters {
+            alphabet: Alphabet::Rm,
+            bold: false,
+            tex,
+        } => units::is_unit(tex),
+        _ => false,
+    }
+}
+
 fn words(
     look: TextLook,
     plain: &str,
@@ -201,6 +214,9 @@ fn words(
     let word = !(before || after || prose)
         && !plain.is_empty()
         && plain.chars().all(|c| c.is_ascii_alphanumeric());
+    if look == TextLook::default() && units::is_unit(plain) {
+        return format!("\\mathrm{{{}}}", plain.replace(' ', "\\,"));
+    }
     let command = match (word, look) {
         (_, TextLook { mono: true, .. }) if word => "\\mathtt",
         (true, TextLook { sans: true, .. }) => "\\mathsf",
@@ -641,6 +657,7 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                 last = Some(out.len() - 1);
             }
             Raw::Item(mut item) => {
+                let unit = is_unit(&item);
                 if let Body::Text { prose, .. } = &mut item.body {
                     let called = raw.peek().and_then(Raw::item).is_some_and(|next| {
                         next.class == MathClass::Opening || next.class == MathClass::Fence
@@ -650,7 +667,7 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                         && last
                             .and_then(|i| out[i].raw.item())
                             .is_some_and(|p| p.scripts != (false, false) && !starts_anew(p.rclass));
-                    *prose = item.size >= MathSize::Text && !called && !glued;
+                    *prose = item.size >= MathSize::Text && !called && !glued && !unit;
                     item.spaced &= !tight;
                 }
                 let prev = last.and_then(|i| out[i].raw.item());
@@ -705,7 +722,17 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                 wide = wide && space && gap == 0.0 && !close;
                 if wide {
                     let mut done = false;
-                    if let Body::Text { before, tex, .. } = &mut item.body {
+                    // `5 "GHz"`, `"mol" "K"`
+                    let thin = is_unit(&item)
+                        && prev.is_some_and(|p| {
+                            is_unit(p)
+                                || matches!(&p.body, Body::Tex(t)
+                                    if t.ends_with(|c: char| c.is_ascii_digit()))
+                        });
+                    space &= !thin;
+                    if thin {
+                        // As a space of its own, below.
+                    } else if let Body::Text { before, tex, .. } = &mut item.body {
                         *before = !tex.starts_with(' ');
                         done = true;
                     } else if let Some(Token {
@@ -723,10 +750,10 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                     if !done {
                         out.push(Token {
                             raw: Raw::Skip {
-                                em: 0.333,
+                                em: if thin { 0.1667 } else { 0.333 },
                                 weak: false,
                             },
-                            space: false,
+                            space: thin,
                             gap: 0.0,
                             infix: None,
                         });

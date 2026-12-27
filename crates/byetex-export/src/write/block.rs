@@ -137,7 +137,9 @@ impl Writer<'_> {
                 out.push_str(&format!("{begin}\n"));
                 self.in_list += 1;
                 for (term, body) in items {
+                    let around = std::mem::replace(&mut self.roman, false);
                     let term = self.inlines(term);
+                    self.roman = around;
                     let body = self.blocks(body);
                     let term = if term.contains(']') {
                         format!("{{{term}}}")

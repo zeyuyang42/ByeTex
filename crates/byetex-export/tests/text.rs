@@ -716,3 +716,26 @@ fn one_line_for_looser_lines_and_colours_in_quantum() {
     assert_eq!(tex.matches("\\emergencystretch").count(), 1, "{tex}");
     has(&tex, &["\\usepackage{xcolor}"]);
 }
+
+#[test]
+fn numbers_in_indices_are_maths() {
+    let source = "Cs#sub[0.05]PbI#sub[3] at 18 µm#super[−2], 5 cm², SO#sub[4]#super[2−], \
+         Ca#super[2+], $delta$#super[2], 10#super[3]. A note#super[1] and *PbI#sub[2]*.\n\n\
+         #figure(caption: [On PbI#sub[2], m#super[−1].], table(columns: 1, [m#super[2]]))\n\n\
+         = On PbI#sub[2]\n\nText.";
+    let out = run("elsevier", source);
+    has(
+        &out.tex,
+        &[
+            "Cs$_{0.05}$PbI$_3$ at 18 µm$^{-2}$, 5 cm$^2$, SO$_4{}^{2-}$",
+            "Ca$^{2+}$, $\\delta^2$, 10$^3$. A note\\textsuperscript{1}",
+            "\\textbf{PbI\\textsubscript{2}}",
+            "\\caption{On PbI\\textsubscript{2}, m$^{-1}$.}",
+            "\nm$^2$",
+            "\\section*{On PbI\\textsubscript{2}}",
+        ],
+    );
+    // The text font has other digits than the formulas.
+    let out = run("ieee", source);
+    has(&out.tex, &["PbI\\textsubscript{3}", "µm$^{-2}$"]);
+}

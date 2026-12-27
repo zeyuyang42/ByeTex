@@ -58,6 +58,9 @@ pub struct Writer<'a> {
     equation_numbers: math::Numbering,
     /// The text around is in italics, as in most theorems.
     italic: bool,
+    /// The text around is upright and of normal weight, and the class has the
+    /// same digits in formulas.
+    roman: bool,
     /// Some reference prints a section number.
     refers_to_sections: bool,
     /// The lowest level of heading among them.
@@ -251,6 +254,7 @@ impl<'a> Writer<'a> {
             held_notes: Vec::new(),
             equation_numbers: Default::default(),
             italic: false,
+            roman: false,
             refers_to_sections: false,
             deepest_section: 0,
             counts: [0; 3],
@@ -272,7 +276,9 @@ impl<'a> Writer<'a> {
             self.option(option);
         }
         let front = (self.journal.front)(self);
+        self.roman = !matches!(self.journal.class, "IEEEtran" | "nature");
         let body = self.blocks(&paper.body);
+        self.roman = false;
         let has_bib = paper
             .body
             .iter()

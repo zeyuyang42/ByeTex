@@ -195,6 +195,7 @@ impl Writer<'_> {
     /// PDF bookmarks. Footnotes are kept out of the running head.
     pub fn heading(&mut self, body: &[Inline]) -> (String, String) {
         let body = &crate::journals::parts::uncolored(body);
+        let around = std::mem::replace(&mut self.roman, false);
         let mut text = String::new();
         let mut short = String::new();
         let mut notes = false;
@@ -220,6 +221,7 @@ impl Writer<'_> {
             text.push_str(&part);
             short.push_str(&part);
         }
+        self.roman = around;
         text = self.keep_case(text);
         short = self.keep_case(short);
         let option = if notes {
@@ -231,7 +233,9 @@ impl Writer<'_> {
     }
 
     fn wrap(&mut self, command: &str, body: &[Inline], before: &str, out: &mut String) {
+        let around = std::mem::replace(&mut self.roman, false);
         let body = self.nested(body, before, out);
+        self.roman = around;
         if !body.is_empty() {
             out.push_str(&format!("\\{command}{{{body}}}"));
         }
@@ -273,6 +277,54 @@ impl Writer<'_> {
         format!("{{\\sethlcolor{{marker{color}}}\\hl{{{body}}}}}")
     }
 
+    /// Writes `$_2$` or `$^{-1}$` if the index is a number and looks the same
+    /// in a formula.
+    fn index(&self, text: &str, below: bool, before: &str, out: &mut String) -> bool {
+        let Some(tex) = index_figures(text) else {
+            return false;
+        };
+        let context = if out.is_empty() { before } else { out.as_str() };
+        let letters = context
+            .chars()
+            .rev()
+            .take_while(|c| c.is_alphabetic())
+            .count();
+        // Not a mark at the start of a line or a note after a word.
+        let hangs = match context.chars().last() {
+            Some(')' | ']' | '}' | '$' | '%' | '°') => true,
+            Some(c) if c.is_ascii_digit() => true,
+            Some(c) if c.is_alphabetic() => below || letters < 4,
+            _ => false,
+        };
+        let sans = self.in_table && self.journal.class.starts_with("cas-");
+        let plain = self.roman && !self.italic && !sans && hangs;
+        if !plain && !text.contains('−') {
+            return false;
+        }
+        let sign = if below { '_' } else { '^' };
+        let tex = match tex.chars().count() {
+            1 => format!("{sign}{tex}"),
+            _ => format!("{sign}{{{tex}}}"),
+        };
+        if !out.ends_with('$') || out.ends_with("\\$") {
+            out.push_str(&format!("${tex}$"));
+            return true;
+        }
+        // Goes on with the formula before it.
+        let inner = out[..out.len() - 1].rsplit('$').next().unwrap_or_default();
+        let other = if below { '^' } else { '_' };
+        let simple = inner.ends_with(|c: char| c.is_ascii_alphanumeric())
+            && !inner.contains(['_', '^', ' ']);
+        let join = match inner.starts_with(other) {
+            true => "{}",
+            false if simple => "",
+            false => return false,
+        };
+        out.pop();
+        out.push_str(&format!("{join}{tex}$"));
+        true
+    }
+
     fn inline(&mut self, inline: &Inline, before: &str, out: &mut String) {
         match inline {
             Inline::Text(text) => {
@@ -292,7 +344,27 @@ impl Writer<'_> {
                     }
                     _ => {}
                 }
-                out.push_str(&text);
+                // `cm²` as the author typed it.
+                let mut rest = text.as_str();
+                while let Some((at, below)) =
+                    [("\\textsubscript{", true), ("\\textsuperscript{", false)]
+                        .iter()
+                        .filter_map(|(c, below)| Some((rest.find(c)?, *below)))
+                        .min()
+                {
+                    out.push_str(&rest[..at]);
+                    let Some((command, tail)) = rest[at..].split_once('}') else {
+                        rest = &rest[at..];
+                        break;
+                    };
+                    let figures = command.split_once('{').map_or("", |c| c.1);
+                    if !self.index(figures, below, before, out) {
+                        out.push_str(command);
+                        out.push('}');
+                    }
+                    rest = tail;
+                }
+                out.push_str(rest);
             }
             Inline::Break if self.in_table => out.push_str("\\newline\n"),
             Inline::Break => {
@@ -342,6 +414,9 @@ impl Writer<'_> {
                 let inner = inner.trim_matches('$');
                 out.push_str(&format!("${sign}{{{inner}}}$"));
             }
+            Inline::Sub(b) | Inline::Super(b)
+                if matches!(b.as_slice(), [Inline::Text(t)]
+                    if self.index(t, matches!(inline, Inline::Sub(_)), before, out)) => {}
             Inline::Sub(b) => self.wrap("textsubscript", b, before, out),
             Inline::Super(b) => self.wrap("textsuperscript", b, before, out),
             Inline::Colored(c, b) => {
@@ -980,7 +1055,25 @@ fn looks_like_url(text: &str) -> bool {
 /// first half of a chemical formula. TeX would not break it.
 fn is_long_formula(out: &str) -> bool {
     let word = out.rsplit([' ', '\n']).next().unwrap_or_default();
-    word.len() > 40 && word.ends_with('}') && word.matches("\\textsubscript").count() > 1
+    let short = word.matches("$_").count();
+    let long = word.matches("\\textsubscript").count();
+    word.len() + short * 12 > 40 && word.ends_with(['}', '$']) && short + long > 1
+}
+
+/// `−2`, `0.05`, `2+` or `−` as they stand in an index.
+fn index_figures(text: &str) -> Option<String> {
+    let sign = ['−', '-', '+'];
+    let bare = text.strip_prefix(sign).unwrap_or(text);
+    let bare = match bare.len() == text.len() {
+        true => text.strip_suffix(sign).unwrap_or(text),
+        false => bare,
+    };
+    let digit = |c: char| c.is_ascii_digit();
+    let number = bare.starts_with(digit)
+        && bare.ends_with(digit)
+        && bare.chars().all(|c| digit(c) || c == '.' || c == ',');
+    (number || bare.is_empty() && !text.is_empty())
+        .then(|| text.replace('−', "-").replace(',', "{,}"))
 }
 
 /// White and its neighbours, which were meant for a dark background.

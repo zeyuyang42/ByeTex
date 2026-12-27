@@ -9,6 +9,7 @@ mod item;
 mod matrix;
 mod number;
 pub mod symbols;
+mod units;
 mod walk;
 
 use typst::diag::SourceResult;
