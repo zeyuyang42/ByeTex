@@ -242,8 +242,7 @@ pub fn block(
             out.push(Block::Graphic(graphic));
         }
     } else if let Some(elem) = child.to_packed::<BibliographyElem>() {
-        let title = super::bib::bibliography(ctx, elem, styles, locator)?;
-        out.push(Block::Bibliography { title });
+        out.extend(super::bib::bibliography(ctx, elem, styles, locator)?);
     } else if let Some(elem) = child.to_packed::<RawElem>() {
         if elem.block.get(styles) {
             out.push(Block::Code {
