@@ -43,7 +43,7 @@ impl Family {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 struct Author {
     /// LaTeX.
     name: String,
@@ -59,7 +59,7 @@ struct Author {
     notes: Vec<String>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 struct Place {
     marks: Vec<String>,
     /// Field name and LaTeX; one field `name` when it is only a line of text.
@@ -67,7 +67,7 @@ struct Place {
 }
 
 /// The title page, all texts in LaTeX.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Front {
     title: String,
     subtitle: String,
@@ -119,7 +119,7 @@ pub fn take(source: &str) -> (String, Option<Front>, Origin) {
         blank,
         ..
     } = reader;
-    if front.title.is_empty() && front.authors.is_empty() {
+    if front == Front::default() {
         return (source.to_string(), None, origin);
     }
     let mut body: Vec<u8> = source.as_bytes().to_vec();
@@ -383,7 +383,7 @@ fn split<'a>(text: &'a str, marks: &[&str]) -> Vec<&'a str> {
 }
 
 /// Like [`split`], trimmed and without empty parts.
-fn list(text: &str, marks: &[&str]) -> Vec<String> {
+pub(crate) fn list(text: &str, marks: &[&str]) -> Vec<String> {
     split(text, marks)
         .into_iter()
         .map(|p| p.trim().to_string())
@@ -1334,7 +1334,17 @@ fn place_lines(text: &str) -> Vec<String> {
         })
         .map(|l| l.trim_matches([',', ';', ' ']).to_string())
         .filter(|l| !l.is_empty())
-        .collect()
+        .fold(Vec::new(), |mut lines: Vec<String>, line| {
+            match lines.last_mut() {
+                // Broken in the middle of a name: "School of Electrical and".
+                Some(last) if [" and", " of", " for", " \\&"].iter().any(|w| last.ends_with(w)) => {
+                    last.push(' ');
+                    last.push_str(&line);
+                }
+                _ => lines.push(line),
+            }
+            lines
+        })
 }
 
 fn line_place(value: &str) -> Place {
@@ -1400,7 +1410,8 @@ fn elsevier_place(value: &str) -> Place {
             fields.push((field, text.to_string()));
         }
     }
-    if fields.is_empty() {
+    // The template's own empty fields, `organization={}`, are no place.
+    if fields.is_empty() && !value.contains("organization=") {
         return line_place(value);
     }
     Place {

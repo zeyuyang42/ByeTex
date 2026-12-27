@@ -276,6 +276,10 @@ impl Writer<'_> {
                     part.push_str(" \\notag");
                     continue;
                 }
+                let typed = row.number.as_deref().filter(|n| n.starts_with("\\tag{"));
+                if let Some(tag) = typed.and_then(tag) {
+                    part.push_str(&format!(" \\tag{{{}}}", self.tag(tag)));
+                }
                 let own = row
                     .label
                     .clone()
@@ -719,6 +723,10 @@ fn sub_number(number: &str) -> Option<(&str, char)> {
 
 /// A number that is a mark rather than a count, e.g. `(⋆)`.
 fn tag(number: &str) -> Option<&str> {
+    let typed = number.strip_prefix("\\tag{");
+    if let Some(typed) = typed.and_then(|t| t.strip_suffix('}')) {
+        return Some(typed);
+    }
     let bare = number.trim().trim_matches(|c| "()[]".contains(c));
     (!bare.is_empty() && !bare.chars().any(|c| c.is_ascii_digit())).then_some(bare)
 }

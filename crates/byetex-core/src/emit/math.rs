@@ -303,7 +303,8 @@ impl<'a> Emitter<'a> {
         self.balance_math_brackets(body_start);
         self.escape_math_semicolons(body_start);
         self.out.push_str(" $");
-        if self.for_export {
+        let tagged = std::mem::take(&mut self.tagged);
+        if self.for_export && !tagged {
             self.out.push_str(" <byetex:starred>");
         }
         node.end_byte()
@@ -458,7 +459,8 @@ impl<'a> Emitter<'a> {
         // hidden stub a valid `@key` target.
         let labels = std::mem::take(&mut self.pending_math_labels);
         let starred = env_name.ends_with('*') || env_name == "displaymath";
-        if self.for_export && starred && labels.is_empty() {
+        let tagged = std::mem::take(&mut self.tagged);
+        if self.for_export && starred && labels.is_empty() && !tagged {
             self.out.push_str(" <byetex:starred>");
         }
         if let Some((first, rest)) = labels.split_first() {
@@ -494,6 +496,16 @@ impl<'a> Emitter<'a> {
     }
 
     /// Tells the exporter which lines of a display have numbers.
+    /// The text of a `\tag`, when it is only text.
+    pub(in crate::emit) fn tag_of(&self, node: Node<'_>) -> Option<String> {
+        let text = self.src.get(node.start_byte()..node.end_byte())?;
+        let text = text.split_once('{')?.1.strip_suffix('}')?.trim();
+        // `$2.6'$` looks the same without the dollars.
+        let text = text.replace('$', "").replace("\\ast", "*").replace("\\star", "\u{22c6}");
+        let plain = !text.is_empty() && !text.contains(['\\', '{', '}', '#', '%']);
+        plain.then_some(text)
+    }
+
     fn mark_rows(&mut self, env_name: &str, body_start: usize, per_line: bool) {
         if env_name.ends_with('*') {
             return;
@@ -669,7 +681,7 @@ impl<'a> Emitter<'a> {
     pub(in crate::emit) fn emit_text_accent(&mut self, node: Node<'_>, accent: char) -> usize {
         // Brace form: curly_group child.
         if let Some(group) = first_curly_group(node) {
-            let inner = &self.src[group.start_byte() + 1..group.end_byte() - 1];
+            let inner = self.src.get(group.start_byte() + 1..group.end_byte() - 1).unwrap_or_default();
             if let Some(letter) = inner.chars().next() {
                 let rest = &inner[letter.len_utf8()..];
                 self.out.push_str(&apply_text_accent(accent, letter));

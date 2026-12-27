@@ -252,6 +252,49 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// Typst reads no PostScript, but the exporter only has to pass it on: an
+    /// empty picture of the same size stands for it and names the file.
+    fn emit_postscript(&mut self, node: Node<'_>, path: &str) -> Option<usize> {
+        let roots: Vec<PathBuf> = self.base_dir.iter().chain(&self.root_dir).cloned().collect();
+        let mut dirs = roots.clone();
+        for root in &roots {
+            dirs.extend(self.graphics_paths.iter().map(|p| root.join(p)));
+        }
+        if dirs.iter().any(|d| {
+            probe_image_on_disk(d, path)
+                .is_some_and(|p| p.extension().is_some_and(|e| !e.eq_ignore_ascii_case("eps")))
+        }) {
+            return None;
+        }
+        let name = match path.to_ascii_lowercase().ends_with(".eps") {
+            true => path.to_string(),
+            false => format!("{path}.eps"),
+        };
+        let source_path = dirs.iter().map(|d| d.join(&name)).find(|p| p.is_file())?;
+        let data = std::fs::read(&source_path).ok()?;
+        let (width, height) = bounding_box(&String::from_utf8_lossy(&data))?;
+        self.asset_refs.push(crate::AssetRef {
+            kind: crate::AssetKind::Image,
+            typst_path: name.clone(),
+            source_path,
+        });
+        let options = extract_graphics_options(node, self.src);
+        let mut size = String::new();
+        for key in ["width", "height"] {
+            if let Some((_, value)) = options.iter().find(|(k, _)| k == key) {
+                let _ = write!(size, ", {key}: {}", normalize_graphics_length(value));
+            }
+        }
+        let _ = write!(
+            self.out,
+            "{}image(bytes(\"<svg xmlns='http://www.w3.org/2000/svg' width='{width}pt' \
+             height='{height}pt'></svg>\"), format: \"svg\", alt: \"byetex:file:{}\"{size})",
+            self.graphics_sigil(),
+            name.replace(['"', '\\'], ""),
+        );
+        Some(node.end_byte())
+    }
+
     pub(in crate::emit) fn emit_graphics_include(&mut self, node: Node<'_>) -> usize {
         let path = extract_graphics_path(node, self.src).unwrap_or_default();
         // Typst supports PNG/JPG/GIF/SVG and PDF (>=0.10), but NOT EPS or
@@ -259,6 +302,11 @@ impl<'a> Emitter<'a> {
         // labelled placeholder rect rather than a hard image() call so
         // the rest of the document compiles. Same fallback for `.ps`
         // and `.tikz`-style includes that masquerade as graphics.
+        if self.for_export {
+            if let Some(end) = self.emit_postscript(node, &path) {
+                return end;
+            }
+        }
         let lower = path.to_ascii_lowercase();
         if lower.ends_with(".eps")
             || lower.ends_with(".ps")
@@ -1672,6 +1720,22 @@ pub(in crate::emit) fn width_fraction_of(node: Node<'_>, src: &str) -> Option<f3
 /// Probe the base directory for an image asset with the given stem/path.
 /// Tries the path as-is first; if it has no extension, probes common formats.
 /// Returns the resolved path on disk, or `None` if nothing is found.
+/// Width and height of an EPS picture in points.
+fn bounding_box(eps: &str) -> Option<(f64, f64)> {
+    eps.lines()
+        .filter_map(|line| line.strip_prefix("%%BoundingBox:"))
+        .find_map(|line| {
+            let sides: Vec<f64> = line
+                .split_whitespace()
+                .filter_map(|n| n.parse().ok())
+                .collect();
+            let [left, bottom, right, top] = sides[..] else {
+                return None;
+            };
+            (right > left && top > bottom).then_some((right - left, top - bottom))
+        })
+}
+
 fn probe_image_on_disk(base: &Path, path: &str) -> Option<PathBuf> {
     let direct = base.join(path);
     if direct.is_file() {

@@ -333,3 +333,47 @@ Text.
     let (tex, _) = moved(source, "ieee");
     assert!(!tex.contains("ccsdesc"), "{tex}");
 }
+
+#[test]
+fn typed_equation_numbers_move() {
+    let (tex, _) = moved(
+        r"\documentclass{IEEEtran}
+\usepackage{amsmath}
+\begin{document}
+\title{Tags}
+\maketitle
+\begin{equation*} a = c \tag{$2.6'$}\label{q} \end{equation*}
+\begin{align} a &= b \\ c &= d \tag{P}\label{p} \\ e &= f \label{s} \end{align}
+See \eqref{q}, \eqref{p} and \eqref{s}.
+\end{document}
+",
+        "prb",
+    );
+    has(&tex, &[r"\tag{2.6'}", r"c &= d \tag{P} \label{p}", r"e &= f \label{s}"]);
+}
+
+#[test]
+fn an_eps_picture_is_passed_on() {
+    let source = PAPER.replace("img/dot.png", "img/old");
+    let dir = project(&source);
+    let eps = "%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 200 100\nshowpage\n";
+    fs::write(dir.path().join("img/old.eps"), eps).unwrap();
+    let run = export(dir.path(), &["paper.tex", "-j", "prb", "-o", "out"]);
+    assert!(run.status.success(), "{}", errors(&run));
+    let copy = fs::read_to_string(dir.path().join("out/figures/old.eps")).unwrap();
+    assert_eq!(copy, eps);
+    let tex = fs::read_to_string(dir.path().join("out/paper.tex")).unwrap();
+    has(&tex, &["{figures/old.eps}"]);
+    assert!(!tex.contains("byetex:"), "{tex}");
+    assert!(errors(&run).contains("old.eps"), "{}", errors(&run));
+}
+
+#[test]
+fn a_whole_bibliography_stays_whole() {
+    let source = PAPER.replace("~\\cite{knuth84}", "").replace(
+        "\\bibliographystyle",
+        "\\nocite{*}\n\\bibliographystyle",
+    );
+    let (tex, _) = moved(&source, "lncs");
+    has(&tex, &[r"\nocite{*}"]);
+}

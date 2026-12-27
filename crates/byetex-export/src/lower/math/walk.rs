@@ -145,12 +145,22 @@ pub struct Row {
 }
 
 /// What Typst has no words for, in formulas that were LaTeX before.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mark {
     /// Every row has its own number.
     Rows,
     /// Numbers go `(1a)`, `(1b)`, …; this many letters are gone already.
     Letter(u8),
+    /// This row has a number that the author typed, `\tag`.
+    Tag(String),
+}
+
+fn from_hex(hex: &str) -> Option<String> {
+    let bytes: Option<Vec<u8>> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok())
+        .collect();
+    String::from_utf8(bytes?).ok()
 }
 
 impl Row {
@@ -543,7 +553,12 @@ fn wrapped(
             }
             if let Some(mark) = name.strip_prefix("byetex:") {
                 let letter = mark.strip_prefix("letter.").and_then(|n| n.parse().ok());
-                out.push(Raw::Mark(letter.map_or(Mark::Rows, Mark::Letter)));
+                let tag = mark.strip_prefix("tag.").and_then(from_hex);
+                out.push(Raw::Mark(match (letter, tag) {
+                    (Some(letter), _) => Mark::Letter(letter),
+                    (_, Some(tag)) => Mark::Tag(tag),
+                    _ => Mark::Rows,
+                }));
                 return Ok(());
             }
             if !name.is_empty() && name.chars().all(ok) {

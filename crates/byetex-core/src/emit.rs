@@ -588,6 +588,10 @@ pub(crate) struct Emitter<'a> {
     /// unnumbered display) goes into marks that the exporter knows, and no
     /// package has to be there.
     pub(crate) for_export: bool,
+    /// `\nocite{*}` was there.
+    cites_all: bool,
+    /// The current formula has a `\tag`, see `for_export`.
+    tagged: bool,
     /// Lines numbered so far in the `subequations` around, when exporting.
     sub_equations: Option<u32>,
     /// What the class commands of included files need, when exporting.
@@ -1241,6 +1245,8 @@ impl<'a> Emitter<'a> {
             equate_active: false,
             in_per_line_env: false,
             for_export: false,
+            tagged: false,
+            cites_all: false,
             sub_equations: None,
             names: Default::default(),
             used_subpar: false,
@@ -1357,7 +1363,7 @@ impl<'a> Emitter<'a> {
             // resolve-on-disk → `bib_will_render` logic so cites resolve.
             if n.kind() == "biblatex_include" {
                 if let Some(g) = n.child_by_field_name("glob") {
-                    let inner = self.src[g.start_byte() + 1..g.end_byte() - 1].to_string();
+                    let inner = self.src.get(g.start_byte() + 1..g.end_byte() - 1).unwrap_or_default().to_string();
                     for raw in inner.split(',') {
                         let p = raw.trim().to_string();
                         if p.is_empty() {
@@ -2458,7 +2464,7 @@ impl<'a> Emitter<'a> {
                 if boundary::starts_with_digit(tail) {
                     self.out.push(' ');
                 }
-                self.out.push_str(tail);
+                self.out.push_str(&typography::split_math_tail(tail));
                 return node.end_byte();
             }
             // Bug #23 (single-letter alpha case): even if we don't enter
@@ -2468,7 +2474,7 @@ impl<'a> Emitter<'a> {
             if !alpha.is_empty() && boundary::starts_with_digit(tail) {
                 self.out.push_str(alpha);
                 self.out.push(' ');
-                self.out.push_str(tail);
+                self.out.push_str(&typography::split_math_tail(tail));
                 return node.end_byte();
             }
             // Words with a leading NON-alphabetic prefix: digit-prefix forms
@@ -2498,7 +2504,7 @@ impl<'a> Emitter<'a> {
                     if boundary::starts_with_digit(rest_tail) {
                         self.out.push(' ');
                     }
-                    self.out.push_str(rest_tail);
+                    self.out.push_str(&typography::split_math_tail(rest_tail));
                     return node.end_byte();
                 }
             }
@@ -3763,6 +3769,11 @@ impl<'a> Emitter<'a> {
                 self.out.push('…');
                 node.end_byte()
             }
+            Some("\\textbackslash") => {
+                self.out.push_str("\\\\");
+                node.end_byte()
+            }
+            Some("\\allowbreak") => node.end_byte(),
             Some("\\slash") => {
                 self.out.push('/');
                 node.end_byte()
@@ -4902,6 +4913,8 @@ impl<'a> Emitter<'a> {
             // Typographic logos — drop the styling, keep the text.
             Some("\\LaTeX") => self.emit_logo(node, "LaTeX"),
             Some("\\TeX") => self.emit_logo(node, "TeX"),
+            Some("\\LaTeXe") => self.emit_logo(node, "LaTeX2e"),
+            Some("\\AmSTeX") => self.emit_logo(node, "AMS-TeX"),
             Some("\\BibTeX") => self.emit_logo(node, "BibTeX"),
             Some("\\eTeX") => self.emit_logo(node, "eTeX"),
             Some("\\XeLaTeX") => self.emit_logo(node, "XeLaTeX"),
@@ -5924,6 +5937,17 @@ impl<'a> Emitter<'a> {
             // `\tag{...}` / `\tag*{...}` add LaTeX equation labels for
             // presentation only; Typst handles equation numbering itself. Warn so
             // the user knows their custom label text was not preserved.
+            "\\tag" | "\\tag*" if self.for_export && self.tag_of(node).is_some() => {
+                // As hex: a Typst label takes few characters.
+                let tag = self.tag_of(node).unwrap_or_default();
+                self.out.push_str(" #<byetex:tag.");
+                for byte in tag.bytes() {
+                    let _ = write!(self.out, "{byte:02x}");
+                }
+                self.out.push_str("> ");
+                self.tagged = true;
+                node.end_byte()
+            }
             "\\tag" | "\\tag*" => {
                 self.warn_silently_dropped(node);
                 node.end_byte()

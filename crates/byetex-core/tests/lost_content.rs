@@ -52,3 +52,15 @@ fn text_behind_a_proof_is_a_new_paragraph() {
     let t = typ("\\begin{proof}\nClear.\n\\end{proof}\nThe rates combine.");
     assert!(t.contains("$square$\n\n\nThe rates") || t.contains("$square$\n\nThe rates"), "{t}");
 }
+
+#[test]
+fn every_letter_of_a_mixed_word_is_a_variable() {
+    let t = typ("$ab12345678abc123456abcdef$ and $x^{2ab3cd}$");
+    assert!(!t.contains("abc") && !t.contains("3cd"), "{t}");
+}
+
+#[test]
+fn a_citation_with_brackets_in_its_keys_is_no_panic() {
+    let t = typ("Refs.~\\cite{[See ]a,*[x][{, and y}]b} end.");
+    assert!(t.contains("end."), "{t}");
+}

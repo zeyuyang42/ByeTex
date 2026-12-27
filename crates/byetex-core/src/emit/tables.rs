@@ -268,7 +268,7 @@ impl<'a> Emitter<'a> {
             curly_groups.first().copied()
         };
         let col_spec = spec_node
-            .map(|g| self.src[g.start_byte() + 1..g.end_byte() - 1].to_string())
+            .map(|g| self.src.get(g.start_byte() + 1..g.end_byte() - 1).unwrap_or_default().to_string())
             .unwrap_or_default();
         let (count, aligns, widths, col_styles) = parse_column_spec(&col_spec);
 

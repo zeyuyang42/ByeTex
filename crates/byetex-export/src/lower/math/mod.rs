@@ -72,6 +72,16 @@ pub fn display(
     let rows = walk::split(raw, env);
     let single = rows.len() == 1;
     let marks: Vec<walk::Mark> = rows.iter().flat_map(|r| r.marks.clone()).collect();
+    let tags: Vec<(usize, String)> = rows
+        .iter()
+        .enumerate()
+        .flat_map(|(i, row)| {
+            row.marks.iter().filter_map(move |mark| match mark {
+                walk::Mark::Tag(tag) => Some((i, tag.clone())),
+                _ => None,
+            })
+        })
+        .collect();
     let mut rows: Vec<ir::EquationRow> = rows
         .into_iter()
         .map(|row| {
@@ -117,6 +127,13 @@ pub fn display(
     let per_row = numbering.is_some()
         && (marks.contains(&walk::Mark::Rows) || rows.iter().any(|r| r.label.is_some()));
     let mut number = number;
+    // Said as LaTeX says it, so that `(2)` is not taken for a count.
+    for (row, mark) in tags {
+        match rows.get_mut(row).filter(|_| per_row) {
+            Some(row) => row.number = Some(format!("\\tag{{{mark}}}")),
+            None => number = Some(format!("\\tag{{{mark}}}")),
+        }
+    }
     for mark in &marks {
         let walk::Mark::Letter(from) = *mark else {
             continue;
@@ -127,7 +144,11 @@ pub fn display(
                 .then(|| format!("(1{})", char::from(at)))
         };
         if per_row {
-            for (i, row) in rows.iter_mut().filter(|r| r.numbered).enumerate() {
+            for (i, row) in rows
+                .iter_mut()
+                .filter(|r| r.numbered && r.number.is_none())
+                .enumerate()
+            {
                 row.number = letter(i);
             }
         } else {

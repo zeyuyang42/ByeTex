@@ -80,6 +80,56 @@ fn plain(text: &str, name: &str, at: &mut usize, names: &mut Names) -> Option<St
                 return Some(format!("{first}{rest}"));
             }
         }
+        "lowercase" | "uppercase" | "MakeLowercase" | "MakeUppercase" => {
+            return Some(String::new());
+        }
+        "colrule" => return Some("\\midrule".into()),
+        "botrule" => return Some("\\bottomrule".into()),
+        // revtex: words for the reference list before a key, `*[See ]key`.
+        "cite" | "onlinecite" | "citep" | "citet" | "footcite" => {
+            let options = *at;
+            while optional(text, at).is_some() {}
+            let options = text[options..*at].to_string();
+            let keys = arg(at)?;
+            if name != "onlinecite" && !keys.contains(['*', '[']) {
+                *at = before;
+                return None;
+            }
+            let bare = |key: String| {
+                let mut key = key.trim_start_matches('*');
+                while let Some(end) = key.strip_prefix('[').and_then(|k| k.find(']')) {
+                    key = key[end + 2..].trim_start_matches('*').trim();
+                }
+                key.to_string()
+            };
+            let keys: Vec<String> = crate::front::list(&keys, &[","]).into_iter().map(bare).collect();
+            let name = if name == "onlinecite" { "cite" } else { name };
+            return Some(format!("\\{name}{options}{{{}}}", keys.join(",")));
+        }
+        "label" if arg(at).is_some_and(|key| key.trim().is_empty()) => {
+            return Some(String::new());
+        }
+        "bibitem" => {
+            let _ = optional(text, at);
+            if arg(at).is_some_and(|key| key.trim().is_empty()) {
+                return Some(String::new());
+            }
+            *at = before;
+            return None;
+        }
+        "endinput" => {
+            *at = text.len();
+            return Some(String::new());
+        }
+        "AtBeginDocument" | "AtEndDocument" | "hyphenation" | "markright" => {
+            let _ = group(text, at);
+            return Some(String::new());
+        }
+        name if name.starts_with("ifCLASS") => {
+            // Nobody but the class knows; what most papers are is assumed.
+            let holds = matches!(name, "ifCLASSINFOpdf" | "ifCLASSOPTIONjournal");
+            return conditional(text, at, holds);
+        }
         "appendices" => return Some("\\appendix ".into()),
         "ackname" => return Some("Acknowledgments".into()),
         "discintname" => return Some("Disclosure of Interests".into()),
@@ -88,6 +138,12 @@ fn plain(text: &str, name: &str, at: &mut usize, names: &mut Names) -> Option<St
         | "raggedend" | "flushend" => {
             let _ = optional(text, at);
             return Some(String::new());
+        }
+        // Glue: `\hskip 1em plus 0.5em minus 0.4em\relax`.
+        "hskip" | "leftskip" | "rightskip" | "parfillskip" => {
+            let lines = text[*at..*at + glue(&text[*at..])].matches('\n').count();
+            *at += glue(&text[*at..]);
+            return Some(format!(" {}", "\n".repeat(lines)));
         }
         "IEEEtriggeratref" | "printcredits" | "restylefloat" => {
             let _ = optional(text, at);
@@ -123,7 +179,6 @@ fn plain(text: &str, name: &str, at: &mut usize, names: &mut Names) -> Option<St
                 return Some(format!("\\{name}*{{{word}}}"));
             }
         }
-        "onlinecite" => return Some("\\cite".into()),
         "subref" => {
             let star = text[*at..].starts_with('*');
             *at += usize::from(star);
@@ -137,6 +192,66 @@ fn plain(text: &str, name: &str, at: &mut usize, names: &mut Names) -> Option<St
         _ => {}
     }
     *at = before;
+    None
+}
+
+/// How long the glue at the start of `text` is, `1em plus 0.5em minus 0.4em\relax`.
+fn glue(text: &str) -> usize {
+    let mut rest = text.trim_start_matches(['=', ' ']);
+    let mut end = 0;
+    loop {
+        let number = rest.trim_start_matches(|c: char| c.is_ascii_digit() || "+-. \n\t".contains(c));
+        let unit = number.trim_start_matches('\\');
+        let letters = unit.len() - unit.trim_start_matches(|c: char| c.is_ascii_alphabetic()).len();
+        // A register is a whole word, a unit has two letters.
+        let letters = if unit.len() < number.len() { letters } else { letters.min(2) };
+        if letters == 0 {
+            return end;
+        }
+        rest = &unit[letters..];
+        end = text.len() - rest.len();
+        let more = rest.trim_start();
+        match more.strip_prefix("plus").or_else(|| more.strip_prefix("minus")) {
+            Some(more) => rest = more,
+            None => break,
+        }
+    }
+    let more = rest.trim_start();
+    match more.strip_prefix("\\relax") {
+        Some(more) => text.len() - more.len(),
+        None => end,
+    }
+}
+
+/// One side of `\if… a \else b \fi`, behind the condition.
+fn conditional(text: &str, at: &mut usize, holds: bool) -> Option<String> {
+    let start = *at;
+    let mut depth = 0;
+    let mut middle = None;
+    let mut from = start;
+    while let Some(found) = text[from..].find('\\') {
+        let here = from + found;
+        let name = command(text, here);
+        from = here + 1 + name.len().max(1);
+        while !text.is_char_boundary(from) {
+            from += 1;
+        }
+        match name {
+            "else" if depth == 0 => middle = Some(here),
+            "fi" if depth == 0 => {
+                *at = from;
+                let side = match (holds, middle) {
+                    (true, middle) => &text[start..middle.unwrap_or(here)],
+                    (false, Some(middle)) => &text[middle + "\\else".len()..here],
+                    (false, None) => "",
+                };
+                return Some(side.to_string());
+            }
+            "fi" => depth -= 1,
+            name if name.starts_with("if") && name != "iff" => depth += 1,
+            _ => {}
+        }
+    }
     None
 }
 
@@ -172,6 +287,11 @@ fn environment(
             Some(format!("\\begin{{algorithm}}{}{body}", options.unwrap_or_default()))
         }
         "algorithm2e" | "algorithm2e*" => Some("\\end{algorithm}".into()),
+        "teaserfigure" => Some(format!("\\{side}{{figure*}}")),
+        "sidewaysfigure" | "sidewaystable" | "sidewaysfigure*" | "sidewaystable*" => {
+            let env = env.trim_start_matches("sideways");
+            Some(format!("\\{side}{{{env}}}"))
+        }
         "IEEEproof" => Some(format!("\\{side}{{proof}}")),
         "IEEEeqnarray" | "IEEEeqnarray*" => {
             if begins {
@@ -348,6 +468,22 @@ mod tests {
             spelled("\\spnewtheorem{claim}{Claim}{\\bfseries}{\\itshape}"),
             "\\newtheorem{claim}{Claim}"
         );
+    }
+
+    #[test]
+    fn what_only_the_old_class_needs_goes() {
+        assert_eq!(spelled("a\\hskip 1em plus\n 0.5em minus 0.4em\\relax b"), "a \n b");
+        assert_eq!(spelled("a\\hskip-2pt\\foo"), "a \\foo");
+        assert_eq!(
+            spelled("\\ifCLASSOPTIONcompsoc x\\ifnum1=1 z\\fi\\else y\\fi w"),
+            " y w"
+        );
+        assert_eq!(spelled("\\hyphenation{op-tical}a\\endinput b"), "a");
+        assert_eq!(
+            spelled("\\onlinecite{[][{, and more}]wit,*[See ]bire}, \\cite[p.~2]{a}"),
+            "\\cite{wit,bire}, \\cite[p.~2]{a}"
+        );
+        assert_eq!(spelled("\\section{}\n\\label{}\\label{a}"), "\\section{}\n\\label{a}");
     }
 
     #[test]
