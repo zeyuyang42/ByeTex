@@ -130,6 +130,8 @@ pub enum Block {
 #[derive(Debug, Clone)]
 pub struct Reference {
     pub key: String,
+    /// The label the author printed, unless it is just the entry's number.
+    pub label: Option<String>,
     pub body: Inlines,
 }
 

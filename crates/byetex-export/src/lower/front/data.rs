@@ -223,6 +223,7 @@ pub fn fill(
     if let Some(authors) = authors {
         crowd(&mut people, authors);
     }
+    people.share();
     notes(&mut people);
     let mut open = people.mails(mails, None);
     correspondence(&mut people, corresponding, &mut open);
@@ -333,26 +334,16 @@ fn table(people: &mut People, data: Data) {
             for (i, item) in items.into_iter().enumerate() {
                 let mut ids = Vec::new();
                 if let Data::Map(fields) = &item {
-                    ids.extend(fields.iter().filter_map(|(key, value)| {
-                        matches!(
-                            key.as_str(),
-                            "id" | "key"
-                                | "number"
-                                | "num"
-                                | "mark"
-                                | "label"
-                                | "symbol"
-                                | "index"
-                                | "ref"
-                                | "short"
-                                | "tag"
-                                | "nr"
-                                | "no"
-                                | "idx"
-                                | "n"
-                        )
-                        .then(|| value.plain())
-                    }));
+                    const IDS: &[&str] = &[
+                        "id", "key", "number", "num", "mark", "label", "symbol", "index", "ref",
+                        "short", "tag", "nr", "no", "idx", "n",
+                    ];
+                    ids.extend(
+                        fields
+                            .iter()
+                            .filter(|(key, _)| IDS.contains(&key.as_str()))
+                            .map(|(_, value)| value.plain()),
+                    );
                 }
                 // `("1", "University of X")`.
                 let item = match item {
@@ -797,6 +788,13 @@ fn person(people: &mut People, fields: Vec<(String, Data)>) {
             _ if is_known(people, &value) => places.push((key, value)),
             _ if matches!(flat.as_str(), "marks" | "mark" | "symbol" | "symbols") => {
                 who.marks.extend(people::marks_of(&value.plain()));
+            }
+            // Elsevier: the first author with `id: "a"` tells the address.
+            Some(_) | None
+                if matches!(flat.as_str(), "id" | "key" | "ref" | "group")
+                    && value.plain().chars().count() <= 3 =>
+            {
+                who.marks.push(value.plain());
             }
             _ => {}
         }

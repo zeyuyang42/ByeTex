@@ -2,6 +2,7 @@
 
 use super::Writer;
 use crate::ir::{Align, Block, Inlines, List};
+use crate::journals::Citations;
 
 const SECTIONS: &[&str] = &[
     "section",
@@ -120,10 +121,22 @@ impl Writer<'_> {
             Block::Rule => out.push_str("\\noindent\\hrulefill\n\n"),
             Block::PageBreak => {}
             Block::References(items) => {
+                // Typed entries tell natbib neither author nor year.
+                if let Citations::Natbib { author_year: true } = self.journal.citations {
+                    self.define("\\setcitestyle{numbers,square}");
+                }
                 out.push_str(&format!("\\begin{{thebibliography}}{{{}}}\n", items.len()));
                 for item in items {
                     let body = self.inlines(&item.body);
-                    out.push_str(&format!("\\bibitem{{{}}} {}\n", item.key, body.trim()));
+                    let label = match &item.label {
+                        Some(label) => format!("[{{{}}}]", self.text(label)),
+                        None => String::new(),
+                    };
+                    out.push_str(&format!(
+                        "\\bibitem{label}{{{}}} {}\n",
+                        item.key,
+                        body.trim()
+                    ));
                 }
                 out.push_str("\\end{thebibliography}\n\n");
             }

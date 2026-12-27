@@ -217,9 +217,11 @@ dependencies = [
 name = "byetex-export"
 version = "0.7.4"
 dependencies = [
+ "biblatex",
  "codex",
  "comemo",
  "ecow",
+ "serde_yaml",
  "tempfile",
  "typst",
  "typst-eval",

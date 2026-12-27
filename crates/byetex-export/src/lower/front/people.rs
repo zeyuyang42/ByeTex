@@ -74,6 +74,23 @@ impl People {
         }
     }
 
+    /// Authors without an affiliation take that of another one with their mark.
+    pub fn share(&mut self) {
+        for i in 0..self.persons.len() {
+            if !self.persons[i].author.affiliations.is_empty() {
+                continue;
+            }
+            let marks = self.persons[i].marks.clone();
+            let same = self.persons.iter().find(|p| {
+                !p.author.affiliations.is_empty()
+                    && p.marks.iter().any(|m| !is_symbol(m) && marks.contains(m))
+            });
+            if let Some(found) = same.map(|p| p.author.affiliations.clone()) {
+                self.persons[i].author.affiliations = found;
+            }
+        }
+    }
+
     /// Gives each address to the author it belongs to. Returns those that fit
     /// nobody.
     pub fn mails(&mut self, mails: Vec<String>, only: Option<usize>) -> Vec<String> {
@@ -417,6 +434,32 @@ fn cut(body: &[Inline], out: &mut Vec<Piece>) {
     }
 }
 
+/// The mark in maths that is nothing but raised: `$""^1$`, `$zws^(a, *)$`.
+pub fn raised(tex: &str) -> Option<String> {
+    let (base, mark) = tex.trim().split_once('^')?;
+    let mut base = base.to_string();
+    // Whatever carries the exponent must be empty.
+    for empty in [
+        "\\text",
+        "\\mathrm",
+        "\\hspace{0pt}",
+        "\\",
+        "\u{200b}",
+        "~",
+        "{",
+        "}",
+    ] {
+        base = base.replace(empty, "");
+    }
+    let mark = math_mark(mark);
+    let fits = base.trim().is_empty()
+        && !mark.is_empty()
+        && mark.split(',').all(|m| {
+            m.chars().count() <= 3 && m.chars().all(|c| c.is_alphanumeric() || is_symbol_char(c))
+        });
+    fits.then_some(mark)
+}
+
 /// `^{1}`, `{}^{*}`, `^\dagger` as a plain mark.
 fn math_mark(tex: &str) -> String {
     let tex = tex
@@ -614,6 +657,14 @@ mod tests {
             ]
         );
         assert_eq!(found[2].marks, ["1", "*"]);
+    }
+
+    #[test]
+    fn marks_in_maths() {
+        assert_eq!(raised("^{1,2}").as_deref(), Some("1,2"));
+        assert_eq!(raised("\\text{}^\\dagger").as_deref(), Some("†"));
+        assert_eq!(raised("n^2"), None);
+        assert_eq!(raised("^{\\text{circle}}"), None);
     }
 
     #[test]
