@@ -345,6 +345,7 @@ impl Writer<'_> {
                 }
                 let wraps = span == 1 && fit.wraps.get(x).copied().flatten().is_some();
                 let head = y < table.header_rows.max(1) && span == 1 && !wraps;
+                let around = std::mem::replace(&mut self.on_fill, cell.fill.is_some());
                 let mut body = match (fit.heads.get(x), cell.body.as_slice()) {
                     (Some(&width), [Block::Par(text)]) if head => {
                         let text = break_at(text, width);
@@ -353,6 +354,7 @@ impl Writer<'_> {
                     }
                     _ => self.cell(cell, wraps),
                 };
+                self.on_fill = around;
                 if let Some(fill) = cell.fill.filter(|_| fill.is_none()) {
                     self.need("xcolor");
                     self.need("colortbl");

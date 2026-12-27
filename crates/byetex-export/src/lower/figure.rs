@@ -5,7 +5,7 @@ use typst::diag::SourceResult;
 use typst::engine::Engine;
 use typst::foundations::{Content, NativeElement, Packed, Smart, StyleChain, Value};
 use typst::introspection::SplitLocator;
-use typst::layout::PlacementScope;
+use typst::layout::{AlignElem, Alignment, PlacementScope};
 use typst::model::{FigureElem, FigureKind, Refable, TableElem};
 use typst::text::RawElem;
 use typst::visualize::ImageElem;
@@ -176,6 +176,7 @@ pub fn figure(
     locator: &mut SplitLocator,
     out: &mut Vec<Block>,
 ) -> SourceResult<()> {
+    let place = ctx.place.take();
     let label = elem.label().map(label_name);
     let numbered = elem.numbering.get_ref(styles).is_some();
     let caption = match elem.caption.get_ref(styles) {
@@ -240,10 +241,16 @@ pub fn figure(
         Role::Float(kind) => {
             let image = !matches!(kind, ir::FigureKind::Table | ir::FigureKind::Code);
             ctx.figures += 1;
+            // Typst centres what is in a figure, unless the author says not to.
+            let place = place
+                .or_else(|| Some(styles.get(AlignElem::alignment)))
+                .filter(|a| *a != Alignment::default())
+                .unwrap_or(Alignment::CENTER);
+            let content = elem.body.clone().set(AlignElem::alignment, place);
             let body = if image {
-                body_or_drawing(ctx, &elem.body, styles, locator)
+                body_or_drawing(ctx, &content, styles, locator)
             } else {
-                ctx.blocks(&elem.body, locator, styles)
+                ctx.blocks(&content, locator, styles)
             };
             ctx.figures -= 1;
             let mut body = body?;
@@ -264,7 +271,7 @@ pub fn figure(
                         name: head.name,
                         label,
                         numbered,
-                        number: printed_number(ctx, elem, styles).or(head.number),
+                        number: head.number.or(printed_number(ctx, elem, styles)),
                         body,
                     }));
                     return Ok(());
@@ -319,7 +326,7 @@ fn statement(
     let mut inside = body.iter().filter(|b| !is_blank(b));
     if let (Some(Block::Theorem(inner)), None) = (inside.next(), inside.next()) {
         return ir::Theorem {
-            number: number.or_else(|| inner.number.clone()),
+            number: inner.number.clone().or(number),
             ..inner.clone()
         };
     }
@@ -335,13 +342,14 @@ fn statement(
         name: head.name,
         label: None,
         numbered: true,
-        number: number.or(head.number),
+        // What the reader sees counts; packages keep counters of their own.
+        number: head.number.or(number),
         body,
     }
 }
 
 /// A paragraph that prints no word, picture or formula.
-fn is_blank(block: &Block) -> bool {
+pub fn is_blank(block: &Block) -> bool {
     matches!(block, Block::Par(p) if p.iter().all(|i| match i {
         Inline::Text(t) => !t.chars().any(char::is_alphanumeric),
         Inline::Break | Inline::NoBreakSpace => true,
@@ -421,6 +429,16 @@ impl Mark {
         ctx.in_appendix = self.appendix;
         ctx.open.clear();
     }
+}
+
+/// Lowers something only to look at it.
+pub fn aside<T>(ctx: &mut Ctx, lower: impl FnOnce(&mut Ctx) -> SourceResult<T>) -> SourceResult<T> {
+    let mark = Mark::set(ctx);
+    let open = std::mem::take(&mut ctx.open);
+    let out = lower(ctx);
+    mark.undo(ctx);
+    ctx.open = open;
+    out
 }
 
 /// Lowers a figure's body, or draws it as one picture when that is what it is.

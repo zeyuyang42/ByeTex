@@ -40,6 +40,8 @@ pub struct Writer<'a> {
     /// How deep we are in lists, floats and the like.
     in_float: bool,
     in_table: bool,
+    /// The background is coloured, so white text can be read.
+    on_fill: bool,
     in_list: usize,
     /// How deep we are in numbered lists.
     in_enum: usize,
@@ -179,6 +181,7 @@ impl<'a> Writer<'a> {
             warnings: paper.warnings.clone(),
             in_float: false,
             in_table: false,
+            on_fill: false,
             in_list: 0,
             in_enum: 0,
             in_box: false,
