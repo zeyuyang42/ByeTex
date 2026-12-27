@@ -344,6 +344,11 @@ impl Writer<'_> {
             languages.push("provide=*");
         }
         self.need_with("babel", &languages.join(","));
+        if self.journal.class == "achemso" && languages.contains(&"greek") {
+            // The class builds command names from such numbers.
+            self.setup
+                .push("\\makeatletter\\def\\@roman#1{\\romannumeral#1}\\makeatother".into());
+        }
         if let Some(main @ ("greek" | "ukrainian")) = main {
             // The language's own letters would number lists, appendices and
             // the class's addresses, where the author has a, b, c.
