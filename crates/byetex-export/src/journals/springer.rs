@@ -127,6 +127,7 @@ fn llncs(w: &mut Writer) -> String {
         (None, true) => {}
         (body, _) => {
             let body = body.unwrap_or_default();
+            out.push_str(&parts::abstract_word(w));
             out.push_str(&format!(
                 "\\begin{{abstract}}\n{body}\n{}\\end{{abstract}}\n\n",
                 if keywords.is_empty() {

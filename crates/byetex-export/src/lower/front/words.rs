@@ -138,6 +138,7 @@ const ROLES: &[(Role, &[&str])] = &[
             "summary",
             "zusammenfassung",
             "kurzfassung",
+            "kurzzusammenfassung",
             "abriss",
             "résumé",
             "resume",
@@ -1016,6 +1017,13 @@ fn one_lead(text: &str) -> Option<Lead> {
 /// `Abstract. We show`, `Keywords: a, b`, `Index Terms—x`.
 /// Returns the lead and the byte length of the word with its mark.
 pub fn lead_prefix(line: &str) -> Option<(Lead, usize)> {
+    // Alone on a line it would be a section.
+    if let Some(rest) = line.strip_prefix("Übersicht") {
+        let mark = rest.len() - rest.trim_start_matches([':', '.', ' ']).len();
+        if mark > 1 {
+            return Some((Lead::Abstract, line.len() - rest.len() + mark));
+        }
+    }
     let mark = |c: char| matches!(c, '.' | ':' | '：' | '—' | '–');
     let end = line
         .char_indices()
@@ -1032,6 +1040,79 @@ pub fn lead_prefix(line: &str) -> Option<(Lead, usize)> {
         }
     }
     Some((lead, len))
+}
+
+/// Labels that every class sets in its own words, without accents.
+pub const LABELS: &[&str] = &[
+    "from",
+    "the",
+    "at",
+    "in",
+    "is",
+    "are",
+    "with",
+    "for",
+    "of",
+    "der",
+    "die",
+    "im",
+    "am",
+    "de",
+    "du",
+    "la",
+    "le",
+    "abstract",
+    "keywords",
+    "keyword",
+    "and",
+    "und",
+    "et",
+    "y",
+    "e",
+    "by",
+    "von",
+    "par",
+    "por",
+    "di",
+    "da",
+    "av",
+    "af",
+    "door",
+    "email",
+    "emails",
+    "mail",
+    "mails",
+    "courriel",
+    "correo",
+    "electronico",
+    "eposta",
+    "epost",
+    "orcid",
+    "id",
+    "ids",
+    "address",
+    "date",
+    "dated",
+    "datum",
+    "fecha",
+    "data",
+    "https",
+    "http",
+    "org",
+    "www",
+    "doi",
+    "corresponding",
+    "author",
+    "correspondence",
+];
+
+/// A line without the mark in front of it: `1 North College`.
+pub fn unmarked(line: &str) -> String {
+    let (mark, rest) = super::page::leading_mark(line);
+    match mark {
+        Some(_) if !rest.is_empty() => rest,
+        _ => line.to_string(),
+    }
 }
 
 /// Words that a template prints around the data.
@@ -1365,6 +1446,21 @@ const ABOUT: &[&str] = &[
     "reviewer",
     "reviewers",
     "reviewed by",
+    "checked by",
+    "approved by",
+    "verified by",
+    "authorised by",
+    "authorized by",
+    "released by",
+    "geprüft von",
+    "freigegeben von",
+    "document",
+    "document no",
+    "document number",
+    "doc no",
+    "report no",
+    "report number",
+    "change record",
     "communicated by",
     "series",
     "citation",
@@ -1444,6 +1540,26 @@ const ABOUT: &[&str] = &[
     "zweitgutachterin",
     "betreuer",
     "betreuerin",
+    "betreuung",
+    "betreut von",
+    "begeleider",
+    "begeleiders",
+    "vejleder",
+    "veileder",
+    "handledare",
+    "ohjaaja",
+    "promotor",
+    "vedoucí práce",
+    "témavezető",
+    "danışman",
+    "director de tesis",
+    "orientador",
+    "orientadora",
+    "encadrant",
+    "encadrants",
+    "научный руководитель",
+    "指導教員",
+    "指导教师",
     "supervisor",
     "supervisors",
     "supervised by",
@@ -1465,6 +1581,77 @@ const ABOUT: &[&str] = &[
 
 fn words_start(text: &str, list: &[&str]) -> bool {
     list.iter().any(|w| text.starts_with(w))
+}
+
+/// `PSY 301 Research Methods`, `Lab Section 004, TA: Mr. Hill`
+fn is_course(line: &str) -> bool {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let digits = |w: &str| w.len() == 3 && w.bytes().all(|b| b.is_ascii_digit());
+    let code = match words.as_slice() {
+        [subject, number, _, ..] => {
+            let capitals = subject.chars().all(|c| c.is_ascii_uppercase());
+            (2..=5).contains(&subject.len())
+                && capitals
+                && digits(number.trim_end_matches([':', ',']))
+        }
+        _ => false,
+    };
+    // `Group B7, Tutor: Hal Ives`
+    let taught = line.match_indices(':').any(|(at, _)| {
+        let role = tokens(&line[..at]);
+        role.last().is_some_and(|r| {
+            matches!(
+                r.as_str(),
+                "ta" | "assistant" | "instructor" | "lecturer" | "tutor" | "tutorin" | "professor"
+            )
+        })
+    });
+    words.len() <= 14 && (code || taught) && !line.contains('@')
+}
+
+/// `PROSPERO registration CRD42023000417`
+fn is_registration(line: &str) -> bool {
+    const LISTS: &[&str] = &[
+        "NCT", "ISRCTN", "CRD", "DRKS", "ChiCTR", "ACTRN", "CTRI", "NTR", "jRCT", "RBR-",
+    ];
+    let number = |w: &str| {
+        let rest = LISTS.iter().find_map(|l| w.strip_prefix(l));
+        rest.is_some_and(|r| r.chars().filter(char::is_ascii_digit).count() >= 5)
+    };
+    let word = |w: &str| w.trim_matches(|c: char| !c.is_alphanumeric()).to_string();
+    line.split_whitespace().count() <= 14
+        && line.split_whitespace().any(|w| number(&word(w)))
+        && !is_place(line)
+}
+
+/// `CHAPTER THREE`, `Kapitel 4`
+fn is_chapter(line: &str) -> bool {
+    const CHAPTERS: &[&str] = &[
+        "chapter",
+        "kapitel",
+        "chapitre",
+        "capítulo",
+        "capitolo",
+        "hoofdstuk",
+        "rozdział",
+        "глава",
+        "kapitola",
+        "bölüm",
+        "part",
+        "teil",
+    ];
+    const NUMBERS: &[&str] = &[
+        "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eins",
+        "zwei", "drei", "vier", "fünf", "sechs", "un", "deux", "trois", "quatre", "cinq", "uno",
+        "dos", "tres", "cuatro", "cinco",
+    ];
+    let words = tokens(line);
+    let [word, number] = words.as_slice() else {
+        return false;
+    };
+    let roman = number.len() <= 5 && number.chars().all(|c| "ivxl".contains(c));
+    let digits = number.len() <= 2 && number.bytes().all(|b| b.is_ascii_digit());
+    CHAPTERS.contains(&word.as_str()) && (roman || digits || NUMBERS.contains(&number.as_str()))
 }
 
 /// `Annals of Toast, 14(2), 2025, 33-48`
@@ -1577,6 +1764,17 @@ pub fn is_stage(word: &str) -> bool {
 
 /// Whether a line only says what kind of text this is.
 pub fn is_kind_of_text(line: &str) -> bool {
+    let history = matches!(
+        tokens(line).join(" ").as_str(),
+        "change record"
+            | "change history"
+            | "revision history"
+            | "version history"
+            | "änderungsverzeichnis"
+    );
+    if history || is_course(line) || is_registration(line) || is_chapter(line) {
+        return true;
+    }
     const KINDS: &[&str] = &[
         "thesis",
         "dissertation",
@@ -2552,6 +2750,15 @@ pub fn is_name(text: &str) -> bool {
     if words.len() > 1 && matches!(words[0], "Dear" | "Sehr" | "Liebe" | "Chère" | "Cher") {
         return false;
     }
+    // `Zur Rezeption von Kants Kritik`
+    const OPENERS: &[&str] = &[
+        "zur", "zum", "zu", "über", "vom", "beim", "eine", "ein", "wie", "warum", "the", "on",
+        "how", "why", "what", "when", "towards", "toward", "from", "sur", "sobre", "sulla", "sul",
+        "une", "una", "comment", "cómo", "hacia", "verso", "vers",
+    ];
+    if words.len() > 2 && OPENERS.contains(&words[0].to_lowercase().as_str()) && !is_group(text) {
+        return false;
+    }
     if text.chars().any(|c| {
         c.is_numeric()
             || matches!(
@@ -3263,7 +3470,9 @@ pub fn is_country(text: &str) -> bool {
 /// so that printing them one after the other gives back the line.
 pub fn affiliation(text: &str) -> Affiliation {
     let text = squeeze(text);
-    let text = text.trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '·' | '|'));
+    let text = text.trim_matches(|c: char| {
+        c.is_whitespace() || matches!(c, ',' | ';' | '·' | '|' | '—' | '–')
+    });
     let whole = Affiliation {
         institution: text.to_string(),
         ..Default::default()

@@ -217,6 +217,35 @@ pub fn fill(
         }
     }
 
+    if let Some(authors) = authors.as_ref().filter(|_| affiliations.is_empty()) {
+        // `address: (a: "North College", b: …)`, by whatever name.
+        let mut keys = Vec::new();
+        short_keys(authors, &mut keys);
+        for (name, value) in &call.args {
+            let fits = matches!(value, Value::Dict(_) | Value::Array(_));
+            if keys.is_empty() || !fits || words::role(name).is_some() {
+                continue;
+            }
+            let data = Data::read(ctx, value, locator, styles)?;
+            let place = |d: &Data| words::is_place(&d.plain());
+            let table = match &data {
+                Data::Map(rows) => {
+                    rows.iter().any(|(_, d)| place(d))
+                        && rows.iter().all(|(key, _)| keys.contains(key))
+                }
+                Data::List(rows) => {
+                    !rows.is_empty()
+                        && rows.iter().all(place)
+                        && (1..=rows.len()).all(|i| keys.contains(&i.to_string()))
+                }
+                _ => false,
+            };
+            if table {
+                affiliations = data;
+                break;
+            }
+        }
+    }
     let mut people = People::default();
     // `authors: (list, affiliations)`, taken apart by the template.
     if let Some(Data::List(parts)) = &authors {
@@ -230,12 +259,25 @@ pub fn fill(
         }
     }
     table(&mut people, affiliations);
-    if let Some(authors) = authors {
+    // What is laid out by hand is read as it stands on the page.
+    let lines = |d: &Data| matches!(d, Data::Text(t) if text::split(t, &|_| false, true).len() > 1);
+    if let Some(authors) = authors.filter(|a| !lines(a)) {
         crowd(&mut people, authors);
     }
     // `(id: "*", name: "Corresponding author: a@x.org")` among the places.
     for at in (0..people.affiliations.len()).rev() {
         let line = people::describe(&people.affiliations[at]);
+        // `corr`, `a`: a mark that found no place is none.
+        let mark = line.len() <= 4 && line.chars().all(|c| c.is_ascii_lowercase());
+        if mark {
+            for person in &mut people.persons {
+                let author = &mut person.author;
+                author.corresponding |=
+                    line.starts_with("cor") && author.affiliations.contains(&at);
+            }
+            people.remove(at);
+            continue;
+        }
         if !words::says_corresponding(&line) || words::is_place(&line) {
             continue;
         }
@@ -657,6 +699,10 @@ fn tidy_place(a: &mut Affiliation) {
 fn crowd(people: &mut People, data: Data) {
     match data {
         Data::Map(fields) => {
+            if group(&fields).is_some() {
+                person(people, fields);
+                return;
+            }
             if fields.iter().any(|(key, _)| is_name_key(key)) {
                 person(people, fields);
                 return;
@@ -739,9 +785,7 @@ fn crowd(people: &mut People, data: Data) {
                         }
                     }
                     Data::List(parts) => {
-                        let nested = parts.iter().all(|p| {
-                            matches!(p, Data::Map(_) | Data::List(_)) || words::is_name(&p.plain())
-                        });
+                        let nested = !shared(&parts) && parts.iter().all(is_who);
                         if nested && !parts.is_empty() {
                             crowd(people, Data::List(parts));
                         } else {
@@ -827,7 +871,23 @@ fn names(people: &mut People, line: &Inlines) {
 }
 
 /// A tuple: name first, then affiliation, address or marks in any order.
-fn record(people: &mut People, parts: Vec<Data>) {
+fn record(people: &mut People, mut parts: Vec<Data>) {
+    if shared(&parts) {
+        // `(("Jane Doe", "Max Moe"), "Univ. of X")`
+        let Data::List(names) = parts.remove(0) else {
+            return;
+        };
+        for name in names {
+            let mut own = vec![name];
+            // One address is not everybody's.
+            own.extend(parts.iter().filter(|p| !p.plain().contains('@')).cloned());
+            record(people, own);
+        }
+        let mails = parts.iter().flat_map(|p| words::emails(&p.plain()).0);
+        let open = people.mails(mails.collect(), None);
+        people.open.extend(open);
+        return;
+    }
     let mut fields = Vec::new();
     // Of several flags only the page tells which is which.
     let flags = parts.iter().filter(|p| matches!(p, Data::Bool(_))).count();
@@ -851,6 +911,70 @@ fn record(people: &mut People, parts: Vec<Data>) {
         fields.push((key.to_string(), part));
     }
     person(people, fields);
+}
+
+/// Somebody, or a list of them: `("Jane Doe", (1, 2))` is one.
+fn is_who(data: &Data) -> bool {
+    match data {
+        Data::Map(_) => true,
+        Data::List(parts) => parts.first().is_some_and(is_who),
+        Data::Text(_) => words::is_name(&data.plain()),
+        _ => false,
+    }
+}
+
+/// A list of names, and behind it what is true of all of them.
+fn shared(parts: &[Data]) -> bool {
+    let name = |d: &Data| matches!(d, Data::Text(_)) && words::is_name(&d.plain());
+    let [Data::List(names), rest @ ..] = parts else {
+        return false;
+    };
+    let other = |d: &Data| match d {
+        Data::Text(_) => !name(d),
+        Data::List(l) => !l.iter().any(is_who),
+        Data::Num(_) => true,
+        _ => false,
+    };
+    !names.is_empty() && names.iter().all(name) && !rest.is_empty() && rest.iter().all(other)
+}
+
+/// What may stand for a place in the data of the authors: `a`, `1,2`.
+fn short_keys(data: &Data, keys: &mut Vec<String>) {
+    match data {
+        Data::Map(fields) => fields.iter().for_each(|(_, d)| short_keys(d, keys)),
+        Data::List(parts) => parts.iter().for_each(|d| short_keys(d, keys)),
+        Data::Num(n) => keys.push(n.to_string()),
+        Data::Text(_) => {
+            let text = data.plain();
+            let parts = text.split([',', ';', ' ']).map(str::trim);
+            if text.split(' ').all(|p| p.chars().count() <= 8) {
+                keys.extend(parts.filter(|p| !p.is_empty()).map(str::to_string));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `(names: ("Jane Doe", "Max Moe"), institute: "Univ. of X")`: where the
+/// names are.
+fn group(fields: &[(String, Data)]) -> Option<usize> {
+    let name = |d: &Data| matches!(d, Data::Text(_)) && words::is_name(&d.plain());
+    fields.iter().position(|(key, value)| {
+        let key = key.to_lowercase();
+        let many = matches!(
+            key.as_str(),
+            "authors" | "members" | "people" | "names" | "who"
+        );
+        let names = match value {
+            // `name: ("Doe", "Jane")` has no spaces.
+            Data::List(l) if many || l.iter().any(|p| p.plain().contains(' ')) => l,
+            _ => return false,
+        };
+        !names.is_empty()
+            && names.iter().all(name)
+            && fields.len() > 1
+            && (many || is_name_key(&key))
+    })
 }
 
 fn is_name_key(key: &str) -> bool {
@@ -881,7 +1005,30 @@ fn is_name_key(key: &str) -> bool {
     )
 }
 
-fn person(people: &mut People, fields: Vec<(String, Data)>) {
+fn person(people: &mut People, mut fields: Vec<(String, Data)>) {
+    if let Some(at) = group(&fields) {
+        let Data::List(names) = fields.remove(at).1 else {
+            return;
+        };
+        // One address is not everybody's.
+        let one = |d: &Data| matches!(d, Data::Text(_)) && d.plain().contains('@');
+        let mut mails = Vec::new();
+        fields.retain(|(_, value)| {
+            let mail = names.len() > 1 && one(value) && !words::is_place(&value.plain());
+            if mail {
+                mails.extend(words::emails(&value.plain()).0);
+            }
+            !mail
+        });
+        for name in names {
+            let mut own = vec![("name".to_string(), name)];
+            own.extend(fields.iter().cloned());
+            person(people, own);
+        }
+        let open = people.mails(mails, None);
+        people.open.extend(open);
+        return;
+    }
     let mut who = Person::default();
     let (mut whole, mut given, mut family) = (Vec::new(), String::new(), String::new());
     let mut parts = Vec::new();
@@ -1046,6 +1193,12 @@ fn person(people: &mut People, fields: Vec<(String, Data)>) {
     people.persons.push(who);
 }
 
+/// `("a", "corr")`: a word among the keys of places.
+fn says_contact(data: &Data) -> bool {
+    let words = ["cor", "corr", "corresponding", "contact"];
+    matches!(data, Data::Text(_)) && words.contains(&data.plain().as_str())
+}
+
 /// Whether a value holds nothing but keys of the affiliation table.
 fn is_known(people: &People, data: &Data) -> bool {
     match data {
@@ -1058,7 +1211,10 @@ fn is_known(people: &People, data: &Data) -> bool {
                 .peekable();
             marks.peek().is_some() && marks.all(|m| people.find(m).is_some())
         }
-        Data::List(items) => !items.is_empty() && items.iter().all(|i| is_known(people, i)),
+        Data::List(items) => {
+            let known = |i: &Data| is_known(people, i);
+            items.iter().any(known) && items.iter().all(|i| known(i) || says_contact(i))
+        }
         _ => false,
     }
 }
@@ -1122,6 +1278,10 @@ fn resolve(people: &mut People, data: Data, who: &mut Person) -> Vec<usize> {
             let line = squeeze(&plain(&body));
             if let Some(i) = people.find(&line) {
                 return vec![i];
+            }
+            if says_contact(&Data::Text(body.clone())) {
+                who.author.corresponding = true;
+                return Vec::new();
             }
             // `1,2` or `inst1, inst2`.
             let marks: Vec<String> = line

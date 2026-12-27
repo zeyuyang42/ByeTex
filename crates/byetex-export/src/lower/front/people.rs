@@ -1021,7 +1021,13 @@ fn tidy(name: &str) -> String {
     ] {
         name = name.replace(empty, "");
     }
-    squeeze(&name)
+    let name = squeeze(&name);
+    // The word before a number that has gone to its own field.
+    let bare = name.trim_end_matches(['.', ':', ' ']);
+    match bare.rsplit_once(' ') {
+        Some((before, "ORCID" | "ORCiD" | "orcid" | "iD")) => tidy(before),
+        _ => name,
+    }
 }
 
 /// `FRCX` after `PhD`: one more degree, even if we do not know it.
@@ -1052,6 +1058,12 @@ pub fn persons(body: &[Inline]) -> Vec<Person> {
     // `Ann Bee (corresponding author)`
     for author in all.iter_mut().map(|p| &mut p.author) {
         if let Some((name, said)) = author.name.split_once(" (") {
+            // `Ann Bee (4471102)`: the number of a student.
+            let id = said.trim_end_matches(')');
+            if id.len() >= 4 && said.len() > id.len() && id.bytes().all(|b| b.is_ascii_digit()) {
+                author.name = name.to_string();
+                continue;
+            }
             if words::says_corresponding(said) && said.ends_with(')') {
                 author.name = name.to_string();
                 author.corresponding = true;

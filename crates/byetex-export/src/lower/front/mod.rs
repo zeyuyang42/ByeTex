@@ -97,7 +97,7 @@ pub fn resolve(
     ctx: &mut Ctx,
     captured: &Captured<'_>,
     info: &DocumentInfo,
-    parts: Parts,
+    mut parts: Parts,
     locator: &mut SplitLocator,
     styles: StyleChain,
 ) -> SourceResult<(ir::Front, Vec<Block>)> {
@@ -128,7 +128,44 @@ pub fn resolve(
             }
         }
     }
+    // A page with the whole title before the chapter that has a template.
+    let mut chapter = None;
+    if let Some(title) = info.title.as_ref().filter(|_| !front.title.is_empty()) {
+        let own = plain(&front.title);
+        let [whole, part] = [title.as_str(), &own].map(layout::letters);
+        let layout = captured.pages.layout();
+        let first = whole != part && layout.page_of(title) == Some(0);
+        let longer = whole.len() > part.len() && whole.windows(part.len()).any(|w| w == part);
+        if first && whole.len() > 11 && (longer || layout.page_of(&own).is_some_and(|p| p > 0)) {
+            chapter = Some(own);
+            front.title.clear();
+            front.subtitle.clear();
+        }
+    }
     let by_template = !front.title.is_empty();
+    if let Some(own) = chapter {
+        // The template's page belongs to the text.
+        let own = layout::letters(&own);
+        let at = parts.before.iter().rposition(|b| match b {
+            Block::Par(_) | Block::Heading { .. } => layout::letters(&all_text(b)) == own,
+            _ => false,
+        });
+        if let Some(at) = at.filter(|at| *at > 0) {
+            let mut rest = parts.before.split_off(at);
+            let level = parts.body.iter().filter_map(heading_level).min();
+            if let Some(Block::Par(body)) = rest.first_mut() {
+                rest[0] = Block::Heading {
+                    level: level.map_or(1, |l| l.saturating_sub(1).max(1)),
+                    body: std::mem::take(body),
+                    label: None,
+                    numbered: true,
+                    count: Vec::new(),
+                };
+            }
+            rest.append(&mut parts.body);
+            parts.body = rest;
+        }
+    }
     let trusted = captured
         .calls
         .iter()
@@ -219,6 +256,7 @@ pub fn resolve(
     let mut items = lines.items;
     reader::locate(&mut items, layout);
     reader::tidy(&mut items);
+    let raw: Vec<Vec<Inlines>> = items.iter().map(with_notes).collect();
     let reading = reader::read(&mut front, &mut items, &known, linked);
     let start = reading.start;
     // A note on the paper as a whole hangs on nothing.
@@ -369,10 +407,22 @@ pub fn resolve(
         None => all.clone(),
     };
     stays.extend(items[start..].iter().map(Item::text));
+    // What the template sets above the text goes, unless `kept` has it.
+    let top = taken.map_or(0, |top| top + 1);
+    let mut goes_on: Vec<String> = body.iter().skip(top).chain(&after).map(all_text).collect();
+    goes_on.extend(items[start..].iter().map(Item::text));
     bare_date(&mut front);
     lost(&mut front, &items[..start], &kept, &stays);
     unowned(&mut front);
     homeless_mails(&mut front, &items[..start]);
+    once(&mut front);
+    front.page = page_lines(
+        &raw[..start.min(raw.len())],
+        &reading.tags,
+        &front,
+        &kept,
+        &goes_on,
+    );
     let printed = front_texts(&front);
     all.extend(printed.iter().map(|words| words.concat()));
     for line in layout.others(&all) {
@@ -526,6 +576,26 @@ fn runs_in(line: &Inlines) -> bool {
 /// `== Background` under `Abstract`, with the sections of the paper one level
 /// above: these headings are words in bold.
 fn parts_of_abstract(blocks: &mut [Block]) {
+    // Without the word: a box, or lower headings before the first section.
+    let mut inner = 0;
+    let top = |b: &Block| matches!(b, Block::Heading { .. });
+    let first = blocks.iter().position(top).unwrap_or(blocks.len());
+    for block in &mut blocks[..first] {
+        if let Block::Boxed(own) | Block::Align(_, own) = block {
+            let parts = own.iter().filter_map(|b| match b {
+                Block::Heading { body, .. } => Some(words::is_part(&plain(body))),
+                _ => None,
+            });
+            let parts: Vec<bool> = parts.collect();
+            if parts.len() >= 3 && parts.iter().all(|p| *p) {
+                in_bold(own);
+                inner += 1;
+            }
+        }
+    }
+    if inner > 0 {
+        return;
+    }
     let level = |b: &Block| match b {
         Block::Heading { level, .. } => Some(*level),
         _ => None,
@@ -553,7 +623,12 @@ fn parts_of_abstract(blocks: &mut [Block]) {
     if !blocks[first..end].iter().all(part) {
         return;
     }
-    for at in first..end {
+    in_bold(&mut blocks[first..end]);
+}
+
+/// Headings as words in bold before their text.
+fn in_bold(blocks: &mut [Block]) {
+    for at in 0..blocks.len() {
         let Block::Heading { body, .. } = &blocks[at] else {
             continue;
         };
@@ -781,6 +856,139 @@ fn fall_back(front: &mut ir::Front, info: &DocumentInfo, known: &Known) {
             .flat_map(|k| data::keyword_line(vec![Inline::Text(k.to_string())]))
             .collect();
     }
+}
+
+/// What stands in the name or in a field of its own needs no note.
+fn once(front: &mut ir::Front) {
+    for author in &mut front.authors {
+        let name = tokens(&author.name);
+        let known = |n: &Inlines| text::words(n).iter().all(|w| name.contains(w));
+        if author.note.as_ref().is_some_and(known) {
+            author.note = None;
+        }
+    }
+    // `Now at South College` among the places is a note.
+    for at in (0..front.affiliations.len()).rev() {
+        let line = people::describe(&front.affiliations[at]);
+        let whose = |a: &ir::Author| a.affiliations.contains(&at);
+        let alone = |a: &ir::Author| whose(a) && a.affiliations.len() == 1;
+        if !words::is_status(&line) || front.authors.iter().any(alone) {
+            continue;
+        }
+        if !front.authors.iter().any(whose) {
+            continue;
+        }
+        front.affiliations.remove(at);
+        for author in &mut front.authors {
+            if whose(author) {
+                let said = author.note.as_ref().map(|n| tokens(&plain(n)));
+                if !said.is_some_and(|s| contains(&s, &tokens(&line))) {
+                    let note = author.note.get_or_insert_with(Vec::new);
+                    if !note.is_empty() {
+                        note.push(Inline::Text(". ".into()));
+                    }
+                    note.push(Inline::Text(line.as_str().into()));
+                }
+            }
+            author.affiliations.retain(|a| *a != at);
+            for a in author.affiliations.iter_mut().filter(|a| **a > at) {
+                *a -= 1;
+            }
+        }
+    }
+    // `O. Bee, North College, Oslo` at the end of the paper
+    let names: Vec<String> = front.authors.iter().map(|a| a.name.clone()).collect();
+    for a in &mut front.affiliations {
+        for field in [Some(&mut a.institution), a.department.as_mut()] {
+            let Some(line) = field else { continue };
+            let Some((who, rest)) = line.split_once(", ") else {
+                continue;
+            };
+            let last = |n: &&String| {
+                let last = tokens(n).pop();
+                last.is_some_and(|l| tokens(who).contains(&l)) && people::refers(who, n)
+            };
+            if !words::is_place(who) && names.iter().any(|n| last(&n)) {
+                *line = rest.to_string();
+            }
+        }
+    }
+    // `Authors' addresses: Ann Bee, North College, ann@x.org; …`
+    let mut thanks = std::mem::take(&mut front.thanks);
+    let printed = front_texts(front);
+    thanks.retain(|note| {
+        let line = plain(note);
+        let words: Vec<String> = tokens(&line)
+            .into_iter()
+            .filter(|w| !words::FILLER.contains(&w.as_str()))
+            .collect();
+        let named = names.iter().filter(|n| line.contains(n.as_str())).count();
+        named == 0 || words::emails(&line).0.is_empty() || coverage(&words, &printed) < words.len()
+    });
+    front.thanks = thanks;
+}
+
+/// A printed line and the footnotes that hang on it.
+fn with_notes(item: &Item) -> Vec<Inlines> {
+    let Some(line) = item.line() else {
+        return Vec::new();
+    };
+    let mut all = vec![line.body.clone()];
+    text::visit_inlines(&mut line.body.clone(), &mut |body| {
+        all.extend(body.iter().filter_map(|i| match i {
+            Inline::Footnote { body, .. } => Some(text::footnote_text(body)),
+            _ => None,
+        }));
+    });
+    all
+}
+
+/// The lines of the title page that do not go on in the text.
+fn page_lines(
+    raw: &[Vec<Inlines>],
+    tags: &[Tag],
+    front: &ir::Front,
+    kept: &[Block],
+    stays: &[String],
+) -> Vec<String> {
+    let keywords: Vec<String> = front.keywords.iter().map(|k| plain(k)).collect();
+    let abstract_: Vec<String> = front.abstract_.iter().flat_map(text::block_words).collect();
+    let there = stays.iter().cloned().chain(kept.iter().map(all_text));
+    let there: String = there.map(|t| tokens(&t).concat()).collect();
+    let mut out: Vec<String> = Vec::new();
+    for (lines, tag) in raw.iter().zip(tags) {
+        if matches!(tag, Tag::Abstract | Tag::Body) {
+            continue;
+        }
+        for mut line in lines.iter().cloned() {
+            // Formulas are written anew, and marks are no words.
+            text::visit_inlines(&mut line, &mut |b| {
+                b.retain(|i| !matches!(i, Inline::Math(_)));
+            });
+            let line = squeeze(&text::plain_no_marks(&line));
+            let words = tokens(&line).concat();
+            let line = match words::lead_prefix(&line) {
+                Some((_, len)) => line.get(len..).unwrap_or(&line).to_string(),
+                None => line,
+            };
+            let label = *tag == Tag::Keywords && {
+                // `Keywords and phrases toast, butter`
+                let words = tokens(&line);
+                let own = |w: &&String| keywords.iter().any(|k| tokens(k).contains(w));
+                let last = words.iter().rposition(|w| !own(&w));
+                last.is_none_or(|at| at < 6)
+            };
+            // Formulas in the abstract are written in another way.
+            let all = tokens(&line);
+            let summary = all.len() > 30
+                && all.iter().filter(|w| abstract_.contains(*w)).count() * 10 >= all.len() * 9;
+            let known = summary || words::lead(&line).is_some() || there.contains(&words);
+            if !words.is_empty() && !label && !known && !out.contains(&line) {
+                out.push(line);
+            }
+        }
+    }
+    out
 }
 
 /// Printed addresses that found nobody are told, whatever happened to their
@@ -1547,7 +1755,14 @@ fn signature(
                 && names
                     .iter()
                     .all(|p| words::is_name(&p.author.name) && p.author.name.contains(' '));
-            let short = tokens(&text).len() <= 16 && line.heading.is_none();
+            // `Bee, A. (1995) The Art of Toast.`
+            let listed = text
+                .split('(')
+                .skip(1)
+                .any(|p| p.get(4..5) == Some(")") && p[..4].bytes().all(|b| b.is_ascii_digit()));
+            // `[3] Lab manual, 2025.`
+            let listed = listed || text.starts_with('[');
+            let short = tokens(&text).len() <= 16 && line.heading.is_none() && !listed;
             short && (mail || here || name || is_bow(&text) || words::history(&text).is_some())
         });
         if !fits {

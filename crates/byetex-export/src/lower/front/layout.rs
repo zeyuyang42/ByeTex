@@ -284,6 +284,16 @@ impl Layout {
         Some(spot)
     }
 
+    /// The page on which these words stand first.
+    pub fn page_of(&self, text: &str) -> Option<usize> {
+        let part = letters(text);
+        let at = (!part.is_empty())
+            .then(|| self.letters.windows(part.len()).position(|w| w == part))
+            .flatten()?;
+        let print = self.prints.get(*self.of.get(at)?)?;
+        Some(print.page)
+    }
+
     /// Lines on the first page that none of these texts account for, such as
     /// a header, a stamp in the margin or a footer.
     pub fn others(&self, known: &[String]) -> Vec<String> {

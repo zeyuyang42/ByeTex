@@ -72,6 +72,9 @@ pub struct Front {
     /// Lines whose dates or conference went into fields, word for word, for
     /// the classes that do not print all of it.
     pub lines: Vec<String>,
+    /// Every line of the title page as printed, but the abstract. What the new
+    /// page lacks of them is told.
+    pub page: Vec<String>,
     pub wording: Wording,
     pub event: Option<Event>,
 }
@@ -111,6 +114,8 @@ pub struct Event {
 /// What the paper itself calls things on its title page, where it says so.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Wording {
+    /// The word above the abstract.
+    pub abstract_: Option<String>,
     /// The word before the keywords.
     pub keywords: Option<String>,
     /// `Autrice correspondante`.

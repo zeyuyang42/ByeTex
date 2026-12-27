@@ -271,6 +271,7 @@ fn french() -> Paper {
     let mut paper = paper();
     paper.lang = "fr".into();
     paper.front.wording = byetex_export::ir::Wording {
+        abstract_: None,
         keywords: Some("Mots-clefs".into()),
         corresponding: Some("Autrice correspondante".into()),
         equal: Some("Contribution égale des deux.".into()),

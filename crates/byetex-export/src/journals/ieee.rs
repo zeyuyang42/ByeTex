@@ -57,6 +57,14 @@ pub static JOURNALS: &[Journal] = &[
 /// `A and B are with X (e-mail: …)`, once per group of authors.
 fn whereabouts(w: &mut Writer, authors: &[Author]) -> Vec<String> {
     let mut out = Vec::new();
+    // The only address belongs to the sentence that says whom to write to.
+    let mut open = authors
+        .iter()
+        .filter(|a| a.corresponding || a.email.is_some());
+    let one = match (open.next(), open.next()) {
+        (Some(a), None) if a.corresponding => a.email.as_deref().map(parts::email),
+        _ => None,
+    };
     for group in parts::groups(authors) {
         let names: Vec<String> = group.iter().map(|a| parts::short_name(w, a)).collect();
         let names = parts::enumerate(w, &names);
@@ -69,6 +77,7 @@ fn whereabouts(w: &mut Writer, authors: &[Author]) -> Vec<String> {
             .iter()
             .filter_map(|a| a.email.as_deref())
             .map(parts::email)
+            .filter(|_| one.is_none())
             .collect();
         let mails = match mails.as_slice() {
             [] => String::new(),
@@ -102,7 +111,11 @@ fn whereabouts(w: &mut Writer, authors: &[Author]) -> Vec<String> {
         let word = parts::corresponding(w);
         let names = parts::enumerate(w, &to);
         let names = names.trim_end_matches('.');
-        out.push(format!("{word}{} {names}.", parts::colon(w)));
+        let mail = match one {
+            Some(mail) => format!(" ({}{mail})", parts::mail_word(w).to_lowercase()),
+            None => String::new(),
+        };
+        out.push(format!("{word}{} {names}{mail}.", parts::colon(w)));
     }
     let say = parts::Say {
         email: false,

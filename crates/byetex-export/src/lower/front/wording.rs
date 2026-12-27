@@ -31,6 +31,9 @@ pub fn lines(blocks: &[Block]) -> Vec<String> {
 pub fn read(front: &Front, lines: &[String]) -> Wording {
     let mut found = Wording::default();
     for line in lines {
+        if found.abstract_.is_none() {
+            found.abstract_ = abstract_word(line);
+        }
         if found.keywords.is_none() {
             found.keywords = keywords(line);
         }
@@ -45,6 +48,23 @@ pub fn read(front: &Front, lines: &[String]) -> Wording {
         found.equal = None;
     }
     found
+}
+
+/// `Kurzfassung`, where babel would say `Zusammenfassung`.
+fn abstract_word(line: &str) -> Option<String> {
+    let word = match words::lead(line) {
+        Some(words::Lead::Abstract) => line,
+        _ => {
+            let (lead, len) = words::lead_prefix(line)?;
+            line.get(..len).filter(|_| lead == words::Lead::Abstract)?
+        }
+    };
+    let word = trimmed(word);
+    let loud = word.chars().all(|c| !c.is_lowercase());
+    (word.chars().count() < 25).then(|| match loud {
+        true => data::capital(&word.to_lowercase()),
+        false => word.to_string(),
+    })
 }
 
 fn keywords(line: &str) -> Option<String> {

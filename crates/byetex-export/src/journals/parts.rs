@@ -404,7 +404,41 @@ pub fn abstract_text(w: &mut Writer) -> Option<String> {
 /// `\begin{abstract} … \end{abstract}`, or nothing.
 pub fn abstract_env(w: &mut Writer) -> String {
     match abstract_text(w) {
-        Some(body) => format!("\\begin{{abstract}}\n{body}\n\\end{{abstract}}\n\n"),
+        Some(body) => {
+            let word = abstract_word(w);
+            format!("{word}\\begin{{abstract}}\n{body}\n\\end{{abstract}}\n\n")
+        }
+        None => String::new(),
+    }
+}
+
+/// The paper's own word above the abstract, where babel has another.
+pub fn abstract_word(w: &mut Writer) -> String {
+    let own = w.paper.front.wording.abstract_.clone();
+    let usual = match w.lang() {
+        "en" => return String::new(),
+        "de" => "Zusammenfassung",
+        "fr" => "Résumé",
+        "es" => "Resumen",
+        "it" => "Sommario",
+        "pt" => "Resumo",
+        "ca" => "Resum",
+        "nl" => "Samenvatting",
+        "pl" => "Streszczenie",
+        "cs" => "Abstrakt",
+        "sv" => "Sammanfattning",
+        "da" => "Resumé",
+        "tr" => "Özet",
+        "ru" => "Аннотация",
+        "uk" => "Анотація",
+        "el" => "Περίληψη",
+        "vi" => "Tóm tắt",
+        "zh" => "摘要",
+        "ja" => "概要",
+        _ => "",
+    };
+    match own.filter(|own| own != usual) {
+        Some(own) => format!("\\renewcommand{{\\abstractname}}{{{}}}\n", w.text(&own)),
         None => String::new(),
     }
 }
@@ -1097,6 +1131,18 @@ pub fn old_text(w: &mut Writer, printed: &str) -> String {
             }
         }
     }
+    let mut more = untold(&format!("{printed}\n{}", lines.join("\n")), &front.page);
+    if w.journal.class == "acmart" {
+        // The class prints its own.
+        more.retain(|l| !words::is_permission(l));
+    }
+    for line in more {
+        if shows(w, &line) {
+            continue;
+        }
+        lines.retain(|l| !line.contains(l.as_str()));
+        lines.push(line);
+    }
     // ACM has given up `\streetaddress`.
     for a in &front.affiliations {
         let street = a.city.as_deref().and_then(|c| c.split_once(", "));
@@ -1120,6 +1166,72 @@ pub fn old_text(w: &mut Writer, printed: &str) -> String {
         .iter()
         .map(|l| format!("% From the original title page: {}\n", l.replace('\n', " ")))
         .collect()
+}
+
+/// The lines of the old title page with a word that neither the new one nor a
+/// comment has. The class's own labels need no comment.
+fn untold(printed: &str, page: &[String]) -> Vec<String> {
+    // `Si\textsubscript{3}N` is one word, `\author{Ann` is not.
+    let mut joined = String::new();
+    let mut chars = printed.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if chars.peek().is_some_and(char::is_ascii_alphabetic) => {
+                while chars.next_if(char::is_ascii_alphabetic).is_some() {}
+            }
+            '\\' | '{' | '}' | '$' | '_' | '^' => {}
+            c => joined.push(c),
+        }
+    }
+    let mut there = std::collections::HashSet::new();
+    there.extend(text::tokens(&text::fold(printed)));
+    there.extend(text::tokens(&text::fold(&joined)));
+    let letters = |t: &str| -> String { t.chars().filter(|c| c.is_alphanumeric()).collect() };
+    let mut flat = letters(&text::fold(&joined));
+    let mut out = Vec::new();
+    for line in page {
+        let line = &names::unmarked(line);
+        let has = |word: &String| {
+            let bare = word.trim_start_matches(|c: char| c.is_ascii_digit());
+            there.contains(word)
+                || names::LABELS.contains(&word.as_str())
+                || word.chars().count() == 1 && !word.chars().any(|c| c.is_ascii_digit())
+                || bare.chars().count() > 3 && flat.contains(bare)
+                || word.chars().count() > 3 && flat.contains(word.as_str())
+        };
+        let words = text::tokens(&text::fold(line));
+        if words.iter().all(has) {
+            continue;
+        }
+        // Of `Authors' addresses: …` only the label may be left.
+        let label = line.split_once(':').filter(|(label, rest)| {
+            text::tokens(label).len() <= 4 && text::tokens(&text::fold(rest)).iter().all(has)
+        });
+        let line = label.map_or(line.as_str(), |(label, _)| label);
+        // Of a long note only the sentences from the first to the last loss.
+        let mut from = 0;
+        let mut parts = Vec::new();
+        for (at, _) in line.match_indices(". ") {
+            let last = line[from..at].rsplit(' ').next().unwrap_or_default();
+            let next = line[at + 2..].chars().next();
+            if last.chars().count() > 3 && next.is_some_and(char::is_uppercase) {
+                parts.push(from..at + 1);
+                from = at + 2;
+            }
+        }
+        parts.push(from..line.len());
+        let lost = |r: &std::ops::Range<usize>| {
+            let words = text::tokens(&text::fold(&line[r.clone()]));
+            !words.iter().all(has)
+        };
+        let first = parts.iter().position(lost).unwrap_or(0);
+        let last = parts.iter().rposition(lost).unwrap_or(parts.len() - 1);
+        let line = &line[parts[first].start..parts[last].end];
+        flat.push_str(&letters(&text::fold(line)));
+        there.extend(words);
+        out.push(line.to_string());
+    }
+    out
 }
 
 /// `\thanks{…}` per note of [`notes`].
