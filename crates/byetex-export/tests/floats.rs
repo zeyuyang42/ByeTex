@@ -406,7 +406,7 @@ fn floats_inside_other_things_stay_there() {
         &out,
         &[
             "\\captionof{figure}{In a note.}",
-            "\\captionof{figure}{In a cell.}",
+            "\\cellcaption{figure}{In a cell.}",
         ],
     );
     lacks(&out, &["\\begin{figure}"]);
@@ -584,5 +584,26 @@ fn numbers_beside_the_code() {
 #[test]
 fn a_figure_in_a_cell_keeps_its_caption_in_the_cell() {
     let out = run("#figure(table(columns: 2, [#figure(image(\"a.png\"), caption: [In.])], [b]), caption: [Out.])");
-    has(&out, &["\\begin{minipage}{\\linewidth}\n\\centering\n"]);
+    has(
+        &out,
+        &[
+            "\\begin{minipage}{\\linewidth}\n\\centering\n",
+            "\\cellcaption{figure}{In.}",
+        ],
+    );
+}
+
+#[test]
+fn pseudocode_with_columns_for_indents() {
+    let source = "#let ln(y, d, b) = (grid.cell(x: 0, y: y, align: right, [#(y + 1)]), grid.cell(x: d + 1, y: y, colspan: 3 - d, b))\n\
+        #figure(kind: \"algorithm\", supplement: [Algorithm], caption: [Search], grid(columns: 4,\n\
+        ..ln(0, 0)[*while* $a$], ..ln(1, 1)[*if* $b$], ..ln(2, 2)[stop], ..ln(3, 0)[*return* $m$],\n\
+        grid.cell(x: 1, y: 1, rowspan: 2, stroke: (left: 1pt), [])))";
+    has(
+        &run(source),
+        &[
+            "\\begin{algorithmic}[1]\n\\State \\textbf{while} $a$\n\\State \\hspace{1.5em}\\textbf{if} $b$\n\
+             \\State \\hspace{3em}stop\n\\State \\textbf{return} $m$",
+        ],
+    );
 }

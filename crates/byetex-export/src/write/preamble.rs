@@ -234,6 +234,8 @@ impl Writer<'_> {
         }
         self.class_words();
         if self.stiff || self.has_long_maths(text) {
+            // One such line is enough.
+            self.preamble.retain(|d| !d.contains("\\emergencystretch"));
             self.setup.push(
                 "\\setlength{\\emergencystretch}{6em} % keeps long formulas in the text out of the margin"
                     .into(),

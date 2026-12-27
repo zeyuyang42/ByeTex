@@ -128,7 +128,17 @@ impl Writer<'_> {
         }
         if self.in_box && caption.contains("\\caption{") {
             self.define_caption_of();
-            caption = caption.replacen("\\caption{", &format!("\\captionof{{{env}}}{{"), 1);
+            let command = if self.in_table {
+                // Some classes make captions as wide as the page, also in a cell.
+                self.define(
+                    "\\makeatletter\\newcommand{\\cellcaption}[1]{\\long\\def\\@makecaption##1##2{%\n  \
+                     \\par\\smallskip{\\footnotesize ##1: ##2\\par}}\\captionof{#1}}\\makeatother",
+                );
+                "cellcaption"
+            } else {
+                "captionof"
+            };
+            caption = caption.replacen("\\caption{", &format!("\\{command}{{{env}}}{{"), 1);
         }
         let above = env == "table" && self.journal.caption_above_table;
         let (first, second) = if above {
