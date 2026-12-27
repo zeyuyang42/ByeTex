@@ -1098,7 +1098,7 @@ fn pretty(prev: &Item, item: &Item, space: bool) -> bool {
         return !compact && (space || !digits(item));
     }
     // `\int_a^b (f + g)`
-    let named = prev.native != Native::Operator(true) && prev.symbol.is_none();
+    let named = prev.native != Native::Operator(true) && !prev.tex().contains("int");
     if l == Large && !named && prev.scripts != (false, false) {
         return true;
     }
@@ -1213,7 +1213,7 @@ fn write(out: &mut Group, token: &Token, compact: bool, depth: &mut usize) {
             let hugged = out
                 .tex
                 .strip_suffix("\\,")
-                .is_some_and(|t| !t.is_empty() && !t.ends_with([' ', '-', '+']));
+                .is_some_and(|t| !t.is_empty() && !t.ends_with([' ', '-', '+', '/']));
             glue(&mut out.tex, &tex, token.space || after_skip || hugged);
             out.extent.beside(item.extent);
             if item.rclass == MathClass::Opening {
