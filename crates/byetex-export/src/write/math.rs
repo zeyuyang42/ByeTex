@@ -120,6 +120,19 @@ const DEFINITIONS: &[(&str, &str)] = &[
     ),
 ];
 
+/// Small blackboard letters: the bbm package where there is one, or else two
+/// overlapping letters.
+const SMALL_BLACKBOARD: &str = "\\IfFileExists{bbm.sty}{\\usepackage{bbm}}{}\n\
+     \\newcommand{\\bbletter}[2]{\\rlap{$#1\\mathsf{#2}$}\\mkern1.7mu\\mathsf{#2}}\n\
+     \\providecommand{\\mathbbm}[1]{\\mathord{\\mathpalette\\bbletter{#1}}}";
+
+/// Whether `\mathbbm` holds a small letter.
+fn small_blackboard(tex: &str) -> bool {
+    tex.split("\\mathbbm{")
+        .skip(1)
+        .any(|rest| rest.starts_with(|c: char| c.is_ascii_lowercase()))
+}
+
 /// How the paper numbers its equations.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Numbering {
@@ -150,7 +163,81 @@ impl Writer<'_> {
             rest = tail;
         }
         out.push_str(rest);
+        if self.italic && out.contains("\\text{") {
+            // Words in a formula stay upright, but `\text` takes the font of
+            // the sentence.
+            out = out.replace("\\text{", "\\textup{");
+        }
         self.load_for(&out);
+        out
+    }
+
+    /// A formula in running text, dollars included. Whole phrases in it are
+    /// text again, so that lines can end between their words.
+    pub(super) fn inline_math(&mut self, tex: &str) -> String {
+        let tex = self.math(tex);
+        if tex.trim().is_empty() {
+            return String::new();
+        }
+        if crate::write::measure::math(&tex) > LONG {
+            self.define("\\setlength{\\emergencystretch}{3em} % for lines with long formulas");
+        }
+        let mut out = String::from("$");
+        let mut rest = tex.as_str();
+        while let Some((start, end, words)) = phrase(rest) {
+            let mut before = unbroken(&rest[..start]);
+            let mut gap = String::new();
+            while let Some(space) = ["\\quad", "\\qquad", "\\enspace", "\\ ", "\\"]
+                .iter()
+                .find(|s| before.ends_with(**s))
+            {
+                before = before[..before.len() - space.len()].trim_end();
+                if *space == "\\quad" || *space == "\\qquad" {
+                    gap = format!("{space}{gap}");
+                } else {
+                    gap.push(' ');
+                }
+            }
+            if !gap.trim().is_empty() && !words.starts_with(' ') {
+                gap.push(' ');
+            }
+            let comma = before.ends_with(',') && !before.ends_with("\\,");
+            if comma {
+                before = before[..before.len() - 1].trim_end();
+                gap.insert(0, ',');
+            }
+            out.push_str(before);
+            if before.is_empty() {
+                out.pop();
+            } else {
+                out.push('$');
+            }
+            let after = rest[end..].trim_start();
+            let after = after
+                .strip_prefix("\\allowbreak")
+                .map_or(after, str::trim_start);
+            out.push_str(&gap);
+            if self.italic {
+                out.push_str(&format!("\\textup{{{words}}}"));
+            } else {
+                out.push_str(words);
+            }
+            if after.starts_with(',') || after.starts_with('.') {
+                out.push_str(&after[..1]);
+                out.push_str(if after.len() > 1 { " $" } else { "$" });
+                rest = after[1..].trim_start();
+            } else {
+                out.push('$');
+                rest = after;
+            }
+        }
+        out.push_str(rest);
+        if rest.is_empty() {
+            // The phrase came last.
+            out.pop();
+        } else {
+            out.push('$');
+        }
         out
     }
 
@@ -167,11 +254,27 @@ impl Writer<'_> {
                     self.need("upgreek");
                 }
             }
+            if name == "vec" && self.journal.class == "llncs" {
+                // The class prints vectors in bold.
+                self.option("orivec");
+            }
+            let small = name == "mathbbm" && self.preamble.iter().any(|l| l == SMALL_BLACKBOARD);
             for (command, line) in DEFINITIONS {
-                if *command == name {
+                if *command == name && !small {
                     self.define(line);
                 }
             }
+        }
+        if small_blackboard(tex) {
+            self.preamble
+                .retain(|l| !l.starts_with("\\DeclareMathAlphabet{\\mathbbm}"));
+            self.define(SMALL_BLACKBOARD);
+        }
+        if tex.contains("\\lightning") && self.packages.contains_key("wasysym") {
+            // Both packages have one; only this one works in maths.
+            self.define(
+                "\\let\\lightning\\relax\\DeclareMathSymbol{\\lightning}{\\mathord}{stmry}{\"20}",
+            );
         }
     }
 
@@ -350,6 +453,70 @@ impl Writer<'_> {
         }
     }
 }
+
+/// Finds a phrase of three words or more in the outer level of a formula:
+/// where its `\text` starts and ends, and what it says.
+fn phrase(tex: &str) -> Option<(usize, usize, &str)> {
+    let bytes = tex.as_bytes();
+    let (mut depth, mut inner) = (0i32, 0i32);
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => {
+                let rest = &tex[i..];
+                let open = ["\\text{", "\\textup{"]
+                    .iter()
+                    .find(|c| rest.starts_with(**c));
+                if rest.starts_with("\\begin{") || rest.starts_with("\\left") {
+                    inner += i32::from(!rest.starts_with("\\leftarrow"));
+                } else if rest.starts_with("\\end{") || rest.starts_with("\\right") {
+                    inner -= i32::from(!rest.starts_with("\\rightarrow"));
+                } else if let (Some(open), 0, 0) = (open, depth, inner) {
+                    let from = i + open.len();
+                    let to = from + closing(&tex[from..])?;
+                    let words = &tex[from..to];
+                    let raised = tex[to + 1..].trim_start().starts_with(['^', '_']);
+                    if words.split_whitespace().count() >= 3 && !raised {
+                        return Some((i, to + 1, words));
+                    }
+                    i = to;
+                }
+                i += 1;
+            }
+            b'{' => depth += 1,
+            b'}' => depth -= 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Without a place to break at the end.
+fn unbroken(tex: &str) -> &str {
+    let tex = tex.trim_end();
+    tex.strip_suffix("\\allowbreak").map_or(tex, str::trim_end)
+}
+
+/// Where the brace closes that is open at the start of `tex`.
+fn closing(tex: &str) -> Option<usize> {
+    let mut depth = 0;
+    let mut escaped = false;
+    for (i, c) in tex.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '{' => depth += 1,
+            '}' if depth == 0 => return Some(i),
+            '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// From this width on, in em, a formula in running text may not fit the line.
+const LONG: f64 = 6.0;
 
 /// Room for a formula, in thousandths of an em.
 const COLUMN: u32 = 24_400;

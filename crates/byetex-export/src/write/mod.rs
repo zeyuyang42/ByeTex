@@ -54,6 +54,8 @@ pub struct Writer<'a> {
     /// Footnotes waiting for the end of the float or table they stand in.
     held_notes: Vec<String>,
     equation_numbers: math::Numbering,
+    /// The text around is in italics, as in most theorems.
+    italic: bool,
     /// Some reference prints a section number.
     refers_to_sections: bool,
     /// The lowest level of heading among them.
@@ -180,6 +182,7 @@ impl<'a> Writer<'a> {
             panel: None,
             held_notes: Vec::new(),
             equation_numbers: Default::default(),
+            italic: false,
             refers_to_sections: false,
             deepest_section: 0,
             targets: HashSet::new(),
