@@ -282,6 +282,21 @@ pub fn unstyled(body: Inlines) -> Inlines {
     body
 }
 
+/// Takes colours and highlights off, wherever they are.
+pub fn uncolored(body: Inlines) -> Inlines {
+    let mut out = Inlines::new();
+    for inline in body {
+        match inline {
+            Inline::Colored(_, b) | Inline::Highlight(b) => out.extend(uncolored(b)),
+            Inline::Strong(b) => out.push(Inline::Strong(uncolored(b))),
+            Inline::Emph(b) => out.push(Inline::Emph(uncolored(b))),
+            Inline::SmallCaps(b) => out.push(Inline::SmallCaps(uncolored(b))),
+            other => out.push(other),
+        }
+    }
+    crate::lower::inline::tidy(out)
+}
+
 /// Takes bold off a line that has no other text.
 pub fn unbold(body: Inlines) -> Inlines {
     let all = body.iter().any(|i| matches!(i, Inline::Strong(_)))

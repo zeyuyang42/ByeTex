@@ -145,6 +145,9 @@ fn front(w: &mut Writer) -> String {
         // The class adds the full stop.
         out.push_str(&format!("\\thanks{{{}}}\n", note.trim_end_matches('.')));
     }
+    if front.anonymous {
+        w.option("anonymous");
+    }
     let (concepts, mut rest) = concepts(&front.unplaced);
     // The journals' own formats print no conference.
     let conference = ["sigconf", "sigplan", "manuscript"];

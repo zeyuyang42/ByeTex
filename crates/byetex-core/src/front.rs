@@ -88,6 +88,20 @@ pub struct Front {
 /// Starts each field behind the paper.
 const MARK: &str = "BYETEXFIELD";
 
+/// Whether the class prints the paper without its authors.
+pub(crate) fn is_anonymous(source: &str) -> bool {
+    class_line(&without_comments(source)).is_some_and(|(class, options)| {
+        let hides = match class.as_str() {
+            "acmart" => "anonymous",
+            "elsarticle" => "doubleblind",
+            _ => return false,
+        };
+        options
+            .iter()
+            .any(|o| o == hides || o.replace(' ', "") == format!("{hides}=true"))
+    })
+}
+
 /// Reads the class line, and the title page if the class is one of the five.
 /// The returned source has the same length up to `\end{document}`.
 pub fn take(source: &str) -> (String, Option<Front>, Origin) {
@@ -114,11 +128,24 @@ pub fn take(source: &str) -> (String, Option<Front>, Origin) {
     reader.read();
     reader.settle();
     let Reader {
-        front,
+        mut front,
         origin,
         blank,
         ..
     } = reader;
+    if is_anonymous(source) && !front.authors.is_empty() {
+        front.places.clear();
+        front.emails.clear();
+        front.authors = vec![Author {
+            name: "Anonymous Author(s)".into(),
+            ..Default::default()
+        }];
+        front.notes.push(
+            "the class prints this paper without its authors, so their names, addresses and \
+             e-mails are left out; picture files are passed on as they are, with their metadata"
+                .into(),
+        );
+    }
     if front == Front::default() {
         return (source.to_string(), None, origin);
     }
@@ -187,7 +214,7 @@ impl Front {
         let mut out = String::from(
             "#let paper(codes: none, ..front, body) = {\n  if codes != none { codes; parbreak() }\n  \
              front.named().at(\"thanks\", default: ()).join(parbreak())\n  parbreak()\n  body\n}\n\
-             #show: paper.with(\n",
+             #show: paper.with(\n  byetex-shown: true,\n",
         );
         let content = |out: &mut String, name: &str, value: &str| {
             if !value.is_empty() {

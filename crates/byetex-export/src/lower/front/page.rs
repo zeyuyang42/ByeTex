@@ -3,6 +3,7 @@
 
 use super::data;
 use super::people::{self, People};
+use super::shown;
 use super::text::{self, plain, squeeze, tokens};
 use super::words::{self, Lead};
 use super::{Run, BOX_CLOSE, BOX_OPEN, CELL, CELLS_END};
@@ -138,6 +139,16 @@ impl Lines {
                 }
                 self.boxes.pop();
             }
+            Block::Table(table) if is_people(table) => {
+                for cell in table.rows.iter().flat_map(|r| &r.cells) {
+                    self.next_cell += 1;
+                    self.cell = Some(self.next_cell);
+                    for block in &cell.body {
+                        self.block(block, top, from_body, centered, runs);
+                    }
+                }
+                self.cell = None;
+            }
             other => self.push(What::Block(other.clone()), top, from_body, centered),
         }
     }
@@ -171,6 +182,35 @@ impl Lines {
         };
         self.push(What::Line(line), top, from_body, centered);
     }
+}
+
+/// Whether every cell of a table is a person with an address.
+fn is_people(table: &ir::Table) -> bool {
+    let mut some = false;
+    for cell in table.rows.iter().flat_map(|r| &r.cells) {
+        let mut lines = Vec::new();
+        for block in &cell.body {
+            match block {
+                Block::Par(body) => lines.extend(text::split(body, &|_| false, true)),
+                Block::Align(_, _) | Block::Heading { .. } => return false,
+                _ => return false,
+            }
+        }
+        lines.retain(|l| !text::is_blank(l));
+        let Some((first, rest)) = lines.split_first() else {
+            continue;
+        };
+        let name = text::plain_no_marks(first).replace(',', " ");
+        let address = |l: &Inlines| {
+            let line = plain(l);
+            line.contains('@') || words::is_place(&line)
+        };
+        if !words::is_name(name.trim()) || !rest.iter().any(address) {
+            return false;
+        }
+        some = true;
+    }
+    some
 }
 
 /// The size and weight in which most of a line was set.
@@ -294,6 +334,8 @@ pub struct Known {
     /// From `set document`.
     pub title: String,
     pub authors: Vec<String>,
+    /// The page says that it hides the authors.
+    pub anonymous: bool,
     /// A section follows the region, so its end is certain.
     pub closed: bool,
     /// The first heading is the title.
@@ -331,6 +373,10 @@ pub fn read(front: &mut ir::Front, items: &mut [Item], known: &Known) {
         if front.title.is_empty() {
             front.title = body;
         }
+    }
+
+    if known.anonymous && front.authors.is_empty() {
+        nobody(front, items);
     }
 
     // Names and addresses stand between title and abstract.
@@ -428,6 +474,49 @@ pub fn read(front: &mut ir::Front, items: &mut [Item], known: &Known) {
     if front.abstract_.is_empty() {
         if let Some((at, len)) = title {
             unnamed_abstract(front, &mut items[at + len..], &title_boxes);
+        }
+    }
+}
+
+/// The line in place of the names, and the empty form below it.
+fn nobody(front: &mut ir::Front, items: &mut [Item]) {
+    const FORM: &[&str] = &[
+        "affiliation",
+        "affiliations",
+        "address",
+        "email",
+        "institution",
+        "city",
+        "country",
+        "author",
+        "authors",
+        "s",
+        "anonymous",
+        "anonymized",
+        "for",
+        "review",
+        "e",
+        "mail",
+    ];
+    let mut found = false;
+    for item in items {
+        let text = item.text();
+        if !item.used && item.line().is_some() && !found && shown::says_anonymous(&text) {
+            let line = item.line().map(|l| l.body.clone());
+            front.authors.push(shown::nobody(line));
+            item.used = true;
+            found = true;
+        } else if found && !item.used && item.line().is_some() {
+            // `Submission #142` is what reviewers go by.
+            if tokens(&text).len() <= 6 && text.contains(|c: char| c.is_ascii_digit()) {
+                front.unplaced.push(vec![Inline::Text(text)]);
+                item.used = true;
+                continue;
+            }
+            if !tokens(&text).iter().all(|w| FORM.contains(&w.as_str())) {
+                break;
+            }
+            item.used = true;
         }
     }
 }
@@ -688,6 +777,11 @@ pub fn leading_mark(line: &str) -> (Option<String>, String) {
         .take_while(|c| !c.is_whitespace() && !matches!(c, ')' | '.' | ':' | ']'))
         .take(4)
         .collect();
+    let typed: String = line.chars().map_while(people::unscript).collect();
+    if !typed.is_empty() {
+        let rest = line.trim_start_matches(|c| people::unscript(c).is_some());
+        return (Some(typed), rest.trim_start().to_string());
+    }
     let bare = head.trim_start_matches(['(', '[']);
     let rest = line[head.len()..].trim_start_matches([')', '.', ':', ']', ' ', '\u{a0}']);
     let number = !bare.is_empty() && bare.len() <= 2 && bare.chars().all(|c| c.is_ascii_digit());
@@ -713,11 +807,44 @@ pub fn leading_mark(line: &str) -> (Option<String>, String) {
     (None, line.to_string())
 }
 
+/// `¹ North University, ² South College` with real superscripts.
+fn typed_marks(text: &str) -> Inlines {
+    let mut out = Inlines::new();
+    let mut plain = String::new();
+    let mut mark = String::new();
+    for c in text.chars() {
+        match people::unscript(c) {
+            // Not the one in `m²`.
+            Some(digit) if !mark.is_empty() || !plain.ends_with(char::is_alphanumeric) => {
+                mark.push(digit);
+            }
+            _ => {
+                if !mark.is_empty() {
+                    if !plain.is_empty() {
+                        out.push(Inline::Text(std::mem::take(&mut plain)));
+                    }
+                    let mark = std::mem::take(&mut mark);
+                    out.push(Inline::Super(vec![Inline::Text(mark)]));
+                }
+                plain.push(c);
+            }
+        }
+    }
+    if !plain.is_empty() {
+        out.push(Inline::Text(plain));
+    }
+    out
+}
+
 /// Cuts a line at its superscripts: `¹ X, ² Y` gives two marked entries.
 fn marked_parts(body: &Inlines) -> Vec<(Option<String>, Inlines)> {
     let mut out: Vec<(Option<String>, Inlines)> = Vec::new();
     // An address line is often all in italics.
     let body = text::unstyled(text::trim(body.clone(), &[]));
+    let body = body.into_iter().flat_map(|inline| match inline {
+        Inline::Text(t) => typed_marks(&t),
+        other => vec![other],
+    });
     for inline in body {
         match &inline {
             Inline::Super(b) => {

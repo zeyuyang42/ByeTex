@@ -10,6 +10,7 @@ pub mod call;
 mod data;
 mod page;
 mod people;
+pub mod shown;
 pub mod text;
 mod wording;
 mod words;
@@ -21,6 +22,7 @@ use typst::model::DocumentInfo;
 
 use self::call::Call;
 use self::page::{Item, Known, Lines, What};
+use self::shown::Shown;
 use self::text::{plain, squeeze, tokens};
 use super::block::Parts;
 use super::{Captured, Ctx};
@@ -85,7 +87,7 @@ impl Watch {
 /// Works out the title page and returns it with the paper's own text.
 pub fn resolve(
     ctx: &mut Ctx,
-    captured: &Captured,
+    captured: &Captured<'_>,
     info: &DocumentInfo,
     parts: Parts,
     locator: &mut SplitLocator,
@@ -113,6 +115,10 @@ pub fn resolve(
         }
     }
     let by_template = !front.title.is_empty();
+    let trusted = captured
+        .calls
+        .iter()
+        .any(|c| c.args.iter().any(|(name, _)| name == shown::ALL_SHOWN));
 
     let Parts {
         before,
@@ -133,9 +139,22 @@ pub fn resolve(
         printed.extend(wording::lines(&body[..end]));
     }
 
+    let shown = Shown::new(
+        &[&before, &body[..end], &after],
+        &body[end..],
+        &captured.pages,
+    );
+    let mut hidden = shown::Hidden::default();
+    let mut authors = split_names(&info.author);
+    if !trusted {
+        shown::keep_back(&mut front, &shown, &mut hidden);
+        authors = shown::names(authors, &shown, &mut hidden);
+    }
+
     let known = Known {
         title: info.title.as_deref().unwrap_or_default().to_string(),
-        authors: split_names(&info.author),
+        authors,
+        anonymous: shown.anonymous && front.authors.is_empty(),
         closed: end < body.len(),
         heading_title: lone,
         template: by_template,
@@ -151,6 +170,14 @@ pub fn resolve(
     page::read(&mut front, &mut items, &known);
     let titled = !front.title.is_empty();
     fall_back(&mut front, info, &known);
+    if front.authors.is_empty() && (hidden.any_author() || known.anonymous) {
+        front.authors.push(shown::nobody(None));
+        front.anonymous = true;
+    }
+    front.anonymous |= front.authors.iter().any(|a| shown::says_anonymous(&a.name));
+    if let Some(warning) = hidden.warning(front.anonymous) {
+        ctx.warn(warning);
+    }
     if let (true, Some(about)) = (front.abstract_.is_empty(), &info.description) {
         // A full abstract, not a line for search engines or a copy of the text.
         let words = tokens(about);
@@ -357,11 +384,14 @@ fn settle(front: &mut ir::Front) {
     front.keywords.retain(|k| !text::is_blank(k));
     let title = std::mem::take(&mut front.title);
     let mut kept = Vec::new();
-    for inline in text::unstyled(text::trim(title, &[])) {
+    for inline in text::unstyled(text::uncolored(text::trim(title, &[]))) {
         take_notes(inline, &mut kept, &mut front.thanks);
     }
     front.title = text::one_line(kept);
-    front.subtitle = text::one_line(text::unstyled(std::mem::take(&mut front.subtitle)));
+    front.subtitle = {
+        let subtitle = std::mem::take(&mut front.subtitle);
+        text::one_line(text::unstyled(text::uncolored(subtitle)))
+    };
 }
 
 fn take_notes(inline: Inline, kept: &mut Inlines, notes: &mut Vec<Inlines>) {

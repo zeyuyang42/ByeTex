@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use byetex_export::ir::{Block, Front, Inline, Paper};
+use byetex_export::journals::find;
 use byetex_export::{read, Options};
 
 fn paper(files: &[(&str, &str)]) -> Paper {
@@ -117,7 +118,7 @@ Text here."#,
 
 #[test]
 fn affiliations_by_index_key_and_list() {
-    let head = "#title #authors.map(a => a.name).join([, ])";
+    let head = "#title #authors.map(a => a.name).join([, ]) Uni A, Uni B";
     for (table, first, both) in [
         (r#"([Uni A], [Uni B])"#, "1", "(1, 2)"),
         (r#"(a: [Uni A], b: [Uni B])"#, r#""a""#, r#""a,b""#),
@@ -177,7 +178,7 @@ fn german_french_and_spanish_names() {
         ),
     ] {
         let p = with_template(
-            &format!("#let paper({params}, body) = body"),
+            &format!("#let paper({params}, body) = {{ [Ada Eins, Bo Zwei, Ada Un, Bo Deux, Ada Uno, Bo Dos]; parbreak(); body }}"),
             &format!("#import \"template.typ\": *\n#show: paper.with({args})\n= A\nB"),
         );
         assert_eq!(words(&p.front.title), word);
@@ -321,7 +322,8 @@ fn a_paper_without_a_title_page_stays_whole() {
 fn document_data_is_the_last_resort() {
     let p = one("#set document(title: \"Only Here\", author: (\"Ada One\", \"Bo Two\"), keywords: (\"k\",))\n= A\nB");
     assert_eq!(words(&p.front.title), "Only Here");
-    assert_eq!(names(&p.front), ["Ada One", "Bo Two"]);
+    // The page names nobody, and that may be on purpose.
+    assert_eq!(names(&p.front), ["Anonymous Author(s)"]);
     assert_eq!(keywords(&p.front), ["k"]);
 }
 
@@ -372,6 +374,7 @@ fn addresses_below_the_paper_are_not_said_twice() {
     let p = with_template(
         r#"#let ams(title: none, authors: (), abstract: none, body) = {
   align(center, strong(title))
+  align(center, authors.map(a => a.name).join([, ]))
   [Abstract. #abstract]
   body
   for a in authors { block[#a.department, #a.organization \ _Email address:_ #a.email] }
@@ -388,7 +391,7 @@ B"#,
 #[test]
 fn data_in_one_dictionary() {
     let p = with_template(
-        "#let paper(metadata: (:), body) = { [#metadata.title]; body }",
+        "#let paper(metadata: (:), body) = { [#metadata.title \\ Ada One, University of Alba]; parbreak(); body }",
         r#"#import "template.typ": *
 #show: paper.with(metadata: (title: "T", authors: ((name: "Ada One", affiliations: ("a",)),), affiliations: ((id: "a", name: "University of Alba"),), abstract: [Short.]))
 = A
@@ -401,7 +404,10 @@ B"#,
 #[test]
 fn an_id_shared_with_another_author() {
     let p = with_template(
-        &template("title: none, authors: ()", "#title"),
+        &template(
+            "title: none, authors: ()",
+            "#title #authors.map(a => a.name).join([, ]) University of Alba",
+        ),
         r#"#import "template.typ": *
 #show: paper.with(title: "T", authors: ((name: "Ada One", affiliation: "University of Alba", id: "a"), (name: "Bo Two", id: "a")))
 = A
@@ -493,4 +499,205 @@ fn a_name_is_no_wording() {
 Text."#);
     let w = &p.front.wording;
     assert_eq!(w.corresponding.as_deref(), Some("Corresponding author"));
+}
+
+/// A template that hides or shows its authors, as for double-blind review.
+const BLIND: &str = r#"#let conf(title: none, authors: (), anonymous: false, abstract: none, body) = {
+  align(center)[#text(17pt, strong(title))
+
+    #if anonymous [Anonymous Author(s) \ Submission \#142] else { authors.map(a => a.name).join(", ") }]
+  [*Abstract.* #abstract]
+  body
+}
+"#;
+
+fn blind(anonymous: bool) -> Paper {
+    with_template(
+        BLIND,
+        &format!(
+            r#"#import "template.typ": conf
+#set document(author: "Ann Secret-Name")
+#show: conf.with(title: [A Title], anonymous: {anonymous}, abstract: [We show something short here.],
+  authors: ((name: "Ann Secret-Name", affiliation: "Hidden University", email: "ann@hidden.example.org"),))
+= Introduction
+Text."#
+        ),
+    )
+}
+
+#[test]
+fn hidden_authors_stay_hidden() {
+    let p = blind(true);
+    assert_eq!(names(&p.front), ["Anonymous Author(s)"]);
+    assert!(p.front.anonymous);
+    let all = format!("{p:?}").to_lowercase();
+    for word in ["secret", "hidden univ", "ann@"] {
+        assert!(!all.contains(word), "{word}");
+    }
+    assert!(
+        p.warnings.iter().any(|w| w.contains("anonymous")),
+        "{:?}",
+        p.warnings
+    );
+    assert_eq!(p.front.unplaced.len(), 1, "{:?}", p.front.unplaced);
+    assert_eq!(words(&p.front.unplaced[0]), "Submission #142");
+    for journal in ["ieee", "acm-sigconf", "prl", "elsevier", "lncs"] {
+        let tex = byetex_export::write::write(&p, find(journal).unwrap()).tex;
+        assert!(!tex.to_lowercase().contains("secret"), "{journal}: {tex}");
+        assert!(tex.contains("Anonymous Author(s)"), "{journal}: {tex}");
+        assert!(!tex.contains("Hidden University"), "{journal}: {tex}");
+    }
+}
+
+#[test]
+fn only_what_the_page_prints_about_authors() {
+    let p = blind(false);
+    assert_eq!(names(&p.front), ["Ann Secret-Name"]);
+    assert!(!p.front.anonymous);
+    assert!(p.front.affiliations.is_empty(), "the page has no address");
+    assert_eq!(p.front.authors[0].email, None);
+    assert!(
+        p.warnings
+            .iter()
+            .any(|w| w.contains("1 affiliation, 1 e-mail")),
+        "{:?}",
+        p.warnings
+    );
+}
+
+#[test]
+fn a_page_that_says_nothing_about_its_authors() {
+    let p = with_template(
+        "#let conf(title: none, authors: (), abstract: none, body) = { [#title]; [*Abstract.* #abstract]; body }",
+        "#import \"template.typ\": conf\n#show: conf.with(title: [A Title], abstract: [Short.], authors: (\"Ann Secret-Name\",))\n= Introduction\nName and Secret are words.",
+    );
+    assert_eq!(names(&p.front), ["Anonymous Author(s)"]);
+    let p = one("#set document(title: \"T\", author: \"Ann Secret-Name\")\n#align(center)[#text(17pt)[*T*]\n\nAnonymous Author(s)]\n*Abstract.* Short.\n= A\nB");
+    assert_eq!(names(&p.front), ["Anonymous Author(s)"]);
+    assert!(p.front.subtitle.is_empty());
+}
+
+#[test]
+fn names_in_a_page_header_are_printed() {
+    let p = with_template(
+        "#let conf(title: none, authors: (), abstract: none, body) = { set page(header: [A. Bee]); [#title]; [*Abstract.* #abstract]; body }",
+        "#import \"template.typ\": conf\n#show: conf.with(title: [A Title], abstract: [Short.], authors: (\"Ann Bee\",))\n= Introduction\nText.",
+    );
+    assert_eq!(names(&p.front), ["Ann Bee"]);
+    assert!(!p.front.anonymous);
+}
+
+fn by_hand(names: &str, rest: &str) -> Paper {
+    one(&format!(
+        "#align(center)[\n#text(16pt)[*A Title*]\n\n{names}\n\n{rest}\n]\n*Abstract.* We show something short here.\n\n= Introduction\nText."
+    ))
+}
+
+#[test]
+fn typed_superscripts_are_marks() {
+    let p = by_hand(
+        "Ann Bee¹\\*, Cid Dee², Eve Fay¹",
+        "¹ North University, Oslo, Norway\n\n² South College, Rome, Italy\n\n\\*Corresponding author: ann\\@example.org",
+    );
+    let f = &p.front;
+    assert_eq!(names(f), ["Ann Bee", "Cid Dee", "Eve Fay"]);
+    assert_eq!(houses(f, 0), ["North University"]);
+    assert_eq!(houses(f, 1), ["South College"]);
+    assert_eq!(houses(f, 2), ["North University"]);
+    assert_eq!(f.authors[0].email.as_deref(), Some("ann@example.org"));
+}
+
+#[test]
+fn a_mark_behind_the_comma() {
+    let p = one(r#"#align(center)[
+  #text(13pt)[*A Title*]
+
+  Ann Bee,#super[1,2,\*] Cid Dee,#super[1] and Eve Fay#super[2]
+
+  #super[1]North University, Oslo, Norway \
+  #super[2]South College, Rome, Italy
+]
+#pad(x: .6in)[We show something short here, in one abstract of moderate length without a label, so that nobody can take it for something else.]
+
+Text.
+
+= Introduction
+More."#);
+    let f = &p.front;
+    assert_eq!(names(f), ["Ann Bee", "Cid Dee", "Eve Fay"]);
+    assert_eq!(f.authors[0].affiliations, [0, 1]);
+    assert_eq!(f.authors[1].affiliations, [0]);
+    assert_eq!(f.authors[2].affiliations, [1]);
+}
+
+#[test]
+fn an_author_with_the_letter_of_an_affiliation() {
+    let p = with_template(
+        r#"#let paper(title: none, authors: (), abstract: none, body) = {
+  let insts = (); let names = ()
+  for a in authors {
+    if "affiliation" in a { insts.push(a.affiliation); a.insert("id", numbering("a", insts.len())) }
+    names.push([#a.name#super(a.id)])
+  }
+  align(center)[#text(17pt, strong(title))
+
+    #names.join(", ")
+
+    #for (i, x) in insts.enumerate() [#super(numbering("a", i + 1))#x \ ]]
+  [*Abstract.* #abstract]
+  body
+}"#,
+        r#"#import "template.typ": paper
+#show: paper.with(title: [A Title], abstract: [We show something short here.], authors: (
+  (name: "Ann Bee", affiliation: [North University, Oslo, Norway]),
+  (name: "Cid Dee", affiliation: [South College, Rome, Italy]),
+  (name: "Eve Fay", id: "b")))
+= Introduction
+Text."#,
+    );
+    assert_eq!(houses(&p.front, 2), ["South College"]);
+}
+
+#[test]
+fn the_word_between_two_names_is_nobody() {
+    for word in ["and", "und", "y", "et"] {
+        for data in [
+            "#set document(title: \"A Title\", author: \"Ann Bee\")\n",
+            "",
+        ] {
+            let p = one(&format!(
+                "{data}#align(center)[\n#text(17pt)[*A Title*]\n\n#smallcaps[Ann Bee] #footnote(numbering: \"*\")[North University.] #h(1em) {word} #h(1em) #smallcaps[Cid Dee] #footnote(numbering: \"*\")[South College.]\n]\n\n*Abstract.* We show something.\n\n= Introduction\nText."
+            ));
+            assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"], "{word}");
+            assert_eq!(words(&p.front.title), "A Title");
+            assert_eq!(houses(&p.front, 1), ["South College"]);
+        }
+    }
+}
+
+#[test]
+fn a_table_of_authors() {
+    let p = one(
+        r#"#set document(title: "A Title: The Rest", author: ("Ann Bee", "Cid Dee"))
+#place(top + left, float: true, scope: "parent")[
+  #text(20pt, weight: "bold", fill: navy)[A Title: The Rest]
+
+  #table(columns: 2, stroke: none, [*Ann Bee* \ North University \ `ann@example.org`], [*Cid Dee* \ South College \ `cid@example.org`])
+  #line(length: 100%)
+  *Abstract* #h(.4em) We show something short here.
+]
+= Introduction
+Text."#,
+    );
+    let f = &p.front;
+    assert!(
+        matches!(&f.title[..], [Inline::Text(t)] if t == "A Title: The Rest"),
+        "{:?}",
+        f.title
+    );
+    assert_eq!(names(f), ["Ann Bee", "Cid Dee"]);
+    assert_eq!(houses(f, 1), ["South College"]);
+    assert_eq!(f.authors[1].email.as_deref(), Some("cid@example.org"));
+    assert_eq!(said(&p.body), "Introduction\nText.\n");
+    assert_eq!(p.body.len(), 2, "{:?}", p.body);
 }
