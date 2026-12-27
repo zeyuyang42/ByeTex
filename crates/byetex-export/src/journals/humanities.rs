@@ -129,7 +129,10 @@ fn apa(w: &mut Writer) -> String {
                 .iter()
                 .map(|a| {
                     let marks = parts::marks(a);
-                    if marks.contains(',') || marks.is_empty() {
+                    if marks.is_empty() {
+                        // The class skips an empty entry and loses count.
+                        "~".to_string()
+                    } else if marks.contains(',') {
                         format!("{{{marks}}}")
                     } else {
                         marks

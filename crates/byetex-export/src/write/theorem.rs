@@ -394,6 +394,12 @@ impl Writer<'_> {
             }
             None => String::new(),
         };
+        let name = if self.journal.class == "llncs" && theorem.kind == "proof" {
+            // The class prints `Proof (name)`; the name repeats its word.
+            bare_proof_name(name, &theorem.word)
+        } else {
+            name
+        };
         let label = match &theorem.label {
             Some(label) => format!("\\label{{{}}}", self.label(label)),
             None => String::new(),
@@ -464,6 +470,27 @@ impl Writer<'_> {
             }
         }
     }
+}
+
+/// `[sketch]` from `[Proof (sketch)]`, `[of Theorem 1]` from
+/// `[Proof of Theorem 1]`.
+fn bare_proof_name(name: String, word: &str) -> String {
+    let inner = name.trim_start_matches('[').trim_end_matches(']');
+    let words = [word, "Proof", "Beweis", "Démonstration", "Preuve"];
+    let rest = words
+        .iter()
+        .filter(|w| !w.is_empty())
+        .find_map(|w| inner.strip_prefix(*w).filter(|r| r.starts_with([' ', '~'])));
+    let Some(rest) = rest else {
+        return name;
+    };
+    let rest = rest.trim_start_matches([' ', '~']);
+    let once = rest.matches('(').count() == 1;
+    let rest = match rest.strip_prefix('(').and_then(|r| r.strip_suffix(')')) {
+        Some(inside) if once => inside,
+        _ => rest,
+    };
+    format!("[{rest}]")
 }
 
 /// Classes that print section numbers in Roman still get `2.1` here.

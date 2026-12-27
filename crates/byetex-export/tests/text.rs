@@ -460,3 +460,27 @@ fn no_joint_numbers_where_lncs_counts_lemmas_alone() {
     has(&tex, &["\\begin{lemma}", "\\begin{claimenv}"]);
     assert!(!tex.contains("\\setcounter"), "{tex}");
 }
+
+#[test]
+fn lncs_proofs_say_their_word_once() {
+    let body = "#let p(name, body) = block[_#name._ #body #h(1fr) $square$]\n\
+                #p([Proof (sketch)])[Clear.]\n#p([Proof of Theorem 1])[Clear too.]";
+    has(
+        &text("lncs", body),
+        &["\\begin{proof}[sketch]", "\\begin{proof}[of Theorem"],
+    );
+}
+
+#[test]
+fn captions_use_the_word_of_the_text() {
+    let body = "#set text(lang: \"es\")\nVéase @t.\n#figure(table([a]), caption: [Uno.]) <t>\n#figure(rect(), caption: [Dos.])";
+    let tex = run("elsevier", body).tex;
+    has(
+        &tex,
+        &[
+            "Tabla~\\ref{t}",
+            "\\setlocalecaption{spanish}{table}{Tabla}",
+        ],
+    );
+    assert!(!tex.contains("{spanish}{figure}"), "{tex}");
+}
