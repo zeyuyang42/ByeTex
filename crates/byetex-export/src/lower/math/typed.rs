@@ -489,6 +489,23 @@ pub fn rows_of(table: &ir::Table) -> Option<Equation> {
     if lined || table.vrules.contains(&true) || table.rows.is_empty() {
         return None;
     }
+    if let [row] = table.rows.as_slice() {
+        // A number for several lines.
+        let mut cells = row.cells.iter().filter_map(|c| match c.body.as_slice() {
+            [Block::Align(_, inner)] => inner.first(),
+            body => body.first(),
+        });
+        if let (Some(Block::Equation(eq)), Some(last), None) =
+            (cells.next(), cells.next(), cells.next())
+        {
+            let number = lone_number(last).filter(|_| !eq.numbered && eq.rows.len() > 1);
+            if let Some(number) = number {
+                let mut eq = eq.clone();
+                give(&mut eq, &number);
+                return Some(eq);
+            }
+        }
+    }
     let mut whole = Equation {
         numbered: true,
         ..Default::default()

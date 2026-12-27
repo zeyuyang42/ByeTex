@@ -1049,3 +1049,45 @@ fn numbers_that_a_show_rule_sets_beside_the_rows() {
     );
     assert!(tex.contains("\\eqref{two}"), "{tex}");
 }
+
+#[test]
+fn one_drawn_number_for_several_rows() {
+    let tex = body(
+        "one-drawn",
+        "#table(columns: (1fr, auto), stroke: none, $ e &= f \\ &= g $, [(1)])\nBy (1).",
+    );
+    assert!(tex.contains("e &= f"), "{tex}");
+    assert!(!tex.contains("tabular"), "{tex}");
+    assert!(tex.contains("By \\eqref{eq:1}."), "{tex}");
+}
+
+#[test]
+fn rows_that_a_show_rule_sets_one_by_one() {
+    let rule = |numbering: &str| {
+        format!(
+            "#set math.equation(numbering: \"(1)\")\n\
+             #show math.equation.where(block: true): it => {{\n  \
+             if it.numbering == none or not it.body.has(\"children\") {{ return it }}\n  \
+             let rows = it.body.children.split(linebreak())\n  \
+             if rows.len() < 2 {{ return it }}\n  \
+             for (i, row) in rows.enumerate() {{ {numbering} }}\n}}\n\
+             $ a = b \\ c = d $"
+        )
+    };
+    let none = "math.equation(block: true, numbering: none, row.join())";
+    let tex = body("one-by-one", &rule(none));
+    assert!(tex.contains("\\begin{gather*}"), "{tex}");
+    let each = "if i == 0 { counter(math.equation).update(n => n - 1) }; \
+                math.equation(block: true, numbering: \"(1)\", row.join())";
+    let tex = body("one-by-one-numbered", &rule(each));
+    assert!(tex.contains("\\begin{gather}"), "{tex}");
+}
+
+#[test]
+fn a_bar_from_a_function() {
+    let tex = body(
+        "bar",
+        "#let st(..x) = $lr({ #x.pos().join(math.mid(\"|\")) })$\n$st(x, x > 0)$",
+    );
+    assert!(tex.contains("\\{x \\mid x > 0\\}"), "{tex}");
+}

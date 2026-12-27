@@ -137,6 +137,15 @@ pub fn lower(
         if let [one] = inner.as_slice() {
             eq.numbered = one.numbered;
             eq.number = one.number.clone();
+        } else if inner.len() == eq.rows.len() {
+            // Row by row.
+            eq.numbered = inner.iter().any(|one| one.numbered);
+            eq.per_row = eq.numbered;
+            for (row, one) in eq.rows.iter_mut().zip(inner) {
+                row.numbered = one.numbered;
+                row.number = one.number;
+                row.label = row.label.take().or(one.label);
+            }
         }
         return Ok(eq);
     }

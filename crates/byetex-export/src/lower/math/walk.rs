@@ -556,7 +556,15 @@ fn element(
         out.push(Raw::Item(Box::new(item)));
     } else if let Some(elem) = elem.to_packed::<MidElem>() {
         let start = out.len();
-        walk(ctx, &elem.body, locator, styles, out)?;
+        // `math.mid("|")`
+        let sign = elem.body.to_packed::<TextElem>().and_then(|t| {
+            let mut chars = t.text.chars();
+            chars.next().filter(|_| chars.next().is_none())
+        });
+        match sign {
+            Some(sign) => walk(ctx, &SymbolElem::packed(sign), locator, styles, out)?,
+            None => walk(ctx, &elem.body, locator, styles, out)?,
+        }
         for piece in &mut out[start..] {
             if let Raw::Item(item) = piece {
                 item.middle = true;
