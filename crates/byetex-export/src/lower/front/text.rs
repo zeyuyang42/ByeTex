@@ -50,6 +50,9 @@ fn push_plain(body: &[Inline], out: &mut String, marks: bool) {
             | Inline::Cite(_)
             | Inline::Anchor(_)
             | Inline::Graphic(_) => {}
+            Inline::Stack(lines) => {
+                out.push_str(&lines.iter().map(|l| plain(l)).collect::<Vec<_>>().join(" "));
+            }
             Inline::Held(b) => out.push_str(&b.iter().map(block_text).collect::<String>()),
         }
     }
@@ -438,6 +441,7 @@ pub fn visit_inlines(body: &mut Inlines, f: &mut dyn FnMut(&mut Inlines)) {
             | Inline::Link { body: b, .. }
             | Inline::Jump { body: b, .. } => visit_inlines(b, f),
             Inline::Footnote { body, .. } => visit(body, f),
+            Inline::Stack(lines) => lines.iter_mut().for_each(|l| visit_inlines(l, f)),
             _ => {}
         }
     }

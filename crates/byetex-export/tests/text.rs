@@ -1364,3 +1364,33 @@ fn a_chapter_of_a_thesis_keeps_the_numbers_of_the_others() {
         &["\\section*{Chapter 3 references}"],
     );
 }
+
+#[test]
+fn words_with_a_gloss_below_stay_side_by_side() {
+    let words = "((\"Mariya\", \"M.\"), (\"ri\", \"go\"))";
+    for one in [
+        "box(baseline: 1em, stack(dir: ttb, spacing: .5em, emph(a), b))",
+        "box[#emph(a) \\ #b]",
+        "box(grid(columns: 1, emph(a), b))",
+    ] {
+        let tex = text(
+            "ieee",
+            &format!("= Introduction\nText.\n\n#{words}.map(((a, b)) => {one}).join(h(.8em)) \\\n'She \"really\" goes.'"),
+        );
+        has(
+            &tex,
+            &[
+                "\\emph{Mariya}\\\\ M.\\end{tabular} \\begin{tabular}[t]{@{}l@{}}\\emph{ri}\\\\ go\\end{tabular} \\\\\n`She ``really'' goes.'",
+            ],
+        );
+    }
+}
+
+#[test]
+fn quotes_in_styled_text_close() {
+    let tex = text(
+        "ieee",
+        "#text(weight: \"bold\")[After \"liver tonic\": a \"case\".] #text(red)[An 'odd' one]",
+    );
+    has(&tex, &["``liver tonic'':", "``case''.", "`odd'"]);
+}

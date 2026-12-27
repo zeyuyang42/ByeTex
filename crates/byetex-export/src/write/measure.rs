@@ -125,6 +125,7 @@ fn inline_width(inline: &Inline) -> f64 {
         Inline::Turned(..) => 1.1,
         Inline::Footnote { .. } | Inline::FootnoteRef(_) => 0.4,
         // A picture knows its size better than we do.
+        Inline::Stack(lines) => lines.iter().map(|l| inlines(l)).fold(0.0, f64::max),
         Inline::Held(_) => 0.0,
         Inline::Graphic(g) => match g.width {
             Some(crate::ir::Size::Points(p)) => p / 10.0,

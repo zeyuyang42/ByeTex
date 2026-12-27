@@ -562,6 +562,16 @@ impl Writer<'_> {
                     self.label(label)
                 ));
             }
+            Inline::Stack(lines) => {
+                let lines: Vec<String> = lines
+                    .iter()
+                    .map(|line| self.inlines(line).trim().to_string())
+                    .collect();
+                out.push_str(&format!(
+                    "\\begin{{tabular}}[t]{{@{{}}l@{{}}}}{}\\end{{tabular}}",
+                    lines.join("\\\\ ")
+                ));
+            }
             Inline::Held(blocks) => {
                 let blocks = self.blocks(blocks);
                 out.push_str(blocks.trim());

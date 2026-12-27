@@ -382,3 +382,27 @@ fn typed_entries_show_the_number_they_are_cited_by() {
     assert!(run("ieee").contains("\\bibitem{ref1} A. Author"));
     assert!(run("oup").contains("\\@numbibtrue"));
 }
+
+#[test]
+fn round_brackets_cite_a_typed_list() {
+    let read = |text: &str, one: &str| {
+        let label = |n: &str| one.replace('1', n);
+        let body = format!(
+            "{text}\n\n= References\n{} A. Author, One, 2001.\n\n{} B. Author, Two, 2002.\n\n{} C. Author, Three, 2003.",
+            label("1"),
+            label("2"),
+            label("3")
+        );
+        cites(&paper(&[("p.typ", &body)]))
+    };
+    // The labels are round themselves.
+    let manual = "The manual (3) and the book (1, 2) say so. We ask: (1) whether it is.";
+    assert_eq!(read(manual, "(1)"), ["ref3", "ref1", "ref2"]);
+    // As in Science, in the order of the text.
+    let science = "Rates fall (1), as others found (2, 3), and more (1).";
+    assert_eq!(read(science, "1."), ["ref1", "ref2", "ref3", "ref1"]);
+    // Not in that order, or numbers of equations.
+    assert!(read("Rates fall (2), as others found (1).", "1.").is_empty());
+    let numbered = "#set math.equation(numbering: \"(1)\")\n$ a = b $\nThe law (1) holds, the others (2) also, thus (3).";
+    assert!(read(numbered, "1.").is_empty());
+}

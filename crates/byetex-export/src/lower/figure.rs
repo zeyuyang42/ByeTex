@@ -623,6 +623,7 @@ pub fn words_inline(body: &[Inline]) -> usize {
             | Inline::Colored(_, b)
             | Inline::Link { body: b, .. } => words_inline(b),
             Inline::Held(b) => words(b),
+            Inline::Stack(lines) => lines.iter().map(|l| words_inline(l)).sum(),
             _ => 0,
         })
         .sum()

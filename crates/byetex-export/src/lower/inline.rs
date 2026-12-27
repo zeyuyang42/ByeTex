@@ -57,6 +57,20 @@ pub fn handles(elem: &Content) -> bool {
         || elem.is::<HtmlElem>()
 }
 
+/// The lines of a box in the text that holds a few words over each other.
+fn stacked(body: &[Inline]) -> Option<Vec<Inlines>> {
+    let lines: Vec<Inlines> = body
+        .split(|i| matches!(i, Inline::Break))
+        .map(<[Inline]>::to_vec)
+        .filter(|line| !super::front::text::plain(line).trim().is_empty())
+        .collect();
+    let short = |line: &Inlines| {
+        super::front::text::plain(line).chars().count() <= 30
+            && !line.iter().any(|i| matches!(i, Inline::Graphic(_)))
+    };
+    ((2..=4).contains(&lines.len()) && lines.iter().all(short)).then_some(lines)
+}
+
 fn has_break(body: &[Inline]) -> bool {
     body.iter().any(|i| matches!(i, Inline::Break))
 }
@@ -331,6 +345,13 @@ pub fn element(
                 |body| super::figure::words_inline(body),
             )?;
             match result {
+                Ok(body)
+                    if !framed
+                        && (ctx.sections > 0 || ctx.watch.in_text())
+                        && stacked(&body).is_some() =>
+                {
+                    out.extend(stacked(&body).map(Inline::Stack));
+                }
                 // Authors side by side on the title page, each in a box.
                 Ok(body) if ctx.watch.open && has_break(&body) => {
                     out.push(Inline::Break);
@@ -623,36 +644,50 @@ pub fn last_char(out: &[Inline]) -> Option<char> {
     }
 }
 
+/// What is printed so far; `x` stands for what is not text.
+fn printed(out: &[Inline], text: &mut String) {
+    for inline in out {
+        match inline {
+            Inline::Text(t) => text.push_str(t),
+            Inline::Strong(b)
+            | Inline::Emph(b)
+            | Inline::SmallCaps(b)
+            | Inline::Underline(b)
+            | Inline::Colored(_, b)
+            | Inline::Link { body: b, .. } => printed(b, text),
+            Inline::Break => text.push('\n'),
+            Inline::NoBreakSpace => text.push(' '),
+            _ => text.push('x'),
+        }
+    }
+}
+
 /// Rebuilds the quoter's state from the quotes already printed.
 fn replay(quoter: &mut SmartQuoter, out: &[Inline], quotes: &SmartQuotes) {
+    let mut text = String::new();
+    printed(out, &mut text);
     let mut before = None;
-    for inline in out {
-        let Inline::Text(text) = inline else {
-            before = Some('x');
-            continue;
+    let mut rest = text.as_str();
+    while let Some(c) = rest.chars().next() {
+        // French marks are two characters long.
+        let mark = |s: &str| !s.is_empty() && rest.starts_with(s);
+        let len = if mark(quotes.double_open) {
+            quoter.quote(before, quotes, true);
+            quotes.double_open.len()
+        } else if mark(quotes.double_close) {
+            quoter.quote(before, quotes, true);
+            quotes.double_close.len()
+        } else if mark(quotes.single_open) {
+            quoter.quote(before, quotes, false);
+            quotes.single_open.len()
+        } else if mark(quotes.single_close) {
+            quoter.quote(before, quotes, false);
+            quotes.single_close.len()
+        } else {
+            c.len_utf8()
         };
-        let mut rest = text.as_str();
-        while let Some(c) = rest.chars().next() {
-            // French marks are two characters long.
-            let mark = |s: &str| !s.is_empty() && rest.starts_with(s);
-            let len = if mark(quotes.double_open) {
-                quoter.quote(before, quotes, true);
-                quotes.double_open.len()
-            } else if mark(quotes.double_close) {
-                quoter.quote(before, quotes, true);
-                quotes.double_close.len()
-            } else if mark(quotes.single_open) {
-                quoter.quote(before, quotes, false);
-                quotes.single_open.len()
-            } else if mark(quotes.single_close) {
-                quoter.quote(before, quotes, false);
-                quotes.single_close.len()
-            } else {
-                c.len_utf8()
-            };
-            before = rest[..len].chars().last();
-            rest = &rest[len..];
-        }
+        before = rest[..len].chars().last();
+        rest = &rest[len..];
     }
 }
 

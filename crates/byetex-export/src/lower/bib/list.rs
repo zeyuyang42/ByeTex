@@ -443,6 +443,15 @@ fn typed(paper: &mut ir::Paper, at: usize, lists: &mut Option<(usize, usize)>) {
     if entries.is_empty() || missed {
         return;
     }
+    // `(1)` before the entries, and in the text where it is no equation.
+    let round = paper.body[at + 1..next]
+        .iter()
+        .all(|b| matches!(b, Block::Par(body) if text::plain(body).trim_start().starts_with('(')));
+    let equations = paper.body.iter().any(
+        |b| matches!(b, Block::Equation(eq) if eq.numbered || eq.rows.iter().any(|r| r.numbered)),
+    );
+    let count = entries.len();
+    let mut met: Vec<u64> = Vec::new();
     let (mut cited, mut raised) = (false, 0);
     text::visit(&mut paper.body[..at].to_vec(), &mut |line| {
         cited |= line.iter().any(
@@ -451,11 +460,29 @@ fn typed(paper: &mut ir::Paper, at: usize, lists: &mut Option<(usize, usize)>) {
         raised += (0..line.len())
             .filter(|&i| raised_keys(line, i, &labels).is_some())
             .count();
+        for inline in line.iter() {
+            let Inline::Text(t) = inline else { continue };
+            for (_, keys) in round_groups(t, &labels) {
+                for (key, _) in keys.into_iter().flatten() {
+                    let n = key.trim_start_matches("ref").parse().unwrap_or(0);
+                    if !met.contains(&n) {
+                        met.push(n);
+                    }
+                }
+            }
+        }
     });
+    // As in Science: `(1, 2)`, counted in the order of the text.
+    let in_order = met.len() >= 3
+        && 3 * met.len() >= 2 * count
+        && met.iter().enumerate().all(|(i, n)| *n == i as u64 + 1);
+    let round = lists.is_none()
+        && !equations
+        && (round && !met.is_empty() || in_order && !cited && raised == 0);
     // Raised numbers cite only in papers that do not cite in brackets.
     let raised = !cited && raised > 0 && 3 * raised >= entries.len();
     // `1.` is a label only when the text cites by it.
-    if !sure && !cited && !raised {
+    if !sure && !cited && !raised && !round {
         return;
     }
 
@@ -523,10 +550,18 @@ fn typed(paper: &mut ir::Paper, at: usize, lists: &mut Option<(usize, usize)>) {
                 continue;
             };
             for (words, keys) in groups(&words, &labels) {
-                line.push(match keys {
-                    Some(keys) => cite(keys),
-                    None => Inline::Text(words),
-                });
+                match keys {
+                    Some(keys) => line.push(cite(keys)),
+                    None if round => {
+                        line.extend(round_groups(&words, &labels).into_iter().map(
+                            |(words, keys)| match keys {
+                                Some(keys) => cite(keys),
+                                None => Inline::Text(words),
+                            },
+                        ));
+                    }
+                    None => line.push(Inline::Text(words)),
+                }
             }
         }
     };
@@ -684,6 +719,74 @@ fn is_place(text: &str) -> bool {
         .unwrap_or_default();
     let word = word.trim_end_matches(|c: char| c.is_ascii_digit());
     WORDS.contains(&word.to_lowercase().as_str()) && text.chars().any(|c| c.is_ascii_digit())
+}
+
+/// Cuts a text at citations such as `(3)` and `(1, 4–6)` behind a word. `we
+/// ask (1) whether` and `Eq. (2)` are something else.
+fn round_groups(text: &str, labels: &HashMap<String, String>) -> Vec<(String, Option<Keys>)> {
+    const OTHER: &[&str] = &[
+        "and",
+        "or",
+        "eq.",
+        "eqs.",
+        "equation",
+        "equations",
+        "in",
+        "by",
+        "from",
+        "of",
+        "to",
+        "with",
+        "step",
+        "steps",
+        "case",
+        "cases",
+        "table",
+        "figure",
+        "fig.",
+        "rule",
+        "level",
+        "type",
+        "class",
+        "group",
+        "phase",
+        "stage",
+        "model",
+        "models",
+        "constraint",
+        "is",
+        "are",
+    ];
+    let mut out: Vec<(String, Option<Keys>)> = Vec::new();
+    let mut done = 0;
+    let mut from = 0;
+    while let Some(open) = text[from..].find('(').map(|i| i + from) {
+        from = open + 1;
+        let Some(close) = text[open..].find(')').map(|i| i + open) else {
+            break;
+        };
+        let before = &text[..open];
+        let word = before.split_whitespace().next_back().unwrap_or_default();
+        let after = text[close + 1..].trim_start();
+        let digits = text[open + 1..close]
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, ',' | ' ' | '-' | '–'));
+        let cites = digits
+            && before.ends_with([' ', '\u{a0}'])
+            && word.ends_with(|c: char| c.is_alphanumeric() || matches!(c, ')' | '”' | '%'))
+            && !OTHER.contains(&word.to_lowercase().as_str())
+            && !after.starts_with(['=', '(']);
+        if let (true, Some(keys)) = (cites, keys(&text[open + 1..close], labels)) {
+            out.push((text[done..open].to_string(), None));
+            out.push((String::new(), Some(keys)));
+            done = close + 1;
+            from = done;
+        }
+    }
+    if done < text.len() {
+        out.push((text[done..].to_string(), None));
+    }
+    out
 }
 
 fn keys(inside: &str, labels: &HashMap<String, String>) -> Option<Keys> {
