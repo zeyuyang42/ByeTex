@@ -77,7 +77,7 @@ fn aiaa(w: &mut Writer) -> String {
         if !places.is_empty() {
             block.push_str(&format!(
                 "\\\\\n  {{\\normalsize\\itshape {}}}",
-                places.join("; ")
+                places.join(";\\\\\n  ")
             ));
         }
         blocks.push(block);
@@ -105,7 +105,11 @@ fn asce(w: &mut Writer) -> String {
     let title = parts::title(w);
     out.push_str(&format!("\\title{{{title}}}\n"));
     let mut names = Vec::new();
-    let funding = parts::notes_thanks(w);
+    let notes = parts::notes(w);
+    let funding: String = notes
+        .iter()
+        .map(|n| format!("\\textsuperscript{{,}}\\thanks{{{n}}}"))
+        .collect();
     for author in &front.authors {
         let mut say: Vec<String> = author
             .affiliations
@@ -136,7 +140,14 @@ fn spie(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
     let mut out = String::new();
-    out.push_str(&format!("\\title{{{}}}\n", parts::title(w)));
+    let title = parts::title(w);
+    if !title.is_ascii() {
+        // The class's own title font has no accented letters.
+        w.setup.push(
+            "\\renewcommand{\\titlefont}{\\fontsize{16pt}{19.2pt}\\selectfont\\bfseries}".into(),
+        );
+    }
+    out.push_str(&format!("\\title{{{title}}}\n"));
     let names: Vec<String> = front
         .authors
         .iter()

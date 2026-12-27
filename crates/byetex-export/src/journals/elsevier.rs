@@ -16,6 +16,8 @@ const ELSARTICLE: Journal = Journal {
     class: "elsarticle",
     bib_style: "elsarticle-num",
     citations: Citations::Natbib { author_year: false },
+    // elsarticle-num tells natbib no names.
+    cites_names: false,
     provides: &["geometry", "graphicx", "natbib"],
     words: WORDS,
     // Its \thesection reads `Appendix A` after \appendix.
