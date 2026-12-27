@@ -346,7 +346,7 @@ fn names_out(rest: &str) -> String {
     out
 }
 
-fn ends_in_country(text: &str) -> bool {
+pub fn ends_in_country(text: &str) -> bool {
     let last = text.rsplit(',').next().unwrap_or_default();
     words::is_country(last.trim().trim_end_matches('.'))
 }

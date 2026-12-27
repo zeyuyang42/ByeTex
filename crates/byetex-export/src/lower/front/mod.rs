@@ -858,6 +858,11 @@ fn furniture(line: &str) -> String {
     line.trim().to_string()
 }
 
+/// `Yours sincerely,`
+fn is_bow(text: &str) -> bool {
+    tokens(text).len() <= 4 && text.trim_end().ends_with(',')
+}
+
 /// Names, addresses and dates below the text, as letters and the AMS have
 /// them.
 fn signature(
@@ -890,7 +895,9 @@ fn signature(
             let Some(line) = i.line() else { return false };
             let text = i.text();
             let mail = text.contains('@');
-            let here = words::is_place(&text) || words::is_street(&text);
+            let here = words::is_place(&text)
+                || words::is_street(&text)
+                || tags::ends_in_country(&text);
             place |= here;
             let names = people::persons(&line.body);
             let name = !names.is_empty()
@@ -898,7 +905,7 @@ fn signature(
                     .iter()
                     .all(|p| words::is_name(&p.author.name) && p.author.name.contains(' '));
             let short = tokens(&text).len() <= 16 && line.heading.is_none();
-            short && (mail || here || name || words::history(&text).is_some())
+            short && (mail || here || name || is_bow(&text) || words::history(&text).is_some())
         });
         if !fits {
             break;
@@ -910,8 +917,12 @@ fn signature(
     let Some((mut items, first)) = found else {
         return;
     };
+    let (mut rest, mut items): (Vec<Item>, Vec<Item>) = items
+        .drain(..)
+        .partition(|i| is_bow(&i.text()) && !words::is_place(&i.text()));
     reader::people_at_end(front, &mut items, known);
-    let rest = restore(&items.iter().filter(|i| !i.used).cloned().collect::<Vec<_>>());
+    rest.extend(items.into_iter().filter(|i| !i.used));
+    let rest = restore(&rest);
     let mut left = Vec::new();
     for block in rest {
         match &block {
