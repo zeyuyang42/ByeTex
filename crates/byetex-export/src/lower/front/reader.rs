@@ -208,6 +208,20 @@ pub fn read(
             }
         }
     }
+    // What would be a summary is the text itself, if there is no other.
+    let opening = |(tag, item): (&Tag, &Item)| {
+        *tag == Tag::Abstract && item.from_body && item.line().is_some_and(|l| lead(l).is_none())
+    };
+    if !known.closed && !tags.contains(&Tag::Body) && front.abstract_.is_empty() {
+        let first = tags.iter().zip(items.iter()).position(opening);
+        if let Some(first) = first.filter(|&i| !tags[..i].contains(&Tag::Abstract)) {
+            for (tag, item) in tags[first..].iter_mut().zip(&items[first..]) {
+                if item.from_body {
+                    *tag = Tag::Body;
+                }
+            }
+        }
+    }
     let start = tags
         .iter()
         .position(|t| *t == Tag::Body)
@@ -915,6 +929,10 @@ fn bylines(people: &mut People, found: Vec<(String, String)>) {
 /// `North College (Bee, Dee); Old Museum (Fay)` or `A. Bee (a@x.org), North
 /// College; C. Dee, Old Museum`: the names tell who works where.
 fn by_name(people: &mut People, line: &str) -> bool {
+    // `{ann.bee, cid.dee}@x.org`
+    if line.contains('{') {
+        return false;
+    }
     let parts: Vec<&str> = line
         .split(';')
         .map(|p| p.trim().trim_end_matches('.'))

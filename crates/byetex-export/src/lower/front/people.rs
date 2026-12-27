@@ -668,7 +668,9 @@ pub fn persons(body: &[Inline]) -> Vec<Person> {
             if let Some(last) = out.last_mut() {
                 last.marks.append(&mut current.marks);
             }
-        } else if words::is_degree(text) || out.last().is_some_and(|p| goes_on(p, text)) {
+        } else if words::is_degree(text)
+            || words::is_membership(text)
+            || out.last().is_some_and(|p| goes_on(p, text)) {
             if let Some(last) = out.last_mut() {
                 last.author.name.push_str(&format!(", {text}"));
                 last.marks.append(&mut current.marks);
