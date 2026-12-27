@@ -271,7 +271,7 @@ fn words_in_other_scripts_have_their_language() {
             "of \\foreignlanguage{russian}{Москва-Сити}, the",
             "word \\foreignlanguage{greek}{λόγος} and",
             // Code has no language, so its letters find the encoding alone.
-            "\\@tfor\\letter:=\\CYRK\\cyrd\\cyro\\do",
+            "\\@tfor\\letter:=\\CYRD\\CYRK\\CYRO\\cyrd\\cyro\\do",
         ],
     );
     let plain = run("arxiv", "Nothing foreign, only an $alpha$ and a β.").tex;
