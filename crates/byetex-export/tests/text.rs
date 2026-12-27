@@ -437,3 +437,17 @@ fn words_from_right_to_left_are_drawn_whole() {
         .any(|a| a.path == "figures/letters.pdf"));
     assert!(export.warnings.iter().any(|w| w.contains("XeLaTeX")));
 }
+
+#[test]
+fn numbered_claims_keep_their_number_in_lncs() {
+    let body =
+        "#let t(n, body) = block[*Claim #n.* #emph(body)]\n#t(1)[A is small.]\n#t(2)[B is not.]";
+    let tex = run("lncs", body).tex;
+    has(
+        &tex,
+        &[
+            "\\newtheorem{claimenv}{Claim}",
+            "\\begin{claimenv}\nA is small.",
+        ],
+    );
+}

@@ -192,7 +192,9 @@ impl Plan {
         if self.envs.iter().any(|e| e.name == name) {
             name = crate::lower::theorem::slug(&t.word);
         }
-        if super::class::is_taken(self.class, &name) {
+        // llncs prints no numbers for claims.
+        let bare = self.class == "llncs" && name == "claim" && t.numbered;
+        if bare || super::class::is_taken(self.class, &name) {
             name.push_str("env");
         }
         while self.envs.iter().any(|e| e.name == name) {
