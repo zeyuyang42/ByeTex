@@ -114,7 +114,10 @@ pub fn close(raw: Vec<Raw>, around: Env) -> Group {
     let tex = if name == "substack" {
         format!("\\substack{{{}}}", lines.join(" \\\\ "))
     } else {
-        format!("\\begin{{{name}}} {} \\end{{{name}}}", lines.join(" \\\\ "))
+        format!(
+            "\\begin{{{name}}}{}\\end{{{name}}}",
+            super::matrix::rows(&lines)
+        )
     };
     let height = rows.len() as f32 * 1.3 * scale(around.size);
     Group {
@@ -885,6 +888,12 @@ fn text(ctx: &mut Ctx, content: &str, styles: StyleChain, out: &mut Out) {
     if content.is_empty() {
         return;
     }
+    if let Some((sign, number)) = comparison(content) {
+        if let Some(item) = character(sign, &[], styles) {
+            out.push(Raw::Item(Box::new(item)));
+            return text(ctx, number, styles, out);
+        }
+    }
     let unit = scale(size);
     let italic = styles.get(EquationElem::italic).or(Some(false));
     let bold = styles.get(EquationElem::bold) || Look::of(styles).bold;
@@ -1043,6 +1052,22 @@ fn figures(content: &str, before: &Out) -> Option<String> {
         last = c;
     }
     Some(tex)
+}
+
+/// `"< 0.001"`, as statistics are pasted into a formula.
+fn comparison(content: &str) -> Option<(char, &str)> {
+    let mut chars = content.trim().chars();
+    let sign = chars
+        .next()
+        .filter(|c| matches!(c, '<' | '>' | '=' | '≤' | '≥' | '≈' | '∼'))?;
+    let number = chars.as_str().trim_start();
+    let digits = number.trim_start_matches(['−', '-']);
+    let fits = digits.starts_with(|c: char| c.is_ascii_digit())
+        && digits.ends_with(|c: char| c.is_ascii_digit())
+        && digits
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, '.' | ','));
+    fits.then_some((sign, number))
 }
 
 /// Words as LaTeX text; signs in them are set as maths.

@@ -637,9 +637,31 @@ fn highlights_and_typewriter_text() {
             "\\highlight{AAFFAA}{marked words}",
             "\\texttt{HOLD\\_ON}",
             "\nA paragraph all in one font.",
-            "\nA long passage",
+            "\\definecolor{marker}{HTML}{FFFE69}\n\\sethlcolor{marker}",
+            "\n\\hl{A long passage",
         ],
     );
+    assert!(!out.warnings.iter().any(|w| w.contains("Highlighting")));
+}
+
+#[test]
+fn long_highlights_break_over_lines() {
+    let out = run(
+        "ieee",
+        "#highlight[A long passage that is marked from its first word to its very last: 5% of it, é too.]\n\n\
+         #highlight(fill: aqua)[Another long passage that is marked from its first word to its very last word.]\n\n\
+         #highlight[A long passage with $x + y$ in it that is marked from its first word to its very last word.]",
+    );
+    has(
+        &out.tex,
+        &[
+            "\\IfFileExists{soulutf8.sty}{\\usepackage{soulutf8}}{}",
+            "\\hl{A long passage that is marked from its first word to its very last: 5\\% of it, é too.}",
+            "{\\sethlcolor{marker7FDBFF}\\hl{Another long",
+            "\nA long passage with $x + y$ in it",
+        ],
+    );
+    assert_eq!(out.tex.matches("providecommand{\\hl}").count(), 1);
     assert!(out.warnings.iter().any(|w| w.contains("Highlighting")));
 }
 

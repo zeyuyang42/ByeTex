@@ -473,3 +473,43 @@ fn packages_only_when_needed() {
         assert!(fancy.contains(package), "{package}\n{fancy}");
     }
 }
+
+#[test]
+fn the_source_reads_as_typed_by_hand() {
+    check(
+        "by-hand",
+        &[
+            ("p#[]\"< 0.001\"", "p < 0.001"),
+            ("a, quad quad b", "a, \\qquad b"),
+            ("x = - kappa y", "x = -\\kappa y"),
+            ("e^(- kappa h)", "e^{-\\kappa h}"),
+            ("a + - b", "a + -b"),
+            ("sum_(i=1)^n (a_i + b)", "\\sum_{i=1}^n (a_i + b)"),
+            ("log_2(x)", "\\log_2(x)"),
+            ("integral_a^b (f + g)", "\\int_a^b (f + g)"),
+            ("y thin | thin theta", "y \\,|\\, \\theta"),
+            ("f( dot, x)", "f(\\cdot, x)"),
+            ("c?(x)^d", "c?(x)^d"),
+            ("integral f dif tau", "\\int f \\,\\mathrm{d}\\tau"),
+            ("x \"if\" w , y", "x \\text{ if } w, y"),
+            ("x^#smallcaps[Ab]", "x^{\\textsc{Ab}}"),
+            ("(dif f)/(dif x)", "\\frac{\\mathrm{d}f}{\\mathrm{d}x}"),
+            (
+                "(a/b)(c/d)",
+                "\\left( \\frac{a}{b} \\right) \\left( \\frac{c}{d} \\right)",
+            ),
+        ],
+    );
+    let tex = body(
+        "by-hand-rows",
+        "$ A = mat(cos k, 0, 1; 0, sin k, 0; 1, 0, tan k), quad b = vec(1, 2) $",
+    );
+    assert!(
+        tex.contains("\\begin{pmatrix}\n\\cos k & 0 & 1 \\\\\n0 & \\sin k & 0 \\\\\n"),
+        "{tex}"
+    );
+    assert!(
+        tex.contains("\\begin{pmatrix} 1 \\\\ 2 \\end{pmatrix}"),
+        "{tex}"
+    );
+}

@@ -237,6 +237,42 @@ impl Writer<'_> {
         }
     }
 
+    /// Highlighted words that may run over several lines.
+    fn marked(&mut self, c: Color, body: &str) -> String {
+        // The plain package cannot take accents before version 3.
+        let package = match body.is_ascii() {
+            true => "soul",
+            false => "soulutf8",
+        };
+        let loading = |package: &str| {
+            format!(
+                "\\IfFileExists{{{package}.sty}}{{\\usepackage{{{package}}}}}{{}}\n\
+                 \\providecommand{{\\hl}}[1]{{#1}}\n\\providecommand{{\\sethlcolor}}[1]{{}}"
+            )
+        };
+        let (plain, wide) = (loading("soul"), loading("soulutf8"));
+        match self.preamble.iter().position(|l| *l == plain) {
+            Some(at) if package == "soulutf8" => self.preamble[at] = wide,
+            Some(_) => {}
+            None if self.preamble.contains(&wide) => {}
+            None => self.define(&loading(package)),
+        }
+        let color = format!("{:02X}{:02X}{:02X}", c.r, c.g, c.b);
+        // The first colour is the usual one.
+        let first = "\\definecolor{marker}{HTML}{";
+        let usual = format!("{first}{color}}}\n\\sethlcolor{{marker}}");
+        if !self.preamble.iter().any(|l| l.starts_with(first)) {
+            self.define(&usual);
+        }
+        if self.preamble.contains(&usual) {
+            return format!("\\hl{{{body}}}");
+        }
+        self.define(&format!(
+            "\\definecolor{{marker{color}}}{{HTML}}{{{color}}}"
+        ));
+        format!("{{\\sethlcolor{{marker{color}}}\\hl{{{body}}}}}")
+    }
+
     fn inline(&mut self, inline: &Inline, before: &str, out: &mut String) {
         match inline {
             Inline::Text(text) => {
@@ -320,12 +356,17 @@ impl Writer<'_> {
             Inline::Highlight(c, b) => {
                 let body = self.nested(b, before, out);
                 // A coloured box does not break over lines.
-                if crate::write::measure::math(&body) > 15.0 {
-                    self.warn("Highlighting of longer passages is left out.");
+                let long = crate::write::measure::math(&body) > 15.0;
+                if long && !only_words(&body) {
+                    self.warn("Highlighting of longer passages is left out where they hold more than words.");
                     out.push_str(&body);
                     return;
                 }
                 self.need("xcolor");
+                if long {
+                    out.push_str(&self.marked(*c, &body));
+                    return;
+                }
                 self.define(
                     "\\newcommand{\\highlight}[2]{{\\setlength{\\fboxsep}{1pt}\\colorbox[HTML]{#1}{#2}}}",
                 );
@@ -946,4 +987,17 @@ fn is_long_formula(out: &str) -> bool {
 fn is_light(c: Color) -> bool {
     let sum = 299 * u32::from(c.r) + 587 * u32::from(c.g) + 114 * u32::from(c.b);
     sum > 225_000
+}
+
+/// Whether LaTeX text holds nothing but words and signs.
+fn only_words(tex: &str) -> bool {
+    let mut chars = tex.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if !matches!(chars.next(), Some('%' | '&' | '#' | '_' | '$')) => return false,
+            '{' | '}' | '$' | '\n' => return false,
+            _ => {}
+        }
+    }
+    true
 }

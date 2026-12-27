@@ -108,18 +108,32 @@ fn lines(cells: &[Vec<Vec<Group>>]) -> Vec<String> {
         .collect()
 }
 
-/// `[` right after `\\` would be read as a length.
-fn rows(lines: &[String]) -> String {
-    let mut out = String::new();
+/// What stands between `\begin{…}` and `\end{…}`. Every row has its own line in
+/// the source unless all of it is short.
+pub fn rows(lines: &[String]) -> String {
+    let length: usize = lines.iter().map(String::len).sum();
+    let tall = match lines.len() {
+        0..=2 => length > 60,
+        3..=4 => length > 20,
+        _ => true,
+    };
+    let (edge, end) = if tall {
+        ("\n", " \\\\\n")
+    } else {
+        (" ", " \\\\ ")
+    };
+    let mut out = edge.to_string();
     for (i, line) in lines.iter().enumerate() {
         if i > 0 {
-            out.push_str(" \\\\ ");
+            out.push_str(end);
         }
+        // `[` right after `\\` would be read as a length.
         if i > 0 && (line.starts_with('[') || line.starts_with('*')) {
             out.push_str("{}");
         }
         out.push_str(line);
     }
+    out.push_str(edge);
     out
 }
 
@@ -193,12 +207,12 @@ fn matrix(
     let fenced = (open.is_some(), close.is_some());
     let tex = match (plain, small, known) {
         (true, false, Some(name)) => {
-            format!("\\begin{{{name}}} {} \\end{{{name}}}", rows(&text))
+            format!("\\begin{{{name}}}{}\\end{{{name}}}", rows(&text))
         }
         _ => {
             let table = if plain {
                 let name = if small { "smallmatrix" } else { "matrix" };
-                format!("\\begin{{{name}}} {} \\end{{{name}}}", rows(&text))
+                format!("\\begin{{{name}}}{}\\end{{{name}}}", rows(&text))
             } else {
                 let mut spec = String::new();
                 for (c, &subs) in shape.iter().enumerate() {
@@ -228,7 +242,7 @@ fn matrix(
                         line.push_str(" \\\\ \\hline");
                     }
                 }
-                let table = format!("\\begin{{array}}{{{spec}}} {} \\end{{array}}", rows(&text));
+                let table = format!("\\begin{{array}}{{{spec}}}{}\\end{{array}}", rows(&text));
                 if small {
                     format!("{{\\scriptstyle {table}}}")
                 } else {
@@ -365,7 +379,7 @@ pub fn cases(
     let tex = if equations {
         let text: Vec<String> = text.iter().map(|t| t.replacen(" & ", " &", 1)).collect();
         format!(
-            "\\left{} \\begin{{aligned}} {} \\end{{aligned}} \\right{}",
+            "\\left{} \\begin{{aligned}}{}\\end{{aligned}} \\right{}",
             side(open),
             rows(&text),
             side(close)
@@ -375,7 +389,7 @@ pub fn cases(
         format!("\\begin{{cases}}\n{body}\n\\end{{cases}}")
     } else {
         format!(
-            "\\left{} \\begin{{array}}{{@{{}}{}@{{}}}} {} \\end{{array}} \\right{}",
+            "\\left{} \\begin{{array}}{{@{{}}{}@{{}}}}{}\\end{{array}} \\right{}",
             side(open),
             "l".repeat(columns),
             rows(&text),
