@@ -1074,6 +1074,14 @@ fn typed_marks(text: &str) -> Inlines {
 /// `1. North University; 2. South College`, or all in brackets, with the
 /// numbers raised.
 fn counted(body: &Inlines) -> Option<Inlines> {
+    // `1. North College；2. South College`, where the first number was read
+    // as that of a list.
+    if let [Inline::Super(b), Inline::Text(rest)] = body.as_slice() {
+        if squeeze(&plain(b)) == "1" && rest.contains("2") {
+            let whole = vec![Inline::Text(format!("1. {}", rest.trim_start()))];
+            return counted(&whole).filter(|parts| parts.len() > 2);
+        }
+    }
     // `(1) North College`, whatever comes behind.
     if let [Inline::Text(line), rest @ ..] = body.as_slice() {
         let mark = line
@@ -1216,6 +1224,15 @@ pub fn marked_parts(body: &Inlines) -> Vec<(Option<String>, Inlines)> {
         .map(|(mark, part)| (mark, text::trim(part, &[',', ';'])))
         .filter(|(_, part)| !text::is_blank(part))
         .collect();
+    // `ᵃNorth College; and ᵇSouth College`
+    let last = out.len().saturating_sub(1);
+    for (_, part) in &mut out[..last] {
+        if let Some(Inline::Text(t)) = part.last_mut() {
+            if let Some(rest) = t.strip_suffix(" and").or(t.strip_suffix(" und")) {
+                *t = rest.trim_end_matches([',', ';', ' ']).to_string();
+            }
+        }
+    }
     if let [(mark @ None, part)] = out.as_mut_slice() {
         // The mark is plain text.
         let line = plain(part);
@@ -1496,8 +1513,8 @@ pub fn marked(
         }
         if equal {
             // `Equal contribution. Order decided by lot.`
-            let more: Vec<&str> = bare
-                .split(". ")
+            let more: Vec<&str> = words::sentences(&bare)
+                .into_iter()
                 .filter(|s| !words::says_equal(s) && !people::only_filler(s))
                 .collect();
             if more.is_empty() || who.is_empty() {

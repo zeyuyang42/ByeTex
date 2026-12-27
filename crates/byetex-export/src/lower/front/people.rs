@@ -1075,7 +1075,7 @@ pub fn read_note(person: &mut Person, people_affiliations: &mut Vec<(Affiliation
     };
     // The parts that say more than who to write to.
     let mut left = Vec::new();
-    for sentence in rest.split(". ") {
+    for sentence in words::sentences(&rest) {
         let sentence = sentence.trim().trim_end_matches(['.', ':', ',', ';', ' ']);
         // `Address for correspondence: …; email:`
         let whole = sentence;

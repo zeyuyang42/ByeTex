@@ -271,6 +271,18 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
         .iter()
         .position(|t| *t == Tag::Body)
         .unwrap_or(items.len());
+    // The first line of a text without a heading, below all notes.
+    let mut start = start;
+    while start > 1
+        && looks[start - 1].ordinary
+        && !looks[start - 1].old
+        && matches!(tags[start - 1], Tag::Label | Tag::Note | Tag::Place | Tag::Names)
+        && tags[..start - 1].contains(&Tag::Abstract)
+    {
+        start -= 1;
+        tags[start] = Tag::Body;
+    }
+    let start = start;
     // No class takes a figure with a caption in its abstract.
     for (tag, item) in tags[..start].iter_mut().zip(items.iter()) {
         let floats = |f: &ir::Figure| f.caption.is_some() || f.label.is_some();
@@ -328,6 +340,13 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
     }
 
     let above = titles_above(items, &mut tags, start);
+    if std::env::var_os("BYETEX_LOOK").is_some() { for l in &looks { eprintln!("{}", format!("{l:?}").split(", ").filter(|p| !p.ends_with("false") && !p.ends_with("None")).collect::<Vec<_>>().join(", ")); } } // DEBUG
+    if std::env::var_os("BYETEX_TAGS").is_some() { // DEBUG
+        for (i, item) in items.iter().enumerate() { // DEBUG
+            let l = item.line(); // DEBUG
+            eprintln!("{i:3} {:9} {:4.1} {}{}{} par{} cell{:?} box{:?} {}", format!("{:?}", tags[i]), l.map_or(0.0, |l| l.size), if l.is_some_and(|l| l.bold) {"B"} else {"-"}, if item.centered {"C"} else {"-"}, if item.set_off {"S"} else {"-"}, item.par, item.cell, item.boxes, match &item.what { What::Block(b) => format!("[{}] {}", format!("{b:?}").chars().take(18).collect::<String>(), text::block_text(b)), _ => format!("h{:?} {}", l.and_then(|l| l.heading), item.text()) }.chars().take(150).collect::<String>().replace('\n', "/")); // DEBUG
+        } // DEBUG
+    } // DEBUG
     let mut other_title = Inlines::new();
     let title: Vec<usize> = first_run(&tags, items, Tag::Title);
     if joined(items, &title)
@@ -876,7 +895,9 @@ fn crowd(
             open = None;
             continue;
         }
-        if tag == Tag::Place && at < title {
+        // In a column beside the title the names come first.
+        let named = groups.iter().any(|g| g.at < at);
+        if tag == Tag::Place && at < title && !named {
             // The head of the letter: whose place it is shows at the end.
             letterhead.push(at);
             continue;

@@ -412,6 +412,18 @@ pub fn resolve(
     body.retain(|b| !matches!(b, Block::Par(line) if line.is_empty()));
     without_rules(&mut body);
     clean(&mut front, &mut body);
+    // The small print at the foot of the first page.
+    body.retain(|block| {
+        let Block::Par(line) = block else {
+            return true;
+        };
+        let told = words::is_permission(&squeeze(&plain(line)));
+        if told {
+            let lines = text::split(line, &|_| false, true);
+            front.asides.extend(lines.iter().map(|l| squeeze(&plain(l))));
+        }
+        !told
+    });
     let rights = venue::read(&mut front);
     if !rights.is_empty() {
         let list = shortened(rights.join("; "));

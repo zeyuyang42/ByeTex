@@ -63,7 +63,7 @@ fn corresponding(front: &Front, line: &str) -> Option<String> {
     let (_, rest) = words::emails(line);
     let phrase = rest
         .split(|c| {
-            matches!(c, ':' | '：' | ';' | '；' | ',' | '，' | '.' | '(')
+            matches!(c, ':' | '：' | ';' | '；' | ',' | '，' | '.' | '。' | '(')
                 || people::is_symbol_char(c)
         })
         .map(trimmed)
@@ -89,7 +89,7 @@ fn corresponding(front: &Front, line: &str) -> Option<String> {
 /// The whole sentence, because it may name what was equal.
 fn equal(line: &str) -> Option<String> {
     let line = page::leading_mark(line).1;
-    let sentence = line.split(". ").find(|s| words::says_equal(s))?.trim();
+    let sentence = words::sentences(&line).into_iter().find(|s| words::says_equal(s))?.trim();
     let sentence = sentence.trim_start_matches(|c: char| !c.is_alphanumeric());
     let short = sentence.split_whitespace().count() <= 20;
     short.then(|| match sentence.ends_with(['.', '!']) {

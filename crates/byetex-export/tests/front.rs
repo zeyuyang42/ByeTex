@@ -1544,3 +1544,35 @@ fn a_turkish_title_page() {
     assert_eq!(names(&p.front), ["Elif Karagöz", "Mehmet Çınar"]);
     assert_eq!(said(&p.front.abstract_), "Balıkçı tekneleri mavidir.\n");
 }
+
+#[test]
+fn authors_and_addresses_beside_the_title() {
+    let p = one("#grid(columns: (4.5cm, 1fr), gutter: 6mm, [#text(8pt)[*Authors*\\ Ann Bee#super[1]\\ Cid Dee#super[2]\\\n#v(2mm)\n\
+         *Affiliations*\\ #super[1] North University, Leeds, UK\\ #super[2] South Museum, Lyon, France\\\n#v(2mm)\n\
+         *Corresponding author*\\ Cid Dee\\ cid\\@south.org]],\n[#text(19pt)[*Why Shirts Button on Different Sides*]\n\n*Abstract*\\ Something short is shown here.])\n\n= One\nText.");
+    assert_eq!(words(&p.front.title), "Why Shirts Button on Different Sides");
+    assert_eq!(homes(&p, 0), ["North University, Leeds, UK"]);
+    assert_eq!(homes(&p, 1), ["South Museum, Lyon, France"]);
+    assert!(p.front.authors[1].corresponding);
+}
+
+#[test]
+fn the_small_print_of_a_proceedings_paper() {
+    let p = one("#align(center)[#text(16pt)[*A Fine Title*]\n\nAnn Bee]\n\n*Abstract---*Something short.\n\n= One\nText.\n\
+         #place(bottom)[#text(7pt)[Permission to make digital or hard copies of all or part of this work is granted without fee.]]");
+    // The converter says so in a note.
+    assert!(!format!("{:?}{:?}", p.body, p.front).contains("Permission"));
+}
+
+#[test]
+fn notes_by_initials_under_a_bold_summary() {
+    let p = one("#text(20pt)[*People smile less at self-checkout*]\n\n*Ann Bee#super[a,1] and Cid Dee#super[b,1,2]*\n\n\
+         #text(8pt)[#super[a]Department of Psychology, Harbour University; and #super[b]Institute for Retail, Brno]\n\n\
+         *Shoppers smile at cashiers. We filmed 1,900 shoppers in eight shops. At self-checkout they smiled a quarter as often as elsewhere.*\n\n\
+         #text(7pt)[#super[1]A.B. and C.D. contributed equally to this work.\\ #super[2]To whom correspondence may be addressed. Email: cid\\@inst.org.]\n\n\
+         Shops are changing.\n\n= Results\nText.");
+    assert_eq!(homes(&p, 0), ["Department of Psychology, Harbour University"]);
+    assert!(p.front.authors[0].equal_contribution && p.front.authors[1].equal_contribution);
+    assert_eq!(p.front.authors[1].email.as_deref(), Some("cid@inst.org"));
+    assert!(format!("{:?}", p.body).contains("Shops are changing"), "{:?}", p.front.asides);
+}

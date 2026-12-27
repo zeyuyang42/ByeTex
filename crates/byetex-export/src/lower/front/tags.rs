@@ -78,6 +78,8 @@ pub struct Look {
     pub places: usize,
     /// The paragraph before `Introduction.` typed in bold.
     pub summary: bool,
+    /// Set like the text of the paper.
+    pub ordinary: bool,
     /// Every name in it has initials.
     pub signed: bool,
     /// Set like the text of the paper, and how many paragraphs are.
@@ -230,7 +232,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 line.is_some() && words::is_talk(&i.text()) && tokens(&i.text()).len() >= 20
             };
             let below = |i: &Item| {
-                let line = i.line().filter(|l| !l.bold && lead(l).is_none());
+                let line = i.line().filter(|l| !l.bold && lead(l).is_none() && l.size > usual * 0.95);
                 i.from_body && line.is_some() && words::is_talk(&i.text())
             };
             let begins = below(item) && items[..at].iter().any(bold);
@@ -268,6 +270,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 places: own.count(),
                 summary,
                 signed: false,
+                ordinary: ordinary(item),
                 reference: words::is_reference(&text),
                 status: words::is_status(&super::page::leading_mark(&text).1),
                 orcid,

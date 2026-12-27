@@ -809,6 +809,16 @@ pub fn is_codes(text: &str) -> bool {
     }
 }
 
+/// The small print of the ACM and others at the foot of the first page.
+pub fn is_permission(text: &str) -> bool {
+    let words = tokens(text);
+    let line = words.iter().take(9).cloned().collect::<Vec<_>>().join(" ");
+    line.starts_with("permission to make digital or hard copies")
+        || line.starts_with("permission to copy")
+        || words.len() <= 25 && text.trim_start().starts_with('©')
+            && (line.contains("copyright held by") || text.contains("reserved"))
+}
+
 /// Whether some text tells who may do what with the paper.
 pub fn is_licence(text: &str) -> bool {
     let lower = text.to_lowercase();
@@ -1348,6 +1358,26 @@ pub fn is_citation(line: &str) -> bool {
     .any(|w| line.starts_with(w))
 }
 
+/// The sentences of a note; `S.Y. and` ends none.
+pub fn sentences(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    for (at, _) in text.match_indices(". ") {
+        let word = text[from..at].rsplit([' ', '(']).next().unwrap_or_default();
+        let letters = word.chars().filter(|c| c.is_alphabetic()).count();
+        let initials = letters > 0
+            && letters <= 3
+            && (letters == 1 || word.contains('.'))
+            && word.chars().all(|c| c.is_uppercase() || matches!(c, '.' | '-'));
+        if !initials {
+            out.push(&text[from..at]);
+            from = at + 2;
+        }
+    }
+    out.push(&text[from..]);
+    out
+}
+
 /// `Received` and the like alone.
 pub fn is_stage(word: &str) -> bool {
     let word = tokens(word).join(" ");
@@ -1411,7 +1441,8 @@ pub fn is_kind_of_text(line: &str) -> bool {
         "handled by ",
         "recommended by ",
     ];
-    if words_start(&whole, PEOPLE) && tokens(line).len() <= 12 {
+    let long = whole.contains(" approved ") || whole.contains(" accepted ");
+    if words_start(&whole, PEOPLE) && tokens(line).len() <= if long { 30 } else { 12 } {
         return true;
     }
     if words_start(&before, YEARS)
@@ -2846,7 +2877,7 @@ pub fn is_country(text: &str) -> bool {
 /// so that printing them one after the other gives back the line.
 pub fn affiliation(text: &str) -> Affiliation {
     let text = squeeze(text);
-    let text = text.trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';'));
+    let text = text.trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '·' | '|'));
     let whole = Affiliation {
         institution: text.to_string(),
         ..Default::default()
