@@ -1,4 +1,9 @@
 //! `byetex export`: Typst → LaTeX in a journal's class.
+//!
+//! A LaTeX paper goes through Typst: the converter writes a Typst project into
+//! a temporary folder, and that is exported.
+
+mod latex;
 
 use std::path::{Path, PathBuf};
 
@@ -59,21 +64,38 @@ pub fn run(args: Args) -> Result<()> {
         );
     }
 
-    let options = byetex_export::Options {
+    let target = out.join(format!("{stem}.tex"));
+    if let (Ok(a), Ok(b)) = (target.canonicalize(), input.canonicalize()) {
+        if a == b {
+            bail!(
+                "this would overwrite {}; choose another output folder",
+                input.display()
+            );
+        }
+    }
+
+    let mut options = byetex_export::Options {
         root: args.root,
         journal: args.journal,
         package_path: args.package_path,
     };
-    let export = byetex_export::export(&input, &options)?;
+    let is_latex = input
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("tex") || e.eq_ignore_ascii_case("ltx"));
+    let export = if is_latex {
+        latex::export(&input, &mut options)?
+    } else {
+        byetex_export::export(&input, &options)?
+    };
 
-    write_file(&out.join(format!("{stem}.tex")), export.tex.as_bytes())?;
+    write_file(&target, export.tex.as_bytes())?;
     for asset in &export.assets {
         write_file(&out.join(&asset.path), &asset.data)?;
     }
     for warning in &export.warnings {
         eprintln!("note: {warning}");
     }
-    println!("{}", out.join(format!("{stem}.tex")).display());
+    println!("{}", target.display());
     Ok(())
 }
 

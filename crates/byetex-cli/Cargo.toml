@@ -19,7 +19,7 @@ path = "src/main.rs"
 default = ["export"]
 # `byetex export`: Typst -> journal LaTeX. Builds the Typst compiler in, which
 # needs Rust 1.92; turn it off for a small binary that only converts.
-export = ["dep:byetex-export"]
+export = ["dep:byetex-export", "dep:tempfile"]
 
 [dependencies]
 anyhow.workspace = true
@@ -27,6 +27,8 @@ byetex-core = { path = "../byetex-core", version = "0.7.4" }
 byetex-export = { path = "../byetex-export", version = "0.7.4", optional = true }
 clap.workspace = true
 serde_json.workspace = true
+# `byetex export paper.tex` keeps the Typst project between its two steps here.
+tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true
