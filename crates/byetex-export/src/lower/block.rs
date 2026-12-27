@@ -468,6 +468,18 @@ pub fn block(
                             algorithm::shift(&mut inner, em(left, styles));
                         }
                     }
+                    let sides = elem.inset.get_cloned(styles);
+                    let side = |s: Option<_>| s.map_or(0.0, |s| em(s, styles));
+                    if !framed
+                        && side(sides.left).min(side(sides.right)) >= 0.5
+                        && is_quotation(ctx, &inner)
+                    {
+                        out.push(Block::Quote {
+                            body: inner,
+                            attribution: None,
+                        });
+                        return Ok(());
+                    }
                     let plain = framed || !boxed;
                     if !plain {
                         ctx.mark(out, BOX_OPEN);
@@ -510,7 +522,15 @@ pub fn block(
             algorithm::shift(&mut inner, em(elem.left.get(styles), styles));
         }
         ctx.mark(out, BOX_OPEN);
-        out.extend(inner);
+        let [left, right] =
+            [elem.left.get(styles), elem.right.get(styles)].map(|side| em(side, styles));
+        match left.min(right) >= 0.5 && is_quotation(ctx, &inner) {
+            true => out.push(Block::Quote {
+                body: inner,
+                attribution: None,
+            }),
+            false => out.extend(inner),
+        }
         ctx.mark(out, BOX_CLOSE);
     } else if let Some(elem) = child.to_packed::<ColumnsElem>() {
         out.extend(ctx.blocks(&elem.body, locator, styles)?);
@@ -665,6 +685,42 @@ fn whole_or(
 }
 
 /// What a block holds: a theorem, a box, or just its content.
+/// Whether text set in from both sides is a quotation: whole sentences without
+/// a head such as `Proof.`, and not on the title page.
+fn is_quotation(ctx: &Ctx, inner: &[Block]) -> bool {
+    use ir::Inline;
+    let said: String = inner
+        .iter()
+        .map(|b| match b {
+            Block::Par(body) => super::front::text::plain(body) + " ",
+            _ => String::new(),
+        })
+        .collect();
+    let Some(Block::Par(first)) = inner.first() else {
+        return false;
+    };
+    let mut shown = first
+        .iter()
+        .filter(|i| !matches!(i, Inline::Anchor(_)))
+        .skip_while(|i| matches!(i, Inline::Text(t) if t.trim().is_empty()));
+    let head = match shown.next() {
+        Some(Inline::Strong(_) | Inline::SmallCaps(_)) => true,
+        Some(Inline::Emph(b)) => {
+            shown.next().is_some()
+                && super::front::text::plain(b)
+                    .trim_end()
+                    .ends_with(['.', ':'])
+        }
+        _ => false,
+    };
+    !ctx.pseudocode
+        && !ctx.words_only
+        && ctx.watch.in_text()
+        && inner.iter().all(|b| matches!(b, Block::Par(_)))
+        && !head
+        && said.split_whitespace().count() >= 8
+}
+
 fn container(ctx: &Ctx, inner: Vec<Block>, framed: bool, out: &mut Vec<Block>) {
     if inner.is_empty() {
         return;

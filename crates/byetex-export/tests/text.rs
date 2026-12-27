@@ -1305,3 +1305,31 @@ fn a_typed_list_ends_the_acknowledgements() {
         &["\\end{acknowledgments}\n\n\\begin{thebibliography}"],
     );
 }
+
+#[test]
+fn text_set_in_from_both_sides_is_a_quotation() {
+    let said = "We look for the unconditioned everywhere, and only ever find things.";
+    let paper = |block: &str| {
+        text(
+            "ieee",
+            &format!("= One\nText.\n= Two\nNovalis notes:\n\n{block}\n\nThe second sentence."),
+        )
+    };
+    for block in [
+        format!("#pad(x: 2em)[{said}]"),
+        format!("#pad(left: 1.4em, right: .6em, block(above: .8em, text(9pt)[{said}]))"),
+        format!("#block(inset: (x: 1cm))[_{said}_]"),
+        format!("#block(inset: (left: 2em, right: 2em), width: 100%)[{said}\n\n--- Novalis]"),
+    ] {
+        has(&paper(&block), &["\\begin{quote}", "\\end{quote}"]);
+    }
+    for block in [
+        format!("#pad(left: 2em)[{said}]"),
+        format!("#pad(x: 2em)[*Assumption 1.* {said}]"),
+        "#pad(x: 2em)[A few words.]".to_string(),
+    ] {
+        assert!(!paper(&block).contains("\\begin{quote}"), "{block}");
+    }
+    let front = format!("#align(center)[*A Title*]\n#pad(x: 2em)[{said}]\n= One\nText.");
+    assert!(!text("ieee", &front).contains("\\begin{quote}"));
+}

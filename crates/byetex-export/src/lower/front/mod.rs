@@ -82,6 +82,11 @@ impl Watch {
         }
     }
 
+    /// Whether the title page is over for certain.
+    pub fn in_text(&self) -> bool {
+        self.headings >= 2 || !self.open
+    }
+
     /// The third real heading ends the watch: title and subtitle may be two.
     pub fn heading(&mut self, body: &[Inline]) {
         let word = plain(body);
