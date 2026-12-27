@@ -5,6 +5,7 @@ mod code;
 mod float;
 mod inline;
 mod measure;
+mod math;
 mod preamble;
 mod table;
 mod theorem;
@@ -44,6 +45,7 @@ pub struct Writer<'a> {
     panel: Option<f64>,
     /// Footnotes waiting for the end of the float or table they stand in.
     held_notes: Vec<String>,
+    equation_numbers: math::Numbering,
 }
 
 pub fn write(paper: &Paper, journal: &Journal) -> Export {
@@ -65,8 +67,10 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
         wide: false,
         panel: None,
         held_notes: Vec::new(),
+        equation_numbers: Default::default(),
     };
     w.name_labels();
+    w.number_equations();
     let front = (journal.front)(&mut w);
     let body = w.blocks(&paper.body);
     let has_bib = paper

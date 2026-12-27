@@ -1,7 +1,7 @@
 //! Block-level printing.
 
 use super::Writer;
-use crate::ir::{Align, Block, Equation, List};
+use crate::ir::{Align, Block, List};
 
 const SECTIONS: &[&str] = &[
     "section",
@@ -14,8 +14,18 @@ const SECTIONS: &[&str] = &[
 impl Writer<'_> {
     pub fn blocks(&mut self, blocks: &[Block]) -> String {
         let mut out = String::new();
-        for block in blocks {
+        let runs = super::math::lettered_runs(blocks);
+        for (i, block) in blocks.iter().enumerate() {
+            if runs.iter().any(|r| r.0 == i) {
+                while out.ends_with("\n\n") {
+                    out.pop();
+                }
+                out.push_str("\\begin{subequations}\n");
+            }
             self.block(block, &mut out);
+            if runs.iter().any(|r| r.1 == i) {
+                out.push_str("\\end{subequations}\n");
+            }
         }
         out
     }
@@ -40,6 +50,7 @@ impl Writer<'_> {
             Block::AppendixStart => {
                 out.push_str("\\appendix\n");
                 out.push_str(&self.theorems_in_appendix());
+                out.push_str(self.appendix_numbers());
                 out.push('\n');
             }
             Block::Par(body) => {
@@ -242,29 +253,6 @@ impl Writer<'_> {
         format!("[{}]", options.join(","))
     }
 
-    fn equation(&mut self, eq: &Equation, out: &mut String) {
-        // Text runs on around an equation, so no blank line before it.
-        while out.ends_with("\n\n") {
-            out.pop();
-        }
-        let label = match &eq.label {
-            Some(label) => format!("\\label{{{}}}", self.label(label)),
-            None => String::new(),
-        };
-        let star = if eq.numbered { "" } else { "*" };
-        let rows: Vec<_> = eq.rows.iter().map(|r| r.tex.as_str()).collect();
-        let body = if rows.len() > 1 || rows.iter().any(|r| r.contains('&')) {
-            format!(
-                "\\begin{{aligned}}\n{}\n\\end{{aligned}}",
-                rows.join(" \\\\\n")
-            )
-        } else {
-            rows.join("")
-        };
-        out.push_str(&format!(
-            "\\begin{{equation{star}}}{label}\n{body}\n\\end{{equation{star}}}\n"
-        ));
-    }
 }
 
 fn counter(depth: usize) -> &'static str {

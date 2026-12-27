@@ -1,0 +1,208 @@
+//! Equation numbers, and what a paper's own show rules did to them.
+
+use typst::diag::SourceResult;
+use typst::foundations::{NativeElement, Packed, StyleChain};
+use typst::introspection::{Counter, SplitLocator, TagElem};
+use typst::layout::{BlockBody, BlockElem};
+use typst::math::EquationElem;
+use typst::model::Numbering;
+use typst::routines::Pair;
+use typst_html::HtmlElem;
+
+use super::walk::Row;
+use crate::ir::{self, Block, Inline};
+use crate::lower::Ctx;
+
+/// The number Typst prints next to the equation.
+pub fn shown(
+    ctx: &mut Ctx,
+    elem: &Packed<EquationElem>,
+    numbering: &Numbering,
+    locator: &mut SplitLocator,
+    styles: StyleChain,
+) -> SourceResult<Option<String>> {
+    let Some(location) = elem.location() else {
+        return Ok(None);
+    };
+    let content = Counter::of(EquationElem::ELEM).display_at(
+        ctx.engine,
+        location,
+        styles,
+        numbering,
+        elem.span(),
+    )?;
+    let text = text_of(&ctx.inlines(&content, locator, styles)?);
+    Ok(Some(text.trim().to_string()).filter(|t| !t.is_empty()))
+}
+
+/// Break points of a row, shifted by the cells before them. Only the cell after
+/// the last alignment point can be broken without moving the others.
+pub fn row_breaks(row: &Row, tex: &str) -> Vec<ir::Break> {
+    let Some(last) = row.cells.last() else {
+        return Vec::new();
+    };
+    if row.cells.len() > 2 || !tex.ends_with(&last.tex) {
+        return Vec::new();
+    }
+    let at = tex.len() - last.tex.len();
+    let before: f32 = row.cells[..row.cells.len() - 1]
+        .iter()
+        .map(|c| c.extent.width)
+        .sum();
+    last.breaks
+        .iter()
+        .map(|b| ir::Break {
+            at: b.at + at,
+            width: b.width + (before * 1000.0) as u32,
+            kind: b.kind,
+        })
+        .collect()
+}
+
+/// The equation a wrapper from `engine` holds.
+fn wrapped<'a>(pair: &Pair<'a>) -> Option<&'a Packed<EquationElem>> {
+    let (content, styles) = pair;
+    if let Some(elem) = content.to_packed::<EquationElem>() {
+        return Some(elem);
+    }
+    if let Some(elem) = content.to_packed::<HtmlElem>() {
+        return elem.body.get_ref(*styles).as_ref()?.to_packed();
+    }
+    if let Some(elem) = content.to_packed::<BlockElem>() {
+        if let Some(BlockBody::Content(body)) = elem.body.get_ref(*styles) {
+            return body.to_packed();
+        }
+    }
+    None
+}
+
+/// The styles an equation is shown with, given what stands between its tags.
+/// The tag itself does not know the `show … : set …` rules for equations.
+pub fn styles_inside<'a>(shown: &[Pair<'a>]) -> Option<StyleChain<'a>> {
+    shown
+        .iter()
+        .find(|p| wrapped(p).is_some())
+        .map(|(_, styles)| *styles)
+}
+
+/// Lowers a tagged display equation, minding what a show rule made of it.
+pub fn lower(
+    ctx: &mut Ctx,
+    elem: &Packed<EquationElem>,
+    shown: &[Pair],
+    styles: StyleChain,
+    locator: &mut SplitLocator,
+) -> SourceResult<ir::Equation> {
+    let visible: Vec<&Pair> = shown.iter().filter(|(c, _)| !c.is::<TagElem>()).collect();
+    if let [only] = visible.as_slice() {
+        if wrapped(only).is_some_and(|inner| inner.location() == elem.location()) {
+            for (inner, _) in shown {
+                if let Some(tag) = inner.to_packed::<TagElem>() {
+                    ctx.tag(&tag.tag);
+                }
+            }
+            return super::display(ctx, elem, locator, only.1);
+        }
+    }
+
+    // A show rule put something of its own here. Read it for the numbers.
+    let mut eq = super::display(ctx, elem, locator, styles_inside(shown).unwrap_or(styles))?;
+    let blocks = crate::lower::block::blocks(ctx, shown, locator)?;
+    let mut inner = Vec::new();
+    let mut words = Vec::new();
+    collect(blocks, &mut inner, &mut words);
+    let numbers: Vec<String> = words.into_iter().filter(|w| is_number(w)).collect();
+    if !eq.numbered {
+        return Ok(eq);
+    }
+    if numbers.is_empty() {
+        match inner.as_slice() {
+            // The rule set the same equation again, perhaps without a number.
+            [one] => {
+                eq.numbered = one.numbered;
+                eq.number = one.number.clone();
+            }
+            // It drew the number in a way we cannot read, or there is none.
+            _ => {}
+        }
+        return Ok(eq);
+    }
+    let marked = eq.rows.iter().filter(|r| !r.numbered).count();
+    if numbers.len() == eq.rows.len() && eq.rows.len() > 1 {
+        eq.per_row = true;
+        eq.rows.iter_mut().for_each(|r| r.numbered = true);
+    } else if eq.rows.len() > 1 && numbers.len() + marked == eq.rows.len() {
+        eq.per_row = true;
+    } else if eq.rows.len() > 1 && numbers.len() == labelled(&eq) {
+        eq.per_row = true;
+        for row in &mut eq.rows {
+            row.numbered = row.label.is_some();
+        }
+    } else {
+        eq.number = numbers.into_iter().next();
+        return Ok(eq);
+    }
+    let mut numbers = numbers.into_iter();
+    for row in eq.rows.iter_mut().filter(|r| r.numbered) {
+        row.number = numbers.next();
+    }
+    Ok(eq)
+}
+
+fn labelled(eq: &ir::Equation) -> usize {
+    eq.rows.iter().filter(|r| r.label.is_some()).count()
+}
+
+/// `(1)`, `(2.3)`, `(A.4)`, `(5b)`, `[6]`, `(7')`.
+fn is_number(text: &str) -> bool {
+    let inner = text.trim();
+    let bare = inner.trim_matches(|c| "()[]".contains(c));
+    (bare.len() < inner.len() || bare.chars().all(|c| c.is_ascii_digit()))
+        && !bare.is_empty()
+        && bare.len() < 9
+        && bare
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".-–'′*".contains(c))
+        && (bare.chars().any(|c| c.is_ascii_digit()) || bare.len() < 4)
+}
+
+fn collect(blocks: Vec<Block>, equations: &mut Vec<ir::Equation>, words: &mut Vec<String>) {
+    for block in blocks {
+        match block {
+            Block::Equation(eq) => equations.push(eq),
+            Block::Par(body) => words.push(text_of(&body)),
+            Block::Align(_, body) | Block::Boxed(body) => collect(body, equations, words),
+            Block::Table(table) => {
+                for cell in table.rows.into_iter().flat_map(|r| r.cells) {
+                    collect(cell.body, equations, words);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+pub fn text_of(inlines: &[Inline]) -> String {
+    let mut out = String::new();
+    for inline in inlines {
+        match inline {
+            Inline::Text(t) => out.push_str(t),
+            Inline::Strong(b)
+            | Inline::Emph(b)
+            | Inline::SmallCaps(b)
+            | Inline::Underline(b)
+            | Inline::Strike(b)
+            | Inline::Sub(b)
+            | Inline::Super(b)
+            | Inline::Colored(_, b)
+            | Inline::Highlight(b)
+            | Inline::Quoted(b)
+            | Inline::Link { body: b, .. }
+            | Inline::Jump { body: b, .. } => out.push_str(&text_of(b)),
+            Inline::Math(t) => out.push_str(t),
+            Inline::NoBreakSpace => out.push(' '),
+            _ => {}
+        }
+    }
+    out
+}

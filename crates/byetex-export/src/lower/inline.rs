@@ -65,7 +65,10 @@ pub fn inlines(ctx: &mut Ctx, pairs: &[Pair], locator: &mut SplitLocator) -> Sou
         let Some(end) = elem.location().and_then(|loc| end_of(pairs, i, loc)) else {
             continue;
         };
-        element(ctx, &elem, pairs[end].1, locator, &mut out)?;
+        let styles = super::math::styles_inside(&pairs[i..end])
+            .filter(|_| elem.is::<EquationElem>())
+            .unwrap_or(pairs[end].1);
+        element(ctx, &elem, styles, locator, &mut out)?;
         for (inner, _) in &pairs[i..=end] {
             if let Some(tag) = inner.to_packed::<TagElem>() {
                 ctx.tag(&tag.tag);
@@ -81,6 +84,9 @@ pub fn inlines(ctx: &mut Ctx, pairs: &[Pair], locator: &mut SplitLocator) -> Sou
             if let Some(elem) = started(child) {
                 if is_semantic(elem) {
                     if let Some(end) = elem.location().and_then(|loc| end_of(pairs, i + 1, loc)) {
+                        let styles = super::math::styles_inside(&pairs[i + 1..end])
+                            .filter(|_| elem.is::<EquationElem>())
+                            .unwrap_or(styles);
                         element(ctx, elem, styles, locator, &mut out)?;
                         for (inner, _) in &pairs[i + 1..=end] {
                             if let Some(tag) = inner.to_packed::<TagElem>() {
@@ -207,11 +213,7 @@ pub fn element(
     } else if let Some(elem) = child.to_packed::<EquationElem>() {
         if elem.block.get(styles) {
             let eq = super::math::display(ctx, elem, locator, styles)?;
-            let rows: Vec<_> = eq.rows.into_iter().map(|r| r.tex).collect();
-            out.push(Inline::Math(format!(
-                "\\displaystyle {}",
-                rows.join(" \\quad ")
-            )));
+            out.push(Inline::Math(super::math::in_line(&eq)));
         } else {
             out.push(Inline::Math(super::math::inline(
                 ctx, elem, locator, styles,
@@ -287,11 +289,7 @@ pub fn flatten(blocks: Vec<crate::ir::Block>) -> Inlines {
             Block::Theorem(theorem) => flatten(theorem.body),
             Block::Grid(grid) => flatten(grid.cells.into_iter().flat_map(|c| c.body).collect()),
             Block::Graphic(graphic) => vec![Inline::Graphic(graphic)],
-            Block::Equation(eq) => eq
-                .rows
-                .into_iter()
-                .map(|r| Inline::Math(r.tex.replace('&', "")))
-                .collect(),
+            Block::Equation(eq) => vec![Inline::Math(super::math::in_line(&eq))],
             Block::Code { text, .. } => vec![Inline::Code(text)],
             Block::List(list) => list
                 .items

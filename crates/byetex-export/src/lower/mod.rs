@@ -67,6 +67,8 @@ pub struct Ctx<'a, 'e> {
     pub sections: usize,
     /// Share of the text column that is available here.
     pub share: f64,
+    /// See [`ir::Paper::math_parts`].
+    pub math_parts: Vec<ir::Inlines>,
 }
 
 /// The visible text properties we turn into markup.
@@ -132,6 +134,7 @@ pub fn document(
         pseudocode: false,
         sections: 0,
         share: 1.0,
+        math_parts: Vec::new(),
     };
     let mut info = DocumentInfo::default();
     info.populate(styles);
@@ -161,6 +164,7 @@ pub fn document(
             .map_or(0.0, |(_, styles)| graphic::column_width(*styles)),
         lang: info.locale.unwrap_or_default().rfc_3066().to_string(),
         warnings: std::mem::take(&mut ctx.warnings),
+        math_parts: std::mem::take(&mut ctx.math_parts),
     };
     Ok((paper, ctx.nodes))
 }
