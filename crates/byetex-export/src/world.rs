@@ -12,7 +12,9 @@ use typst::text::{Font, FontBook};
 use typst::utils::LazyHash;
 use typst::{Library, World};
 use typst_kit::files::{FileLoader, FileStore, FsRoot};
-use typst_kit::fonts::{self, FontStore};
+#[cfg(any(feature = "embedded-fonts", not(target_arch = "wasm32")))]
+use typst_kit::fonts;
+use typst_kit::fonts::FontStore;
 
 use crate::{Error, Options, Project};
 
@@ -70,15 +72,17 @@ impl ExportWorld {
             .map(|(path, data)| (path, Bytes::new(data)))
             .collect();
 
-        let mut fonts = FontStore::new();
-        for (path, data) in &files {
+        let is_font = |path: &str| {
             let ext = path.rsplit('.').next().unwrap_or_default();
-            if ["ttf", "otf", "ttc", "otc"].contains(&ext.to_ascii_lowercase().as_str()) {
-                fonts.extend(Font::iter(data.clone()).map(|font| {
-                    let info = font.info().clone();
-                    (font, info)
-                }));
-            }
+            ["ttf", "otf", "ttc", "otc"].contains(&ext.to_ascii_lowercase().as_str())
+        };
+        let own = files.iter().filter(|(path, _)| is_font(path));
+        let mut fonts = FontStore::new();
+        for data in own.map(|(_, data)| data).chain(&project.fonts) {
+            fonts.extend(Font::iter(data.clone()).map(|font| {
+                let info = font.info().clone();
+                (font, info)
+            }));
         }
         let project_root = Root::Memory(Arc::new(files), String::new());
         let files = Files {
@@ -95,9 +99,10 @@ impl ExportWorld {
     fn with(
         files: Files,
         main: VirtualPath,
-        mut fonts: FontStore,
+        #[allow(unused_mut)] mut fonts: FontStore,
         today: Option<Datetime>,
     ) -> Self {
+        #[cfg(feature = "embedded-fonts")]
         fonts.extend(fonts::embedded());
         Self {
             library: LazyHash::new(crate::engine::library()),

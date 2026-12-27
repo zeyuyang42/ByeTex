@@ -26,6 +26,8 @@ pub mod write;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub use typst::foundations::Bytes;
+
 /// What to export and how.
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -56,6 +58,8 @@ pub struct Project {
     pub files: BTreeMap<String, Vec<u8>>,
     /// Path of the main file.
     pub main: String,
+    /// Font files to fall back on, after those among the files.
+    pub fonts: Vec<Bytes>,
     /// Year, month and day. Needed where there is no clock.
     pub today: Option<(i32, u8, u8)>,
 }

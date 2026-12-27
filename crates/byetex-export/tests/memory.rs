@@ -14,6 +14,7 @@ fn project(files: &[(&str, &str)]) -> Project {
             .map(|(path, text)| (path.to_string(), text.as_bytes().to_vec()))
             .collect(),
         main: files[0].0.into(),
+        fonts: Vec::new(),
         today: Some((2026, 5, 4)),
     }
 }
@@ -39,6 +40,7 @@ fn memory_and_disk_give_the_same_latex() {
         Project {
             files,
             main: "my paper/paper.typ".into(),
+            fonts: Vec::new(),
             today: None,
         },
         "ieee",

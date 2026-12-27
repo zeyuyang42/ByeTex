@@ -11,8 +11,24 @@
 //! `journal`), and one part per message.
 
 use std::cell::RefCell;
+use std::io::Read;
+use std::sync::LazyLock;
 
-use byetex_export::{Error, Project};
+use byetex_export::{Bytes, Error, Project};
+
+/// Typst's own fonts, unpacked on first use; see `build.rs`.
+static FONTS: LazyLock<Vec<Bytes>> = LazyLock::new(|| {
+    let packed: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fonts.br"));
+    let mut all = Vec::new();
+    let mut fonts = Vec::new();
+    let unpacked = brotli_decompressor::Decompressor::new(packed, 1 << 16).read_to_end(&mut all);
+    let mut rest = &all[..];
+    while unpacked.is_ok() {
+        let Some(font) = part(&mut rest) else { break };
+        fonts.push(Bytes::new(font.to_vec()));
+    }
+    fonts
+});
 
 thread_local! {
     static REQUEST: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
@@ -59,7 +75,11 @@ pub extern "C" fn run() -> usize {
 pub extern "C" fn journals() -> usize {
     let mut parts = Parts::default();
     for j in byetex_export::journals::all() {
-        parts.text(j.id).text(j.name).text(j.publisher).text(j.class);
+        parts
+            .text(j.id)
+            .text(j.name)
+            .text(j.publisher)
+            .text(j.class);
     }
     reply(parts.0)
 }
@@ -109,6 +129,7 @@ fn parse(mut request: &[u8]) -> Option<(String, Project)> {
     let date = text(&mut request)?;
     let mut project = Project {
         main: text(&mut request)?,
+        fonts: FONTS.clone(),
         today: day(&date),
         ..Project::default()
     };
@@ -159,6 +180,11 @@ impl Parts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_fonts_are_all_there() {
+        assert_eq!(FONTS.len(), 17);
+    }
 
     #[test]
     fn a_request_and_its_answer() {

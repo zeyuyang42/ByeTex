@@ -17,8 +17,13 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-byetex-export = { path = "../byetex-export" }
+brotli-decompressor = "5"
+byetex-export = { path = "../byetex-export", default-features = false }
 comemo = "0.5"
+
+[build-dependencies]
+brotli = "8"
+typst-assets = { version = "=0.15.1", features = ["fonts"] }
 
 [profile.release]
 opt-level = "z"
@@ -26,3 +31,10 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Packing the fonts takes minutes without it.
+[profile.release.build-override]
+opt-level = 3
+
+[profile.dev.build-override]
+opt-level = 3
