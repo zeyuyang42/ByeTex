@@ -951,6 +951,23 @@ pub fn translations(front: &mut ir::Front, items: &mut [Item], reading: &Reading
                 .windows(start.len().max(1))
                 .any(|w| w == start)
         });
+        // `Abstract. — The title in English. We show that …`
+        let all = text::words(&rest);
+        let mut inside = None;
+        if place.is_none() {
+            for (n, block) in front.abstract_[..end].iter().enumerate().skip(1) {
+                let own: Vec<String> = text::block_words(block)
+                    .into_iter()
+                    .skip(1)
+                    .take(6)
+                    .collect();
+                let at = all.windows(own.len().max(1)).position(|w| w == own);
+                if let Some(from) = at.filter(|a| (3..=30).contains(a) && own.len() == 6) {
+                    inside = Some((n, from));
+                }
+            }
+        }
+        let place = place.or(inside.map(|(n, _)| n));
         let Some(place) = place.filter(|p| *p > 0) else {
             // These belong to the paper's own language, or to nothing here.
             keywords.clear();
@@ -982,6 +999,20 @@ pub fn translations(front: &mut ir::Front, items: &mut [Item], reading: &Reading
         } else if let Some(title) = other.take() {
             let line = vec![Inline::Strong(title.clone())];
             front.abstract_.insert(place, Block::Par(line));
+        } else if let Some((_, count)) = inside {
+            let whole = plain(&rest);
+            let end = whole
+                .char_indices()
+                .map(|(i, c)| i + c.len_utf8())
+                .find(|&i| {
+                    tokens(&whole[..i]).len() == count
+                        && !whole[i..].starts_with(char::is_alphanumeric)
+                });
+            let title = squeeze(&whole[..end.unwrap_or(0)]);
+            if !title.is_empty() {
+                let line = vec![Inline::Strong(vec![Inline::Text(title)])];
+                front.abstract_.insert(place, Block::Par(line));
+            }
         }
     }
     if let Some(title) = other {

@@ -1573,7 +1573,8 @@ pub fn is_kind_of_text(line: &str) -> bool {
         "vitenskapelig artikkel",
     ];
     let whole = tokens(line).join(" ");
-    if WHOLE.contains(&whole.as_str()) {
+    let blind = whole.contains("blind review") || whole.contains("blind peer review");
+    if WHOLE.contains(&whole.as_str()) || blind && !whole.contains("anonym") && whole.len() < 80 {
         return true;
     }
     let words = tokens(line);
@@ -2966,8 +2967,18 @@ pub fn is_with(text: &str) -> Option<(&str, &str)> {
 pub fn works_at(text: &str) -> Option<String> {
     let verb = text.split_whitespace().next()?;
     const VERBS: &[&str] = &[
-        "is", "was", "are", "teaches", "works", "studies", "leads", "directs", "holds", "runs",
-        "researches", "writes",
+        "is",
+        "was",
+        "are",
+        "teaches",
+        "works",
+        "studies",
+        "leads",
+        "directs",
+        "holds",
+        "runs",
+        "researches",
+        "writes",
     ];
     if !VERBS.contains(&verb) {
         return None;
@@ -2986,7 +2997,10 @@ pub fn works_at(text: &str) -> Option<String> {
             break;
         }
     }
-    while out.last().is_some_and(|w| w.starts_with(char::is_lowercase)) {
+    while out
+        .last()
+        .is_some_and(|w| w.starts_with(char::is_lowercase))
+    {
         out.pop();
     }
     let place = out.join(" ");

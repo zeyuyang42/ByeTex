@@ -997,6 +997,11 @@ fn leftovers(
         let line = match &item.what {
             What::Line(line) => line.clone(),
             What::Block(Block::Rule) => continue,
+            // The versions of the old text, with their dates.
+            What::Block(block @ Block::Table(_)) if is_versions(block) => {
+                aside(front, &squeeze(&text::block_text(block)));
+                continue;
+            }
             What::Block(block) => {
                 let own = !by_template || item.from_body || {
                     let words = text::block_words(block);
@@ -1117,6 +1122,22 @@ fn leftovers(
         }
     }
     out
+}
+
+/// `v2 | 2025-10-19 | second year of data`: a small table of dates.
+fn is_versions(block: &Block) -> bool {
+    let words = text::block_words(block);
+    let line = text::block_text(block);
+    let first = |w: &str| {
+        let number = w.trim_start_matches(['v', 'V']);
+        number.len() < w.len() && number.starts_with(|c: char| c.is_ascii_digit())
+    };
+    words.len() <= 80
+        && (line.split_whitespace().filter(|w| first(w)).count() > 1
+            || line.to_lowercase().contains("version"))
+        && words
+            .iter()
+            .any(|w| w.len() == 4 && (w.starts_with("19") || w.starts_with("20")))
 }
 
 /// A header or footer without its page number; empty if nothing else is there.
@@ -1342,6 +1363,11 @@ fn hidden_fields(front: &mut ir::Front) {
 }
 
 fn aside(front: &mut ir::Front, line: &str) {
+    // `[iii]`: the sign of a note.
+    let sign = line.chars().count() <= 6 && line.starts_with(['[', '(']);
+    if sign && line.ends_with([']', ')']) {
+        return;
+    }
     if !front.asides.iter().any(|a| a == line) {
         front.asides.push(line.to_string());
     }

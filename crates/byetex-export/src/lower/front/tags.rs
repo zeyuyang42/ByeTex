@@ -244,9 +244,9 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 || bold(item) && items[at + 1..].iter().any(below);
             // `Introduction:` over `Methods:` belongs to the abstract.
             let parted = opens_part(line)
-                && next.and_then(Item::line).is_some_and(|l| {
-                    opens_part(l) && !starts_paper(&plain(&l.body)) && !l.bold
-                });
+                && next
+                    .and_then(Item::line)
+                    .is_some_and(|l| opens_part(l) && !starts_paper(&plain(&l.body)) && !l.bold);
             let opened = first(item) && at > 0 && unlabelled(&items[at - 1]);
             let orcid = words::orcid(&text).is_some() || words::orcids(&text).next().is_some();
             let (mails, rest) = super::page::line_mails(&line.body);
@@ -327,7 +327,9 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
         .collect();
     // `& Dai` goes on with the list.
     for look in looks.iter_mut().filter(|l| l.count <= 4) {
-        let joins = ["& ", "and ", "und ", "et "].iter().any(|w| look.text.starts_with(w));
+        let joins = ["& ", "and ", "und ", "et "]
+            .iter()
+            .any(|w| look.text.starts_with(w));
         if joins && look.names > 0.3 {
             look.names = look.names.max(0.95);
         }
@@ -386,8 +388,21 @@ fn romanised(items: &[Item], looks: &mut [Look]) {
 /// `Kisumu Road` below `The Old Brewery` is nobody.
 fn roads(items: &[Item], looks: &mut [Look]) {
     const KINDS: &[&str] = &[
-        "road", "street", "avenue", "lane", "drive", "square", "court", "way", "boulevard",
-        "terrace", "crescent", "highway", "park", "hill", "gate",
+        "road",
+        "street",
+        "avenue",
+        "lane",
+        "drive",
+        "square",
+        "court",
+        "way",
+        "boulevard",
+        "terrace",
+        "crescent",
+        "highway",
+        "park",
+        "hill",
+        "gate",
     ];
     for at in 1..items.len() {
         let above = &looks[at - 1];

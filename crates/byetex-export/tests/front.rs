@@ -1619,3 +1619,108 @@ fn a_town_below_the_house_in_a_stack() {
     assert_eq!(homes(&p, 1), ["Lapland College, Rovaniemi, Finland"]);
     assert!(p.front.authors[0].corresponding && !p.front.authors[1].corresponding);
 }
+
+const BELOW: &str = "\n\n*Abstract.* We looked at thirty bridges and found that most of them were red.\n\n= One\nText.";
+
+#[test]
+fn ids_in_brackets_behind_names() {
+    let p = one(&format!(
+        "#align(center)[#text(14pt)[*A Fine Title*]\n\nAnn Bee#super[1]#super[\\[0000-0000-2145-9930\\]], Cid Dee#super[1,2]#super[\\[0000-0000-7781-0042\\]], and \\\n Eva Fox#super[2]#super[\\[0000-0000-3310-556X\\]]\n\n#super[1] North University, Oslo\\ #super[2] South College, Lyon]{BELOW}"
+    ));
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee", "Eva Fox"]);
+    assert_eq!(
+        p.front.authors[2].orcid.as_deref(),
+        Some("0000-0000-3310-556X")
+    );
+    assert_eq!(homes(&p, 1).len(), 2);
+}
+
+#[test]
+fn the_title_is_larger_than_the_name_of_the_journal() {
+    let p = one(&format!(
+        "#grid(columns: (1fr, auto), text(12pt)[limits in Soil Science], text(7pt)[DOI 10.5555/x.2026.1])\n\n#text(20pt)[*Worms avoid loud ground*]\n\nAnn Bee#super[1], Cid Dee#super[1]\n\n#super[1] North University, Oslo{BELOW}"
+    ));
+    assert_eq!(words(&p.front.title), "Worms avoid loud ground");
+    assert!(p.front.asides.iter().any(|a| a.contains("Soil Science")));
+}
+
+#[test]
+fn the_running_head_is_not_the_title() {
+    let p = one(&format!(
+        "#set page(header: align(center, text(8pt)[*Bandits for Bus Drivers: Learning Routes*]))\n#place(top, scope: \"parent\", float: true, align(center)[#text(14pt)[*Bandits for Bus Drivers: \\ Learning Routes*]\n\n*Ann Bee*#super[1] #h(1.5em) *Cid Dee*#super[2]\n\n#super[1] North University, Oslo\\ #super[2] South College, Lyon]){BELOW}"
+    ));
+    assert_eq!(
+        words(&p.front.title),
+        "Bandits for Bus Drivers: Learning Routes"
+    );
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+}
+
+#[test]
+fn addresses_joined_by_bars() {
+    let p = one(&format!(
+        "#align(center)[#text(16pt)[*Bread*]\n\nAnn Bee · Cid Dee\n\nNorth College, Oslo\n\n#text(7pt)[ann.bee | c.dee \\@ north.example.org]]{BELOW}"
+    ));
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+    assert_eq!(
+        p.front.authors[0].email.as_deref(),
+        Some("ann.bee@north.example.org")
+    );
+    assert_eq!(
+        p.front.authors[1].email.as_deref(),
+        Some("c.dee@north.example.org")
+    );
+}
+
+#[test]
+fn a_street_is_nobody() {
+    let p = one(&format!(
+        "#text(16pt)[*A Fine Title*]\n\n*Dr Ann Bee* \\ North College \\ Oslo \\ E-mail: ann\\@north.org\n\nMs Cid Dee \\ Violins Ltd \\ Unit 3, The Old Brewery \\ Kisumu Road \\ Port Callum PC1 1AA \\ Scotland \\ E-mail: shop\\@violins.org{BELOW}"
+    ));
+    assert_eq!(p.front.authors.len(), 2, "{:?}", names(&p.front));
+    assert!(homes(&p, 1)[0].contains("Kisumu Road"));
+    assert_eq!(
+        p.front.authors[1].email.as_deref(),
+        Some("shop@violins.org")
+    );
+}
+
+#[test]
+fn a_sentence_about_the_author() {
+    let p = one(&format!(
+        "#text(24pt)[*Moss Is Not a Problem*]\n\n#text(11pt)[*Ann Bee*] \\ #text(8pt)[is a botanist at the Nordic Wetland Trust and gardens badly.]{BELOW}"
+    ));
+    assert_eq!(homes(&p, 0), ["Nordic Wetland Trust"]);
+    assert!(p.front.authors[0]
+        .note
+        .as_ref()
+        .is_some_and(|n| words(n).contains("gardens badly")));
+}
+
+#[test]
+fn two_scripts_for_one_person() {
+    let p = one(&format!(
+        "#text(20pt)[Honey and Thyme]\n#line(length: 40%)\n#stack(dir: ttb, spacing: 9pt, [Σπύρος Αγγελινάρας / _Spyros Angelinaras_ #super[α]], [Ann Bee #super[β]])\n\n#text(9pt)[#super[α] University of the Sea Islands, Nisaki \\ #super[β] North College, Oslo]{BELOW}"
+    ));
+    assert_eq!(
+        names(&p.front),
+        ["Σπύρος Αγγελινάρας (Spyros Angelinaras)", "Ann Bee"]
+    );
+    assert_eq!(homes(&p, 1), ["North College, Oslo"]);
+}
+
+#[test]
+fn a_table_of_versions_is_no_part_of_the_text() {
+    let p = one(&format!(
+        "#text(17pt)[*A Report on Grass*]\n\nAnn Bee, North College, Oslo\n\n#table(columns: 2, [v1 2025-03-02], [first version], [v2 2025-10-19], [more data]){BELOW}"
+    ));
+    assert!(
+        p.front.asides.iter().any(|a| a.contains("2025-10-19")),
+        "{:?}",
+        p.front.asides
+    );
+    assert!(!p
+        .body
+        .iter()
+        .any(|b| matches!(b, byetex_export::ir::Block::Table(_))));
+}
