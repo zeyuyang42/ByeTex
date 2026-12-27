@@ -91,13 +91,31 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
         .collect();
     assets.extend(paper.bib.iter().map(|b| Asset {
         path: b.name.clone(),
-        data: b.text.clone().into_bytes(),
+        data: match journal.class {
+            "ascelike" => with_addresses(&b.text).into_bytes(),
+            _ => b.text.clone().into_bytes(),
+        },
     }));
     Export {
         tex,
         assets,
         warnings: w.warnings,
     }
+}
+
+/// ascelike.bst stops at a thesis without an address, but takes an empty one.
+fn with_addresses(bib: &str) -> String {
+    let entry = |entry: &str| {
+        let thesis = entry.starts_with("phdthesis{") || entry.starts_with("mastersthesis{");
+        match entry.split_once(",\n") {
+            Some((key, fields)) if thesis && !fields.contains("\n  address = ") => {
+                format!("{key},\n  address = {{}},\n{fields}")
+            }
+            _ => entry.to_string(),
+        }
+    };
+    let entries: Vec<String> = bib.split("\n@").map(entry).collect();
+    entries.join("\n@")
 }
 
 impl<'a> Writer<'a> {
