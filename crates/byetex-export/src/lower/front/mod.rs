@@ -127,6 +127,7 @@ pub fn resolve(
         authors: split_names(&info.author),
         closed: end < body.len(),
         heading_title: lone,
+        template: by_template,
     };
     // With a complete template call the author's text holds no title page.
     let whole = by_template && !front.abstract_.is_empty();
@@ -287,6 +288,31 @@ fn fall_back(front: &mut ir::Front, info: &DocumentInfo, known: &Known) {
 
 /// Footnotes on the title are thanks; how the title looks is not our matter.
 fn settle(front: &mut ir::Front) {
+    for word in ["Dated: ", "Dated ", "Date: ", "Datum: ", "Fecha: "] {
+        if let Some(Inline::Text(t)) = front.date.first_mut() {
+            if let Some(rest) = t.strip_prefix(word) {
+                *t = rest.to_string();
+            }
+        }
+    }
+    // `[500]Computer systems~Widgets`, ACM's classes, printed after the keywords.
+    let mut classes = Vec::new();
+    for keyword in &mut front.keywords {
+        let class = plain(keyword)
+            .find("[500]")
+            .or(plain(keyword).find("[300]"));
+        if let (Some(at), [Inline::Text(t), rest @ ..]) = (class, &mut keyword[..]) {
+            if at < t.len() {
+                let mut tail = vec![Inline::Text(t.split_off(at))];
+                tail.extend(rest.iter().cloned());
+                t.truncate(t.trim_end().len());
+                keyword.truncate(1);
+                classes.push(tail);
+            }
+        }
+    }
+    front.unplaced.extend(classes);
+    front.keywords.retain(|k| !text::is_blank(k));
     let title = std::mem::take(&mut front.title);
     let mut kept = Vec::new();
     for inline in text::unstyled(text::trim(title, &[])) {
@@ -485,12 +511,15 @@ fn leftovers(
                     match block {
                         // A list of highlights reads well as text, too.
                         Block::List(list) if by_template => {
+                            let mut all = Inlines::new();
                             for entry in &list.items {
-                                texts.push((
-                                    text::one_line(super::inline::flatten(entry.body.clone())),
-                                    false,
-                                ));
+                                if !all.is_empty() {
+                                    all.push(Inline::Break);
+                                }
+                                let line = super::inline::flatten(entry.body.clone());
+                                all.extend(text::one_line(line));
                             }
+                            texts.push((all, false));
                         }
                         block => out.push(block.clone()),
                     }
@@ -598,6 +627,12 @@ fn clean(front: &mut ir::Front, body: &mut Vec<Block>) {
             }
         }
     };
+    // An abstract set in bold as a whole: the class does that, or does not.
+    for block in &mut front.abstract_ {
+        if let Block::Par(body) = block {
+            *body = text::unbold(std::mem::take(body));
+        }
+    }
     text::visit(body, &mut sweep);
     text::visit(&mut front.abstract_, &mut sweep);
     for line in [&mut front.title, &mut front.subtitle, &mut front.date] {

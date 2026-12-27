@@ -34,10 +34,7 @@ pub fn read(text: &str) -> Option<(String, Vec<Entry>)> {
         })
         .collect();
     // Data that an entry takes from another one.
-    let all: HashMap<String, Entry> = entries
-        .iter()
-        .map(|e| (e.key.clone(), e.clone()))
-        .collect();
+    let all: HashMap<String, Entry> = entries.iter().map(|e| (e.key.clone(), e.clone())).collect();
     for entry in &mut entries {
         inherit(entry, &all, 0);
     }
@@ -105,10 +102,34 @@ fn inherit(entry: &mut Entry, all: &HashMap<String, Entry>, depth: usize) {
 
 /// What only a reference manager wants to know.
 const PRIVATE: &[&str] = &[
-    "file", "langid", "langidopts", "options", "ids", "timestamp", "owner", "date-added",
-    "date-modified", "creationdate", "modificationdate", "groups", "sortkey", "presort",
-    "sortname", "sorttitle", "sortyear", "shorthand", "hyphenation", "related", "relatedtype",
-    "relatedstring", "entryset", "gender", "execute", "crossref", "xref", "bdsk-file-1",
+    "file",
+    "langid",
+    "langidopts",
+    "options",
+    "ids",
+    "timestamp",
+    "owner",
+    "date-added",
+    "date-modified",
+    "creationdate",
+    "modificationdate",
+    "groups",
+    "sortkey",
+    "presort",
+    "sortname",
+    "sorttitle",
+    "sortyear",
+    "shorthand",
+    "hyphenation",
+    "related",
+    "relatedtype",
+    "relatedstring",
+    "entryset",
+    "gender",
+    "execute",
+    "crossref",
+    "xref",
+    "bdsk-file-1",
 ];
 
 fn settle(entry: &mut Entry) {
@@ -123,8 +144,9 @@ fn settle(entry: &mut Entry) {
     let had_type = entry.kind.clone();
     let kind = match had_type.as_str() {
         "article" | "book" | "booklet" | "inbook" | "incollection" | "inproceedings" | "manual"
-        | "mastersthesis" | "misc" | "phdthesis" | "proceedings" | "techreport"
-        | "unpublished" => had_type.as_str(),
+        | "mastersthesis" | "misc" | "phdthesis" | "proceedings" | "techreport" | "unpublished" => {
+            had_type.as_str()
+        }
         "conference" => "inproceedings",
         "mvbook" | "collection" | "mvcollection" | "reference" | "mvreference" => "book",
         "mvproceedings" => "proceedings",
@@ -336,13 +358,19 @@ pub fn visited(entry: &mut Entry, seen: Option<&str>) {
 /// The bare identifier.
 pub fn doi(text: &str) -> String {
     let text = value::url(text);
-    let bare = ["https://doi.org/", "http://doi.org/", "https://dx.doi.org/", "http://dx.doi.org/", "doi:"]
-        .iter()
-        .find_map(|p| {
-            text.get(..p.len())
-                .filter(|start| start.eq_ignore_ascii_case(p))
-                .map(|_| text[p.len()..].to_string())
-        });
+    let bare = [
+        "https://doi.org/",
+        "http://doi.org/",
+        "https://dx.doi.org/",
+        "http://dx.doi.org/",
+        "doi:",
+    ]
+    .iter()
+    .find_map(|p| {
+        text.get(..p.len())
+            .filter(|start| start.eq_ignore_ascii_case(p))
+            .map(|_| text[p.len()..].to_string())
+    });
     bare.unwrap_or(text)
 }
 
@@ -436,7 +464,11 @@ fn pieces(entry: &mut Entry, had_type: &str) {
     if matches!(entry.kind.as_str(), "inproceedings" | "proceedings") {
         let event = entry.take("eventtitle");
         let place = entry.take("venue");
-        let slot = if entry.kind == "proceedings" { "title" } else { "booktitle" };
+        let slot = if entry.kind == "proceedings" {
+            "title"
+        } else {
+            "booktitle"
+        };
         entry.offer(slot, event.unwrap_or_default());
         entry.offer("address", place.unwrap_or_default());
     }
@@ -485,7 +517,11 @@ fn pieces(entry: &mut Entry, had_type: &str) {
                 parts.extend(entry.take("number"));
             }
             for name in ["publisher", "organization", "institution"] {
-                parts.extend(entry.take(name).filter(|p| Some(p.as_str()) != entry.get("author")));
+                parts.extend(
+                    entry
+                        .take(name)
+                        .filter(|p| Some(p.as_str()) != entry.get("author")),
+                );
             }
             parts.extend(version);
             if had_type != "patent" {
@@ -526,9 +562,26 @@ fn pieces(entry: &mut Entry, had_type: &str) {
 /// Author, title and place first, whatever came later at the end.
 fn order(entry: &mut Entry) {
     const FIRST: &[&str] = &[
-        "author", "title", "journal", "booktitle", "editor", "series", "school", "institution",
-        "howpublished", "publisher", "organization", "address", "edition", "volume", "number",
-        "chapter", "pages", "year", "month", "day",
+        "author",
+        "title",
+        "journal",
+        "booktitle",
+        "editor",
+        "series",
+        "school",
+        "institution",
+        "howpublished",
+        "publisher",
+        "organization",
+        "address",
+        "edition",
+        "volume",
+        "number",
+        "chapter",
+        "pages",
+        "year",
+        "month",
+        "day",
     ];
     entry
         .fields

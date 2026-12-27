@@ -120,20 +120,30 @@ fn entry(key: String, work: &Mapping) -> Entry {
     match bib_kind {
         "phdthesis" | "mastersthesis" => {
             out.offer("school", organization.or(publisher).unwrap_or_default());
-            if !["phd", "doctoral", "master"].iter().any(|w| genre.to_lowercase().starts_with(w)) {
+            if !["phd", "doctoral", "master"]
+                .iter()
+                .any(|w| genre.to_lowercase().starts_with(w))
+            {
                 out.offer("type", genre);
             }
         }
         "techreport" => {
             // The style asks for an institution; the author may be one.
-            out.offer("institution", organization.or(publisher).unwrap_or_default());
+            out.offer(
+                "institution",
+                organization.or(publisher).unwrap_or_default(),
+            );
             out.offer("type", genre);
         }
         "misc" => {
-            let who: Vec<String> = [Some(genre).filter(|g| !g.is_empty()), publisher, organization]
-                .into_iter()
-                .flatten()
-                .collect();
+            let who: Vec<String> = [
+                Some(genre).filter(|g| !g.is_empty()),
+                publisher,
+                organization,
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
             out.offer("howpublished", who.join(", "));
         }
         "article" => {}
@@ -163,7 +173,10 @@ fn entry(key: String, work: &Mapping) -> Entry {
         super::biblatex::date(&mut out, &date);
     }
     for level in &levels {
-        numbers(&mut out, level.get("serial-number").or_else(|| level.get("serial")));
+        numbers(
+            &mut out,
+            level.get("serial-number").or_else(|| level.get("serial")),
+        );
         for name in ["doi", "isbn", "issn"] {
             out.offer(name, level.get(name).and_then(scalar).unwrap_or_default());
         }

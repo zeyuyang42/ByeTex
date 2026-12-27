@@ -170,7 +170,10 @@ impl Cleaner {
 
     fn command_name(&self, at: usize) -> String {
         let rest = self.chars.get(at + 1..).unwrap_or_default();
-        let word: String = rest.iter().take_while(|c| c.is_ascii_alphabetic()).collect();
+        let word: String = rest
+            .iter()
+            .take_while(|c| c.is_ascii_alphabetic())
+            .collect();
         if word.is_empty() {
             rest.first().map(char::to_string).unwrap_or_default()
         } else {
@@ -573,7 +576,10 @@ pub fn protect(title: &str) -> String {
             t.starts_with(char::is_lowercase) && t.chars().count() > 4 && !LINKING.contains(&&*t)
         })
         .count();
-    let large = words.iter().filter(|w| !w.first && is_capital(&text(w))).count();
+    let large = words
+        .iter()
+        .filter(|w| !w.first && is_capital(&text(w)))
+        .count();
     let sentence = small >= 2 && small * 2 > large || small >= 1 && large == 0;
     let german = small >= 1 && title.split(' ').any(|w| GERMAN.contains(&w));
     let keep: Vec<&Word> = words
@@ -604,15 +610,65 @@ pub fn protect(title: &str) -> String {
 
 /// Longer words that stay small in a title with capitals.
 const LINKING: &[&str] = &[
-    "about", "above", "across", "after", "against", "along", "among", "around", "before", "behind",
-    "below", "beneath", "beside", "between", "beyond", "during", "inside", "outside", "since",
-    "their", "through", "throughout", "toward", "towards", "under", "until", "using", "versus",
-    "where", "which", "while", "within", "without",
+    "about",
+    "above",
+    "across",
+    "after",
+    "against",
+    "along",
+    "among",
+    "around",
+    "before",
+    "behind",
+    "below",
+    "beneath",
+    "beside",
+    "between",
+    "beyond",
+    "during",
+    "inside",
+    "outside",
+    "since",
+    "their",
+    "through",
+    "throughout",
+    "toward",
+    "towards",
+    "under",
+    "until",
+    "using",
+    "versus",
+    "where",
+    "which",
+    "while",
+    "within",
+    "without",
 ];
 
 const GERMAN: &[&str] = &[
-    "der", "die", "das", "und", "eine", "einer", "eines", "von", "zur", "zum", "für", "mit", "des",
-    "Der", "Die", "Das", "Eine", "Zur", "Zum", "Über", "im", "f{\\\"u}r", "{\\\"U}ber",
+    "der",
+    "die",
+    "das",
+    "und",
+    "eine",
+    "einer",
+    "eines",
+    "von",
+    "zur",
+    "zum",
+    "für",
+    "mit",
+    "des",
+    "Der",
+    "Die",
+    "Das",
+    "Eine",
+    "Zur",
+    "Zum",
+    "Über",
+    "im",
+    "f{\\\"u}r",
+    "{\\\"U}ber",
 ];
 
 /// Whether the full stop at `at` is inside something like `S.P.D.E.`.
@@ -644,7 +700,9 @@ fn words(title: &str) -> Vec<Word> {
                 }
                 end - at
             }
-            '$' => title[at + 1..].find('$').map_or(title.len() - at, |i| i + 2),
+            '$' => title[at + 1..]
+                .find('$')
+                .map_or(title.len() - at, |i| i + 2),
             '\\' => {
                 let name = title[at + 1..]
                     .find(|c: char| !c.is_ascii_alphabetic())
@@ -717,9 +775,11 @@ fn letters(word: &str) -> impl Iterator<Item = char> + '_ {
 
 fn is_capital(word: &str) -> bool {
     letters(word).next().is_some_and(char::is_uppercase)
-        || ["{\\AA}", "{\\AE}", "{\\OE}", "{\\O}", "{\\L}", "{\\DJ}", "{\\TH}"]
-            .iter()
-            .any(|l| word.starts_with(l))
+        || [
+            "{\\AA}", "{\\AE}", "{\\OE}", "{\\O}", "{\\L}", "{\\DJ}", "{\\TH}",
+        ]
+        .iter()
+        .any(|l| word.starts_with(l))
 }
 
 /// Whether the author protected some words by hand.

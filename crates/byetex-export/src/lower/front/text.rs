@@ -276,6 +276,27 @@ pub fn unstyled(mut body: Inlines) -> Inlines {
     body
 }
 
+/// Takes bold off a line that has no other text.
+pub fn unbold(body: Inlines) -> Inlines {
+    let all = body.iter().any(|i| matches!(i, Inline::Strong(_)))
+        && body.iter().all(|i| match i {
+            Inline::Strong(_) | Inline::Math(_) | Inline::NoBreakSpace | Inline::Anchor(_) => true,
+            Inline::Text(t) => t.trim().is_empty(),
+            _ => false,
+        });
+    if !all {
+        return body;
+    }
+    let mut out = Inlines::new();
+    for inline in body {
+        match inline {
+            Inline::Strong(b) => out.extend(b),
+            other => out.push(other),
+        }
+    }
+    crate::lower::inline::tidy(out)
+}
+
 /// Calls `f` on every run of text in `blocks`, inside out.
 pub fn visit(blocks: &mut Vec<Block>, f: &mut dyn FnMut(&mut Inlines)) {
     visit_lines(blocks, &mut |body| visit_inlines(body, f));

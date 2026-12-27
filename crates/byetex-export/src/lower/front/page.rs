@@ -288,6 +288,8 @@ pub struct Known {
     pub closed: bool,
     /// The first heading is the title.
     pub heading_title: bool,
+    /// A template call gave the title, so it names a subtitle too.
+    pub template: bool,
 }
 
 /// Reads the page into `front`; marks the items that it used.
@@ -841,6 +843,7 @@ fn crowd(front: &mut ir::Front, items: &mut [Item], known: &Known) {
                     && next_is_names
                     && cell.is_none()
                     && front.subtitle.is_empty()
+                    && !known.template
                     && !matches_known(&text, known)
                     && looks_subtitle(line)
                 {
@@ -862,6 +865,7 @@ fn crowd(front: &mut ir::Front, items: &mut [Item], known: &Known) {
             }
             if !any_author {
                 if front.subtitle.is_empty()
+                    && !known.template
                     && at == 0
                     && !words::is_place(&text)
                     && !text.contains('@')

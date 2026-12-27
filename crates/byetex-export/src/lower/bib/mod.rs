@@ -126,8 +126,19 @@ fn month(text: &str) -> Option<&'static str> {
     }
     let start: String = text.chars().take(3).collect();
     let full = [
-        "january", "february", "march", "april", "may", "june", "july", "august", "september",
-        "october", "november", "december", "sept",
+        "january",
+        "february",
+        "march",
+        "april",
+        "may",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+        "sept",
     ];
     let whole = text.trim_end_matches('.');
     (whole.len() == 3 || full.contains(&whole))
@@ -205,6 +216,14 @@ pub fn finish(paper: &mut ir::Paper) {
             out.push_str(&entry.print());
         }
         file.text = out;
+    }
+    for block in &mut paper.body {
+        if let Block::References(items) = block {
+            for item in items {
+                let key = safe_key(&item.key, &mut keys);
+                names.insert(std::mem::replace(&mut item.key, key.clone()), key);
+            }
+        }
     }
     names.retain(|old, new| old != new);
     if !names.is_empty() {
