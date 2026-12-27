@@ -223,3 +223,23 @@ fn asce_theses_have_an_address() {
     let bib = String::from_utf8_lossy(&bib.data);
     assert_eq!(bib.matches("address = {}").count(), 1, "{bib}");
 }
+
+#[test]
+fn ams_titles_can_have_accents() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("paper.typ");
+    let mut run = |title: &str| {
+        std::fs::write(
+            &path,
+            format!("#set document(title: [{title}])\n#title()\n= One\nText."),
+        )
+        .unwrap();
+        let options = byetex_export::Options {
+            journal: "ams".into(),
+            ..Default::default()
+        };
+        byetex_export::export(&path, &options).unwrap().tex
+    };
+    assert!(run("Le « corps »").contains("\\usepackage{textcase}"));
+    assert!(!run("The body").contains("textcase"));
+}

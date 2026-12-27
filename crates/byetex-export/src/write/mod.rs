@@ -106,12 +106,23 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
             data: a.data.clone(),
         })
         .collect();
-    assets.extend(paper.bib.iter().map(|b| Asset {
-        path: b.name.clone(),
-        data: match journal.class {
-            "ascelike" => with_addresses(&b.text).into_bytes(),
-            _ => b.text.clone().into_bytes(),
-        },
+    assets.extend(paper.bib.iter().map(|b| {
+        Asset {
+            path: b.name.clone(),
+            data: match journal.class {
+                "ascelike" => with_fields(
+                    &b.text,
+                    &[("phdthesis", "address"), ("mastersthesis", "address")],
+                )
+                .into_bytes(),
+                _ if journal.bib_style == "rsc" => with_fields(
+                    &b.text,
+                    &[("article", "pages"), ("techreport", "institution")],
+                )
+                .into_bytes(),
+                _ => b.text.clone().into_bytes(),
+            },
+        }
     }));
     Export {
         tex,
@@ -120,16 +131,24 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
     }
 }
 
-/// ascelike.bst stops at a thesis without an address, but takes an empty one.
-fn with_addresses(bib: &str) -> String {
+/// Adds fields as empty ones where they are missing: some bibliography styles
+/// stop at an entry without them.
+fn with_fields(bib: &str, needed: &[(&str, &str)]) -> String {
     let entry = |entry: &str| {
-        let thesis = entry.starts_with("phdthesis{") || entry.starts_with("mastersthesis{");
-        match entry.split_once(",\n") {
-            Some((key, fields)) if thesis && !fields.contains("\n  address = ") => {
-                format!("{key},\n  address = {{}},\n{fields}")
+        let Some((kind, _)) = entry.split_once('{') else {
+            return entry.to_string();
+        };
+        let kind = kind.trim_start_matches('@');
+        let mut entry = entry.to_string();
+        for (_, field) in needed.iter().filter(|(k, _)| *k == kind) {
+            if entry.contains(&format!("\n  {field} = ")) {
+                continue;
             }
-            _ => entry.to_string(),
+            if let Some(at) = entry.find(",\n") {
+                entry.insert_str(at + 1, &format!("\n  {field} = {{}},"));
+            }
         }
+        entry
     };
     let entries: Vec<String> = bib.split("\n@").map(entry).collect();
     entries.join("\n@")
@@ -295,6 +314,9 @@ impl Writer<'_> {
             self.journal.class,
             "acmart"
                 | "amsart"
+                | "amsproc"
+                | "aomart"
+                | "smfart"
                 | "apa7"
                 | "ijmart"
                 | "philosophersimprint"

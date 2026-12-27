@@ -124,6 +124,20 @@ impl Writer<'_> {
         if uses("\\includegraphics") {
             self.need("graphicx");
         }
+        if matches!(
+            journal.class,
+            "amsart" | "amsproc" | "aomart" | "ijmart" | "smfart"
+        ) && !(text.is_ascii() && block.is_ascii())
+        {
+            // The AMS way to capitals takes letters outside ASCII apart, unless
+            // this package is there. smfart lacks the switch.
+            self.need("textcase");
+            if journal.class == "smfart" {
+                self.setup.push(
+                    "\\makeatletter\\AtBeginDocument{\\def\\uppercasenonmath#1{\\MakeTextUppercase{\\toks@{#1}}\\edef#1{\\the\\toks@}}\\let\\MakeUppercase\\MakeTextUppercase}\\makeatother".into(),
+                );
+            }
+        }
         if let Some(family) = self.paper.cjk {
             for (name, word) in own_words(self.lang()) {
                 let word = match *name {
@@ -196,6 +210,11 @@ impl Writer<'_> {
         let mut out = format!("\\documentclass{options}{{{}}}\n", journal.class);
         if !journal.first.is_empty() {
             out.push_str(&format!("{}\n", journal.first));
+        }
+        if journal.class == "ecca" && self.packages.contains_key("amssymb") {
+            self.setup.push(
+                "\\AtBeginDocument{\\let\\hbar\\relax\\DeclareMathSymbol{\\hbar}{\\mathord}{AMSb}{\"7E}} % lost between mathptmx and amssymb".into(),
+            );
         }
         if journal.class == "aastex631" {
             // The class loads or defines some of what these packages do.
@@ -321,6 +340,11 @@ impl Writer<'_> {
             languages.push("provide=*");
         }
         self.need_with("babel", &languages.join(","));
+        if self.journal.class == "achemso" && languages.contains(&"greek") {
+            // The class builds command names from such numbers.
+            self.setup
+                .push("\\makeatletter\\def\\@roman#1{\\romannumeral#1}\\makeatother".into());
+        }
         if let Some(main @ ("greek" | "ukrainian")) = main {
             // The language's own letters would number lists, appendices and
             // the class's addresses, where the author has a, b, c.
