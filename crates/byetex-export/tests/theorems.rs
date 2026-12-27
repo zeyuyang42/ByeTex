@@ -605,3 +605,18 @@ fn sketches_in_other_languages() {
         has(&run(&source), &[&format!("\\begin{{proof}}[{word}]")]);
     }
 }
+
+#[test]
+fn a_drawn_end_mark_is_the_mark_of_the_proof() {
+    for sign in [
+        "square.filled.small",
+        "square.stroked.small",
+        "square.filled",
+        "lozenge.filled",
+    ] {
+        let source = format!("#let beweis(x) = [_Beweis._ #x #h(1fr) ${sign}$ \\ ]\n#set text(lang: \"de\")\n#beweis[Klar.]\n\nText.");
+        let out = run(&source);
+        has(&out, &["\\begin{proof}"]);
+        lacks(&out, &["includegraphics", "square"]);
+    }
+}

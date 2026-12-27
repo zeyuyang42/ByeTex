@@ -233,6 +233,17 @@ impl Writer<'_> {
             ));
         }
         self.class_words();
+        let floats = |b: &&crate::ir::Block| matches!(b, crate::ir::Block::Figure(_));
+        // The defaults of LaTeX date from when figures were few and small.
+        if journal.columns == 1
+            && !matches!(journal.class, "nature" | "acmart" | "apa7")
+            && self.paper.body.iter().filter(floats).count() > 2
+        {
+            self.setup.push(
+                "\\renewcommand{\\topfraction}{0.9}\\renewcommand{\\textfraction}{0.1}\\renewcommand{\\floatpagefraction}{0.8} % large figures share a page with text"
+                    .into(),
+            );
+        }
         if self.stiff || self.has_long_maths(text) {
             // One such line is enough.
             self.preamble.retain(|d| !d.contains("\\emergencystretch"));

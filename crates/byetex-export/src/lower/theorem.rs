@@ -620,8 +620,7 @@ const QED_TEX: &[&str] = &[
 pub fn is_qed(inline: &Inline) -> bool {
     match inline {
         // A sign that had to be drawn stands in the formula as a part of it.
-        Inline::Math(tex) if tex.contains(crate::ir::MATH_PART) => tex
-            .trim()
+        Inline::Math(tex) if tex.contains(crate::ir::MATH_PART) => class_off(tex.trim())
             .strip_prefix("\\vcenter{\\hbox{")
             .and_then(|rest| rest.strip_suffix("}}"))
             .and_then(|rest| rest.strip_prefix(crate::ir::MATH_PART))
@@ -647,6 +646,14 @@ pub fn is_qed(inline: &Inline) -> bool {
         Inline::Graphic(g) => matches!(g.width, Some(crate::ir::Size::Points(w)) if w < 14.0),
         _ => false,
     }
+}
+
+/// What stands in `\mathbin{…}` and the like.
+fn class_off(tex: &str) -> &str {
+    ["\\mathbin{", "\\mathord{", "\\mathrel{", "\\mathop{"]
+        .iter()
+        .find_map(|class| tex.strip_prefix(class)?.strip_suffix('}'))
+        .unwrap_or(tex)
 }
 
 fn ends_with_qed(block: &Block) -> bool {

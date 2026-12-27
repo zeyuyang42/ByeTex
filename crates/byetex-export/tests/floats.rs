@@ -909,3 +909,13 @@ fn a_share_of_the_line_in_a_row() {
         &["\\subfloat[Left]{\\includegraphics[width=0.44"],
     );
 }
+
+#[test]
+fn many_figures_share_pages_with_text() {
+    let one = "#figure(rect[A], caption: [One.])\n\n";
+    has(
+        &run_for(&one.repeat(3), "elsevier"),
+        &["{\\topfraction}{0.9}"],
+    );
+    lacks(&run_for(one, "elsevier"), &["topfraction"]);
+}
