@@ -15,7 +15,7 @@ use typst::text::{
     SmartQuoter, SmartQuotes, SpaceElem, StrikeElem, SubElem, SuperElem, TextElem, UnderlineElem,
     WeightDelta,
 };
-use typst::visualize::ImageElem;
+use typst::visualize::{Color, ImageElem, Paint};
 use typst_html::HtmlElem;
 
 use super::{end_of, label_name, refs, started, Ctx, Look};
@@ -88,6 +88,15 @@ pub fn inlines(ctx: &mut Ctx, pairs: &[Pair], locator: &mut SplitLocator) -> Sou
                 let boxed = ctx.hold && (elem.is::<HeadingElem>() || elem.is::<FigureElem>());
                 if let Some(name) = super::block::marker(elem) {
                     out.push(Inline::Anchor(name));
+                } else if let Some((page, end)) = refs::page_number(ctx, elem, pairs, i) {
+                    out.push(Inline::Ref(page));
+                    for (inner, _) in &pairs[i + 1..=end] {
+                        if let Some(tag) = inner.to_packed::<TagElem>() {
+                            ctx.tag(&tag.tag);
+                        }
+                    }
+                    i = end + 1;
+                    continue;
                 } else if is_semantic(elem) || boxed {
                     if let Some(end) = elem.location().and_then(|loc| end_of(pairs, i + 1, loc)) {
                         let styles = super::math::styles_inside(&pairs[i + 1..end])
@@ -166,7 +175,7 @@ pub fn words(body: &[Inline]) -> String {
             | Inline::Sub(b)
             | Inline::Super(b)
             | Inline::Colored(_, b)
-            | Inline::Highlight(b)
+            | Inline::Highlight(_, b)
             | Inline::Quoted(b)
             | Inline::Jump { body: b, .. }
             | Inline::Link { body: b, .. } => out.push_str(&words(b)),
@@ -320,7 +329,22 @@ pub fn element(
     } else if let Some(elem) = child.to_packed::<StrikeElem>() {
         marked(ctx, &elem.body, styles, locator, out, Inline::Strike)?;
     } else if let Some(elem) = child.to_packed::<HighlightElem>() {
-        marked(ctx, &elem.body, styles, locator, out, Inline::Highlight)?;
+        let color = match elem.fill.get_ref(styles) {
+            Some(Paint::Solid(color)) => super::rgb(color),
+            Some(_) => super::rgb(&Color::YELLOW),
+            // A frame only.
+            None => {
+                out.extend(ctx.inlines(&elem.body, locator, styles)?);
+                return Ok(());
+            }
+        };
+        let at = out.len();
+        marked(ctx, &elem.body, styles, locator, out, Inline::Quoted)?;
+        for inline in &mut out[at..] {
+            if let Inline::Quoted(body) = inline {
+                *inline = Inline::Highlight(color, std::mem::take(body));
+            }
+        }
     } else if let Some(elem) = child.to_packed::<SmallcapsElem>() {
         marked(ctx, &elem.body, styles, locator, out, Inline::SmallCaps)?;
     } else if let Some(elem) = child.to_packed::<QuoteElem>() {
@@ -509,7 +533,17 @@ fn push_text(ctx: &mut Ctx, out: &mut Inlines, text: String, styles: StyleChain)
         push_raw(out, &text);
         return;
     }
-    let mut inline = Inline::Text(text);
+    if look == (Look { mono: true, ..base }) {
+        if let Some(Inline::Code(last)) = out.last_mut() {
+            last.push_str(&text);
+            return;
+        }
+    }
+    let mut inline = if look.mono && !base.mono {
+        Inline::Code(text)
+    } else {
+        Inline::Text(text)
+    };
     if look.italic && !base.italic {
         inline = Inline::Emph(vec![inline]);
     }
@@ -547,7 +581,7 @@ pub fn last_char(out: &[Inline]) -> Option<char> {
         | Inline::Sub(b)
         | Inline::Super(b)
         | Inline::Colored(_, b)
-        | Inline::Highlight(b)
+        | Inline::Highlight(_, b)
         | Inline::Quoted(b)
         | Inline::Link { body: b, .. } => last_char(b),
         Inline::Break => Some('\n'),

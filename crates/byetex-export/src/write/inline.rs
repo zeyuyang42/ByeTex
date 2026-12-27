@@ -271,9 +271,22 @@ impl Writer<'_> {
                     c.r, c.g, c.b
                 ));
             }
-            Inline::Highlight(b) => {
+            Inline::Highlight(c, b) => {
                 let body = self.nested(b, before, out);
-                out.push_str(&body);
+                // A coloured box does not break over lines.
+                if crate::write::measure::math(&body) > 15.0 {
+                    self.warn("Highlighting of longer passages is left out.");
+                    out.push_str(&body);
+                    return;
+                }
+                self.need("xcolor");
+                self.define(
+                    "\\newcommand{\\highlight}[2]{{\\setlength{\\fboxsep}{1pt}\\colorbox[HTML]{#1}{#2}}}",
+                );
+                out.push_str(&format!(
+                    "\\highlight{{{:02X}{:02X}{:02X}}}{{{body}}}",
+                    c.r, c.g, c.b
+                ));
             }
             Inline::Code(code) => {
                 let code = tex::code(code);
@@ -722,6 +735,10 @@ fn at_start(context: &str) -> bool {
 /// Whether the author already typed the word that goes before the number.
 fn typed_word(context: &str, supplement: &str) -> bool {
     if !context.ends_with([' ', '\n', '~', '§']) && !context.ends_with("\\,") {
+        return false;
+    }
+    // `We print a table. @t shows`: the word belongs to another sentence.
+    if at_start(context) || context.trim_end_matches(' ').ends_with("\n\n") {
         return false;
     }
     let word = last_word(context.trim_end_matches("\\,"));

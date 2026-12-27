@@ -683,7 +683,7 @@ fn plain(body: &[Inline], styled: bool) -> Vec<(char, bool)> {
             | Inline::Emph(b)
             | Inline::SmallCaps(b)
             | Inline::Underline(b)
-            | Inline::Highlight(b)
+            | Inline::Highlight(_, b)
             | Inline::Colored(_, b) => out.extend(plain(b, true)),
             Inline::Math(tex) => {
                 let mut chars = tex.chars();
@@ -705,7 +705,7 @@ fn len(inline: &Inline) -> usize {
         | Inline::Emph(b)
         | Inline::SmallCaps(b)
         | Inline::Underline(b)
-        | Inline::Highlight(b)
+        | Inline::Highlight(_, b)
         | Inline::Colored(_, b) => b.iter().map(len).sum(),
         _ => 1,
     }
@@ -734,7 +734,7 @@ pub fn slice(body: &[Inline], from: usize, to: usize) -> Inlines {
             Inline::Emph(x) => Inline::Emph(cut(x)),
             Inline::SmallCaps(x) => Inline::SmallCaps(cut(x)),
             Inline::Underline(x) => Inline::Underline(cut(x)),
-            Inline::Highlight(x) => Inline::Highlight(cut(x)),
+            Inline::Highlight(c, x) => Inline::Highlight(*c, cut(x)),
             Inline::Colored(c, x) => Inline::Colored(*c, cut(x)),
             other => other.clone(),
         };

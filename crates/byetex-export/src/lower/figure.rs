@@ -142,14 +142,14 @@ fn printed_number(ctx: &mut Ctx, elem: &Packed<FigureElem>, styles: StyleChain) 
     (!text.is_empty()).then(|| text.to_string())
 }
 
-/// Numbered words of a kind of their own, without a caption: "Rule 3". As a
-/// float they would lose their number.
-fn is_statement(
+/// The number of words in a figure of a kind of its own that holds text and
+/// nothing else, such as "Rule 3". As a float it would lose its number.
+fn is_text(
     ctx: &mut Ctx,
     elem: &Packed<FigureElem>,
     styles: StyleChain,
     locator: &mut SplitLocator,
-) -> SourceResult<bool> {
+) -> SourceResult<Option<usize>> {
     let mark = Mark::set(ctx);
     let body = ctx.blocks(&elem.body, locator, styles)?;
     let seen = ctx.seen.since(mark.seen);
@@ -164,9 +164,8 @@ fn is_statement(
                 | Block::Align(..)
         )
     };
-    Ok(seen.shapes + seen.places + seen.images + seen.frames == 0
-        && body.iter().all(text)
-        && words(&body) > 0)
+    let plain = seen.shapes + seen.places + seen.images + seen.frames == 0;
+    Ok((plain && body.iter().all(text)).then(|| words(&body)))
 }
 
 pub fn figure(
@@ -185,10 +184,31 @@ pub fn figure(
     let caption = caption.filter(|c| !c.is_empty());
     let printed = supplement_word(elem);
     let mut role = role(elem);
+    // Glossary entries and the like: text in a figure that has nothing of one,
+    // only so that a label can be put on it.
+    if let (Role::Float(ir::FigureKind::Other(_)), false) = (&role, numbered) {
+        let text = is_text(ctx, elem, styles, locator)?;
+        let carrier = match (&caption, text) {
+            (None, Some(_)) => Some(ctx.blocks(&elem.body, locator, styles)?),
+            (Some(line), Some(0)) if printed.is_empty() => Some(vec![Block::Par(line.clone())]),
+            _ => None,
+        };
+        if let Some(mut body) = carrier {
+            if let Some(label) = label {
+                let anchor = Inline::Anchor(label);
+                match body.first_mut() {
+                    Some(Block::Par(line)) => line.insert(0, anchor),
+                    _ => body.insert(0, Block::Par(vec![anchor])),
+                }
+            }
+            out.extend(body);
+            return Ok(());
+        }
+    }
     if let (Role::Float(ir::FigureKind::Other(word)), None, true) = (&role, &caption, numbered) {
         // References can be numbered figures too.
         let entry = ["bib", "ref", "cit"].iter().any(|w| word.starts_with(w));
-        if !entry && is_statement(ctx, elem, styles, locator)? {
+        if !entry && is_text(ctx, elem, styles, locator)?.is_some_and(|n| n > 0) {
             role = Role::Theorem(theorem::slug(word));
         }
     }
@@ -515,7 +535,7 @@ pub fn words_inline(body: &[Inline]) -> usize {
             | Inline::Emph(b)
             | Inline::SmallCaps(b)
             | Inline::Underline(b)
-            | Inline::Highlight(b)
+            | Inline::Highlight(_, b)
             | Inline::Quoted(b)
             | Inline::Colored(_, b)
             | Inline::Link { body: b, .. } => words_inline(b),
