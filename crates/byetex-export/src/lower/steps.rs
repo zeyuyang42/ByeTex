@@ -161,6 +161,11 @@ fn bare_comment(mut body: Inlines) -> Inlines {
             [Inline::Math(tex), ..] if is_sign(tex) => {
                 body.remove(0);
             }
+            // The color ends at a formula and starts again.
+            [Inline::Emph(inner) | Inline::Colored(_, inner), ..] => {
+                *inner = bare_comment(std::mem::take(inner));
+                break;
+            }
             [Inline::Text(text), ..] => {
                 let rest = text.trim_start();
                 let rest = ["//", "/*", "#", "%"]

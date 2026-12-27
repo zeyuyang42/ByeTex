@@ -657,3 +657,53 @@ fn a_statement_may_begin_with_another() {
     ));
     has(&out, &["Theorem 1 says that sets are big."]);
 }
+
+#[test]
+fn ornaments_around_statements_go() {
+    // The triangles of LIPIcs, written in several ways.
+    for (left, right) in [
+        (
+            "#text(7pt, gray, sym.triangle.filled.r)",
+            "#text(gray, sym.triangle.filled.l)",
+        ),
+        ("$triangle.filled.r$", "$triangle.filled.l$"),
+        ("#text(gray)[▶\u{fe0e}]", "◀\u{fe0e}"),
+        ("▸", "◂"),
+    ] {
+        let source = format!(
+            r##"
+#let thm(body) = figure(kind: "thm", supplement: [Theorem], block(width: 100%)[{left} *Theorem #context counter(figure.where(kind: "thm")).display()*#[*.*] #emph(body)])
+#show figure.where(kind: "thm"): it => it.body
+#let proof(body) = block(width: 100%)[*Proof.* #body #h(1fr) {right}]
+= One
+#thm[Every group is small.] <t>
+By @t it is.
+#proof[Count the elements.]
+"##
+        );
+        let out = run(&source);
+        has(
+            &out,
+            &[
+                "\\label{t}\nEvery group is small.",
+                "\\begin{proof}\nCount the elements.\n\\end{proof}",
+            ],
+        );
+    }
+}
+
+#[test]
+fn proofs_of_a_live_reference() {
+    let out = run(r#"
+#set heading(numbering: "1.")
+#show figure.where(kind: "thm"): it => it.body
+#let proof(title, body) = block[*#title.* #body #h(1fr) $square$]
+= One
+#figure(kind: "thm", supplement: [Theorem], block[*Theorem 1.* _All is well._]) <t>
+#proof[Proof of @t][Look.]
+"#);
+    has(
+        &out,
+        &["\\begin{proof}[Proof of Theorem~\\ref{t}]\nLook.\n\\end{proof}"],
+    );
+}

@@ -271,7 +271,11 @@ pub struct Head {
 pub fn take_head(blocks: &mut Vec<Block>, known: Option<&str>) -> Option<Head> {
     let first = first_par(blocks)?;
     let chars = plain(first, false);
-    let mut at = skip(&chars, 0, |c| c.is_whitespace() || "▶▷►▪■●◆•§".contains(c));
+    let sign = |c: char| c.is_whitespace() || "▶▷►▸▪■●◆•§\u{fe0e}\u{fe0f}".contains(c);
+    let mut at = skip(&chars, 0, sign);
+    if chars.get(at).is_some_and(|(c, _)| *c == ATOM) && starts_with_sign(first) {
+        at = skip(&chars, at + 1, sign);
+    }
     // "2.1. Definition." and "(2.1) Definition."
     let in_front = number_in_front(&chars, at);
     if let Some((_, end)) = &in_front {
@@ -386,7 +390,13 @@ fn take_proof_head(blocks: &mut Vec<Block>) -> Option<Option<Inlines>> {
         return None;
     }
     let end = (start..chars.len())
-        .find(|&i| !chars[i].1 && !chars[i].0.is_whitespace())
+        .find(|&i| {
+            // "**Proof of Theorem** @main**.**"
+            let inside = chars[i].0 == ATOM
+                && chars.get(i + 1).is_some_and(|(_, styled)| *styled)
+                && chars[start..i].iter().any(|(c, _)| c.is_whitespace());
+            !chars[i].1 && !chars[i].0.is_whitespace() && !inside
+        })
         .unwrap_or(chars.len());
     let text: String = chars[start..end].iter().map(|(c, _)| *c).collect();
     let lower = text.to_lowercase();
@@ -612,8 +622,11 @@ pub fn upright(blocks: &mut [Block]) -> bool {
     true
 }
 
+/// Ask for the text or the picture form of the sign before them.
+const SELECTORS: [char; 2] = ['\u{fe0e}', '\u{fe0f}'];
+
 const QED: &[&str] = &[
-    "∎", "◻", "□", "■", "▪", "◼", "⬜", "◀", "◁", "☐", "▢", "⊓⊔", "◽", "◾",
+    "∎", "◻", "□", "■", "▪", "◼", "⬜", "◀", "◁", "◂", "◄", "☐", "▢", "⊓⊔", "◽", "◾",
 ];
 const QED_TEX: &[&str] = &[
     "square",
@@ -629,7 +642,28 @@ const QED_TEX: &[&str] = &[
     "Square",
     "CheckedBox",
     "whitesquare",
+    "blacktriangleleft",
+    "triangleleft",
 ];
+
+/// Whether a line starts with an ornament that became a formula, as the
+/// triangles of LIPIcs do.
+fn starts_with_sign(body: &[Inline]) -> bool {
+    let first = body
+        .iter()
+        .find(|i| !matches!(i, Inline::Text(t) if t.trim().is_empty()));
+    match first {
+        Some(Inline::Math(tex)) => {
+            let core = tex.trim().trim_start_matches('\\');
+            matches!(
+                core,
+                "blacktriangleright" | "triangleright" | "bullet" | "diamond"
+            ) || QED_TEX.contains(&core)
+        }
+        Some(Inline::Colored(_, b) | Inline::Strong(b) | Inline::Emph(b)) => starts_with_sign(b),
+        _ => false,
+    }
+}
 
 pub fn is_qed(inline: &Inline) -> bool {
     match inline {
@@ -651,7 +685,7 @@ pub fn is_qed(inline: &Inline) -> bool {
             QED_TEX.contains(&core.as_str()) || QED.contains(&core.as_str())
         }
         Inline::Text(t) => {
-            let t = t.trim();
+            let t = t.trim().trim_end_matches(SELECTORS);
             QED.contains(&t) || t.eq_ignore_ascii_case("q.e.d.") || t == "QED"
         }
         Inline::Strong(b) | Inline::Emph(b) | Inline::Colored(_, b) => {
@@ -735,7 +769,7 @@ fn strip_qed_inline(body: &mut Inlines) -> bool {
     } else {
         match last {
             Inline::Text(t) => {
-                let text = t.trim_end();
+                let text = t.trim_end().trim_end_matches(SELECTORS);
                 match QED.iter().find_map(|q| text.strip_suffix(q)) {
                     Some(rest) => {
                         *t = rest.trim_end().to_string();
@@ -870,6 +904,10 @@ fn unstyled(body: Inlines) -> Inlines {
         match inline {
             Inline::Strong(b) | Inline::Emph(b) | Inline::SmallCaps(b) | Inline::Colored(_, b) => {
                 out.extend(unstyled(b))
+            }
+            Inline::Ref(mut r) => {
+                r.supplement = unstyled(r.supplement);
+                out.push(Inline::Ref(r));
             }
             other => out.push(other),
         }
