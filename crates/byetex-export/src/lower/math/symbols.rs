@@ -117,8 +117,8 @@ static STYLED: LazyLock<HashMap<char, (char, MathStyle)>> = LazyLock::new(|| {
 
 pub fn glyph(c: char, style: MathStyle) -> Glyph {
     let (c, style) = match STYLED.get(&c) {
-        Some(&(base, style)) => (base, style),
-        None => (c, style),
+        Some(&(base, own)) if base != c => (base, own),
+        _ => (c, style),
     };
     if let Some(letter) = letter(c, style) {
         return Glyph::Letter(letter);

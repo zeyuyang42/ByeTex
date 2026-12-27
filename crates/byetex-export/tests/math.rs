@@ -128,6 +128,7 @@ fn letters_and_alphabets() {
             ("scr(L)", "\\mathscr{L}"),
             ("frak(g)", "\\mathfrak{g}"),
             ("bold(x)", "\\boldsymbol{x}"),
+            ("bold(nabla) f", "\\boldsymbol{\\nabla} f"),
             ("bold(upright(x))", "\\mathbf{x}"),
             ("upright(d)", "\\mathrm{d}"),
             ("sans(upright(T))", "\\mathsf{T}"),
@@ -324,6 +325,18 @@ fn everywhere_in_a_paper() {
     ] {
         assert!(tex.contains(needle), "missing {needle}\n{tex}");
     }
+}
+
+#[test]
+fn odd_input_is_harmless() {
+    let tex = body(
+        "odd",
+        "a $$ b $ $ c\n$ mat() cases() vec() $\n$ \"\" $\n$ & \\ & $\n$ #none x #[] $\n\
+         $ \"a$b&c%d#e_f\" $\n$ \"one—two\" $",
+    );
+    assert!(!tex.contains("$$"), "{tex}");
+    assert!(tex.contains("\\text{a\\$b\\&c\\%d\\#e\\_f}"), "{tex}");
+    assert!(tex.contains("\\text{one---two}"), "{tex}");
 }
 
 #[test]

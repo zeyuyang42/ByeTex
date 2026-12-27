@@ -57,6 +57,8 @@ impl Writer<'_> {
                 let body = self.inlines(b);
                 out.push_str(&format!("``{body}''"));
             }
+            // `$$` would open a display.
+            Inline::Math(tex) if tex.trim().is_empty() => {}
             Inline::Math(math) => {
                 let math = self.math(math);
                 out.push_str(&format!("${math}$"));

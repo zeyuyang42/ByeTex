@@ -116,14 +116,11 @@ pub fn lower(
         return Ok(eq);
     }
     if numbers.is_empty() {
-        match inner.as_slice() {
-            // The rule set the same equation again, perhaps without a number.
-            [one] => {
-                eq.numbered = one.numbered;
-                eq.number = one.number.clone();
-            }
-            // It drew the number in a way we cannot read, or there is none.
-            _ => {}
+        // The rule set the same equation again, perhaps without a number.
+        // Otherwise it drew the number in a way we cannot read.
+        if let [one] = inner.as_slice() {
+            eq.numbered = one.numbered;
+            eq.number = one.number.clone();
         }
         return Ok(eq);
     }

@@ -353,7 +353,7 @@ impl Writer<'_> {
 
 /// Room for a formula, in thousandths of an em.
 const COLUMN: u32 = 24_400;
-const PAGE: u32 = 36_000;
+const PAGE: u32 = 34_000;
 /// Room for the number next to it.
 const NUMBER: u32 = 2_500;
 

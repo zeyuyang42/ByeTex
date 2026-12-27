@@ -911,7 +911,7 @@ fn words(ctx: &mut Ctx, content: &str) -> String {
     let mut run = String::new();
     for c in content.chars() {
         let sign = !c.is_ascii() && !c.is_alphabetic();
-        match symbols::symbol(c).filter(|_| sign) {
+        match symbols::symbol(c).filter(|tex| sign && !tex.starts_with("\\text")) {
             Some(sign) => {
                 out.push_str(&plain_words(ctx, &std::mem::take(&mut run)));
                 out.push_str(&format!("${sign}$"));
