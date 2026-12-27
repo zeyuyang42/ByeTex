@@ -640,17 +640,20 @@ pub fn code(text: &str) -> String {
     out
 }
 
-/// A label name that LaTeX accepts.
+/// A label name that every LaTeX accepts: accents go, other letters become
+/// their code point.
 pub fn label(name: &str) -> String {
-    name.chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || "-:.+/*!()=;".contains(c) {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect()
+    let mut out = String::with_capacity(name.len());
+    for c in name.nfd() {
+        match c {
+            'ß' => out.push_str("ss"),
+            c if c.is_ascii_alphanumeric() || "_-:.+/*!()=;".contains(c) => out.push(c),
+            c if c.is_ascii() => out.push('-'),
+            c if is_combining_mark(c) => {}
+            c => out.push_str(&format!("u{:04X}", c as u32)),
+        }
+    }
+    out
 }
 
 /// A URL inside `\href` or `\url`, safe in arguments of other commands.

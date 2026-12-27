@@ -69,8 +69,8 @@ pub struct Journal {
     pub appendix_word: bool,
     /// babel may translate the class's fixed words.
     pub babel: bool,
-    /// Closes what the title page opened, just before `\end{document}`.
-    pub close: &'static str,
+    /// A line the class wants right after `\documentclass`.
+    pub first: &'static str,
     /// Prints everything between `\begin{document}` and the first section,
     /// and may add to the preamble.
     pub front: fn(&mut Writer) -> String,
@@ -98,7 +98,7 @@ const BASE: Journal = Journal {
     appendix: "\\appendix",
     appendix_word: false,
     babel: true,
-    close: "",
+    first: "",
     front: general::article,
 };
 

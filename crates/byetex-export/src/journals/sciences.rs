@@ -67,6 +67,8 @@ pub static JOURNALS: &[Journal] = &[
         bib_style: "mnras",
         citations: Citations::Natbib { author_year: true },
         provides: &["hyperref", "natbib"],
+        // The class has a `proof` of its own.
+        clashes: &["amsthm"],
         words: Words {
             figure: word("Fig.", "Figure"),
             table: word("Table", "Table"),
@@ -138,37 +140,13 @@ pub static JOURNALS: &[Journal] = &[
         ..BASE
     },
     Journal {
-        id: "beilstein",
-        name: "Beilstein journals of organic chemistry and of nanotechnology",
-        publisher: "Beilstein-Institut",
-        class: "beilstein",
-        bib_style: "bjnano",
-        citations: Citations::Natbib { author_year: false },
-        provides: &[
-            "amsmath",
-            "amssymb",
-            "array",
-            "babel",
-            "cleveref",
-            "fontenc",
-            "graphicx",
-            "longtable",
-            "multicol",
-            "natbib",
-            "tabularx",
-            "url",
-        ],
-        babel: false,
-        words: FIGURE,
-        front: beilstein,
-        ..BASE
-    },
-    Journal {
         id: "quantum",
         name: "Quantum",
         publisher: "Verein zur Förderung des Open Access Publizierens in den Quantenwissenschaften",
         class: "quantumarticle",
         options: "a4paper,twocolumn,11pt",
+        // The class stops without this line.
+        first: "\\pdfoutput=1",
         columns: 2,
         bib_style: "quantum",
         citations: Citations::Natbib { author_year: false },
@@ -179,50 +157,6 @@ pub static JOURNALS: &[Journal] = &[
         ],
         words: FIG_ALWAYS,
         front: quantum,
-        ..BASE
-    },
-    Journal {
-        id: "cmp",
-        name: "Condensed Matter Physics (Ukraine)",
-        publisher: "ICMP",
-        options: "intlimits,twoside,a4paper",
-        bib_style: "cmpj",
-        setup: &["\\usepackage{cmpj3}"],
-        words: FIGURE,
-        front: cmp,
-        ..BASE
-    },
-    Journal {
-        id: "jacow",
-        name: "JACoW accelerator conference proceedings",
-        publisher: "JACoW",
-        class: "jacow",
-        options: "a4paper",
-        columns: 2,
-        bib_style: "unsrt",
-        provides: &[
-            "amsmath",
-            "booktabs",
-            "caption",
-            "cite",
-            "csquotes",
-            "enumitem",
-            "fontenc",
-            "graphicx",
-            "microtype",
-            "siunitx",
-            "url",
-            "xcolor",
-        ],
-        clashes: &["natbib"],
-        words: Words {
-            figure: word("Fig.", "Figure"),
-            table: word("Table", "Table"),
-            section: word("Section", "Section"),
-            equation: word("Eq.", "Equation"),
-        },
-        section_numbers: Some("\\setcounter{secnumdepth}{3}"),
-        front: jacow,
         ..BASE
     },
 ];
@@ -441,55 +375,6 @@ fn nature(w: &mut Writer) -> String {
     out
 }
 
-fn beilstein(w: &mut Writer) -> String {
-    let paper = w.paper;
-    let front = &paper.front;
-    let mut out = parts::date_comment(w);
-    let title = parts::title(w);
-    out.push_str(&format!("\\title{{{title}}}\n"));
-    // Starred authors carry the address for letters; the class wants one.
-    let starred = front.authors.iter().any(|a| a.corresponding);
-    let mut notes = parts::funding(w);
-    for author in &front.authors {
-        let name = w.text(&author.name);
-        let star = author.corresponding || !starred;
-        match (&author.email, star) {
-            (Some(email), true) => {
-                let email = w.text(email);
-                out.push_str(&format!("\\author*{{{name}}}{{{email}}}\n"));
-            }
-            _ => out.push_str(&format!("\\author{{{name}}}\n")),
-        }
-        for &i in &author.affiliations {
-            let place = w.affiliation(i);
-            out.push_str(&format!("\\affiliation{{{place}}}\n"));
-        }
-        let say = parts::Say {
-            orcid: true,
-            url: true,
-            email: !star,
-            corresponding: false,
-        };
-        let rest = parts::remarks(w, author, say);
-        if !rest.is_empty() {
-            notes.push(format!(
-                "{}: {}",
-                w.text(&parts::initials(&author.name)),
-                rest.join(" ")
-            ));
-        }
-    }
-    out.push_str("\\maketitle\n\n");
-    out.push_str(&parts::abstract_env(w));
-    out.push_str(&parts::keywords_command(w, "; "));
-    for note in notes {
-        out.push_str(&format!("\n\\noindent {note}\n"));
-    }
-    out.push('\n');
-    out.push_str(&parts::unplaced(w));
-    out
-}
-
 fn quantum(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
@@ -526,101 +411,6 @@ fn quantum(w: &mut Writer) -> String {
         out.push_str(&format!("\\date{{{date}}}\n"));
     }
     out.push_str("\\maketitle\n\n");
-    out.push_str(&parts::abstract_env(w));
-    if let Some(keywords) = parts::keywords(w, ", ") {
-        out.push_str(&format!("\\noindent\\textbf{{Keywords:}} {keywords}\n\n"));
-    }
-    out.push_str(&parts::unplaced(w));
-    out
-}
-
-fn cmp(w: &mut Writer) -> String {
-    let paper = w.paper;
-    let front = &paper.front;
-    let mut out = parts::date_comment(w);
-    let title = parts::title(w);
-    let funding = parts::funding_thanks(w);
-    let short = parts::short_title(w, 60).map_or(String::new(), |s| format!("[{s}]"));
-    out.push_str(&format!("\\title{short}{{{title}{funding}}}\n"));
-    let names: Vec<String> = front
-        .authors
-        .iter()
-        .map(|a| {
-            let mut name = w.text(&a.name);
-            if let Some(orcid) = &a.orcid {
-                name.push_str(&format!("\\orcid{{{}}}", w.text(orcid)));
-            }
-            if !a.affiliations.is_empty() {
-                let labels: Vec<String> = a
-                    .affiliations
-                    .iter()
-                    .map(|i| format!("label{}", i + 1))
-                    .collect();
-                name.push_str(&format!("\\refaddr{{{}}}", labels.join(",")));
-            }
-            let say = parts::Say {
-                orcid: false,
-                ..parts::Say::ALL
-            };
-            name + &parts::thanks(w, a, say)
-        })
-        .collect();
-    let short = parts::short_authors(w);
-    out.push_str(&format!("\\author[{short}]{{{}}}\n", names.join(",\n  ")));
-    let places: String = (0..front.affiliations.len())
-        .map(|i| format!("\\addr{{label{}}} {}\n", i + 1, w.affiliation(i)))
-        .collect();
-    out.push_str(&format!("\\addresses{{%\n{places}}}\n"));
-    let keywords = parts::keywords(w, ", ");
-    if let Some(keywords) = &keywords {
-        out.push_str(&format!("\\Keywords{{{keywords}}}\n"));
-    }
-    out.push_str("\\maketitle\n\n");
-    if let Some(body) = parts::abstract_text(w) {
-        let print = if keywords.is_some() {
-            "\n\\printkeywords\n"
-        } else {
-            "\n"
-        };
-        out.push_str(&format!(
-            "\\begin{{abstract}}\n{body}{print}\\end{{abstract}}\n\n"
-        ));
-    }
-    out.push_str(&parts::unplaced(w));
-    out
-}
-
-fn jacow(w: &mut Writer) -> String {
-    let paper = w.paper;
-    let front = &paper.front;
-    let mut out = parts::date_comment(w);
-    let title = parts::title(w);
-    let funding = parts::funding_thanks(w);
-    out.push_str(&format!("\\title{{{title}{funding}}}\n"));
-    let mut lines = Vec::new();
-    for group in parts::groups(&front.authors) {
-        let names: Vec<String> = group
-            .iter()
-            .map(|a| {
-                let name = w.text(&parts::initials(&a.name));
-                name + &parts::thanks(w, a, parts::Say::ALL)
-            })
-            .collect();
-        let places: Vec<String> = group[0]
-            .affiliations
-            .iter()
-            .map(|&i| w.affiliation(i))
-            .collect();
-        let mut line = names.join(", ");
-        if !places.is_empty() {
-            line.push_str(&format!(", {}", places.join("; ")));
-        }
-        lines.push(line);
-    }
-    out.push_str(&format!(
-        "\\author{{{}}}\n\\maketitle\n\n",
-        lines.join(" \\\\\n")
-    ));
     out.push_str(&parts::abstract_env(w));
     if let Some(keywords) = parts::keywords(w, ", ") {
         out.push_str(&format!("\\noindent\\textbf{{Keywords:}} {keywords}\n\n"));

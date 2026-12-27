@@ -513,6 +513,9 @@ fn push_text(ctx: &mut Ctx, out: &mut Inlines, text: String, styles: StyleChain)
 
 fn push_raw(out: &mut Inlines, text: &str) {
     if let Some(Inline::Text(last)) = out.last_mut() {
+        if text == " " && last.ends_with(' ') {
+            return;
+        }
         last.push_str(text);
     } else {
         out.push(Inline::Text(text.to_string()));

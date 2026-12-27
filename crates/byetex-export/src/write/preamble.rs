@@ -1,5 +1,7 @@
 //! Class line, packages, definitions.
 
+use std::collections::HashSet;
+
 use super::Writer;
 
 /// babel's name for a language, for the ones pdfLaTeX sets in Latin letters.
@@ -32,6 +34,48 @@ fn babel_name(lang: &str) -> Option<&'static str> {
     })
 }
 
+/// Commands of amssymb and amsfonts, in order.
+const AMS_SYMBOLS: &str = "\
+    Bbbk Box Bumpeq Cap Cup Diamond Doteq Finv Game Join Lleftarrow Lsh Rrightarrow Rsh \
+    Subset Supset Vdash Vvdash approxeq backepsilon backprime backsim backsimeq barwedge \
+    because beth between bigstar blacklozenge blacksquare blacktriangle blacktriangledown \
+    blacktriangleleft blacktriangleright boxdot boxminus boxplus boxtimes bumpeq centerdot \
+    checkmark circeq circlearrowleft circlearrowright circledR circledS circledast \
+    circledcirc circleddash complement curlyeqprec curlyeqsucc curlyvee curlywedge \
+    curvearrowleft curvearrowright daleth dasharrow diagdown diagup digamma divideontimes \
+    doteqdot dotplus doublebarwedge doublecap doublecup downdownarrows downharpoonleft \
+    downharpoonright eqcirc eqsim eqslantgtr eqslantless eth fallingdotseq geqq geqslant ggg \
+    gggtr gimel gnapprox gneq gneqq gnsim gtrapprox gtrdot gtreqless gtreqqless gtrless \
+    gtrsim gvertneqq hslash intercal leadsto leftarrowtail leftleftarrows leftrightarrows \
+    leftrightharpoons leftrightsquigarrow leftthreetimes leqq leqslant lessapprox lessdot \
+    lesseqgtr lesseqqgtr lessgtr lesssim lhd llcorner lll llless lnapprox lneq lneqq lnsim \
+    looparrowleft looparrowright lozenge lrcorner ltimes lvertneqq maltese mathbb mathfrak \
+    measuredangle mho multimap nLeftarrow nLeftrightarrow nRightarrow nVDash nVdash ncong \
+    nexists ngeq ngeqq ngeqslant ngtr nleftarrow nleftrightarrow nleq nleqq nleqslant nless \
+    nmid nparallel nprec npreceq nrightarrow nshortmid nshortparallel nsim nsubseteq \
+    nsubseteqq nsucc nsucceq nsupseteq nsupseteqq ntriangleleft ntrianglelefteq \
+    ntriangleright ntrianglerighteq nvDash nvdash pitchfork precapprox preccurlyeq \
+    precnapprox precneqq precnsim precsim restriction rhd rightarrowtail rightleftarrows \
+    rightrightarrows rightsquigarrow rightthreetimes risingdotseq rtimes shortmid \
+    shortparallel smallfrown smallsetminus smallsmile sphericalangle sqsubset sqsupset \
+    square subseteqq subsetneq subsetneqq succapprox succcurlyeq succnapprox succneqq \
+    succnsim succsim supseteqq supsetneq supsetneqq therefore thickapprox thicksim \
+    triangledown trianglelefteq triangleq trianglerighteq twoheadleftarrow twoheadrightarrow \
+    ulcorner unlhd unrhd upharpoonleft upharpoonright upuparrows urcorner vDash varkappa \
+    varnothing varpropto varsubsetneq varsubsetneqq varsupsetneq varsupsetneqq vartriangle \
+    vartriangleleft vartriangleright veebar yen";
+
+/// Whether some formula has a symbol from amssymb.
+fn has_ams_symbol(text: &str) -> bool {
+    let names: HashSet<&str> = AMS_SYMBOLS.split_whitespace().collect();
+    text.split('\\').skip(1).any(|rest| {
+        let end = rest
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .unwrap_or(rest.len());
+        names.contains(&rest[..end])
+    })
+}
+
 impl Writer<'_> {
     /// Prints the preamble. `text` is everything after `\begin{document}`.
     pub(super) fn finish_preamble(&mut self, text: &str) -> String {
@@ -43,14 +87,16 @@ impl Writer<'_> {
             .any(|m| uses(m))
         {
             self.need("amsmath");
-            self.need("amssymb");
+        }
+        if (has_ams_symbol(text) || has_ams_symbol(&block)) && !self.need("amssymb") {
+            // The class's own fonts have these symbols, where installed.
+            self.setup
+                .push("\\ifdefined\\lesssim\\else\\usepackage{amssymb}\\fi".into());
         }
         if uses("\\includegraphics") {
             self.need("graphicx");
         }
-        if !self.need_with("fontenc", "T1") {
-            // The class loads it.
-        }
+        self.need_with("fontenc", "T1");
         match self.lang().to_string().as_str() {
             "en" => {}
             lang => match babel_name(lang) {
@@ -106,6 +152,9 @@ impl Writer<'_> {
             format!("[{}]", options.join(","))
         };
         let mut out = format!("\\documentclass{options}{{{}}}\n", journal.class);
+        if !journal.first.is_empty() {
+            out.push_str(&format!("{}\n", journal.first));
+        }
         for (name, options) in self.packages_in_order() {
             if options.is_empty() {
                 out.push_str(&format!("\\usepackage{{{name}}}\n"));

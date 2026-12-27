@@ -65,12 +65,12 @@ fn whereabouts(w: &mut Writer, authors: &[Author]) -> Vec<String> {
         let places: Vec<String> = group[0]
             .affiliations
             .iter()
-            .map(|&i| w.affiliation(i))
+            .map(|&i| with_article(w.affiliation(i)))
             .collect();
         let mails: Vec<String> = group
             .iter()
             .filter_map(|a| a.email.as_deref())
-            .map(|m| parts::email(m))
+            .map(parts::email)
             .collect();
         let mails = match mails.as_slice() {
             [] => String::new(),
@@ -271,4 +271,28 @@ fn conference(w: &mut Writer) -> String {
     out.push_str(&parts::keywords_env(w, "IEEEkeywords", ", "));
     out.push_str(&parts::unplaced(w));
     out
+}
+
+/// "is with the Department of …", as IEEE writes it.
+fn with_article(place: String) -> String {
+    const NEEDS_ARTICLE: &[&str] = &[
+        "Center for",
+        "Centre for",
+        "Chair of",
+        "College of",
+        "Department of",
+        "Division of",
+        "Faculty of",
+        "Institute for",
+        "Institute of",
+        "Laboratory for",
+        "Laboratory of",
+        "School of",
+        "University of",
+    ];
+    if NEEDS_ARTICLE.iter().any(|w| place.starts_with(w)) {
+        format!("the {place}")
+    } else {
+        place
+    }
 }

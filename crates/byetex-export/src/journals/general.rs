@@ -83,45 +83,6 @@ pub static JOURNALS: &[Journal] = &[
         ..BASE
     },
     Journal {
-        id: "lni",
-        name: "GI Lecture Notes in Informatics",
-        publisher: "Gesellschaft für Informatik",
-        class: "lni",
-        bib_style: "lnig",
-        citations: Citations::Natbib { author_year: false },
-        natbib: "numbers",
-        provides: &[
-            "amsmath",
-            "authblk",
-            "babel",
-            "caption",
-            "cleveref",
-            "csquotes",
-            "enumitem",
-            "etoolbox",
-            "fancyhdr",
-            "fontenc",
-            "footmisc",
-            "graphicx",
-            "hyperref",
-            "listings",
-            "orcidlink",
-            "url",
-            "verbatim",
-            "xspace",
-        ],
-        clashes: &["amssymb", "amsfonts"],
-        babel: false,
-        words: Words {
-            figure: word("Fig.", "Figure"),
-            table: word("Tab.", "Table"),
-            section: word("Sect.", "Section"),
-            equation: word("Eq.", "Equation"),
-        },
-        front: lni,
-        ..BASE
-    },
-    Journal {
         id: "tugboat",
         name: "TUGboat",
         publisher: "TeX Users Group",
@@ -271,60 +232,6 @@ fn oup(w: &mut Writer) -> String {
     }
     out.push_str(&parts::keywords_command(w, ", "));
     out.push_str("\\maketitle\n\n");
-    for note in notes {
-        out.push_str(&format!("\\noindent {note}\n\n"));
-    }
-    out.push_str(&parts::unplaced(w));
-    out
-}
-
-fn lni(w: &mut Writer) -> String {
-    let paper = w.paper;
-    let front = &paper.front;
-    // The class writes German unless told otherwise.
-    if w.lang() != "de" {
-        w.option("english");
-    }
-    let short = parts::short_title(w, 60).map_or(String::new(), |s| format!("[{s}]"));
-    let mut out = parts::date_comment(w);
-    out.push_str(&format!("\\title{short}{{{}}}\n", parts::title(w)));
-    let mut notes = parts::funding(w);
-    for author in &front.authors {
-        let marks = parts::marks(author);
-        let marks = if marks.is_empty() {
-            "1".to_string()
-        } else {
-            marks
-        };
-        let email = author.email.as_deref().map(|m| w.text(m));
-        let orcid = author.orcid.as_deref().map(|m| w.text(m));
-        out.push_str(&format!(
-            "\\author[{marks}]{{{}}}{{{}}}{{{}}}\n",
-            w.text(&author.name),
-            email.unwrap_or_default(),
-            orcid.unwrap_or_default()
-        ));
-        let say = parts::Say {
-            url: true,
-            corresponding: true,
-            ..Default::default()
-        };
-        let rest = parts::remarks(w, author, say);
-        if !rest.is_empty() {
-            let name = w.text(&parts::initials(&author.name));
-            notes.push(format!("{name}: {}", rest.join(" ")));
-        }
-    }
-    for (i, a) in front.affiliations.iter().enumerate() {
-        let lines = parts::address_lines(w, a);
-        out.push_str(&format!("\\affil[{}]{{{}}}\n", i + 1, lines.join("\\\\")));
-    }
-    if front.affiliations.is_empty() && !front.authors.is_empty() {
-        out.push_str("\\affil[1]{}\n");
-    }
-    out.push_str("\\maketitle\n\n");
-    out.push_str(&parts::abstract_env(w));
-    out.push_str(&parts::keywords_env(w, "keywords", " \\and "));
     for note in notes {
         out.push_str(&format!("\\noindent {note}\n\n"));
     }

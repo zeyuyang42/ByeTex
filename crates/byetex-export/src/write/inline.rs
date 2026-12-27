@@ -254,11 +254,11 @@ impl Writer<'_> {
             }
             Inline::Quoted(b) => {
                 let (open, close) = match self.lang() {
-                    "de" | "cs" | "sk" | "sl" => ("„", "``"),
+                    "de" | "cs" | "sk" | "sl" => ("„", "“"),
                     "fr" => ("«~", "~»"),
                     "es" | "it" | "pt" => ("«", "»"),
-                    "pl" | "ro" | "hu" => ("„", "''"),
-                    "sv" | "fi" => ("''", "''"),
+                    "pl" | "ro" | "hu" => ("„", "”"),
+                    "sv" | "fi" => ("”", "”"),
                     _ => ("``", "''"),
                 };
                 let body = self.nested(b, before, out);
@@ -398,11 +398,13 @@ impl Writer<'_> {
             keys.join(",")
         };
         let (natbib, author_year) = match self.journal.citations {
-            Citations::Natbib { author_year } => (true, author_year),
+            // Entries typed by the author tell natbib neither names nor years.
+            Citations::Natbib { author_year } => (true, author_year && !self.paper.bib.is_empty()),
             Citations::Numeric => (false, false),
         };
         // Numeric styles seldom tell natbib who the authors are.
-        let named = natbib && (author_year || self.journal.cites_names);
+        let named =
+            natbib && (author_year || self.journal.cites_names) && !self.paper.bib.is_empty();
         if natbib {
             self.need_with("natbib", self.journal.natbib);
         }
@@ -461,6 +463,8 @@ impl Writer<'_> {
             CiteForm::Prose | CiteForm::Normal => {}
         }
 
+        // Live numbers.
+        self.need("hyperref");
         // Neighbours without a page number share one command.
         let mut runs: Vec<&[CiteItem]> = Vec::new();
         let mut from = 0;

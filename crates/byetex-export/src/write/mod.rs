@@ -11,7 +11,6 @@ mod preamble;
 mod table;
 mod theorem;
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::ir::{self, Paper};
@@ -34,7 +33,7 @@ pub struct Writer<'a> {
     /// Title-page commands for classes that read them before the document.
     title_block: String,
     /// Typst label → LaTeX label.
-    labels: RefCell<HashMap<String, String>>,
+    labels: HashMap<String, String>,
     used_assets: BTreeSet<usize>,
     warnings: Vec<String>,
     /// How deep we are in lists, floats and the like.
@@ -122,7 +121,7 @@ impl<'a> Writer<'a> {
             preamble: Vec::new(),
             title_block: String::new(),
             theorem_plan: theorem::Plan::new(&paper.body, journal.theorems),
-            labels: RefCell::default(),
+            labels: HashMap::new(),
             used_assets: BTreeSet::new(),
             warnings: paper.warnings.clone(),
             in_float: false,
@@ -157,8 +156,12 @@ impl<'a> Writer<'a> {
         } else {
             self.bibliography()
         };
-        let close = self.journal.close;
-        let text = format!("{front}{body}{tail}{close}");
+        if !self.targets.is_empty() || !paper.bib.is_empty() {
+            // Makes references and citations live, and long addresses in the
+            // bibliography breakable.
+            self.need("hyperref");
+        }
+        let text = format!("{front}{body}{tail}");
         let preamble = self.finish_preamble(&text);
         format!("{preamble}\n\\begin{{document}}\n\n{text}\\end{{document}}\n")
     }
@@ -231,7 +234,12 @@ impl Writer<'_> {
 
     /// Escapes plain text.
     pub fn text(&mut self, text: &str) -> String {
-        tex::escape(text)
+        let text = tex::escape(text);
+        if self.lang() == "en" {
+            return text;
+        }
+        // „So“ reads better than „So``.
+        text.replace("``", "“").replace("''", "”")
     }
 
     /// An affiliation on one line.
@@ -258,21 +266,12 @@ impl Writer<'_> {
     }
 
     /// The LaTeX name of a label. Typst names stay as they are wherever LaTeX
-    /// can take them; two that would become the same are told apart.
+    /// can take them.
     pub fn label(&self, name: &str) -> String {
-        let mut labels = self.labels.borrow_mut();
-        if let Some(label) = labels.get(name) {
-            return label.clone();
-        }
-        let plain = tex::label(name);
-        let mut label = plain.clone();
-        let mut n = 2;
-        while labels.values().any(|l| *l == label) {
-            label = format!("{plain}-{n}");
-            n += 1;
-        }
-        labels.insert(name.to_string(), label.clone());
-        label
+        self.labels
+            .get(name)
+            .cloned()
+            .unwrap_or_else(|| tex::label(name))
     }
 
     pub fn bibliography(&mut self) -> String {

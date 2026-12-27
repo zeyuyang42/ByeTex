@@ -11,6 +11,8 @@ const REVTEX: Journal = Journal {
     class: "revtex4-2",
     columns: 2,
     citations: Citations::Natbib { author_year: false },
+    // The class picks the style for the journal.
+    bib_style: "",
     provides: &["natbib", "url"],
     clashes: &["caption", "subcaption", "cite"],
     front,
@@ -195,7 +197,9 @@ fn front(w: &mut Writer) -> String {
         out.push('\n');
     }
     let date = parts::date(w);
-    out.push_str(&format!("\\date{{{date}}}\n\n"));
+    // An empty date would print "(Dated:)".
+    let none = if date.is_empty() { "[]" } else { "" };
+    out.push_str(&format!("\\date{none}{{{date}}}\n\n"));
     out.push_str(&parts::abstract_env(w));
     let keywords = parts::keywords_command(w, ", ");
     if !keywords.is_empty() {
