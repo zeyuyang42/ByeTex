@@ -194,7 +194,7 @@ mod tests {
         let answer = handle(&request.0);
         let mut rest = &answer[..];
         assert_eq!(text(&mut rest).as_deref(), Some("ok"));
-        assert!(text(&mut rest).unwrap().contains("\\section{One}"));
+        assert!(text(&mut rest).unwrap().contains("\\section*{One}"));
 
         let answer = handle(b"\x09\x00\x00\x00short");
         let mut rest = &answer[..];
