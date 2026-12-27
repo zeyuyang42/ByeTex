@@ -150,7 +150,7 @@ impl Writer<'_> {
         let mut rest = tex;
         while let Some((before, after)) = rest.split_once(MATH_PART) {
             out.push_str(before);
-            let (index, tail) = after.split_once(MATH_PART_END).unwrap_or((after, ""));
+            let (index, mut tail) = after.split_once(MATH_PART_END).unwrap_or((after, ""));
             let paper = self.paper;
             if let Some(part) = index
                 .parse()
@@ -158,6 +158,17 @@ impl Writer<'_> {
                 .and_then(|i: usize| paper.math_parts.get(i))
             {
                 let part = self.inlines(part);
+                // `\textsc{…}` is text by itself.
+                let lone = part
+                    .strip_prefix("\\textsc{")
+                    .and_then(|t| t.strip_suffix('}'))
+                    .is_some_and(|t| !self.italic && !t.contains(['{', '}', '$']));
+                if let (true, true, Some(rest)) =
+                    (lone, out.ends_with("\\text{"), tail.strip_prefix('}'))
+                {
+                    out.truncate(out.len() - "\\text{".len());
+                    tail = rest;
+                }
                 out.push_str(&part);
             }
             rest = tail;
