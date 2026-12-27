@@ -810,18 +810,7 @@ pub fn spelled_notes(w: &mut Writer, mut notes: Vec<String>, say: Say) -> String
 /// Title-page text without a role, as paragraphs.
 pub fn unplaced(w: &mut Writer) -> String {
     let lines = w.paper.front.unplaced.clone();
-    let lines = without_codes(w, lines);
     spelled(w, &lines)
-}
-
-/// Codes such as `JEL: C72` where the class has no command for them. In a
-/// preprint they stand below the keywords; no other of our journals prints
-/// them, and [`old_text`] keeps them as a comment.
-pub fn without_codes(w: &Writer, mut lines: Vec<Inlines>) -> Vec<Inlines> {
-    if !w.journal.id.starts_with("arxiv") {
-        lines.retain(|line| !words::is_codes(&text_of(line)));
-    }
-    lines
 }
 
 /// Whether the new title page has all codes of `MSC 2020: 91A05, 91B26`.
@@ -889,7 +878,7 @@ pub fn elsevier_codes(w: &mut Writer, lines: Vec<Inlines>, braced: bool) -> (Str
             false => format!("\\{kind}{year} {codes}\n"),
         });
     }
-    (out, without_codes(w, rest))
+    (out, rest)
 }
 
 pub const JEL: &[&str] = &[
@@ -940,7 +929,6 @@ pub fn codes(w: &mut Writer, heads: &[&str]) -> (Option<String>, String) {
             _ => rest.push(line.clone()),
         }
     }
-    let rest = without_codes(w, rest);
     (found, spelled(w, &rest))
 }
 

@@ -2062,18 +2062,18 @@ fn codes_go_where_the_class_wants_them() {
     assert!(elsevier
         .tex
         .contains("\\JEL C72 \\sep D44\n\\MSC[2020] 91A05\n\\end{keyword}"));
-    assert!(elsevier
-        .tex
-        .contains("% From the original title page: UDC: 519.83"));
+    assert!(elsevier.tex.contains("\\noindent \\textbf{UDC:} 519.83"));
     let ams = tex("ams").tex;
     assert!(ams.contains("\\subjclass[2020]{91A05}"), "{ams}");
     let ieee = tex("ieee");
-    let title = ieee.tex.split("\\maketitle").nth(1).unwrap();
-    assert!(
-        !title.contains("519.83") && !title.contains("C72"),
-        "{title}"
-    );
-    assert!(ieee.warnings.iter().any(|w| w.contains("JEL codes: C72")));
+    // The author wrote them: they stay, also where a class has no command.
+    for line in [
+        "\\noindent \\textbf{JEL codes:} C72, D44",
+        "\\noindent \\textbf{UDC:} 519.83",
+    ] {
+        assert!(ieee.tex.contains(line), "{}", ieee.tex);
+    }
+    assert!(!ieee.warnings.iter().any(|w| w.contains("JEL codes")));
     assert!(!ieee.warnings.iter().any(|w| w.contains("..")));
     assert!(tex("arxiv")
         .tex

@@ -202,7 +202,6 @@ fn front(w: &mut Writer) -> String {
     }
     out.push_str(&parts::keywords_command(w, ", "));
     out.push_str("\\maketitle\n\n");
-    let rest = parts::without_codes(w, rest);
     out.push_str(&parts::spelled(w, &rest));
     out
 }
