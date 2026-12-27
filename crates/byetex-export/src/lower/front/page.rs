@@ -138,7 +138,8 @@ impl Lines {
                         _ => {}
                     }
                 }
-                for line in text::split(body, &|_| false, true) {
+                let lines = text::split(body, &|_| false, true).into_iter();
+                for line in lines.flat_map(|l| by_size(l, runs)) {
                     if let Some(parts) = person_row(&line) {
                         let outer = self.cell;
                         self.next_cell += 1;
@@ -377,12 +378,52 @@ fn pairs(table: &ir::Table) -> Option<Vec<Vec<Inlines>>> {
     (known && !out.is_empty()).then_some(out)
 }
 
-/// The size and weight in which most of a line was set.
-fn look(line: &str, runs: &[Run]) -> (f64, bool) {
-    // The runs that are this line and nothing else, if marks do not hide them.
+/// `#text(17pt)[A Title] Ann Bee, Cid Dee` in one paragraph: what is set
+/// clearly larger is a line of its own.
+fn by_size(line: Inlines, runs: &[Run]) -> Vec<Inlines> {
+    let text = plain(&line);
+    let count = |s: &str| s.chars().filter(|c| !c.is_whitespace()).count();
+    let has_math = line.iter().any(|i| matches!(i, Inline::Math(_) | Inline::Ref { .. }));
+    let bare = |s: &str| -> String { s.chars().filter(|c| !c.is_whitespace()).collect() };
+    let whole = bare(&text);
+    // The runs that open the line, all in one size, and the one behind them.
+    let head = (0..runs.len()).find_map(|from| {
+        let large = runs[from].size;
+        let mut rest = whole.as_str();
+        let mut head = String::new();
+        for run in &runs[from..] {
+            let part = bare(&run.text);
+            rest = rest.strip_prefix(part.as_str())?;
+            if !part.is_empty() && (run.size - large).abs() > 0.05 {
+                return (part.len() > 3 && run.size * 1.25 < large).then_some(head);
+            }
+            head.push_str(&run.text);
+        }
+        None
+    });
+    let Some(head) = head.filter(|h| !has_math && h.split_whitespace().count() > 2) else {
+        return vec![line];
+    };
+    let far = count(&head);
+    let seen = std::cell::Cell::new(0);
+    let cut = |c: char| {
+        let blank = c.is_whitespace();
+        let here = blank && seen.get() == far;
+        seen.set(seen.get() + usize::from(!blank || here));
+        here
+    };
+    let parts = text::split(&line, &cut, false);
+    match parts.as_slice() {
+        [_, _] => parts,
+        _ => vec![line],
+    }
+}
+
+/// The runs that are this line and nothing else, if marks do not hide them.
+fn exact(line: &str, runs: &[Run]) -> Option<Range<usize>> {
     let bare = |s: &str| -> String { s.chars().filter(|c| !c.is_whitespace()).collect() };
     let whole = bare(line);
-    let exact = (0..runs.len()).find_map(|from| {
+    (0..runs.len()).find_map(|from| {
         let mut rest = whole.as_str();
         let mut part = String::new();
         for (n, run) in runs[from..].iter().enumerate() {
@@ -394,8 +435,12 @@ fn look(line: &str, runs: &[Run]) -> (f64, bool) {
             }
         }
         None
-    });
-    let runs = exact.map_or(runs, |range| &runs[range]);
+    })
+}
+
+/// The size and weight in which most of a line was set.
+fn look(line: &str, runs: &[Run]) -> (f64, bool) {
+    let runs = exact(line, runs).map_or(runs, |range| &runs[range]);
     let mut sizes: Vec<(f64, usize)> = Vec::new();
     let (mut bold, mut all) = (0, 0);
     for run in runs {
@@ -430,7 +475,9 @@ fn split_leads(line: Inlines) -> Vec<Inlines> {
     for inline in line {
         let starts = match &inline {
             Inline::Strong(b) | Inline::Emph(b) | Inline::SmallCaps(b) => {
-                words::lead(&plain(b)).is_some()
+                let text = plain(b);
+                words::lead(&text).is_some()
+                    || text.trim_end().ends_with(':') && words::is_about_text(&text)
             }
             _ => false,
         };
@@ -886,18 +933,7 @@ fn counted(body: &Inlines) -> Option<Inlines> {
         let mark = Inline::Super(vec![Inline::Text((next - 1).to_string())]);
         let (at, from) = end.unwrap_or((after.len(), after.len()));
         out.push(mark);
-        // `3 South College. * Corresponding author`
-        let mut part = &after[..at];
-        while let Some((i, c)) = part.char_indices().skip(1).find(|(i, c)| {
-            people::is_symbol_char(*c)
-                && part[..*i].trim_end().ends_with(['.', ',', ';'])
-                && part[*i + c.len_utf8()..].trim_start().starts_with(char::is_alphabetic)
-        }) {
-            out.push(Inline::Text(part[..i].trim_end().to_string()));
-            out.push(Inline::Super(vec![Inline::Text(c.to_string())]));
-            part = &part[i + c.len_utf8()..];
-        }
-        out.push(Inline::Text(part.to_string()));
+        out.push(Inline::Text(after[..at].to_string()));
         rest = &after[from..];
         if rest.is_empty() {
             break;
@@ -929,6 +965,11 @@ pub fn marked_parts(body: &Inlines) -> Vec<(Option<String>, Inlines)> {
     let body = counted(&body).unwrap_or(body);
     let body = body.into_iter().flat_map(|inline| match inline {
         Inline::Text(t) => typed_marks(&t),
+        other => vec![other],
+    });
+    // `* Equal contribution. † Corresponding author.`
+    let body = body.flat_map(|inline| match inline {
+        Inline::Text(t) => symbols(&t),
         other => vec![other],
     });
     for inline in body {
@@ -972,6 +1013,24 @@ pub fn marked_parts(body: &Inlines) -> Vec<(Option<String>, Inlines)> {
             cut_start(part, line.len() - rest.len());
         }
     }
+    out
+}
+
+/// Symbols that open a sentence become marks.
+fn symbols(text: &str) -> Inlines {
+    let mut out = Inlines::new();
+    let mut from = 0;
+    for (at, c) in text.char_indices() {
+        let before = text[from..at].trim_end();
+        let opens = before.ends_with(['.', ';', ',']) && before.len() > 2;
+        let after = text[at + c.len_utf8()..].trim_start();
+        if people::is_symbol_char(c) && opens && after.starts_with(char::is_alphabetic) {
+            out.push(Inline::Text(text[from..at].to_string()));
+            out.push(Inline::Super(vec![Inline::Text(c.to_string())]));
+            from = at + c.len_utf8();
+        }
+    }
+    out.push(Inline::Text(text[from..].to_string()));
     out
 }
 
@@ -1090,6 +1149,17 @@ pub fn line_mails(body: &[Inline]) -> (Vec<String>, String) {
     }
     if !found.is_empty() {
         rest = without_empty(&rest);
+        // `South College. E-mail: ` without what followed.
+        let end = rest.trim_end_matches(|c: char| !c.is_alphanumeric() && c != ')');
+        let lower = end.to_lowercase();
+        let word = ["e-mails", "e-mail", "emails", "email", "courriel", "correo electrónico"];
+        if let Some(word) = word.iter().find(|w| lower.ends_with(*w)) {
+            if lower.len() == end.len() && end.len() > word.len() {
+                rest = end[..end.len() - word.len()]
+                    .trim_end_matches(|c: char| c.is_whitespace() || ".,;(–—-".contains(c))
+                    .to_string();
+            }
+        }
     }
     (found, rest)
 }

@@ -1072,6 +1072,100 @@ pub fn history(line: &str) -> Option<(String, Vec<HistoryDate>)> {
     (all && tokens(&before).len() <= 3).then_some((before, found))
 }
 
+/// What a journal says about the text, in front of a colon.
+const ABOUT: &[&str] = &[
+    "editor",
+    "editors",
+    "academic editor",
+    "handling editor",
+    "associate editor",
+    "edited by",
+    "reviewer",
+    "reviewers",
+    "reviewed by",
+    "communicated by",
+    "citation",
+    "cite this article",
+    "word count",
+    "cite as",
+    "how to cite",
+    "how to cite this article",
+    "to cite this article",
+    "to cite this version",
+    "running head",
+    "running title",
+    "short title",
+    "original article",
+    "abstract id",
+    "submission id",
+    "submitted to",
+    "word count",
+    "words",
+    "license",
+    "licence",
+    "copyright",
+    "журнал",
+    "группа",
+    "преподаватель",
+    "article number",
+    "issue",
+    "volume",
+    "client",
+    "distribution",
+    "issn",
+    "isbn",
+    "ethics",
+    "registration",
+    "sponsor",
+    "funder",
+    "planned recruitment",
+    "contents lists available at",
+    "journal homepage",
+    "article id",
+    "文章编号",
+    "中图分类号",
+    "matrikelnummer",
+    "matriculation number",
+    "student id",
+    "student number",
+    "gutachter",
+    "gutachterin",
+    "erstgutachter",
+    "erstgutachterin",
+    "zweitgutachter",
+    "zweitgutachterin",
+    "betreuer",
+    "betreuerin",
+    "supervisor",
+    "supervisors",
+    "supervised by",
+    "advisor",
+    "advisors",
+    "adviser",
+    "examiner",
+    "examiners",
+    "director",
+    "directeur",
+    "directeur de thèse",
+    "tutor",
+    "relatore",
+    "correlatore",
+    "orientador",
+    "orientadora",
+    "научный руководитель",
+];
+
+/// `How to cite` and other words for what a journal says about the text.
+pub fn is_about_text(word: &str) -> bool {
+    ABOUT.contains(&tokens(word).join(" ").as_str())
+}
+
+/// `Received` and the like alone.
+pub fn is_stage(word: &str) -> bool {
+    let word = tokens(word).join(" ");
+    STAGES.iter().any(|(w, _)| *w == word)
+}
+
 /// Whether a line only says what kind of text this is.
 pub fn is_kind_of_text(line: &str) -> bool {
     const KINDS: &[&str] = &[
@@ -1095,61 +1189,13 @@ pub fn is_kind_of_text(line: &str) -> bool {
         "курсовая",
         "дипломная",
     ];
-    // What a journal says about the text, in front of a colon.
-    const ABOUT: &[&str] = &[
-        "editor",
-        "editors",
-        "academic editor",
-        "handling editor",
-        "associate editor",
-        "edited by",
-        "reviewer",
-        "reviewers",
-        "reviewed by",
-        "communicated by",
-        "citation",
-        "cite this article",
-        "word count",
-        "cite as",
-        "how to cite",
-        "how to cite this article",
-        "to cite this article",
-        "to cite this version",
-        "running head",
-        "running title",
-        "short title",
-        "original article",
-        "abstract id",
-        "submission id",
-        "submitted to",
-        "word count",
-        "words",
-        "license",
-        "licence",
-        "copyright",
-        "журнал",
-        "группа",
-        "преподаватель",
-        "article number",
-        "issue",
-        "volume",
-        "client",
-        "distribution",
-        "issn",
-        "isbn",
-        "ethics",
-        "registration",
-        "sponsor",
-        "funder",
-        "planned recruitment",
-        "contents lists available at",
-        "journal homepage",
-        "article id",
-        "文章编号",
-        "中图分类号",
-    ];
     let before = line.split([':', '：']).next().unwrap_or_default();
     let before = tokens(before).join(" ");
+    // `Matrikelnummer 1234567`
+    let first = tokens(line).into_iter().next().unwrap_or_default();
+    if first.len() > 6 && first.starts_with("matri") && tokens(line).len() <= 3 {
+        return true;
+    }
     if line.contains([':', '：']) && ABOUT.contains(&before.as_str())
         || before.starts_with("contents lists available at")
     {
@@ -1210,6 +1256,24 @@ pub fn is_kind_of_text(line: &str) -> bool {
         return true;
     }
     let words = tokens(line);
+    // `Master of Arts`, `in partial fulfilment of the requirements for the
+    // degree of`, `© Ann Bee, 2025`
+    const GRADES: &[&str] = &["master", "bachelor", "doctor", "magister", "licentiate"];
+    let first = words.first().map(String::as_str).unwrap_or_default();
+    let grade = GRADES.contains(&first)
+        && words.get(1).is_some_and(|w| w == "of" || w == "in")
+        && words.len() <= 8;
+    let asked = |w: &String| {
+        w.starts_with("fulfil") || matches!(w.as_str(), "requirement" | "requirements" | "degree")
+    };
+    if grade
+        || words.len() <= 30 && words.iter().any(asked) && words.iter().any(|w| w == "of")
+        || words.len() <= 14
+            && line.trim_start().starts_with('©')
+            && words.last().is_some_and(|w| w.len() == 4 && w.parse::<u32>().is_ok())
+    {
+        return true;
+    }
     words.len() <= 14
         && words.iter().any(|w| KINDS.contains(&w.as_str()))
         && !line.contains(['@', ';'])
@@ -1278,7 +1342,8 @@ const HEADS: &[(Head, &[&str])] = &[
             "author", "authors", "by", "autor", "autores", "autora", "autoras", "auteur",
             "auteurs", "autoren", "autorin", "autorinnen", "verfasser", "autore", "autori",
             "автор", "авторы", "выполнил", "выполнили", "作者", "著者", "name", "names",
-            "written by", "prepared by", "von", "par", "por", "investigators", "study team",
+            "written by", "prepared by", "vorgelegt von", "eingereicht von", "submitted by",
+            "presented by", "présenté par", "presentado por", "presentata da", "apresentado por", "von", "par", "por", "investigators", "study team",
             "the authors", "about the authors", "research team",
         ],
     ),
@@ -1435,7 +1500,10 @@ pub fn is_post(text: &str) -> bool {
         "reader", "candidate", "postdoc", "librarian", "manager", "head", "doctorant",
         "doctorante", "doktorand", "doktorandin", "доцент", "профессор", "аспирант", "independent",
         "analyst", "consultant", "assistant", "associate", "investigator", "investigators",
-        "statistician", "partner", "coordinator", "chair", "lead",
+        "statistician", "partner", "coordinator", "chair", "lead", "doutoranda", "doutorando",
+        "mestranda", "mestrando", "professora", "pesquisador", "pesquisadora", "docente",
+        "investigador", "investigadora", "becario", "becaria", "dottoranda", "dottorando",
+        "ricercatore", "ricercatrice", "chercheur", "chercheuse",
     ];
     let words = tokens(text);
     let post = |w: Option<&String>| w.is_some_and(|w| POSTS.contains(&w.as_str()));
@@ -1560,6 +1628,10 @@ pub fn is_name(text: &str) -> bool {
 
 /// Words of organisations, in lower case; matched at the start of a word.
 const PLACES: &[&str] = &[
+    "univ",
+    "inst",
+    "acad",
+    "hosp",
     "universi",
     "univerz",
     "uniwersy",

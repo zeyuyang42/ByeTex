@@ -290,13 +290,27 @@ fn beside(items: &[Item], looks: &mut [Look]) {
             _ => cells.push(vec![at]),
         }
     }
+    // Without cells, each name opens its own piece.
+    if cells.is_empty() {
+        let line = |i: usize| items[i].line().is_some();
+        let one = |i: usize| line(i) && looks[i].names > 0.9 && looks[i].count <= 5;
+        let first = (0..items.len()).find(|&i| one(i)).unwrap_or(items.len());
+        for at in (first..items.len()).take_while(|&i| line(i) && items[i].par == items[first].par) {
+            match cells.last_mut() {
+                Some(cell) if !one(at) => cell.push(at),
+                _ => cells.push(vec![at]),
+            }
+        }
+    }
     for cell in &cells {
         for (n, &at) in cell.iter().enumerate().skip(1) {
             let others = cells.iter().filter(|c| c.len() == cell.len() && c[0] != cell[0]);
             let others: Vec<usize> = others.map(|c| c[n]).collect();
             let places = others.iter().filter(|&&o| looks[o].place).count();
             let named = looks[cell[0]].names > 0.9;
-            if named && looks[at].names > 0.5 && !looks[at].place && places * 2 > others.len() {
+            let look = &looks[at];
+            let free = look.count <= 8 && !look.mail && !look.date && !look.web && !look.post;
+            if named && free && !look.place && !look.country && places * 2 > others.len() {
                 looks[at].place = true;
                 looks[at].names = 0.0;
             }

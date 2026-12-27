@@ -40,6 +40,8 @@ pub struct Reading {
     pub start: usize,
     /// The title in the language of a second abstract.
     pub other_title: Inlines,
+    /// The marks behind each name; what they lead to may stand below the text.
+    pub marks: Vec<Vec<String>>,
 }
 
 /// Gives every line its place on paper.
@@ -96,6 +98,34 @@ pub fn tidy(items: &mut Vec<Item>) {
                     body.push(Inline::Text(":".into()));
                 }
                 body.push(Inline::Text(" ".into()));
+                body.extend(line.body.clone());
+                let line = page::Line {
+                    body,
+                    ..line.clone()
+                };
+                items[at + 1].what = What::Line(line);
+                items.remove(at);
+                continue;
+            }
+        }
+        at += 1;
+    }
+    // `Received` over its date, `How to cite` over what to cite.
+    let mut at = 0;
+    while at + 1 < items.len() {
+        let (a, b) = (&items[at], &items[at + 1]);
+        let (word, text) = (a.text(), b.text());
+        let near = a.par == b.par || a.cell.is_some() && a.cell == b.cell || a.par + 1 == b.par;
+        let stage = words::history(&format!("{word} {text}")).is_some() && words::is_stage(&word);
+        if near && (stage || words::is_about_text(&word)) {
+            if let (What::Line(head), What::Line(line)) = (&a.what, &b.what) {
+                if line.size > head.size + 0.5 {
+                    // `Original article` over the title.
+                    at += 1;
+                    continue;
+                }
+                let mut body = text::unstyled(head.body.clone());
+                body.push(Inline::Text(": ".into()));
                 body.extend(line.body.clone());
                 let line = page::Line {
                     body,
@@ -251,6 +281,29 @@ pub fn read(
         }
     }
 
+    // A page without a summary, but with a few sentences below the names.
+    if front.abstract_.is_empty() && !tags[..start].contains(&Tag::Abstract) {
+        let names = tags[..start].iter().rposition(|t| *t == Tag::Names).unwrap_or(start);
+        let titled = tags[..start].iter().position(|t| *t == Tag::Title).unwrap_or(start);
+        let speaks = |i: usize| {
+            let text = &looks[i].text;
+            let marked = page::marked_parts(&items[i].line().map(|l| l.body.clone()).unwrap_or_default())
+                .iter()
+                .any(|(mark, _)| mark.is_some());
+            tags[i] == Tag::Note
+                && looks[i].count >= 20
+                && text.matches(". ").count() >= 1
+                && words::is_plain_talk(&text.replace(", ", " "))
+                && !(marked || looks[i].mail || words::is_about_text(text.split(':').next().unwrap_or("")))
+                && !(words::says_thanks(text) || words::says_equal(text) || words::says_corresponding(text))
+        };
+        let after = |i: &usize| *i > titled && (names == start || *i > names.min(titled));
+        let all: Vec<usize> = (0..start).filter(after).filter(|&i| speaks(i)).collect();
+        if let [only] = all.as_slice() {
+            tags[*only] = Tag::Abstract;
+        }
+    }
+
     let above = titles_above(items, &mut tags, start);
     if std::env::var_os("BYETEX_TAGS").is_some() { // DEBUG
         for (i, item) in items.iter().enumerate() { // DEBUG
@@ -298,6 +351,7 @@ pub fn read(
     title.iter().for_each(|&i| items[i].used = true);
 
     let people = crowd(front, items, &looks, &tags, known);
+    let marks = people.persons.iter().map(|p| p.marks.clone()).collect();
     merge(front, people, linked);
 
     abstracts(front, items, &tags, start, &above);
@@ -306,6 +360,7 @@ pub fn read(
         tags,
         start,
         other_title,
+        marks,
     }
 }
 
@@ -946,13 +1001,23 @@ fn pattern(line: &str) -> Option<String> {
 /// Takes in people whom a sentence names with their places.
 fn bylines(people: &mut People, found: Vec<(String, String)>) {
     for (name, place) in found {
-        let mut person = people::Person::default();
-        person.author.name = name;
+        let (mails, place) = words::emails(&place);
+        let place = page::without_empty(&place);
+        let place = place.trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';'));
+        let mut home = Vec::new();
         if !place.is_empty() {
-            let a = people.affiliation(words::affiliation(&place), Vec::new());
-            person.author.affiliations.push(a);
+            home.push(people.affiliation(words::affiliation(place), Vec::new()));
         }
-        people.persons.push(person);
+        // A list in the margin may say more about those named above.
+        let same = |p: &people::Person| fold_words(&p.author.name) == fold_words(&name);
+        let at = people.persons.iter().position(same).unwrap_or_else(|| {
+            people.persons.push(people::Person::default());
+            people.persons.len() - 1
+        });
+        let author = &mut people.persons[at].author;
+        author.name = name;
+        author.affiliations.extend(home);
+        author.email = author.email.take().or(mails.into_iter().next());
     }
 }
 
@@ -1155,7 +1220,9 @@ fn place(
     let line = squeeze(&rest)
         .trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '·' | '✉' | '|'))
         .to_string();
-    if line.is_empty() {
+    // `in` between the name and the faculty, as theses have it.
+    let link = ["in", "at", "to", "an der", "à", "en", "of"];
+    if line.is_empty() || link.contains(&line.as_str()) {
         return true;
     }
     // `Assistant Professor, Department of Physics`
@@ -1368,6 +1435,43 @@ fn remark(
         return false;
     }
     front.thanks.push(text::one_line(text::trim(body.clone(), &[])));
+    true
+}
+
+/// Lines below the text whose marks stand behind the names on the title
+/// page, as in Nature. Returns whether they were nothing else.
+pub fn marked_at_end(front: &mut ir::Front, lines: &[Inlines], marks: &[Vec<String>]) -> bool {
+    if marks.len() != front.authors.len() {
+        return false;
+    }
+    let mut people = People::default();
+    for (author, marks) in front.authors.iter().zip(marks) {
+        people.persons.push(people::Person {
+            author: author.clone(),
+            marks: marks.clone(),
+        });
+    }
+    let mut mails = Vec::new();
+    let mut place = false;
+    for line in lines {
+        for (mark, part) in page::marked_parts(line) {
+            let Some(mark) = mark else { return false };
+            let carried = people.persons.iter().any(|p| p.marks.contains(&mark));
+            place |= words::is_place(&plain(&part));
+            if !carried || !page::marked(&mut people, Some(mark), part, &mut mails) {
+                return false;
+            }
+        }
+    }
+    if !place {
+        return false;
+    }
+    for Mails { list, .. } in mails {
+        let open = people.mails(list, None);
+        people.open.extend(open);
+    }
+    front.asides.extend(std::mem::take(&mut people.open));
+    merge(front, people, false);
     true
 }
 

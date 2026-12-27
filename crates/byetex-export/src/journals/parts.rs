@@ -197,7 +197,13 @@ pub fn split_name(name: &str) -> (String, String) {
         let given = given.join(", ");
         return (given.trim().into(), family.trim().into());
     }
-    let parts: Vec<&str> = name.split_whitespace().collect();
+    let mut parts: Vec<&str> = name.split_whitespace().collect();
+    // `Ann Bee MD PhD`
+    while parts.len() > 2
+        && parts.last().is_some_and(|w| is_degree(w) && names::is_degree(w) && !is_roman(w))
+    {
+        parts.pop();
+    }
     let mut at = parts.len().saturating_sub(1);
     if at > 0 && is_junior(parts[at]) {
         at -= 1;
@@ -659,6 +665,11 @@ fn is_junior(text: &str) -> bool {
     matches!(text, "Jr." | "Jr" | "Sr." | "Sr" | "II" | "III" | "IV")
 }
 
+/// `III` belongs to the family name.
+fn is_roman(word: &str) -> bool {
+    word.chars().all(|c| matches!(c, 'I' | 'V'))
+}
+
 /// `MD`, `PhD, MPH`: no sentence.
 fn is_degree(text: &str) -> bool {
     let mut words = text.split([' ', ',']).filter(|w| !w.is_empty());
@@ -886,6 +897,17 @@ pub fn old_text(w: &mut Writer, printed: &str) -> String {
     if !date.trim().is_empty() && !printed.contains(&date) {
         lines.push(text_of(&front.date));
     }
+    if let Some(event) = &front.event {
+        let mut missing = |t: &&String| !t.is_empty() && !printed.contains(&w.text(t));
+        let place = [&event.name, &event.short, &event.date, &event.place];
+        let place: Vec<&str> = place.into_iter().filter(&mut missing).map(String::as_str).collect();
+        lines.extend(Some(place.join(", ")).filter(|p| !p.is_empty()));
+        for (word, number) in [("DOI", &event.doi), ("ISBN", &event.isbn)] {
+            if missing(&number) {
+                lines.push(format!("{word} {number}"));
+            }
+        }
+    }
     if lines.is_empty() {
         return String::new();
     }
@@ -984,6 +1006,7 @@ mod tests {
             ("Ann Bee, MD, PhD", None, "A. Bee"),
             ("Prof. Dr.-Ing. Hannelore von der Aue", None, "H. von der Aue"),
             ("Mary-Beth St. Clair, Sr.", None, "M.-B. St. Clair Sr."),
+            ("George K. Papadakis MD PhD", None, "G. K. Papadakis"),
             ("Cassius P. Underhill III", None, "C. P. Underhill III"),
             ("Máire Ó Cinnéide", None, "M. Ó Cinnéide"),
             ("Pilar Agüero y Sáenz", None, "P. Agüero y Sáenz"),

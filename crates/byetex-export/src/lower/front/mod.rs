@@ -236,7 +236,9 @@ pub fn resolve(
     }
     if front.affiliations.is_empty() && !front.anonymous {
         let from = items.get(start).filter(|i| i.from_body).map_or(end, |i| i.top);
-        signature(&mut front, &mut body, from, &known, layout, &runs);
+        if !below_text(&mut front, &mut body, from, &reading.marks) {
+            signature(&mut front, &mut body, from, &known, layout, &runs);
+        }
     }
     contacts(&mut front, &mut items[..start]);
     page::translations(&mut front, &mut items[..start], &reading);
@@ -985,6 +987,50 @@ fn furniture(line: &str) -> String {
 /// `Yours sincerely,`
 fn is_bow(text: &str) -> bool {
     tokens(text).len() <= 4 && text.trim_end().ends_with(',')
+}
+
+/// Addresses and notes below the text that go by the marks of the authors.
+fn below_text(
+    front: &mut ir::Front,
+    body: &mut Vec<Block>,
+    from: usize,
+    marks: &[Vec<String>],
+) -> bool {
+    let is_end = |b: &Block| match b {
+        Block::Bibliography { .. } | Block::Rule => true,
+        Block::Par(p) => p.is_empty() || matches!(p.as_slice(), [Inline::Anchor(_)]),
+        _ => false,
+    };
+    let is_marked = |b: &Block| match b {
+        Block::Par(p) => page::marked_parts(p).iter().all(|(m, _)| m.is_some()),
+        _ => false,
+    };
+    // Also above the bibliography or an acknowledgement.
+    let tail = body.len().saturating_sub(8).max(from + 1);
+    let Some(last) = (tail..body.len()).rev().find(|&i| !is_end(&body[i]) && is_marked(&body[i])) else {
+        return false;
+    };
+    let mut first = last;
+    while first > tail && !is_end(&body[first - 1]) && is_marked(&body[first - 1]) {
+        first -= 1;
+    }
+    let lines: Vec<Inlines> = body[first..=last]
+        .iter()
+        .filter_map(|b| match b {
+            Block::Par(p) => Some(text::split(p, &|_| false, true)),
+            _ => None,
+        })
+        .flatten()
+        .filter(|l| !text::is_blank(l))
+        .collect();
+    if !reader::marked_at_end(front, &lines, marks) {
+        return false;
+    }
+    if first > 0 && matches!(body[first - 1], Block::Rule) {
+        first -= 1;
+    }
+    body.drain(first..=last);
+    true
 }
 
 /// Names, addresses and dates below the text, as letters and the AMS have
