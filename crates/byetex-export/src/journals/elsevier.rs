@@ -289,7 +289,8 @@ fn cas(w: &mut Writer) -> String {
     out.push_str(&highlights);
     let mut keywords = parts::keywords_env(w, "keywords", " \\sep ");
     if w.lang() != "en" {
-        let word = crate::tex::escape(&w.keywords_word());
+        let mut word = crate::tex::escape(&w.keywords_word());
+        word.push_str(parts::colon(w).trim_end_matches(':'));
         let begin = "\\begin{keywords}";
         keywords = keywords.replacen(begin, &format!("{begin}[{word}]"), 1);
     }

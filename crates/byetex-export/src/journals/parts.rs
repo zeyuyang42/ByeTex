@@ -656,8 +656,9 @@ pub fn funding_thanks(w: &mut Writer) -> String {
 /// Keywords as a paragraph, for classes that print none.
 pub fn keywords_line(w: &mut Writer) -> String {
     let word = w.keywords_word();
+    let colon = colon(w);
     keywords(w, ", ").map_or(String::new(), |k| {
-        format!("\\noindent\\textbf{{{word}:}} {k}\n\n")
+        format!("\\noindent\\textbf{{{word}{colon}}} {k}\n\n")
     })
 }
 

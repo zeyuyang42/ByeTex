@@ -97,6 +97,8 @@ fn own_words(lang: &str) -> &'static [(&'static str, &'static str)] {
             ("refname", "Tài liệu"),
             ("appendixname", "Phụ lục"),
             ("proofname", "Chứng minh"),
+            ("listfigurename", "Danh sách hình"),
+            ("listtablename", "Danh sách bảng"),
         ],
         _ => &[],
     }
@@ -219,7 +221,14 @@ impl Writer<'_> {
         if self.lang() == "vi" {
             for (name, word) in own_words("vi") {
                 let word = crate::tex::escape(word);
-                self.setup.push(format!("\\def\\{name}{{{word}}}"));
+                let line = format!("\\def\\{name}{{{word}}}");
+                // These set their own words once more when the document starts.
+                if matches!(journal.class, "smfart" | "ecca" | "itaxpf" | "worlddev") {
+                    self.setup
+                        .push(format!("\\AddToHook{{begindocument/end}}{{{line}}}"));
+                } else {
+                    self.setup.push(line);
+                }
             }
         }
         if let Some(family) = self.paper.cjk {
@@ -532,8 +541,14 @@ impl Writer<'_> {
         let word = self.keywords_word();
         let word = self.keep_case(crate::tex::escape(&word));
         let mut lines = Vec::new();
+        let translated = self.translates();
         let and = crate::journals::parts::and(self);
         let colon = crate::journals::parts::colon(self);
+        // Most classes print the colon themselves; French has a space there.
+        let word = match self.journal.class {
+            "IEEEtran" | "amsart" | "amsproc" | "smfart" | "revtex4-2" => word,
+            _ => word + colon.trim_end_matches(':'),
+        };
         if and != "and" && self.packages.contains_key("authblk") {
             lines.push(format!(
                 "\\renewcommand{{\\Authand}}{{ {and} }}\\renewcommand{{\\Authands}}{{ {and} }}"
@@ -545,7 +560,7 @@ impl Writer<'_> {
                 "\\makeatletter\\patchcmd{{\\{command}}}{{{from}}}{{{to}}}{{}}{{}}\\makeatother % the paper's own word"
             ));
         };
-        let abstract_ = if babel_name(&lang).is_some() || self.paper.cjk.is_some() {
+        let abstract_ = if translated || self.paper.cjk.is_some() {
             "\\abstractname"
         } else {
             "Abstract"
@@ -594,7 +609,11 @@ impl Writer<'_> {
                 patch("keywords", "Key words", &word);
             }
             "aomart" => patch("@setkeywords", "Keywords", &word),
-            "achemso" => patch("acs@keywords@print", "Keywords", &word),
+            "achemso" => {
+                patch("acs@keywords@print", "Keywords", &word);
+                patch("acs@author@list@and", "and", and);
+            }
+            "quantumarticle" => patch("@printauthor", "{ and }{, and }", &format!("{{ {and} }}{{ {and} }}")),
             _ => {}
         }
         if self.journal.class == "ecca" {
@@ -614,7 +633,14 @@ impl Writer<'_> {
         if let (true, Some(name)) = (resets, babel_name(&lang)) {
             lines.insert(
                 0,
-                format!("\\AddToHook{{begindocument/end}}{{\\csname captions{name}\\endcsname}}"),
+                // This class takes the hyphenation back to English, too.
+                if self.journal.class == "smfart" {
+                    format!("\\makeatletter\\AddToHook{{begindocument/end}}{{\\let\\@smflanguage\\relax\\let\\@smfaltlanguage\\relax\\selectlanguage{{{name}}}}}\\makeatother")
+                } else {
+                    format!(
+                        "\\AddToHook{{begindocument/end}}{{\\csname captions{name}\\endcsname}}"
+                    )
+                },
             );
         }
         if lines.last().is_some_and(|l| l.contains("\\patchcmd")) {
@@ -648,7 +674,7 @@ impl Writer<'_> {
             "ascelike" => lines.push(format!("\\def\\KeyWordName{{{word}}}")),
             "elsarticle" => {
                 lines.push(format!("\\keywordtitle{{{word}}}"));
-                if self.paper.cjk.is_some() || babel_name(self.lang()).is_some() {
+                if self.paper.cjk.is_some() || translated {
                     lines.push("\\abstracttitle{\\abstractname}".into());
                 }
             }
@@ -673,6 +699,37 @@ impl Writer<'_> {
             "spie" | "aiaa-tc" => lines.push(
                 "\\AddToHook{begindocument/end}{\\sfcode`\\.=1001 } % for the cite package".into(),
             ),
+            _ => {}
+        }
+        // The word between two authors, where the class fixes it.
+        let command = match self.journal.class {
+            "amsart" | "amsproc" | "acmart" | "ijmart" => "@@and",
+            "aomart" => "@aom@and",
+            "apa7" => "lastauthorseparator",
+            "aastex631" => "andname",
+            _ => "",
+        };
+        if and != "and" && !command.is_empty() {
+            lines.push(format!(
+                "\\makeatletter\\AddToHook{{begindocument/end}}{{\\def\\{command}{{{and}}}}}\\makeatother"
+            ));
+        }
+        let by = match lang.as_str() {
+            "de" => "Von",
+            "fr" => "Par",
+            "es" | "pt" => "Por",
+            // Without a preposition in this place.
+            "ru" | "uk" | "vi" => "",
+            _ => "By",
+        };
+        match self.journal.class {
+            "aomart" if by != "By" => lines.push(format!(
+                "\\makeatletter\\AddToHook{{begindocument/end}}{{\\def\\@aom@by{{{by}}}}}\\makeatother"
+            )),
+            "smfart" if by != "By" => lines.push(format!(
+                "\\AddToHook{{begindocument/end}}{{\\def\\smfbyname{{{}}}}}",
+                by.to_lowercase()
+            )),
             _ => {}
         }
         // apacite's words use commands of babel's older language files.

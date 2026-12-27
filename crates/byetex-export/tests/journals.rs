@@ -489,3 +489,21 @@ fn tufte_and_asce_take_commands_and_addresses() {
         "{bib}"
     );
 }
+
+#[test]
+fn notes_of_an_acm_subtitle_stand_behind_it() {
+    let paper = r#"#set document(title: "T")
+#align(center)[#text(20pt)[*A title*] \ #text(14pt)[A subtitle#footnote[Read in May.]]]
+= One
+Text."#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("p.typ");
+    std::fs::write(&path, paper).unwrap();
+    let options = byetex_export::Options {
+        journal: "acm-tog".into(),
+        ..Default::default()
+    };
+    let tex = byetex_export::export(&path, &options).unwrap().tex;
+    let inside = tex.split("\\begin{abstract}").next().unwrap();
+    assert!(inside.contains("\\subtitlenote{Read in May.}"), "{tex}");
+}

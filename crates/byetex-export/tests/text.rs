@@ -349,7 +349,7 @@ fn class_words_follow_the_language() {
         &run("lncs", paper).tex,
         &["\\addto\\extrasfrench{\\switcht@francais}"],
     );
-    has(&run("elsevier", paper).tex, &["\\keywordtitle{Mots clés}"]);
+    has(&run("elsevier", paper).tex, &["\\keywordtitle{Mots clés~}"]);
 }
 
 #[test]
@@ -1015,4 +1015,17 @@ fn classes_with_a_babel_of_their_own_change_language() {
     );
     assert!(!tex.contains("{babel}"), "{tex}");
     assert!(!run("worlddev", "Text.").tex.contains("babelprovide"));
+}
+
+#[test]
+fn the_word_between_two_authors_is_in_the_language() {
+    let body = "#set document(title: \"T\", author: (\"Ana Ruiz\", \"Eva Gil\"))\n#set text(lang: \"es\")\n= Uno\nTexto.\n";
+    has(&run("ams", body).tex, &["\\def\\@@and{y}"]);
+    has(
+        &run("annals", body).tex,
+        &["\\def\\@aom@and{y}", "\\def\\@aom@by{Por}"],
+    );
+    has(&run("jacs", body).tex, &["{\\acs@author@list@and}{and}{y}"]);
+    has(&run("smf", body).tex, &["\\selectlanguage{spanish}"]);
+    assert!(!run("ams", "Text.").tex.contains("@@and"));
 }

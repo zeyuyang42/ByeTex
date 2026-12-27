@@ -3,7 +3,7 @@
 
 use super::parts::Note;
 use super::{parts, word, Citations, Journal, Words, BASE};
-use crate::ir::{Event, Inlines};
+use crate::ir::{Event, Inline, Inlines};
 use crate::lower::front::words;
 use crate::write::Writer;
 
@@ -95,12 +95,23 @@ fn front(w: &mut Writer) -> String {
     let front = &paper.front;
     let mut out = String::new();
     let short = parts::short_title(w, 60).map_or(String::new(), |s| format!("[{s}]"));
-    let title = w.inlines(&parts::plain(&front.title));
+    let (title, notes) = without_notes(parts::plain(&front.title));
+    let title = w.inlines(&title);
     let title = w.keep_case(title);
     out.push_str(&format!("\\title{short}{{{title}}}\n"));
-    let subtitle = w.inlines(&parts::plain(&front.subtitle));
+    for note in notes {
+        let note = w.blocks(&note);
+        out.push_str(&format!("\\titlenote{{{}}}\n", note.trim()));
+    }
+    let (subtitle, notes) = without_notes(parts::plain(&front.subtitle));
+    let subtitle = w.inlines(&subtitle);
+    let subtitle = w.keep_case(subtitle);
     if !subtitle.is_empty() {
         out.push_str(&format!("\\subtitle{{{subtitle}}}\n"));
+        for note in notes {
+            let note = w.blocks(&note);
+            out.push_str(&format!("\\subtitlenote{{{}}}\n", note.trim()));
+        }
     }
     out.push('\n');
     let say = parts::Say {
@@ -308,6 +319,19 @@ fn concepts(lines: &[Inlines]) -> (Vec<(u16, String, String)>, Vec<Inlines>) {
     (found, rest)
 }
 
+/// The class stops at `\footnote` inside of a title.
+fn without_notes(line: Inlines) -> (Inlines, Vec<Vec<crate::ir::Block>>) {
+    let mut notes = Vec::new();
+    let mut out = Vec::new();
+    for inline in line {
+        match inline {
+            Inline::Footnote { body: note, .. } => notes.push(note),
+            other => out.push(other),
+        }
+    }
+    (out, notes)
+}
+
 fn affiliation(w: &mut Writer, a: &crate::ir::Affiliation) -> String {
     let mut out = String::new();
     let mut institution = a.institution.as_str();
@@ -321,7 +345,8 @@ fn affiliation(w: &mut Writer, a: &crate::ir::Affiliation) -> String {
     }
     let mut field = |w: &mut Writer, name: &str, value: Option<&str>| {
         if let Some(value) = value.filter(|v| !v.is_empty()) {
-            out.push_str(&format!("  \\{name}{{{}}}\n", w.text(value)));
+            let value = w.text(value);
+            out.push_str(&format!("  \\{name}{{{}}}\n", w.keep_case(value)));
         }
     };
     field(w, "department", a.department.as_deref());
@@ -333,6 +358,12 @@ fn affiliation(w: &mut Writer, a: &crate::ir::Affiliation) -> String {
     match country {
         Some(country) => {
             field(w, "country", Some(country));
+            if w.paper.cjk.is_some() && !country.is_ascii() && w.need("etoolbox") {
+                // The class expands the name to see whether it is empty.
+                w.define(
+                    "\\pretocmd\\country{\\noexpandarg}{}{}\\apptocmd\\country{\\fullexpandarg}{}{}",
+                );
+            }
             format!("\\affiliation{{%\n{out}}}\n")
         }
         None => {
