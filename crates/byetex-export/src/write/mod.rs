@@ -56,7 +56,7 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
         journal,
         packages: BTreeMap::new(),
         preamble: Vec::new(),
-        theorem_plan: theorem::Plan::new(&paper.body, journal.theorems),
+        theorem_plan: theorem::Plan::new(&paper.body, journal.class, journal.theorems),
         labels: HashMap::new(),
         used_assets: BTreeSet::new(),
         warnings: paper.warnings.clone(),

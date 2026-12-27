@@ -219,3 +219,13 @@ fn terms_keep_clear_of_their_text() {
         &["\\begin{LaTeXdescription}", "\\end{LaTeXdescription}"],
     );
 }
+
+#[test]
+fn names_that_latex_uses_itself() {
+    let out = run(
+        "#let rule(b) = figure(kind: \"rule\", supplement: [Rule], b)\n\
+         #show figure.where(kind: \"rule\"): it => block[*Rule #context it.counter.display().* #it.body]\n\
+         #rule[Never look back.] <r>\n\nSee @r.",
+    );
+    has(&out, &["\\newtheorem{ruleenv}{Rule}", "\\begin{ruleenv}"]);
+}
