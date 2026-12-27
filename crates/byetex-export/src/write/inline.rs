@@ -571,7 +571,17 @@ impl Writer<'_> {
         } else {
             match house {
                 Some(word) => word.to_string(),
-                None if supplement.is_empty() => "Equation".to_string(),
+                None if supplement.is_empty() => match self.lang() {
+                    "de" => "Gleichung",
+                    "fr" => "Équation",
+                    "es" => "Ecuación",
+                    "it" => "Equazione",
+                    "pt" => "Equação",
+                    "ru" => "Уравнение",
+                    "uk" => "Рівняння",
+                    _ => "Equation",
+                }
+                .to_string(),
                 None if start => capital(&supplement),
                 None => supplement,
             }
@@ -669,11 +679,17 @@ fn typed_word(context: &str, supplement: &str) -> bool {
     }
     let word = last_word(context.trim_end_matches("\\,"));
     let word = word.trim_end_matches('.');
+    // `l'équation`
+    let word = word.rsplit(['\'', '’']).next().unwrap_or(word);
     if word.is_empty() {
         return false;
     }
     let same = supplement.trim_end_matches(['.', '~', ' ']).to_lowercase();
-    REFERENCE_WORDS.contains(&word) || (!same.is_empty() && (word == same || word == same + "s"))
+    REFERENCE_WORDS.contains(&word)
+        || (!same.is_empty()
+            && word
+                .strip_prefix(same.as_str())
+                .is_some_and(|end| matches!(end, "" | "s" | "n" | "en" | "es")))
 }
 
 /// Whether a citation is a part of speech here, as in `shown by [3]`.

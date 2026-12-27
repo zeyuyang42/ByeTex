@@ -344,3 +344,14 @@ fn deep_headings_have_a_number_when_the_text_refers_to_one() {
     has(&run("lncs", paper).tex, &["\\setcounter{secnumdepth}{3}"]);
     assert!(!run("elsevier", paper).tex.contains("secnumdepth"));
 }
+
+#[test]
+fn words_after_an_apostrophe_count_as_typed() {
+    let body = "#set text(lang: \"fr\")\n#set math.equation(numbering: \"(1)\")\n$ x $ <e>\nPar l'équation @e, on a.\n\n@e montre.";
+    let tex = text("arxiv", body);
+    has(
+        &tex,
+        &["quation~\\eqref{e}, on", "Équation~\\eqref{e} montre"],
+    );
+    assert!(!tex.contains("quation Équation"), "{tex}");
+}
