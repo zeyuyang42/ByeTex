@@ -228,12 +228,7 @@ impl Writer<'_> {
 
     /// A table that runs over pages.
     pub(super) fn long_table(&mut self, table: &Table, fit: &Fit, caption: String) -> String {
-        if self.journal.class == "apa7" {
-            // The class loads it only with an option of that name.
-            self.define("\\usepackage{longtable}");
-        } else {
-            self.need("longtable");
-        }
+        self.load("longtable");
         let (spec, body) = self.rows(table, fit);
         let mut out = String::from("{");
         if let Some(size) = fit.size {
@@ -284,7 +279,7 @@ impl Writer<'_> {
             let align = column.align.unwrap_or(Align::Left);
             match fit.wraps.get(x).copied().flatten() {
                 Some(share) => {
-                    self.need("array");
+                    self.load("array");
                     let set = match align {
                         Align::Left => "\\raggedright",
                         Align::Center => "\\centering",

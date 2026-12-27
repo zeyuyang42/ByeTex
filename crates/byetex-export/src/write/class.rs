@@ -114,11 +114,35 @@ impl Writer<'_> {
             "subparagraph",
         ];
         match self.journal.class {
-            "IEEEtran" | "llncs" | "smfart" => &ALL[..4],
+            "IEEEtran" | "llncs" | "smfart" | "oup-authoring-template" => &ALL[..4],
             "worlddev" => &ALL[..3],
             "tufte-handout" => &["section", "subsection", "paragraph"],
             _ => ALL,
         }
+    }
+
+    /// Loads a package that the class knows but does not always load itself.
+    pub(super) fn load(&mut self, package: &str) {
+        match (self.journal.class, package) {
+            ("acmart", "framed") | ("apa7", "array" | "longtable") => {
+                self.define(&format!("\\usepackage{{{package}}}"));
+            }
+            _ => {
+                self.need(package);
+            }
+        }
+    }
+
+    /// `\captionof`, for captions outside floats.
+    pub(super) fn define_caption_of(&mut self) {
+        self.free_captions();
+        self.define(if self.journal.class == "revtex4-2" {
+            // The class has captions in floats only.
+            "\\newcommand{\\captionof}[2]{\\par\\smallskip\\refstepcounter{#1}%\n  \
+             {\\small\\csname fnum@#1\\endcsname. #2\\par}}"
+        } else {
+            "\\makeatletter\\providecommand{\\captionof}[1]{\\def\\@captype{#1}\\caption}\\makeatother"
+        });
     }
 
     /// What `\captionof` and the like need besides their package.
