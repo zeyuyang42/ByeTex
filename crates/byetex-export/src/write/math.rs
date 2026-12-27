@@ -371,7 +371,7 @@ impl Writer<'_> {
                 let room = if numbered { limit - NUMBER } else { limit };
                 match broken(row, room) {
                     Some(lines) => (surround("split", &lines), "equation"),
-                    None if row.width > room => (shrunk(&row.tex), "equation"),
+                    None if row.width > room => (shrunk(&row.tex, numbered), "equation"),
                     None => (row.tex.clone(), "equation"),
                 }
             }
@@ -393,7 +393,7 @@ impl Writer<'_> {
                     (surround("split", &lines), "equation")
                 } else if wide || (columns < 2 && stiff(rows, limit)) {
                     let inner = if columns == 1 { "aligned" } else { inner };
-                    (shrunk(&surround(inner, &lines)), "equation")
+                    (shrunk(&surround(inner, &lines), numbered), "equation")
                 } else if numbered {
                     (surround(inner, &lines), "equation")
                 } else {
@@ -588,8 +588,10 @@ const PAGE: u32 = 34_000;
 const NUMBER: u32 = 2_500;
 
 /// The last resort for a formula that is too wide and has no place to break.
-fn shrunk(tex: &str) -> String {
-    format!("\\adjustbox{{max width=0.92\\columnwidth}}{{%\n$\\displaystyle {tex}$}}")
+fn shrunk(tex: &str, numbered: bool) -> String {
+    // The number stays on the line.
+    let share = if numbered { "0.88" } else { "0.92" };
+    format!("\\adjustbox{{max width={share}\\columnwidth}}{{%\n$\\displaystyle {tex}$}}")
 }
 
 /// Names of the commands in a piece of LaTeX.

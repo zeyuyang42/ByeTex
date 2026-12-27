@@ -674,6 +674,11 @@ fn wide_braces_shrink() {
         "#set page(columns: 2)\n$ U = &a \\ &- underbrace(alpha (1 - F^(n-1)(b slash beta)) E[v - max_(j != i) b_j | b \"loses\", v > max_j b_j], \"regret\") $",
     );
     assert!(latex.contains("max width=0.92\\columnwidth"), "{latex}");
+    let latex = tex(
+        "number",
+        "#set page(columns: 2)\n#set math.equation(numbering: \"(1)\")\n$ underbrace(alpha (1 - F^(n-1)(b slash beta)) E[v - max_(j != i) b_j | b \"loses\", v > max_j b_j - alpha], \"regret\") $",
+    );
+    assert!(latex.contains("max width=0.88\\columnwidth"), "{latex}");
 }
 
 /// `\text` would turn bold in a bold caption.
