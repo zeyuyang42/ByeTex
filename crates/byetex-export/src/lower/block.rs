@@ -632,7 +632,8 @@ fn stack(
         })
         .collect();
     let across = elem.dir.get(styles).axis() == typst::layout::Axis::X;
-    if !across || ctx.figures == 0 || bodies.len() < 2 {
+    let inside = ctx.figures > 0 || !ctx.watch.before_headings();
+    if !across || !inside || bodies.len() < 2 {
         for body in bodies {
             out.extend(ctx.blocks(body, locator, styles)?);
         }

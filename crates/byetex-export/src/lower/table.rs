@@ -10,6 +10,7 @@ use typst::visualize::{Color, Paint};
 
 use super::{algorithm, figure, Ctx};
 use crate::ir::{self, Block, Inline};
+use crate::write::has_graphic;
 
 pub fn table(
     ctx: &mut Ctx,
@@ -361,7 +362,9 @@ pub fn grid(
         out.push(Block::Table(table));
         return Ok(());
     }
-    if ctx.figures > 0 && table.columns.len() * table.rows.len() > 1 {
+    let mut bodies = table.rows.iter().flat_map(|r| &r.cells);
+    let pictures = !ctx.watch.before_headings() && bodies.all(|c| has_graphic(&c.body));
+    if (ctx.figures > 0 || pictures) && table.columns.len() * table.rows.len() > 1 {
         out.push(Block::Grid(side_by_side(table)));
         return Ok(());
     }

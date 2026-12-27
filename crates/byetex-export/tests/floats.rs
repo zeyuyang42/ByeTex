@@ -395,3 +395,42 @@ See @t."##);
     );
     lacks(&out, &["{teaser}"]);
 }
+
+#[test]
+fn floats_inside_other_things_stay_there() {
+    let out = run(
+        "Words#footnote[Look: #figure(image(\"a.png\"), caption: [In a note.])] here.\n\n\
+         #figure(table(columns: 2, [#figure(image(\"b.png\"), caption: [In a cell.])], [x]), caption: [T.])",
+    );
+    has(
+        &out,
+        &[
+            "\\captionof{figure}{In a note.}",
+            "\\captionof{figure}{In a cell.}",
+        ],
+    );
+    lacks(&out, &["\\begin{figure}"]);
+}
+
+#[test]
+fn pictures_in_a_row_stay_in_a_row() {
+    for row in ["grid(columns: 2, ", "stack(dir: ltr, "] {
+        let out = run(&format!(
+            "= One\n#{row}image(\"a.png\", width: 2cm), image(\"b.png\", width: 2cm))"
+        ));
+        has(&out, &["\\hfill"]);
+        assert_eq!(out.tex.matches("\\begin{center}").count(), 1, "{}", out.tex);
+    }
+}
+
+#[test]
+fn bars_in_the_text_are_drawn() {
+    let out = run("Red #box(width: 1cm, height: 4pt, fill: red) here.");
+    has(&out, &["Red \\includegraphics"]);
+}
+
+#[test]
+fn full_numbers_in_nested_lists() {
+    let out = run("#set enum(numbering: \"1.a)\", full: true)\n+ o\n  + p");
+    has(&out, &["1.\\alph{enumii})"]);
+}
