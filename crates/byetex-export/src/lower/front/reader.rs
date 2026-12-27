@@ -116,7 +116,12 @@ pub fn tidy(items: &mut Vec<Item>) {
     let texts: Vec<String> = items.iter().map(|i| fold_words(&i.text())).collect();
     let size = |i: &Item| i.line().map_or(0.0, |l| l.size);
     // Two people may work at the same place.
-    let apart = |a: &Item, b: &Item| a.cell.is_some() && b.cell.is_some() && a.cell != b.cell;
+    let apart = |a: &Item, b: &Item| {
+        let beside = a.spot.as_ref().zip(b.spot.as_ref()).is_some_and(|(p, q)| {
+            p.page == q.page && (p.x.end < q.x.start || q.x.end < p.x.start)
+        });
+        beside || a.cell.is_some() && b.cell.is_some() && a.cell != b.cell
+    };
     let again = |at: usize| {
         texts[at].chars().count() >= 12
             && (0..items.len()).any(|o| {
@@ -428,6 +433,11 @@ fn abstracts(
             None => (String::new(), Vec::new(), at),
         };
         let mut blocks = gather(&items[from..end], items[at].par, rest);
+        for block in &mut blocks {
+            if let Block::Par(body) = block {
+                *body = text::trim(std::mem::take(body), &[]);
+            }
+        }
         let words: Vec<String> = blocks.iter().flat_map(text::block_words).collect();
         let told = given
             && (super::coverage(&words, &printed) * 10 >= words.len() * 8
@@ -872,7 +882,7 @@ fn crowd(
 
 /// Text under `Correspondence`: who it is, and the address. Returns whether
 /// nothing else is said.
-fn write_to(people: &mut People, body: &Inlines, mails: &mut Vec<Mails>) -> bool {
+pub fn write_to(people: &mut People, body: &Inlines, mails: &mut Vec<Mails>) -> bool {
     let (found, rest) = line_mails(body);
     let rest = squeeze(&rest);
     let who: Vec<usize> = (0..people.persons.len())
@@ -933,6 +943,8 @@ fn by_name(people: &mut People, line: &str) -> bool {
     if line.contains('{') {
         return false;
     }
+    let head = words::head_prefix(line).filter(|_| line.contains(';'));
+    let line = head.map_or(line, |(_, at)| &line[at..]);
     let parts: Vec<&str> = line
         .split(';')
         .map(|p| p.trim().trim_end_matches('.'))
@@ -946,14 +958,14 @@ fn by_name(people: &mut People, line: &str) -> bool {
                 .filter(|&i| people::refers(names, &people.persons[i].author.name))
                 .collect();
             let count = names.split([',', '&']).count();
-            if !who.is_empty() && who.len() >= count && !place.contains('@') {
+            if !who.is_empty() && who.len() >= count && !part.contains('@') {
                 found.push((who, place.trim().to_string(), None));
                 continue;
             }
         }
         let front = part.split([',', '(', ':']).next().unwrap_or(part);
         let who = people.persons.iter().position(|p| {
-            let name = p.author.name.split(", ").next().unwrap_or_default();
+            let name = p.author.name.split([',', '(']).next().unwrap_or_default();
             fold_words(front) == fold_words(name)
         });
         let Some(who) = who else {
@@ -1136,6 +1148,20 @@ fn place(
             line = rest.to_string();
         }
     }
+    // `J. Doe is with X University`, as IEEE authors write it.
+    if let Some((names, place)) = words::is_with(&line) {
+        let a = people.affiliation(words::affiliation(place), Vec::new());
+        let mut any = false;
+        for person in &mut people.persons {
+            if words::mentions(names, &person.author.name) {
+                person.author.affiliations.push(a);
+                any = true;
+            }
+        }
+        if any {
+            return true;
+        }
+    }
     // A town or street below the organisation.
     let goes_on = open
         .as_ref()
@@ -1293,6 +1319,11 @@ fn remark(
     if look.licence && !look.thanks {
         return false;
     }
+    // `Authors' Contact Information: Ann Bee, ann@x.org, North College; …`
+    let whole = squeeze(&plain(body));
+    if words::head_prefix(&whole).is_some() && by_name(people, &whole) {
+        return true;
+    }
     if let Some(mails) = contact(body) {
         page::corresponding(people, &mails);
     }
@@ -1370,7 +1401,22 @@ fn merge(front: &mut ir::Front, mut people: People, linked: bool) {
     if !same {
         return;
     }
-    let take = sure && !linked && !people.affiliations.is_empty();
+    // Several fields for the lines of one address, as the page shows.
+    let lines = |list: &[ir::Affiliation], ids: &[usize]| -> Vec<String> {
+        let found = ids.iter().filter_map(|&i| list.get(i));
+        found.map(people::describe).collect()
+    };
+    let one_address = || {
+        let fewer = people.affiliations.len() < front.affiliations.len();
+        fewer && front.authors.iter().zip(&people.persons).all(|(a, p)| {
+            let told = lines(&front.affiliations, &a.affiliations);
+            let page = lines(&people.affiliations, &p.author.affiliations);
+            let whole = |l: &[String]| fold_words(&l.join(" "));
+            let houses = told.iter().filter(|t| words::is_house(t)).count();
+            whole(&told) == whole(&page) && page.len() <= told.len() && houses <= page.len()
+        })
+    };
+    let take = sure && !people.affiliations.is_empty() && (!linked || one_address());
     if take {
         front.affiliations = std::mem::take(&mut people.affiliations);
         front.unplaced.clear();

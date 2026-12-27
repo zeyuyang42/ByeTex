@@ -1000,6 +1000,24 @@ pub fn merge_same(people: &mut People) {
     });
 }
 
+/// `(e-mail: )`: brackets that lost what was in them.
+pub fn without_empty(line: &str) -> String {
+    let mut out = String::new();
+    let mut rest = line;
+    while let Some((before, inside, after)) = rest.split_once('(').and_then(|(before, more)| {
+        let (inside, after) = more.split_once(')')?;
+        Some((before, inside, after))
+    }) {
+        out.push_str(before);
+        if !people::only_filler(inside) {
+            out.push_str(&format!("({inside})"));
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
 /// E-mail addresses in a line, in links or as text, and the rest of it.
 pub fn line_mails(body: &[Inline]) -> (Vec<String>, String) {
     let mut found = Vec::new();
@@ -1024,6 +1042,9 @@ pub fn line_mails(body: &[Inline]) -> (Vec<String>, String) {
                 rest.push_str(&text);
             }
         }
+    }
+    if !found.is_empty() {
+        rest = without_empty(&rest);
     }
     (found, rest)
 }
@@ -1053,6 +1074,20 @@ pub fn marked(
     part: Inlines,
     mails: &mut Vec<Mails>,
 ) -> bool {
+    // `² South College. Correspondence to: Ann Bee <ann@x.org>`
+    let whole = squeeze(&plain(&part));
+    let more = whole.match_indices(". ").map(|(at, _)| at).find(|&at| {
+        words::is_place(&whole[..at])
+            && !words::says_corresponding(&whole[..at])
+            && words::says_corresponding(&whole[at..])
+    });
+    if let (Some(at), true) = (more, mark.is_some()) {
+        let mut contact = part.clone();
+        let start: String = whole[at + 2..].chars().take(12).collect();
+        cut_start(&mut contact, plain(&part).find(&start).unwrap_or(at + 2));
+        let place = vec![Inline::Text(whole[..at].to_string())];
+        return marked(people, mark, place, mails) & super::reader::write_to(people, &contact, mails);
+    }
     let (found, rest) = line_mails(&part);
     let rest = squeeze(&rest);
     let bare = rest

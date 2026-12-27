@@ -401,6 +401,18 @@ impl<'a> Pages<'a> {
         self.layout.get_or_init(|| Layout::new(self.world))
     }
 
+    /// Whether some text can be read on the first pages. True if there are
+    /// none.
+    pub fn prints(&self, text: &str) -> bool {
+        let layout = self.layout();
+        let part: Vec<char> = letters(text).into_iter().take(40).collect();
+        part.len() < 3
+            // Formulas do not read as they are printed.
+            || text.contains(['\\', '{', '^'])
+            || layout.letters.is_empty()
+            || layout.letters.windows(part.len()).any(|w| w == part.as_slice())
+    }
+
     pub fn lines(&self) -> &[String] {
         self.lines.get_or_init(|| self.layout().lines())
     }

@@ -730,6 +730,11 @@ fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 
         (Body, Body) => 0.5,
         (Body, _) => -100.0,
         // Below a heading there is what it announces.
+        (Abstract, x)
+            if x != Abstract && la.part && la.count <= 5 && a.boxes == b.boxes && lb.lead.is_none() =>
+        {
+            -12.0
+        }
         (x, y)
             if x != y
                 && lb.lead.is_none()

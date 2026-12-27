@@ -82,6 +82,13 @@ impl<'a> Shown<'a> {
         found(&self.lines) || !self.anonymous && found(self.pages.lines())
     }
 
+    /// Whether some line fits. In the text below it has to be a short one.
+    fn any(&self, fits: &dyn Fn(&str) -> bool) -> bool {
+        let short = |l: &&String| l.contains('@') || l.split_whitespace().count() <= 12;
+        self.lines.iter().any(|l| fits(l))
+            || !self.anonymous && self.pages.lines().iter().filter(short).any(|l| fits(l))
+    }
+
     /// `{ann, bob}@x.org` shows both.
     fn mail(&self, mail: &str) -> bool {
         let found = |lines: &[String]| {
@@ -156,7 +163,7 @@ pub struct Hidden {
     authors: usize,
     places: usize,
     addresses: usize,
-    notes: usize,
+    pub notes: usize,
 }
 
 impl Hidden {
@@ -208,7 +215,20 @@ pub fn keep_back(front: &mut ir::Front, shown: &Shown, hidden: &mut Hidden) {
         front.unplaced.clear();
         return;
     }
+    let (writes, equal) = (shown.any(&words::says_corresponding), shown.any(&words::says_equal));
     for author in &mut front.authors {
+        let marked = |l: &str| {
+            l.contains(|c| c == '✉' || people::is_symbol_char(c)) && has_name(l, &author.name)
+        };
+        let writes = writes || shown.any(&marked);
+        if author.corresponding && !writes && !author.email.as_ref().is_some_and(|m| shown.mail(m)) {
+            author.corresponding = false;
+            hidden.notes += 1;
+        }
+        if author.equal_contribution && !equal {
+            author.equal_contribution = false;
+            hidden.notes += 1;
+        }
         let mut check = |slot: &mut Option<String>, there: &dyn Fn(&str) -> bool| {
             if slot.as_deref().is_some_and(|v| !there(v)) {
                 *slot = None;

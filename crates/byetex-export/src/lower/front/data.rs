@@ -160,6 +160,10 @@ pub fn fill(
         let Some(role) = words::role(name) else {
             continue;
         };
+        if role == Role::Abstract && words::is_plain_summary(name) {
+            // The page prints it under a heading of its own.
+            continue;
+        }
         if role == Role::Abstract {
             let mut more = abstracts(ctx, value, locator, styles)?;
             if !front.abstract_.is_empty() {
@@ -282,7 +286,7 @@ fn event(front: &mut ir::Front, field: &str, data: Data) {
         ("doi", data) => slot.doi = data.plain(),
         ("isbn", data) => slot.isbn = data.plain(),
         ("year", data) if slot.year.is_empty() => slot.year = data.plain(),
-        ("name", data) => slot.name = data.plain(),
+        ("name", data) => super::venue::named(slot, &data.plain()),
         _ => {}
     }
     if *slot == ir::Event::default() {

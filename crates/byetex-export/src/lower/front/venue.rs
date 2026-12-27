@@ -128,6 +128,23 @@ fn note(event: &mut Event, text: &str) -> bool {
     true
 }
 
+/// `EX '25, 4th Example Conference, Trondheim`, or only the name.
+pub fn named(event: &mut Event, text: &str) {
+    let line = squeeze(text).replace(['‘', '’'], "'");
+    let Some((short, rest)) = line.split_once(", ").filter(|(s, _)| is_short(s)) else {
+        event.name = text.to_string();
+        return;
+    };
+    event.short = short.to_string();
+    let place = rest.rsplit_once(", ").filter(|(name, place)| {
+        name.split(' ').count() > 2 && !place.contains(|c: char| c.is_ascii_digit())
+    });
+    event.name = place.map_or(rest, |(name, _)| name).to_string();
+    if let Some((_, place)) = place.filter(|_| event.place.is_empty()) {
+        event.place = place.to_string();
+    }
+}
+
 /// `CHI '25`
 fn is_short(text: &str) -> bool {
     text.len() <= 30

@@ -820,6 +820,12 @@ pub fn says_thanks(text: &str) -> bool {
     .any(|w| lower.contains(w))
 }
 
+/// `plain-summary`, `lay_abstract`: not the abstract, but one more text.
+pub fn is_plain_summary(name: &str) -> bool {
+    let words = tokens(&name.replace(['-', '_'], " "));
+    words.iter().any(|w| ["plain", "lay", "popular", "graphical"].contains(&w.as_str()))
+}
+
 /// Recognises a run-in heading, given without its closing mark.
 pub fn lead(text: &str) -> Option<Lead> {
     let mut text = squeeze(text).to_lowercase();
@@ -920,6 +926,13 @@ pub const FILLER: &[&str] = &[
     "autor",
     "autoren",
     "stichwörter",
+    "courriel",
+    "courriels",
+    "correo",
+    "electrónico",
+    "epost",
+    "почта",
+    "электронная",
     "affiliation",
     "affiliations",
     "contact",
@@ -1270,6 +1283,10 @@ const HEADS: &[(Head, &[&str])] = &[
         Head::Contact,
         &[
             "contact",
+            "contact information",
+            "authors contact information",
+            "author contact information",
+            "contact details",
             "correspondence",
             "corresponding author",
             "corresponding authors",
@@ -1313,7 +1330,7 @@ pub fn head(text: &str) -> Option<Head> {
     if text.len() > 60 {
         return None;
     }
-    let text = squeeze(text).to_lowercase();
+    let text = squeeze(text).to_lowercase().replace(['\'', '’'], "");
     let text = text.trim_matches(|c: char| !c.is_alphanumeric());
     let text = text.strip_suffix("(s)").or(text.strip_suffix("(s")).unwrap_or(text);
     HEADS
@@ -1976,6 +1993,16 @@ pub fn place(parts: &[&str], out: &mut Affiliation) {
             out.city = own(city);
         }
     }
+}
+
+/// Whether this is a whole organisation rather than a part of one.
+pub fn is_house(text: &str) -> bool {
+    const HOUSES: &[&str] = &[
+        "universi", "uniwersy", "универси", "college", "polytechn", "politech", "hochschule",
+        "academy", "akadem", "hospital", "museum",
+    ];
+    let text = text.to_lowercase();
+    HOUSES.iter().any(|h| text.contains(h))
 }
 
 /// `MA`, `CA 94305`, `NSW`.

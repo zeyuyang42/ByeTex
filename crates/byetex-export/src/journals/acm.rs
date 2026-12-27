@@ -314,22 +314,33 @@ fn affiliation(w: &mut Writer, a: &crate::ir::Affiliation) -> String {
     let mut out = String::new();
     let mut institution = a.institution.as_str();
     let mut country = a.country.as_deref();
+    let mut city = a.city.as_deref();
     if country.is_none() && a.city.is_none() {
         // `ETH Zurich, Zurich, Switzerland` in one string.
         if let Some((rest, last)) = institution.rsplit_once(", ") {
             institution = rest;
-            country = Some(last);
+            if words::is_country(last) {
+                country = Some(last);
+            } else {
+                city = Some(last);
+            }
         }
     }
     let mut field = |w: &mut Writer, name: &str, value: Option<&str>| {
         if let Some(value) = value.filter(|v| !v.is_empty()) {
+            if name.is_empty() {
+                let street = value.replace('\n', " ");
+                out.push_str(&format!("  % Street, which ACM does not print: {street}\n"));
+                return;
+            }
             out.push_str(&format!("  \\{name}{{{}}}\n", w.text(value)));
         }
     };
     field(w, "department", a.department.as_deref());
     field(w, "institution", Some(institution));
-    field(w, "streetaddress", a.address.as_deref());
-    field(w, "city", a.city.as_deref());
+    // The class has given up `\streetaddress`.
+    field(w, "", a.address.as_deref());
+    field(w, "city", city);
     field(w, "state", a.region.as_deref());
     field(w, "postcode", a.postcode.as_deref());
     match country {

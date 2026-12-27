@@ -164,9 +164,18 @@ fn words(body: &Inlines, out: &mut String) {
 pub fn split_name(name: &str) -> (String, String) {
     const PARTICLES: &[&str] = &[
         "van", "von", "de", "der", "den", "del", "della", "di", "da", "dos", "du", "la", "le",
-        "ten", "ter", "zu", "bin", "al", "el",
+        "ten", "ter", "zu", "bin", "al", "el", "af", "av", "ould", "ibn", "Van", "Von", "De", "Del",
+        "Della", "Di", "La", "El", "Al", "Ó", "Ní", "Mac",
     ];
+    // `Ann Bee, MD, PhD`, `Lin Yucheng (林宇澄)`
+    let name = match name.split_once(" (") {
+        Some((name, rest)) if rest.ends_with(')') => name,
+        _ => name,
+    };
     if let Some((family, given)) = name.split_once(',') {
+        if given.split(',').all(|d| is_degree(d.trim())) {
+            return split_name(family);
+        }
         return (given.trim().into(), family.trim().into());
     }
     let parts: Vec<&str> = name.split_whitespace().collect();
@@ -197,7 +206,24 @@ pub fn whole_initials(name: &str) -> String {
 
 /// `A. M. Turing`.
 pub fn initials(name: &str) -> String {
-    let (given, family) = split_name(name);
+    initials_with(name, None)
+}
+
+/// The same, where `i.echegoyen@…` tells that `Íñigo Echegoyen Larrañaga`
+/// has two family names.
+fn initials_with(name: &str, mail: Option<&str>) -> String {
+    let (mut given, mut family) = split_name(name);
+    let mail = mail.and_then(|m| m.split_once('@')).map(|(m, _)| crate::lower::front::text::fold(m));
+    if let Some((first, second)) = given.clone().rsplit_once(' ') {
+        let has = |word: &str| {
+            let word = crate::lower::front::text::fold(word);
+            word.len() > 3 && mail.as_ref().is_some_and(|m| m.contains(&word))
+        };
+        if has(second) && !has(first) && !has(&family) {
+            given = first.to_string();
+            family = format!("{second} {family}");
+        }
+    }
     let given: Vec<String> = given
         .split_whitespace()
         .map(|part| {
@@ -597,7 +623,7 @@ pub fn all_named_notes(w: &mut Writer, say: Say) -> Vec<String> {
 
 /// `A. Turing`.
 pub fn short_name(w: &mut Writer, author: &Author) -> String {
-    w.name(&initials(&author.name))
+    w.name(&initials_with(&author.name, author.email.as_deref()))
 }
 
 /// `MD`, `PhD, MPH`: no sentence.

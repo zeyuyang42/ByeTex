@@ -134,11 +134,25 @@ pub fn resolve(
         .any(|c| c.args.iter().any(|(name, _)| name == shown::ALL_SHOWN));
 
     let Parts {
-        before,
+        mut before,
         mut body,
         mut after,
         ..
     } = parts;
+    let mut hidden = shown::Hidden::default();
+    // A template may set footnotes where Typst never prints them.
+    for blocks in [&mut before, &mut after] {
+        text::visit(blocks, &mut |line| {
+            line.retain(|i| match i {
+                Inline::Footnote { body, .. } => {
+                    let seen = captured.pages.prints(&plain(&text::footnote_text(body)));
+                    hidden.notes += usize::from(!seen);
+                    seen
+                }
+                _ => true,
+            });
+        });
+    }
     let end = front_end(&body);
     let first = !by_template
         && match (&info.title, body.get(end)) {
@@ -174,7 +188,6 @@ pub fn resolve(
         &body[end..],
         &captured.pages,
     );
-    let mut hidden = shown::Hidden::default();
     let mut authors = split_names(&info.author);
     if !trusted {
         shown::keep_back(&mut front, &shown, &mut hidden);
@@ -205,6 +218,22 @@ pub fn resolve(
     reader::tidy(&mut items);
     let reading = reader::read(&mut front, &mut items, &known, linked);
     let start = reading.start;
+    // A note on the paper as a whole hangs on nothing.
+    let titled_here = !front.title.is_empty();
+    for item in items[start..].iter_mut().take_while(|_| titled_here) {
+        let notes = item.line().map(|l| {
+            l.body.iter().filter_map(|i| match i {
+                Inline::Footnote { body, .. } => Some(text::footnote_text(body)),
+                _ => None,
+            })
+        });
+        let notes: Vec<Inlines> = notes.into_iter().flatten().collect();
+        if notes.is_empty() || !item.text().trim().is_empty() {
+            break;
+        }
+        front.thanks.extend(notes);
+        item.used = true;
+    }
     if front.affiliations.is_empty() && !front.anonymous {
         let from = items.get(start).filter(|i| i.from_body).map_or(end, |i| i.top);
         signature(&mut front, &mut body, from, &known, layout, &runs);
@@ -256,7 +285,12 @@ pub fn resolve(
             .iter()
             .any(|b| contains(&tokens(&all_text(b)), &words));
         let known = front.thanks.iter().any(|t| tokens(&plain(t)) == words);
-        if on_page && !known && !words.is_empty() {
+        // `A. Bee is with North College`, which the classes print themselves.
+        let own = words::is_with(&plain(&note)).is_some_and(|(_, place)| {
+            let place = tokens(place);
+            front.affiliations.iter().any(|a| contains(&tokens(&people::describe(a)), &place))
+        });
+        if on_page && !known && !own && !words.is_empty() {
             front.thanks.push(text::one_line(note));
         }
     }
@@ -277,7 +311,12 @@ pub fn resolve(
     for line in layout.others(&all) {
         let line = furniture(&line);
         let words = tokens(&line);
-        if !words.is_empty() && coverage(&words, &printed) < words.len() {
+        if words.is_empty() || coverage(&words, &printed) >= words.len() {
+            continue;
+        }
+        if words::says_thanks(&line) && words.len() > 4 {
+            front.thanks.push(vec![Inline::Text(line)]);
+        } else {
             aside(&mut front, &line);
         }
     }
@@ -713,6 +752,9 @@ fn front_texts(front: &ir::Front) -> Vec<Vec<String>> {
             .map(|a| tokens(&people::describe(a))),
     );
     out.extend(front.asides.iter().map(|a| tokens(a)));
+    if let Some(e) = &front.event {
+        out.extend([&e.name, &e.short, &e.place, &e.date].map(|t| tokens(t)));
+    }
     for step in &front.history {
         out.push(tokens(&step.date));
         out.extend(words::STAGES.iter().map(|(w, _)| vec![w.to_string()]));

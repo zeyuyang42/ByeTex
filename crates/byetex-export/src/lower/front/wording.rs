@@ -10,9 +10,17 @@ pub fn lines(blocks: &[Block]) -> Vec<String> {
     let mut out = Vec::new();
     text::visit(&mut blocks.to_vec(), &mut |body| {
         for line in text::split(body, &|c| c == text::GAP, true) {
-            let line = squeeze(&plain(&line));
-            if !line.is_empty() && !out.contains(&line) {
-                out.push(line);
+            // `* Equal contribution ¹ North University` says two things.
+            let mut parts = vec![line.clone()];
+            if matches!(line.first(), Some(crate::ir::Inline::Super(_))) {
+                let marked = page::marked_parts(&line);
+                parts.splice(0..0, marked.into_iter().map(|(_, part)| part));
+            }
+            for line in parts {
+                let line = squeeze(&plain(&line));
+                if !line.is_empty() && !out.contains(&line) {
+                    out.push(line);
+                }
             }
         }
     });

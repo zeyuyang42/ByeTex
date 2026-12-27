@@ -910,6 +910,7 @@ pub fn read_note(person: &mut Person, people_affiliations: &mut Vec<(Affiliation
         line.push_str(&text::plain(std::slice::from_ref(inline)));
     }
     let (found, rest) = words::emails(&line);
+    let rest = super::page::without_empty(&rest);
     mails.extend(found);
     if person.author.email.is_none() && !mails.is_empty() {
         person.author.email = Some(mails.remove(0));
