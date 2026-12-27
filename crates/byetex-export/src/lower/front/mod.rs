@@ -641,7 +641,7 @@ fn joint(item: &Item) -> Inline {
 }
 
 /// Removes what was used from the text below the title page.
-fn take_out(body: &mut Vec<Block>, items: &[Item], start: usize) {
+fn take_out(body: &mut [Block], items: &[Item], start: usize) {
     let mut tops: Vec<usize> = items[start..]
         .iter()
         .filter(|i| i.from_body && i.used)
