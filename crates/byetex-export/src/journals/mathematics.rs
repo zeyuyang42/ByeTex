@@ -263,9 +263,9 @@ fn jmlr(w: &mut Writer) -> String {
     let mut top = String::new();
     if front.authors.iter().any(|a| !a.name.trim().contains(' ')) {
         // The class trips over a name that is one word.
-        top.push_str("\\makeatletter\\def\\@initials{}\\makeatother\n");
+        top.push_str("\\makeatletter\\def\\@initials{}\\makeatother % names of one word\n");
     }
-    top.push_str("\\jmlrvolume{}\n\\jmlryear{}\n");
+    top.push_str("\\jmlrvolume{} % TODO: set by the editors\n\\jmlryear{}\n");
     top.push_str(&format!("\\title{short}{{{title}{tag}}}\n"));
     let mut blocks = Vec::new();
     let say = parts::Say {

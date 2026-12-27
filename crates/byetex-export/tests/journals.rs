@@ -371,3 +371,14 @@ fn codes_go_into_their_command() {
     );
     has(&print("ieee", &paper), &["\\noindent MSC codes: 11A05"]);
 }
+
+#[test]
+fn a_running_title_ends_before_a_preposition() {
+    let mut paper = paper();
+    let title = "Clustered horseshoe priors for treatment effects in multi-site trials";
+    paper.front.title = vec![Inline::Text(title.into())];
+    has(
+        &print("mnras", &paper),
+        &["\\title[Clustered horseshoe priors]{Clustered"],
+    );
+}

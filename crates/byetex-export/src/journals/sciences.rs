@@ -77,7 +77,7 @@ pub static JOURNALS: &[Journal] = &[
             equation: word("equation", "Equation"),
         },
         // The class sets captions of figures and tables only.
-        setup: &["\\makeatletter\\let\\@makecaption\\SFB@makefigurecaption\\makeatother"],
+        setup: &["\\makeatletter\\let\\@makecaption\\SFB@makefigurecaption\\makeatother % captions of other floats"],
         front: mnras,
         ..BASE
     },
@@ -222,6 +222,8 @@ fn aas(w: &mut Writer) -> String {
     let keywords = parts::keywords_command(w, " --- ");
     if !keywords.is_empty() {
         out.push_str(&format!("{keywords}\n"));
+    } else {
+        out.push_str("% TODO: \\keywords{} from https://astrothesaurus.org\n\n");
     }
     // The class prints all this when it meets the first section.
     if !matches!(paper.body.first(), Some(Block::Heading { level: 1, .. })) {
@@ -280,7 +282,12 @@ fn mnras(w: &mut Writer) -> String {
     let short = parts::short_authors(w);
     out.push_str(&format!("\\author[{short}]{{\n{block}\n}}\n"));
     let date = parts::date(w);
-    out.push_str(&format!("\\date{{{date}}}\n\\maketitle\n\n"));
+    let todo = if date.trim().is_empty() {
+        " % TODO: Accepted \\ldots. Received \\ldots"
+    } else {
+        ""
+    };
+    out.push_str(&format!("\\date{{{date}}}{todo}\n\\maketitle\n\n"));
     out.push_str(&parts::abstract_env(w));
     out.push_str(&parts::keywords_env(w, "keywords", " -- "));
     out.push_str(&parts::unplaced(w));
@@ -330,8 +337,14 @@ fn acs(w: &mut Writer) -> String {
         w.setup.push("\\setkeys{acs}{keywords=true}".into());
         out.push_str(&keywords);
     }
+    if front.authors.iter().all(|a| a.email.is_none()) {
+        out.push_str(
+            "% TODO: ACS asks for the corresponding author's \\email{} after \\author{}\n",
+        );
+    }
     w.title_block(out.trim_end());
     let mut out = parts::abstract_env(w);
+    out.push_str("% TODO: ACS asks for a graphic here: \\begin{tocentry}...\\end{tocentry}\n\n");
     out.push_str(&parts::unplaced(w));
     out
 }

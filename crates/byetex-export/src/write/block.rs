@@ -351,7 +351,13 @@ impl Writer<'_> {
         }
         let mut options = Vec::new();
         if let Some((before, command, after)) = shown {
-            options.push(format!("label={{{before}\\{command}*{after}}}"));
+            let label = format!("{before}\\{command}*{after}");
+            let braces = label.contains(['[', ']', ',', '=', '%', ' ']);
+            options.push(if braces {
+                format!("label={{{label}}}")
+            } else {
+                format!("label={label}")
+            });
         }
         if start != 1 {
             options.push(format!("start={start}"));

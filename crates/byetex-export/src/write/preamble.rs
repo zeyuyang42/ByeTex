@@ -134,7 +134,7 @@ impl Writer<'_> {
             self.need("textcase");
             if journal.class == "smfart" {
                 self.setup.push(
-                    "\\makeatletter\\AtBeginDocument{\\def\\uppercasenonmath#1{\\MakeTextUppercase{\\toks@{#1}}\\edef#1{\\the\\toks@}}\\let\\MakeUppercase\\MakeTextUppercase}\\makeatother".into(),
+                    "\\makeatletter\\AtBeginDocument{\\def\\uppercasenonmath#1{\\MakeTextUppercase{\\toks@{#1}}\\edef#1{\\the\\toks@}}\\let\\MakeUppercase\\MakeTextUppercase}\\makeatother % capitals with accents".into(),
                 );
             }
         }
@@ -145,8 +145,10 @@ impl Writer<'_> {
             // TeX's own way to capitals leaves letters outside ASCII as they
             // are, or breaks them.
             self.need("textcase");
-            self.setup
-                .push("\\AtBeginDocument{\\let\\uppercase\\MakeTextUppercase}".into());
+            self.setup.push(
+                "\\AtBeginDocument{\\let\\uppercase\\MakeTextUppercase} % capitals with accents"
+                    .into(),
+            );
         }
         if let Some(family) = self.paper.cjk {
             for (name, word) in own_words(self.lang()) {
@@ -237,8 +239,10 @@ impl Writer<'_> {
                 }
             }
             if self.packages.contains_key("algorithm") {
-                self.setup
-                    .push("\\makeatletter\\def\\ftype@algorithm{4}\\makeatother".into());
+                self.setup.push(
+                    "\\makeatletter\\def\\ftype@algorithm{4}\\makeatother % keeps floats in order"
+                        .into(),
+                );
             }
         }
         for (name, options) in self.packages_in_order() {
@@ -275,6 +279,7 @@ impl Writer<'_> {
         let word = self.keep_case(crate::tex::escape(&word));
         let mut lines = Vec::new();
         let and = crate::journals::parts::and(self);
+        let colon = crate::journals::parts::colon(self);
         if and != "and" && self.packages.contains_key("authblk") {
             lines.push(format!(
                 "\\renewcommand{{\\Authand}}{{ {and} }}\\renewcommand{{\\Authands}}{{ {and} }}"
@@ -283,7 +288,7 @@ impl Writer<'_> {
         // Words that a class has no command for.
         let mut patch = |command: &str, from: &str, to: &str| {
             lines.push(format!(
-                "\\makeatletter\\patchcmd{{\\{command}}}{{{from}}}{{{to}}}{{}}{{}}\\makeatother"
+                "\\makeatletter\\patchcmd{{\\{command}}}{{{from}}}{{{to}}}{{}}{{}}\\makeatother % the paper's own word"
             ));
         };
         let abstract_ = if babel_name(&lang).is_some() || self.paper.cjk.is_some() {
@@ -318,14 +323,14 @@ impl Writer<'_> {
             "acmart" => lines.push(format!("\\def\\keywordsname{{{word}}}")),
             "revtex4-2" => {
                 lines.push(format!(
-                    "\\makeatletter\\def\\@keys@name{{{word}: }}\\makeatother"
+                    "\\makeatletter\\def\\@keys@name{{{word}{colon} }}\\makeatother % heading of the keywords"
                 ));
                 if and != "and" {
                     lines.push(format!("\\def\\andname{{{and}}}"));
                 }
             }
             "aastex631" => lines.push(format!(
-                "\\makeatletter\\def\\@keys@name{{\\textit{{{word}:}}~}}\\makeatother"
+                "\\makeatletter\\def\\@keys@name{{\\textit{{{word}:}}~}}\\makeatother % heading of the keywords"
             )),
             // babel sets the English word again when the document starts.
             "amsart" | "amsproc" | "ijmart" | "smfart" => lines.push(format!(
@@ -346,7 +351,7 @@ impl Writer<'_> {
             "llncs" if lang == "fr" || lang == "de" => {
                 if lang == "fr" {
                     lines.push(
-                        "\\makeatletter\\addto\\extrasfrench{\\switcht@francais}\\makeatother"
+                        "\\makeatletter\\addto\\extrasfrench{\\switcht@francais}\\makeatother % the class's French words"
                             .into(),
                     );
                 }
@@ -417,14 +422,14 @@ impl Writer<'_> {
         if self.journal.class == "achemso" && languages.contains(&"greek") {
             // The class builds command names from such numbers.
             self.setup
-                .push("\\makeatletter\\def\\@roman#1{\\romannumeral#1}\\makeatother".into());
+                .push("\\makeatletter\\def\\@roman#1{\\romannumeral#1}\\makeatother % else babel makes them Greek".into());
         }
         if let Some(main @ ("greek" | "ukrainian")) = main {
             // The language's own letters would number lists, appendices and
             // the class's addresses, where the author has a, b, c.
             self.setup.push(format!(
                 "\\makeatletter\\let\\latinalph\\@alph\\let\\latinAlph\\@Alph\\let\\latinroman\\@roman\n\
-                 \\addto\\extras{main}{{\\let\\@alph\\latinalph\\let\\@Alph\\latinAlph\\let\\@roman\\latinroman}}\\makeatother"
+                 \\addto\\extras{main}{{\\let\\@alph\\latinalph\\let\\@Alph\\latinAlph\\let\\@roman\\latinroman}}\\makeatother % lists with Latin letters"
             ));
         }
         if script == Some(Script::Greek) {

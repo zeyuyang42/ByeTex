@@ -52,6 +52,23 @@ pub fn short_title(w: &mut Writer, max: usize) -> Option<String> {
             return Some(w.keep_case(head));
         }
     }
+    // `Shrinkage in multi-site trials` can end before `in`.
+    const JOINTS: &[&str] = &[
+        "for", "in", "with", "under", "from", "on", "by", "via", "using", "through", "at",
+        "between", "für", "im", "mit", "bei", "unter", "von", "auf", "zur", "zum", "durch", "pour",
+        "dans", "avec", "sur", "sous", "par", "para", "con", "en", "per", "nel", "nella",
+    ];
+    let list: Vec<&str> = plain.split(' ').collect();
+    for (i, word) in list.iter().enumerate().rev().filter(|(i, _)| *i >= 2) {
+        let head = list[..i].join(" ");
+        let whole = !head.ends_with([',', ':', ';', '-', '–', '—']);
+        // `A priori` or `Learning to` say too little.
+        let len = head.chars().count();
+        if JOINTS.contains(word) && whole && len <= max && len * 5 >= max * 2 {
+            let head = w.text(&head);
+            return Some(w.keep_case(head));
+        }
+    }
     let mut short = String::new();
     for word in plain.split(' ') {
         if short.chars().count() + word.chars().count() > max {
@@ -544,10 +561,21 @@ pub fn short_name(w: &mut Writer, author: &Author) -> String {
     w.name(&initials(&author.name))
 }
 
+/// `MD`, `PhD, MPH`: no sentence.
+fn is_degree(text: &str) -> bool {
+    let mut words = text.split([' ', ',']).filter(|w| !w.is_empty());
+    let degree = |w: &str| {
+        w.len() <= 6
+            && w.chars().all(|c| c.is_ascii_alphabetic() || c == '.')
+            && w.chars().filter(char::is_ascii_uppercase).count() >= 2
+    };
+    !text.is_empty() && words.all(degree)
+}
+
 /// Ends a sentence that lacks its full stop.
 pub fn stop(text: &str) -> String {
     let text = text.trim();
-    if text.ends_with(['.', '!', '?']) {
+    if text.ends_with(['.', '!', '?']) || is_degree(text) {
         text.to_string()
     } else {
         format!("{text}.")
