@@ -486,11 +486,17 @@ fn the_source_reads_as_typed_by_hand() {
             ("a + - b", "a + -b"),
             ("sum_(i=1)^n (a_i + b)", "\\sum_{i=1}^n (a_i + b)"),
             ("log_2(x)", "\\log_2(x)"),
+            ("integral_a^b (f + g)", "\\int_a^b (f + g)"),
             ("y thin | thin theta", "y \\,|\\, \\theta"),
             ("f( dot, x)", "f(\\cdot, x)"),
             ("integral f dif tau", "\\int f \\,\\mathrm{d}\\tau"),
             ("x \"if\" w , y", "x \\text{ if } w, y"),
             ("x^#smallcaps[Ab]", "x^{\\textsc{Ab}}"),
+            ("(dif f)/(dif x)", "\\frac{\\mathrm{d}f}{\\mathrm{d}x}"),
+            (
+                "(a/b)(c/d)",
+                "\\left( \\frac{a}{b} \\right) \\left( \\frac{c}{d} \\right)",
+            ),
         ],
     );
     let tex = body(

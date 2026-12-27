@@ -114,7 +114,10 @@ pub fn close(raw: Vec<Raw>, around: Env) -> Group {
     let tex = if name == "substack" {
         format!("\\substack{{{}}}", lines.join(" \\\\ "))
     } else {
-        format!("\\begin{{{name}}}{}\\end{{{name}}}", super::matrix::rows(&lines))
+        format!(
+            "\\begin{{{name}}}{}\\end{{{name}}}",
+            super::matrix::rows(&lines)
+        )
     };
     let height = rows.len() as f32 * 1.3 * scale(around.size);
     Group {

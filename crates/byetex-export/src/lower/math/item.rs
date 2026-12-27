@@ -1098,7 +1098,14 @@ fn pretty(prev: &Item, item: &Item, space: bool) -> bool {
         return !compact && (space || !digits(item));
     }
     // `\int_a^b (f + g)`
-    if l == Large && prev.native == Native::Operator(true) && prev.scripts != (false, false) {
+    let named = prev.native != Native::Operator(true) && prev.symbol.is_none();
+    if l == Large && !named && prev.scripts != (false, false) {
+        return true;
+    }
+    // `\left( … \right) \left( … \right)`
+    if item.tex().starts_with("\\middle")
+        || item.tex().starts_with("\\left") && prev.tex().contains("\\right")
+    {
         return true;
     }
     let bar = |i: &Item| i.symbol == Some('|') && i.class == Fence;
@@ -1109,9 +1116,7 @@ fn pretty(prev: &Item, item: &Item, space: bool) -> bool {
         return !compact && command(item) && item.scripts == (false, false)
             || matches!(&item.body, Body::Tex(t) if t.starts_with("\\r") && !compact);
     }
-    if matches!(&prev.body, Body::Letters { alphabet: Alphabet::Rm, tex, .. } if tex == "d")
-        && r != Large
-    {
+    if prev.tex() == "\\mathrm{d}" && r != Large {
         return false;
     }
     if l == Large || r == Large {
@@ -1143,11 +1148,7 @@ fn write(out: &mut Group, token: &Token, compact: bool, depth: &mut usize) {
                 out.last_class,
                 Some(MathClass::Relation | MathClass::Binary | MathClass::Unary)
             ) || out.tex.ends_with(['|', '/', '?', '!', '+', '-']);
-            glue(
-                &mut out.tex,
-                &tex,
-                *em > 0.3 || (tex == "\\," && !sign),
-            );
+            glue(&mut out.tex, &tex, *em > 0.3 || (tex == "\\," && !sign));
             out.extent.width += em;
             // Between a number and its unit, but not before a differential.
             out.pause = *em > 0.12 && out.last_class.is_some();
@@ -1212,7 +1213,7 @@ fn write(out: &mut Group, token: &Token, compact: bool, depth: &mut usize) {
             let hugged = out
                 .tex
                 .strip_suffix("\\,")
-                .is_some_and(|t| !t.is_empty() && !t.ends_with(' '));
+                .is_some_and(|t| !t.is_empty() && !t.ends_with([' ', '-', '+']));
             glue(&mut out.tex, &tex, token.space || after_skip || hugged);
             out.extent.beside(item.extent);
             if item.rclass == MathClass::Opening {

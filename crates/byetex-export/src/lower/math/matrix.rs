@@ -112,7 +112,11 @@ fn lines(cells: &[Vec<Vec<Group>>]) -> Vec<String> {
 /// the source unless all of it is short.
 pub fn rows(lines: &[String]) -> String {
     let length: usize = lines.iter().map(String::len).sum();
-    let tall = lines.len() > 2 || (lines.len() == 2 && length > 60);
+    let tall = match lines.len() {
+        0..=2 => length > 60,
+        3..=4 => length > 20,
+        _ => true,
+    };
     let (edge, end) = if tall {
         ("\n", " \\\\\n")
     } else {
