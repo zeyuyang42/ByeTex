@@ -978,6 +978,12 @@ fn cut_text(text: &str, out: &mut Vec<Piece>) {
         )])]));
     }
     let kept = handles.iter().fold(text.clone(), |t, w| t.replace(w, ""));
+    // `Kenta YAMAMOTO　　Aoi SASAKI`
+    let latin = kept.contains(|c: char| c.is_ascii_alphabetic());
+    let kept = match latin || kept.contains("\u{3000}\u{3000}") {
+        true => kept.replace("\u{3000}\u{3000}", &GAP.to_string()).replace('\u{3000}', &GAP.to_string()),
+        false => kept,
+    };
     // Set apart by commas, semicolons, dots, gaps or the word `and`.
     let mut text = format!(" {kept} ");
     for word in ["and", "AND", "und", "UND", "et", "ET", "with", "&"] {
@@ -1062,6 +1068,20 @@ pub fn read_note(person: &mut Person, people_affiliations: &mut Vec<(Affiliation
     if words::says_equal(&rest) {
         person.author.equal_contribution = true;
     }
+    let rest = match words::orcid(&rest) {
+        Some(id) if person.author.orcid.is_none() => {
+            let mut left = rest.replace(&id, "");
+            for word in ["https://orcid.org/", "orcid.org/", "ORCID iD", "ORCID", "ORCiD", "Orcid"] {
+                left = left.replace(word, "");
+            }
+            person.author.orcid = Some(id);
+            // `Uniwersytet; e-mail: ; : .` without what they held.
+            let parts = left.split(';').map(str::trim);
+            let said = |p: &&str| p.chars().any(char::is_alphanumeric) && !only_filler(p);
+            parts.filter(said).collect::<Vec<_>>().join("; ")
+        }
+        _ => rest,
+    };
     // `E-mail address: a@b.org (A. Bee)`, as Elsevier's notes end.
     let rest = match rest.trim_end_matches(['.', ' ']).rsplit_once('(') {
         Some((before, inside))

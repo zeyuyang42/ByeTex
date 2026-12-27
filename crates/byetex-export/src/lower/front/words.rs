@@ -1169,7 +1169,9 @@ pub fn history(line: &str) -> Option<(String, Vec<HistoryDate>)> {
             continue;
         }
         // `Поступила в редакцию`, `Published online`
-        let more = ["в", "редакцию", "к", "печати", "после", "online"];
+        let more = [
+            "в", "редакцию", "к", "печати", "после", "online", "tarihi", "tarih",
+        ];
         if let Some(step) = found.last_mut().filter(|s| s.date.is_empty()) {
             if more.contains(&bare.as_str()) {
                 step.word.push(' ');

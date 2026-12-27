@@ -155,6 +155,7 @@ pub fn tidy(items: &mut Vec<Item>) {
     };
     let again = |at: usize| {
         texts[at].chars().count() >= 12
+            && !(words::is_place(&items[at].text()) && words::lead(&items[at].text()).is_none())
             && (0..items.len()).any(|o| {
                 let more = size(&items[o]) - size(&items[at]);
                 o != at
@@ -909,6 +910,15 @@ fn crowd(
             continue;
         }
         if looks[at].head.is_some_and(|(_, bare)| bare) {
+            // `* Corresponding author` and nothing else.
+            let carried = looks[at].mark.as_ref().is_some_and(|m| {
+                people.persons.iter().any(|p| p.marks.contains(m))
+            });
+            if carried && words::says_corresponding(&looks[at].text) {
+                for (mark, part) in page::marked_parts(&line.body.clone()) {
+                    page::marked(&mut people, mark, part, &mut mails);
+                }
+            }
             items[at].used = true;
             open = None;
             continue;
@@ -1357,9 +1367,15 @@ fn place(
         return true;
     }
     // A town or street below the organisation.
+    // `Inverness, Scotland` in a paragraph of its own.
+    let town = tags::ends_in_country(&line) && !words::is_place(&line) && group.who.len() == 1;
     let goes_on = open
         .as_ref()
-        .filter(|o| o.par == item.par || o.cell.is_some() && o.cell == item.cell)
+        .filter(|o| {
+            o.par == item.par
+                || o.cell.is_some() && o.cell == item.cell
+                || town && o.par + 1 == item.par && o.cell == item.cell
+        })
         .map(|o| o.place);
     if let Some(a) = goes_on {
         let whole = people::describe(&people.affiliations[a]);

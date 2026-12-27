@@ -329,7 +329,18 @@ pub fn resolve(
         .flatten()
         .map(all_text)
         .collect();
-    lost(&mut front, &items[..start], &kept, &all);
+    // What stays in the text; the title page itself does not.
+    let taken = items[..start]
+        .iter()
+        .rposition(|i| i.from_body)
+        .map(|at| items[at].top)
+        .filter(|_| !whole && (titled || !front.abstract_.is_empty()));
+    let mut stays: Vec<String> = match taken {
+        Some(top) => body.iter().skip(top + 1).map(all_text).collect(),
+        None => all.clone(),
+    };
+    stays.extend(items[start..].iter().map(Item::text));
+    lost(&mut front, &items[..start], &kept, &stays);
     let printed = front_texts(&front);
     all.extend(printed.iter().map(|words| words.concat()));
     for line in layout.others(&all) {
@@ -844,12 +855,33 @@ fn lost(front: &mut ir::Front, items: &[Item], kept: &[Block], body: &[String]) 
         if words::lead(&line).is_some() || words::head(&line).is_some() {
             continue;
         }
-        let words = tokens(&line);
+        // `* Correspondence: a@b.org; Tel.: +1-555-0100`
+        let digits = |t: &str| t.chars().filter(char::is_ascii_digit).collect::<String>();
+        let calls = line.split([';', ',']).map(str::trim).filter(|p| words::is_phone(p));
+        let calls: Vec<String> = calls.map(str::to_string).collect();
+        for call in &calls {
+            let number = digits(call);
+            if !front_texts(&seen).iter().any(|t| digits(&t.concat()).contains(&number)) {
+                aside(front, call.trim_end_matches('.'));
+            }
+        }
+        // Without marks and without the word in front.
+        let inlines = item.line().map(|l| l.body.clone()).unwrap_or_default();
+        let bare = squeeze(&text::plain_no_marks(&inlines));
+        let from = words::lead_prefix(&bare).map(|(_, at)| at);
+        let from = from.or(words::head_prefix(&bare).map(|(_, at)| at)).unwrap_or(0);
+        let words: Vec<String> = tokens(bare.get(from..).unwrap_or(&bare));
+        let unmarked = |w: &str| {
+            let sign = |c: char| !c.is_alphabetic() || ('Ⓐ'..='ⓩ').contains(&c);
+            let bare = w.trim_matches(sign);
+            bare.chars().count() > 2 && all.contains(bare)
+        };
         let missing: Vec<&String> = words
             .iter()
             .filter(|w| w.chars().count() > 2 || w.parse::<u32>().is_ok_and(|n| n > 9))
             .filter(|w| !words::FILLER.contains(&w.as_str()) && !bag.contains(*w))
-            .filter(|w| !all.contains(w.as_str()))
+            .filter(|w| !all.contains(w.as_str()) && !unmarked(w))
+            .filter(|w| !calls.iter().any(|c| c.to_lowercase().contains(w.as_str())))
             .collect();
         let equal = words::says_equal(&line) || words::says_corresponding(&line);
         let few = if equal { 3 } else { 1 };

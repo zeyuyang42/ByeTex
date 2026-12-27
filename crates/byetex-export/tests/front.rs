@@ -1576,3 +1576,28 @@ fn notes_by_initials_under_a_bold_summary() {
     assert_eq!(p.front.authors[1].email.as_deref(), Some("cid@inst.org"));
     assert!(format!("{:?}", p.body).contains("Shops are changing"), "{:?}", p.front.asides);
 }
+
+#[test]
+fn what_nobody_owns_is_told() {
+    let p = one("#align(center)[#text(16pt)[*A Fine Title*]\n\nAnn Bee#super[1], Cid Dee#super[2]\n\n\
+         #super[1] North University, Oslo\\ #super[2] South College, Lyon]\n\nQuux Institute of Blargh, Frobtown and more\n\n\
+         #super[\\*] Correspondence: ann\\@north.org; Tel.: +1-555-0100\n\n*Abstract.* Short.\n\n= One\nText.");
+    assert!(p.front.asides.iter().any(|a| a.contains("Quux")), "{:?}", p.front.asides);
+    assert!(p.front.asides.iter().any(|a| a.contains("555-0100")), "{:?}", p.front.asides);
+    assert!(!p.front.asides.iter().any(|a| a.contains("Ann Bee")));
+}
+
+#[test]
+fn a_town_below_the_house_in_a_stack() {
+    let person = |name: &str, house: &str, town: &str, mail: &str| {
+        format!("stack(dir: ttb, spacing: 0.6em, [{name}], text(9pt)[{house}], text(9pt)[{town}], text(9pt, raw(\"{mail}\")))")
+    };
+    let p = one(&format!(
+        "#align(center)[#text(16pt)[*A Fine Title*]\n\n#stack(dir: ltr, spacing: 2em, {}, {})\n\n#text(9pt)[\\* Corresponding author]]\n\n*Abstract.* Short.\n\n= One\nText.",
+        person("Ann Bee#super[\\*]", "Institute of Cold", "Inverness, Scotland", "ann@ics.org"),
+        person("Cid Dee", "Lapland College", "Rovaniemi, Finland", "cid@ltc.org"),
+    ));
+    assert_eq!(homes(&p, 0), ["Institute of Cold, Inverness, Scotland"]);
+    assert_eq!(homes(&p, 1), ["Lapland College, Rovaniemi, Finland"]);
+    assert!(p.front.authors[0].corresponding && !p.front.authors[1].corresponding);
+}
