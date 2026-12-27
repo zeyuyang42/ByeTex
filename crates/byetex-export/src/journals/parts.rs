@@ -818,6 +818,11 @@ pub fn old_text(w: &mut Writer, printed: &str) -> String {
             lines.push(format!("{stage:?} {date}"));
         }
     }
+    for author in &front.authors {
+        if let Some(orcid) = author.orcid.as_ref().filter(|o| !printed.contains(*o)) {
+            lines.push(format!("{}, ORCID {orcid}", author.name));
+        }
+    }
     let date = date(w);
     if !date.trim().is_empty() && !printed.contains(&date) {
         lines.push(text_of(&front.date));

@@ -64,6 +64,17 @@ fn has(tex: &str, needles: &[&str]) {
 }
 
 #[test]
+fn jmlr_keeps_the_orcid_as_a_comment() {
+    let out = byetex_export::write::write(&paper(), find("jmlr").unwrap());
+    has(
+        &out.tex,
+        &["% From the original title page: Ada B. Lovelace, ORCID 0000-0002-1825-0097\n"],
+    );
+    assert!(!out.tex.contains("ORCID: "), "{}", out.tex);
+    assert!(out.warnings.iter().any(|w| w.contains("0000-0002-1825")));
+}
+
+#[test]
 fn ids_are_unique_and_many() {
     let mut ids: Vec<_> = all().map(|j| j.id).collect();
     let count = ids.len();
@@ -86,6 +97,9 @@ fn every_journal_prints_everything_the_title_page_has() {
         if comment != told || !tex.contains("3 May 1843") {
             lost.push(format!("{}: the date", journal.id));
         }
+        if !tex.contains("0000-0002-1825-0097") {
+            lost.push(format!("{}: the ORCID", journal.id));
+        }
         let printed = |l: &&str| !l.trim_start().starts_with('%');
         let tex: Vec<&str> = tex.lines().filter(printed).collect();
         let tex = tex.join("\n");
@@ -98,7 +112,6 @@ fn every_journal_prints_everything_the_title_page_has() {
             "What we did.",
             "engines",
             "notes",
-            "0000-0002-1825-0097",
             "eneath the title",
             "Paid by the Crown",
             "11A05",

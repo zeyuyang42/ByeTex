@@ -927,3 +927,13 @@ fn an_accepted_date_beside_an_address() {
     assert_eq!(p.front.authors[0].email.as_deref(), Some("ann@example.org"));
     assert!(p.front.unplaced.is_empty(), "{:?}", p.front.unplaced);
 }
+
+#[test]
+fn a_missing_title_is_told() {
+    let p = one("= One\nText.\n\n= Two\nText.");
+    assert!(p.front.title.is_empty());
+    let told = |p: &Paper| p.warnings.iter().any(|w| w.contains("No title"));
+    assert!(told(&p), "{:?}", p.warnings);
+    let p = one("#set document(title: [A Title])\n#title()\n\nAnn Lee\n\n= One\nText.");
+    assert!(!told(&p), "{:?}", p.warnings);
+}

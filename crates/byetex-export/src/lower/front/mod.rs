@@ -194,6 +194,9 @@ pub fn resolve(
     if titled && !by_template && front.authors.is_empty() {
         ctx.warn("The title page names no authors; please add them.");
     }
+    if front.title.is_empty() {
+        ctx.warn("No title was found; please fill in \\title and check the authors.");
+    }
     if let (true, Some(about)) = (front.abstract_.is_empty(), &info.description) {
         // A full abstract, not a line for search engines or a copy of the text.
         let words = tokens(about);

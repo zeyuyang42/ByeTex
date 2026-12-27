@@ -288,8 +288,10 @@ fn jmlr(w: &mut Writer) -> String {
     top.push_str("\\jmlrvolume{} % TODO: set by the editors\n\\jmlryear{}\n");
     top.push_str(&format!("\\title{short}{{{title}{tag}}}\n"));
     let mut blocks = Vec::new();
+    // The journal prints no ORCID; it stays as a comment.
     let say = parts::Say {
         email: false,
+        orcid: false,
         ..parts::Say::ALL
     };
     let before = parts::notes(w).len();
