@@ -321,3 +321,21 @@ fn typed_lists_by_chapter() {
         assert!(tex.contains(needle), "missing {needle}\n{tex}");
     }
 }
+
+#[test]
+fn typed_entries_show_the_number_they_are_cited_by() {
+    let dir = dir(&[(
+        "p.typ",
+        "As in [1].\n= References\n[1] A. Author, _One_ (2001).",
+    )]);
+    let run = |journal: &str| {
+        let options = Options {
+            journal: journal.into(),
+            ..Default::default()
+        };
+        export(&dir.path().join("p.typ"), &options).unwrap().tex
+    };
+    assert!(run("mnras").contains("\\bibitem{ref1} {}[1]~A. Author"));
+    assert!(run("ieee").contains("\\bibitem{ref1} A. Author"));
+    assert!(run("oup").contains("\\@numbibtrue"));
+}
