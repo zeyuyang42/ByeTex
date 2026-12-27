@@ -483,10 +483,7 @@ fn a_kind_that_the_author_sets_upright_is_a_definition() {
 
 #[test]
 fn where_all_statements_are_upright_the_journal_decides() {
-    let out = run_for(
-        &format!("{HEADED}#loose[All is well.]\n"),
-        "ams",
-    );
+    let out = run_for(&format!("{HEADED}#loose[All is well.]\n"), "ams");
     assert!(
         !out.tex.contains("\\theoremstyle{definition}"),
         "{}",

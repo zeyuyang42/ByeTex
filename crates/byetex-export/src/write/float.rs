@@ -3,7 +3,8 @@
 use super::class::{is_taken, Lettering};
 use super::Writer;
 use crate::ir::{
-    Algorithm, Block, Figure, FigureKind, Graphic, Grid, Inline, Inlines, Panel, Placement, Size,
+    Algorithm, AlgorithmLine, Block, Figure, FigureKind, Graphic, Grid, Inline, Inlines, Loop,
+    Panel, Placement, Size, Step,
 };
 
 impl Writer<'_> {
@@ -541,6 +542,97 @@ impl Writer<'_> {
         (name, true)
     }
 
+    /// The author's words where the package has others, and no lines for the
+    /// ends that the author does not print.
+    fn algorithm_words(&mut self, algorithm: &Algorithm) -> String {
+        let mut out = String::new();
+        for line in &algorithm.lines {
+            let (command, word) = match &line.step {
+                Step::Input(word) if word != "Require" => ("algorithmicrequire", word),
+                Step::Output(word) if word != "Ensure" => ("algorithmicensure", word),
+                _ => continue,
+            };
+            let word = self.text(word);
+            let line = format!("\\renewcommand{{\\{command}}}{{\\textbf{{{word}:}}}}\n");
+            if !out.contains(&line) {
+                out.push_str(&line);
+            }
+        }
+        let hides = |algorithm: &Algorithm| {
+            let hidden = algorithm.lines.iter().filter_map(|line| match line.step {
+                Step::Close { of, shown: false } => Some(of),
+                _ => None,
+            });
+            hidden.collect::<std::collections::BTreeSet<_>>()
+        };
+        let shows = |algorithm: &Algorithm| {
+            let shown = |line: &AlgorithmLine| matches!(line.step, Step::Close { shown: true, .. });
+            algorithm.lines.iter().any(shown)
+        };
+        let mut all = Vec::new();
+        algorithms(&self.paper.body, &mut all);
+        if !all.iter().any(|a| shows(a)) && all.iter().any(|a| !hides(a).is_empty()) {
+            self.need_with("algpseudocode", "noend");
+        } else {
+            let ends: std::collections::BTreeSet<_> =
+                hides(algorithm).into_iter().map(end_command).collect();
+            for end in ends {
+                out.push_str(&format!("\\algtext*{{{end}}}\n"));
+            }
+        }
+        out
+    }
+
+    fn steps(&mut self, algorithm: &Algorithm) -> String {
+        let mut out = String::new();
+        let mut nest = 0usize;
+        for line in &algorithm.lines {
+            let body = self.inlines(&line.body);
+            let body = body.trim();
+            let bare = algorithm.line_numbers && !line.numbered;
+            // Lines without a number do not follow the indent of the blocks.
+            let depth = line.depth + if bare { nest } else { 0 };
+            let shift = match depth {
+                0 => String::new(),
+                n => format!("\\hspace{{{}em}}", n as f64 * 1.5),
+            };
+            let after = |command: &str| match body {
+                "" => command.to_string(),
+                body => format!("{command}{{}} {body}"),
+            };
+            let state = if bare { "\\Statex" } else { "\\State" };
+            let text = match &line.step {
+                Step::Plain => format!("{state} {shift}{body}"),
+                Step::Return => format!("{state} {shift}\\Return {body}"),
+                Step::Input(_) => format!("\\Require {body}"),
+                Step::Output(_) => format!("\\Ensure {body}"),
+                Step::Open(Loop::Endless) => after("\\Loop"),
+                Step::Open(Loop::Repeat) => "\\Repeat".into(),
+                Step::Open(of) => format!("\\{of:?}{{{body}}}"),
+                Step::Routine(of, name) => {
+                    let name = self.inlines(name);
+                    format!("\\{of:?}{{{}}}{{{body}}}", name.trim())
+                }
+                Step::ElseIf => format!("\\ElsIf{{{body}}}"),
+                Step::Else => after("\\Else"),
+                Step::Until => format!("\\Until{{{body}}}"),
+                Step::Close { of, .. } => format!("\\{}", end_command(*of)),
+            };
+            let ends = matches!(line.step, Step::Close { .. } | Step::Until);
+            let inner = matches!(line.step, Step::Else | Step::ElseIf);
+            nest = nest.saturating_sub(usize::from(ends));
+            out.push_str(&"  ".repeat(nest.saturating_sub(usize::from(inner))));
+            nest += usize::from(matches!(line.step, Step::Open(_) | Step::Routine(..)));
+            out.push_str(text.trim_end());
+            if let Some(aside) = &line.aside {
+                let aside = self.inlines(aside);
+                out.push_str(&format!(" \\Comment{{{}}}", aside.trim()));
+            }
+            out.push('\n');
+        }
+        out
+    }
+
     pub(super) fn algorithm(&mut self, algorithm: &Algorithm, out: &mut String) {
         self.need("algpseudocode");
         let (env, own) = self.algorithm_float();
@@ -575,27 +667,11 @@ impl Writer<'_> {
         if algorithm.caption.is_some() {
             out.push_str(line);
         }
+        out.push_str(&self.algorithm_words(algorithm));
         let numbers = if algorithm.line_numbers { "[1]" } else { "" };
         out.push_str(&format!("\\begin{{algorithmic}}{numbers}\n"));
-        for line in &algorithm.lines {
-            let body = self.inlines(&line.body);
-            let command = if algorithm.line_numbers && !line.numbered {
-                "\\Statex"
-            } else {
-                "\\State"
-            };
-            let indent = if line.depth > 0 {
-                format!("\\hspace{{{}em}}", line.depth as f64 * 1.5)
-            } else {
-                String::new()
-            };
-            out.push_str(&format!("{command} {indent}{}", body.trim()));
-            if let Some(aside) = &line.aside {
-                let aside = self.inlines(aside);
-                out.push_str(&format!(" \\hfill {}", aside.trim()));
-            }
-            out.push('\n');
-        }
+        let steps = self.steps(algorithm);
+        out.push_str(&steps);
         self.in_float = outer;
         let line = if own { "\\smallskip\\hrule\n" } else { "" };
         out.push_str(&format!("\\end{{algorithmic}}\n{line}{end}\n\n"));
@@ -639,6 +715,35 @@ impl Writer<'_> {
             out.push_str(&format!("\\footnotetext{{{note}}}\n"));
         }
         out
+    }
+}
+
+fn end_command(of: Loop) -> &'static str {
+    match of {
+        Loop::For | Loop::ForAll => "EndFor",
+        Loop::While => "EndWhile",
+        Loop::Endless => "EndLoop",
+        Loop::Repeat => "Until",
+        Loop::If => "EndIf",
+        Loop::Procedure => "EndProcedure",
+        Loop::Function => "EndFunction",
+    }
+}
+
+/// All algorithms that stand on their own or in a figure.
+fn algorithms<'a>(blocks: &'a [Block], out: &mut Vec<&'a Algorithm>) {
+    for block in blocks {
+        match block {
+            Block::Algorithm(algorithm) => out.push(algorithm),
+            Block::Align(_, inner) | Block::Boxed(inner) => algorithms(inner, out),
+            Block::Figure(figure) => {
+                algorithms(&figure.body, out);
+                for panel in &figure.panels {
+                    algorithms(&panel.body, out);
+                }
+            }
+            _ => {}
+        }
     }
 }
 

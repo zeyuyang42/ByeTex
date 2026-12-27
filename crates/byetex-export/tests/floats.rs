@@ -234,10 +234,9 @@ fn algorithm_from_numbered_lines() {
             "\\begin{algorithm}",
             "\\caption{Main loop}\n\\label{alg}",
             "\\begin{algorithmic}[1]",
-            "\\Statex \\textbf{Input:} threshold",
-            "\\State \\textbf{loop}\n",
-            "\\State \\hspace{1.5em}send",
-            "\\State stop",
+            "\\renewcommand{\\algorithmicrequire}{\\textbf{Input:}}",
+            "\\Require threshold $h$\n\\Loop\n  \\State send\n\\EndLoop\n\\State stop\n",
+            "\\usepackage[noend]{algpseudocode}",
             "Algorithm~\\ref{alg}",
         ],
     );
@@ -261,9 +260,8 @@ fn algorithm_from_a_grid_with_printed_title() {
         &[
             "\\caption{Routing step}\n\\label{r}",
             "\\begin{algorithmic}[1]",
-            "\\State \\textbf{for} all",
-            "\\State \\hspace{1.5em}send \\hfill",
-            "\\State \\textbf{end for}",
+            "\\For{all $e$}\n  \\State send \\Comment{note}\n\\EndFor\n",
+            "\\usepackage{algpseudocode}",
         ],
     );
     lacks(&out, &["Algorithm 1", "1:"]);
@@ -277,7 +275,7 @@ fn algorithm_from_a_nested_list() {
     );
     has(
         &out,
-        &["[1]\n\\State \\textbf{for} each item \\textbf{do}\n\\State \\hspace{1.5em}add it\n\\State return"],
+        &["[1]\n\\For{each item}\n  \\State add it\n\\EndFor\n\\State \\Return\n"],
     );
 }
 
@@ -493,8 +491,7 @@ fn numbers_in_a_column_of_their_own_go() {
     has(
         &out,
         &[
-            "\\begin{algorithmic}[1]\n\\State \\textbf{while}",
-            "\\State \\hspace{1.5em}halve $b$\n\\end{algorithmic}",
+            "\\begin{algorithmic}[1]\n\\While{$b \\neq 0$}\n  \\State halve $b$\n\\EndWhile\n\\end{algorithmic}",
         ],
     );
 }
@@ -538,10 +535,8 @@ fn pseudocode_in_a_table_with_line_numbers() {
         &out,
         &[
             "\\begin{algorithmic}[1]",
-            "\\State \\textbf{while} $a$ \\textbf{do}",
-            "\\State \\hspace{1.5em}$b$ \\hfill $\\triangleright$ side",
-            "\\State \\hspace{3em}c",
-            "\\State \\textbf{return} $m$",
+            "\\While{$a$}\n  \\State $b$ \\Comment{side}\n  \\State \\hspace{1.5em}c\n\\EndWhile\n",
+            "\\State \\Return $m$",
         ],
     );
     lacks(&out, &["tabular", "1:"]);
@@ -602,8 +597,73 @@ fn pseudocode_with_columns_for_indents() {
     has(
         &run(source),
         &[
-            "\\begin{algorithmic}[1]\n\\State \\textbf{while} $a$\n\\State \\hspace{1.5em}\\textbf{if} $b$\n\
-             \\State \\hspace{3em}stop\n\\State \\textbf{return} $m$",
+            "\\begin{algorithmic}[1]\n\\While{$a$}\n  \\If{$b$}\n    \\State stop\n  \\EndIf\n\\EndWhile\n\\State \\Return $m$",
         ],
     );
+}
+
+fn pseudocode(lines: &str) -> String {
+    format!(
+        "#figure(kind: \"algorithm\", supplement: [Algorithm], caption: [Cast], align(left)[\n{lines}\n])\n"
+    )
+}
+
+#[test]
+fn keywords_become_commands() {
+    let out = run(&pseudocode(
+        "+ *input* $v$\n+ *procedure* #smallcaps[Cast]\\($v$, $k$)\n  + *for* $k = 1$ *to* 3 *do* #h(1fr) $triangle.r$ thrice\n\
+         \u{20}   + *if* $v > k$ *then*\n      + $v <- v - k$ #h(1fr) $triangle.r$ shrink\n\
+         \u{20}   + *else if* $v = k$ *then*\n      + stop\n    + *else*\n      + go on\n  + *return* $v$",
+    ));
+    has(
+        &out,
+        &[
+            "\\renewcommand{\\algorithmicrequire}{\\textbf{Input:}}\n",
+            "\\Require $v$\n\
+             \\Procedure{Cast}{$v$, $k$}\n  \
+               \\For{$k = 1$ \\textbf{to} 3} \\Comment{thrice}\n    \
+                 \\If{$v > k$}\n      \
+                   \\State $v \\leftarrow v - k$ \\Comment{shrink}\n    \
+                 \\ElsIf{$v = k$}\n      \
+                   \\State stop\n    \
+                 \\Else\n      \
+                   \\State go on\n    \
+                 \\EndIf\n  \
+               \\EndFor\n  \
+               \\State \\Return $v$\n\
+             \\EndProcedure\n",
+        ],
+    );
+}
+
+#[test]
+fn keywords_that_do_not_fit_stay_text() {
+    // One `end` for two loops, and a step on one line.
+    let out = run(&pseudocode(
+        "+ *for* $k$ *do*\n  + *while* $a$ *do*\n    + go\n+ *end*\n+ *if* $a$ *then* stop",
+    ));
+    has(
+        &out,
+        &[
+            "\\State \\textbf{for} $k$ \\textbf{do}\n\\State \\hspace{1.5em}\\textbf{while}",
+            "\\State \\textbf{if} $a$ \\textbf{then} stop",
+        ],
+    );
+    let out = run(&pseudocode("+ If this is so, wait.\n+ For now, go on."));
+    has(
+        &out,
+        &["\\State If this is so, wait.\n\\State For now, go on."],
+    );
+}
+
+#[test]
+fn cited_line_numbers_stay() {
+    let lines = "+ *input* $v$\n+ *repeat*\n  + go\n+ *until* $v = 0$";
+    let out = run(&pseudocode(lines));
+    has(
+        &out,
+        &["\\Require $v$\n\\Repeat\n  \\State go\n\\Until{$v = 0$}\n"],
+    );
+    let out = run(&(pseudocode(lines) + "\nSee line 3."));
+    has(&out, &["\\State \\textbf{input} $v$\n\\Repeat"]);
 }

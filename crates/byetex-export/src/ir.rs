@@ -430,12 +430,48 @@ pub struct Algorithm {
 
 #[derive(Debug, Clone, Default)]
 pub struct AlgorithmLine {
+    pub step: Step,
+    /// How far the line is set in, beyond what its blocks do.
     pub depth: usize,
     /// Has a number, when the algorithm has them.
     pub numbered: bool,
     pub body: Inlines,
     /// Set at the right margin, usually a comment.
     pub aside: Option<Inlines>,
+}
+
+/// What a line of pseudocode does. The body holds what follows the keyword.
+#[derive(Debug, Clone, Default)]
+pub enum Step {
+    #[default]
+    Plain,
+    /// What goes in and what comes out, with the author's word for it.
+    Input(String),
+    Output(String),
+    Open(Loop),
+    /// A procedure or function: its name; the body has the arguments.
+    Routine(Loop, Inlines),
+    ElseIf,
+    Else,
+    Until,
+    Return,
+    /// `shown` when the author prints a line for it.
+    Close {
+        of: Loop,
+        shown: bool,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Loop {
+    For,
+    ForAll,
+    While,
+    Endless,
+    Repeat,
+    If,
+    Procedure,
+    Function,
 }
 
 /// Text-level content.

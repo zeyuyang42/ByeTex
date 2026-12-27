@@ -19,6 +19,7 @@ pub mod graphic;
 pub mod inline;
 pub mod math;
 pub mod refs;
+pub mod steps;
 pub mod table;
 pub mod theorem;
 

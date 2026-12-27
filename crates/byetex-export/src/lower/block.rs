@@ -53,6 +53,7 @@ pub fn split_document(
     }
     parts.body = theorem::in_flow(std::mem::take(&mut parts.body));
     parts.after = theorem::in_flow(std::mem::take(&mut parts.after));
+    super::steps::settle(&mut [&mut parts.body, &mut parts.after]);
     Ok(parts)
 }
 
