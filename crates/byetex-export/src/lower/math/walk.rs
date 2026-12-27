@@ -1482,6 +1482,13 @@ fn scripts(
     let sup = tr.is_some() || primes > 0;
     let sub = br.is_some();
     if sup || sub {
+        // The star changes nothing in running text, but survives a move into a
+        // display.
+        if let (false, Limits::Display, Body::Operator { tex: name, .. }) =
+            (display, &item.limits, &item.body)
+        {
+            tex = format!("\\operatorname*{{{name}}}");
+        }
         // `x^2` cannot take another superscript as it is.
         if (sup && item.scripts.0) || (sub && item.scripts.1) || item.native == Native::Stacked {
             tex = format!("{{{tex}}}");

@@ -169,6 +169,28 @@ impl Item {
     }
 }
 
+fn text_command(look: TextLook) -> &'static str {
+    match look {
+        TextLook { mono: true, .. } => "\\texttt",
+        TextLook { sans: true, .. } => "\\textsf",
+        TextLook { bold: true, .. } => "\\textbf",
+        TextLook { italic: true, .. } => "\\textit",
+        _ => "\\text",
+    }
+}
+
+/// Words with a look of their own among others; spaces stay outside.
+fn styled(look: TextLook, tex: &str) -> String {
+    let bare = tex.trim();
+    let start = tex.len() - tex.trim_start().len();
+    if bare.is_empty() {
+        return tex.to_string();
+    }
+    let command = text_command(look);
+    let (before, after) = (&tex[..start], &tex[start + bare.len()..]);
+    format!("{before}{command}{{{bare}}}{after}")
+}
+
 fn words(
     look: TextLook,
     plain: &str,
@@ -185,11 +207,7 @@ fn words(
         (true, TextLook { bold: true, .. }) => "\\mathbf",
         (true, TextLook { italic: true, .. }) => "\\mathit",
         (true, _) => "\\mathrm",
-        (false, TextLook { mono: true, .. }) => "\\texttt",
-        (false, TextLook { sans: true, .. }) => "\\textsf",
-        (false, TextLook { bold: true, .. }) => "\\textbf",
-        (false, TextLook { italic: true, .. }) => "\\textit",
-        (false, _) => "\\text",
+        (false, _) => text_command(look),
     };
     let space = |on: bool| if on { " " } else { "" };
     if tex.trim().is_empty() {
@@ -706,9 +724,21 @@ fn join(out: &mut [Token], item: &Item, space: bool) -> bool {
     else {
         return false;
     };
-    if a != b || !*next_prose {
+    if !*next_prose || a != b && !*prose {
         return false;
     }
+    // `#[some *bold* words]`
+    let styled = (a != b).then(|| {
+        if *a != TextLook::default() {
+            *tex = styled(*a, tex);
+            *a = TextLook::default();
+        }
+        match b {
+            b if *b == TextLook::default() => next_tex.clone(),
+            b => styled(*b, next_tex),
+        }
+    });
+    let next_tex = styled.as_ref().unwrap_or(next_tex);
     *prose = true;
     if space && !tex.ends_with(' ') && !next_tex.starts_with(' ') {
         plain.push(' ');

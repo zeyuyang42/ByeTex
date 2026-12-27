@@ -61,6 +61,15 @@ pub fn reference(
     Ok(())
 }
 
+/// Packages that number the rows of an equation set an empty figure next to
+/// each, which carries the label.
+fn numbers_a_row(figure: &Packed<FigureElem>) -> bool {
+    matches!(
+        figure.kind.get_ref(StyleChain::default()),
+        Smart::Custom(FigureKind::Elem(elem)) if *elem == EquationElem::ELEM
+    )
+}
+
 /// What kind of thing a label sits on.
 fn classify(ctx: &Ctx, target: &Content) -> RefTarget {
     if let Some(heading) = target.to_packed::<HeadingElem>() {
@@ -79,9 +88,14 @@ fn classify(ctx: &Ctx, target: &Content) -> RefTarget {
         } else {
             RefTarget::Heading { level }
         }
-    } else if target.is::<EquationElem>() {
+    } else if target.is::<EquationElem>()
+        || target.to_packed::<FigureElem>().is_some_and(numbers_a_row)
+    {
         RefTarget::Equation
-    } else if let Some(figure) = target.to_packed::<FigureElem>() {
+    } else if let Some(figure) = target
+        .to_packed::<FigureElem>()
+        .filter(|f| !numbers_a_row(f))
+    {
         match super::figure::role(figure) {
             super::figure::Role::Theorem(kind) => RefTarget::Theorem(kind),
             super::figure::Role::Algorithm => RefTarget::Algorithm,

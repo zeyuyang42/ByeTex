@@ -147,6 +147,8 @@ pub struct Equation {
     pub number: Option<String>,
     /// Every row carries its own number, see [`EquationRow::numbered`].
     pub per_row: bool,
+    /// What follows starts a new paragraph.
+    pub ends_par: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

@@ -252,6 +252,9 @@ impl Writer<'_> {
         out.push_str(&format!(
             "\\begin{{{env}{star}}}{head}\n{body}\n\\end{{{env}{star}}}\n"
         ));
+        if eq.ends_par {
+            out.push('\n');
+        }
     }
 
     /// Rows with numbers of their own.
@@ -259,11 +262,7 @@ impl Writer<'_> {
         let columns = eq.rows.iter().map(|r| points(&r.tex)).max().unwrap_or(0);
         let mut label = eq.label.clone();
         // `(1a)`, `(1b)`, …
-        let letters = eq
-            .rows
-            .iter()
-            .filter(|r| r.numbered)
-            .all(|r| r.number.as_deref().and_then(sub_number).is_some());
+        let letters = lettered(eq);
         let mut lines = Vec::new();
         for row in &eq.rows {
             let mut parts = match columns {
@@ -298,6 +297,9 @@ impl Writer<'_> {
             text = format!("\\begin{{subequations}}{label}\n{text}\\end{{subequations}}\n");
         }
         out.push_str(&text);
+        if eq.ends_par {
+            out.push('\n');
+        }
     }
 
     fn tag(&mut self, tag: &str) -> String {
@@ -320,6 +322,10 @@ impl Writer<'_> {
         seen.blocks(&self.paper.body);
         let numbering = seen.decide();
         self.equation_numbers = numbering;
+        for (whole, row) in seen.shared {
+            let row = self.label(&row);
+            self.labels.insert(whole, row);
+        }
         if let Some(level) = numbering.main {
             let within = if level == 1 { "section" } else { "subsection" };
             self.define(&format!("\\numberwithin{{equation}}{{{within}}}"));
@@ -692,6 +698,14 @@ fn unspaced(line: &str) -> &str {
     line.strip_prefix("\\quad").unwrap_or(line).trim_start()
 }
 
+/// Whether the rows are numbered `(1a)`, `(1b)`, …
+fn lettered(eq: &Equation) -> bool {
+    eq.rows
+        .iter()
+        .filter(|r| r.numbered)
+        .all(|r| r.number.as_deref().and_then(sub_number).is_some())
+}
+
 /// The digits and the letter of `(3b)`.
 fn sub_number(number: &str) -> Option<(&str, char)> {
     let bare = number.trim_matches(|c| "()[]".contains(c));
@@ -761,6 +775,9 @@ struct Seen {
     main: [usize; 3],
     /// With a dot, without, some other way.
     appendix: [usize; 3],
+    /// Labels of whole blocks whose rows all have labels of their own, and the
+    /// first of those: LaTeX allows one label per number.
+    shared: Vec<(String, String)>,
 }
 
 impl Seen {
@@ -785,6 +802,14 @@ impl Seen {
                 }
                 Block::Equation(eq) if eq.numbered => {
                     if eq.per_row {
+                        let mut numbered = eq.rows.iter().filter(|r| r.numbered);
+                        let full = numbered.clone().all(|r| r.label.is_some());
+                        let first = numbered.next().and_then(|r| r.label.clone());
+                        if let (Some(whole), Some(row), true, false) =
+                            (&eq.label, first, full, lettered(eq))
+                        {
+                            self.shared.push((whole.clone(), row));
+                        }
                         for row in &eq.rows {
                             self.number(row.number.as_deref());
                         }
