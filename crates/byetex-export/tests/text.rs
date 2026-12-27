@@ -229,7 +229,7 @@ fn author_year_citations() {
     has(
         &tex,
         &[
-            "As shown~\\citep{knuth,lamport}. \\citet{knuth} says so in \\citeyear{knuth}, as \\citeauthor{knuth} did; following \\citet{lamport}.",
+            "As shown \\citep{knuth,lamport}. \\citet{knuth} says so in \\citeyear{knuth}, as \\citeauthor{knuth} did; following \\citet{lamport}.",
         ],
     );
 }
@@ -239,7 +239,7 @@ fn supplements_in_a_row() {
     let tex = cites("elsevier-harvard", "Known @knuth[p. 5] @lamport[ch. 2].");
     has(
         &tex,
-        &["Known~\\citetext{\\citealp[p.~5]{knuth}; \\citealp[ch.~2]{lamport}}."],
+        &["Known \\citetext{\\citealp[p.~5]{knuth}; \\citealp[ch.~2]{lamport}}."],
     );
     let tex = cites("ieee", "Known @knuth[p. 5] @lamport.");
     has(&tex, &["Known~\\cite[p.~5]{knuth}, \\cite{lamport}."]);
@@ -1033,4 +1033,11 @@ fn the_word_between_two_authors_is_in_the_language() {
 #[test]
 fn oup_divides_words() {
     assert!(run("oup", "Text.").tex.contains("\\language=0"));
+}
+
+#[test]
+fn accents_and_chinese_in_jmlr_names() {
+    let body = "#align(center)[#text(20pt)[*A title*]\n\nLin Yu (林宇) \\\n Pat Ó Conaill]\n= One\nText.\n";
+    let tex = run("jmlr", body).tex;
+    has(&tex, &["Pat {{Ó}} Conaill", "\\CJK{UTF8}{gbsn}"]);
 }

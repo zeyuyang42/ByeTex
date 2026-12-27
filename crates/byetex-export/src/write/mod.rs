@@ -328,6 +328,7 @@ impl<'a> Writer<'a> {
                 ));
             } else {
                 let elsewhere = paper.bib.iter().any(|b| tex::has_cjk(&b.text, family))
+                    || tex::has_cjk(&self.title_block, family)
                     || matches!(self.lang(), "zh" | "ja" | "ko");
                 let scoped = (!elsewhere).then(|| tex::scoped_cjk(&text, family));
                 text = scoped.flatten().unwrap_or_else(|| {

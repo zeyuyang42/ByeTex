@@ -184,9 +184,16 @@ pub fn split_name(name: &str) -> (String, String) {
 pub fn whole_initials(name: &str) -> String {
     let mut out = String::new();
     let mut start = true;
-    for c in name.chars() {
+    let mut left = name.chars().peekable();
+    while let Some(c) = left.next() {
         if start && !c.is_ascii() {
-            out.push_str(&format!("{{{c}}}"));
+            // The class takes the braces off a word that is all in braces.
+            let alone = left.peek().is_none_or(|next| next.is_whitespace());
+            out.push_str(&if alone {
+                format!("{{{{{c}}}}}")
+            } else {
+                format!("{{{c}}}")
+            });
         } else {
             out.push(c);
         }

@@ -755,7 +755,8 @@ impl Writer<'_> {
                 }
             }
         }
-        if !prose {
+        // Names and a year are long: a line may end before them.
+        if !prose && !author_year {
             tie(out);
         }
         let several = author_year && !prose && runs.len() > 1;

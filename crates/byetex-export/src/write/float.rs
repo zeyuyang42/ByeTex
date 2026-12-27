@@ -8,6 +8,16 @@ use crate::ir::{
 };
 
 impl Writer<'_> {
+    /// Below a row of pictures.
+    fn next_row(&self) -> &'static str {
+        // The class drops the pictures, and an empty line cannot end.
+        if self.journal.class == "nature" {
+            "\\leavevmode\\\\[1ex]\n"
+        } else {
+            "\\\\[1ex]\n"
+        }
+    }
+
     /// Width of a line of text in points.
     pub(super) fn line_width(&self) -> f64 {
         self.page().line
@@ -446,7 +456,7 @@ impl Writer<'_> {
             }
             if i > 0 {
                 if used + width > 1.0 {
-                    out.push_str("\\\\[1ex]\n");
+                    out.push_str(self.next_row());
                     used = 0.0;
                 } else {
                     out.push_str("\\hfill\n");
@@ -563,7 +573,7 @@ impl Writer<'_> {
             let width = (width * 0.97).clamp(0.05, 1.0);
             match row {
                 Some(y) if y == cell.y => out.push_str("\\hfill\n"),
-                Some(_) => out.push_str("\\\\[1ex]\n"),
+                Some(_) => out.push_str(self.next_row()),
                 None => {}
             }
             row = Some(cell.y);
