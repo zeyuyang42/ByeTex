@@ -211,6 +211,13 @@ pub fn blocks(
                         // Its end is inside the paragraph that follows.
                         None => ctx.open.push(elem.clone()),
                     }
+                } else if let Some(label) = elem.label() {
+                    // A paragraph that a link leads to.
+                    let prose = elem.is::<ParElem>() || elem.is::<BlockElem>();
+                    let text = ctx.figures == 0 && !ctx.watch.before_headings();
+                    if prose && text && super::refs::is_jump_target(ctx, label) {
+                        out.push(Block::Par(vec![ir::Inline::Anchor(label_name(label))]));
+                    }
                 }
             }
             i += 1;
@@ -220,7 +227,21 @@ pub fn blocks(
         i += 1;
     }
     super::table::rejoin(&mut out);
+    anchored(&mut out);
     Ok(out)
+}
+
+/// Puts the anchor of a paragraph into it.
+fn anchored(blocks: &mut Vec<Block>) {
+    for at in (1..blocks.len()).rev() {
+        let (before, rest) = blocks.split_at_mut(at);
+        if let (Some(Block::Par(anchor)), Block::Par(text)) = (before.last(), &mut rest[0]) {
+            if matches!(anchor.as_slice(), [ir::Inline::Anchor(n)] if !n.starts_with("byetex-")) {
+                text.insert(0, anchor[0].clone());
+                blocks.remove(at - 1);
+            }
+        }
+    }
 }
 
 /// Elements that we read from their tag, whatever a show rule made of them.

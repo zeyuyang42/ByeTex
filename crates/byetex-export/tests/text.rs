@@ -1235,3 +1235,57 @@ fn an_equation_in_a_heading_has_its_word() {
         ],
     );
 }
+
+#[test]
+fn a_paragraph_that_a_link_leads_to() {
+    let tex = text(
+        "ieee",
+        "= One\nWe follow Knuth #link(<k68>)[(1968)].\n= References\n#par[Knuth, D. (1968). _The Art_.] <k68>\n\n#par[Unused.] <x>",
+    );
+    has(
+        &tex,
+        &[
+            "\\hyperref[k68]{(1968)}",
+            "\\label{k68}Knuth, D. (1968)",
+            "\nUnused.",
+        ],
+    );
+}
+
+#[test]
+fn numbers_of_other_kinds_in_headings() {
+    let tex = text(
+        "elsevier",
+        "= I. Introduction\nIn this section I show it; see Section II-A and Section III.\n= II. Methods\n== A. Data\nA.\n== B. Model\nB.\n=== 1) Deep\nC.\n= III. Results\nD.",
+    );
+    has(
+        &tex,
+        &[
+            "\\section{Introduction}",
+            "In this section I show it; see Section~\\ref{sec-2-1} and Section~\\ref{sec-3}.",
+            "\\subsection{Model}",
+            "\\subsubsection{Deep}",
+        ],
+    );
+    let tex = text(
+        "elsevier",
+        "= Chapter 1. Beginnings\nIn Chapter 2 we go on.\n== 1.1. First\nA.\n= Chapter 2. Ends\nB.",
+    );
+    has(
+        &tex,
+        &[
+            "\\section{Beginnings}",
+            "In Chapter~\\ref{sec-2} we",
+            "\\subsection{First}",
+        ],
+    );
+}
+
+#[test]
+fn a_section_sign_may_be_the_law() {
+    let paper = |text: &str| format!("#set heading(numbering: \"1.\")\n= One\n{text}\n= Two\nB.");
+    let tex = text("elsevier", &paper("By § 2 it is so, and § 1 too."));
+    has(&tex, &["§~\\ref{sec-2}", "§~\\ref{sec-1}"]);
+    let tex = text("elsevier", &paper("By § 2 it is so, and § 1 BGB too."));
+    has(&tex, &["By § 2 it is so, and § 1 BGB"]);
+}

@@ -144,12 +144,36 @@ fn appendix(body: &Inlines) -> Option<(u64, usize)> {
         .then(|| (u64::from(letter) - 64, words.len() - title.len()))
 }
 
+/// Words between which and the title a number may stand.
+const NUMBERED: &[&str] = &[
+    "chapter",
+    "section",
+    "part",
+    "kapitel",
+    "abschnitt",
+    "teil",
+    "chapitre",
+    "partie",
+    "capítulo",
+    "sección",
+    "parte",
+    "capitolo",
+    "sezione",
+    "глава",
+    "раздел",
+    "§",
+];
+
 /// The number typed before a title, and how many bytes it takes with the
 /// space behind it.
 fn front(body: &Inlines) -> Option<(Vec<u64>, usize)> {
     let words = text::plain(body);
     let start = words.len() - words.trim_start().len();
-    let rest = &words[start..];
+    let mut rest = &words[start..];
+    let word = rest.split([' ', '\u{a0}']).next().unwrap_or_default();
+    if NUMBERED.contains(&word.to_lowercase().as_str()) {
+        rest = rest[word.len()..].trim_start();
+    }
     let number = rest
         .split([' ', '\u{a0}', '\t', '\u{2003}', '\u{2002}'])
         .next()?;
@@ -246,8 +270,8 @@ fn typed_numbers(paper: &mut ir::Paper) {
         let top = *top.get_or_insert(*level);
         let depth = level.saturating_sub(top) + 1;
         // `A.` below `II.` counts within it.
-        if count.len() == 1 && depth == 2 && now.first().is_some() {
-            count = vec![now[0], count[0]];
+        if count.len() == 1 && (2..=now.len() + 1).contains(&depth) {
+            count.splice(0..0, now[..depth - 1].to_vec());
             letters = true;
         }
         let size = count.len();
@@ -338,8 +362,13 @@ const WORDS: &[&str] = &[
     "sects.",
     "subsection",
     "subsections",
-    "§",
-    "§§",
+    "chapter",
+    "chapters",
+    "ch.",
+    "chapitre",
+    "capítulo",
+    "глава",
+    "главе",
     "abschnitt",
     "abschnitte",
     "abschnitten",
@@ -383,6 +412,14 @@ fn link(paper: &mut ir::Paper) {
     if places.is_empty() || twice {
         return;
     }
+    let mut signs = true;
+    everywhere(paper, &mut |line| {
+        for inline in line {
+            if let Inline::Text(t) = inline {
+                signs &= own_signs(t, &|count| places.contains_key(count));
+            }
+        }
+    });
     let mut used: HashMap<usize, String> = HashMap::new();
     for (at, block) in paper.body.iter().enumerate() {
         if let Block::Heading {
@@ -426,7 +463,7 @@ fn link(paper: &mut ir::Paper) {
             // `[5], Section 2` and `Section 2 of [5]` are about another work.
             let after_cite = i > 0 && matches!(line[i - 1], Inline::Cite(_));
             let before_cite = matches!(line.get(i + 1), Some(Inline::Cite(_)));
-            out.extend(named_in(t, after_cite, before_cite, &mut named));
+            out.extend(named_in(t, after_cite, before_cite, signs, &mut named));
         }
         *line = out;
     });
@@ -439,20 +476,34 @@ fn link(paper: &mut ir::Paper) {
     }
 }
 
+/// What a word like `Section` leads to.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Section,
+    Appendix,
+    /// `§ 2`, which may be the law.
+    Sign,
+}
+
 /// Cuts `Sections 2 and 3.1` at its numbers.
 fn named_in(
     text: &str,
     after_cite: bool,
     before_cite: bool,
+    signs: bool,
     named: &mut dyn FnMut(&[u64]) -> Option<Inline>,
 ) -> Inlines {
     let mut out: Inlines = Vec::new();
     // Where the text begins that is not in `out` yet.
     let mut done = 0;
     let mut from = 0;
-    while let Some((start, len)) = next_number(&text[from..]) {
-        let (mut start, mut len) = (from + start, len);
-        let foreign = (after_cite && start < 16) || {
+    while let Some((start, kind)) = next_number(&text[from..]) {
+        let mut start = from + start;
+        let Some((mut len, mut count)) = number(&text[start..], kind) else {
+            from = start + 1;
+            continue;
+        };
+        let foreign = (after_cite && start < 16) || kind == Kind::Sign && !signs || {
             let rest = text[start + len..].trim_start();
             let other = ["of ", "in ", "von ", "de ", "der ", "des "]
                 .iter()
@@ -464,32 +515,21 @@ fn named_in(
             }) || (before_cite && rest.chars().count() < 4)
         };
         from = start + len;
-        while !foreign {
-            let typed = &text[start..start + len];
-            let letter = typed.chars().next().filter(char::is_ascii_uppercase);
-            let digits = if letter.is_some() { &typed[1..] } else { typed };
-            let count: Option<Vec<u64>> = digits
-                .split('.')
-                .filter(|n| !n.is_empty())
-                .map(|n| n.parse().ok())
-                .collect();
-            let count = count.map(|mut count| {
-                if let Some(letter) = letter {
-                    count.splice(0..0, [0, u64::from(letter) - 64]);
-                }
-                count
-            });
-            let Some(place) = count.and_then(|count| named(&count)) else {
+        if foreign {
+            continue;
+        }
+        loop {
+            let Some(place) = named(&count) else {
                 break;
             };
             out.push(Inline::Text(text[done..start].to_string()));
             out.push(place);
             done = start + len;
             from = done;
-            let Some((gap, more)) = another(&text[done..]) else {
+            let Some((gap, more, next)) = another(&text[done..], kind) else {
                 break;
             };
-            (start, len) = (done + gap, more);
+            (start, len, count) = (done + gap, more, next);
         }
     }
     if done < text.len() {
@@ -498,62 +538,99 @@ fn named_in(
     out
 }
 
-/// Length of the number that `text` begins with.
-fn number(text: &str) -> usize {
-    let letter = usize::from(text.starts_with(|c: char| c.is_ascii_uppercase()));
-    let len = text[letter..]
-        .find(|c: char| !c.is_ascii_digit() && c != '.')
-        .map_or(text.len(), |len| letter + len);
-    let len = text[..len].trim_end_matches('.').len();
+/// The number that `text` begins with, and its length.
+fn number(text: &str, kind: Kind) -> Option<(usize, Vec<u64>)> {
+    let len = text
+        .find(|c: char| !c.is_ascii_digit() && !c.is_ascii_uppercase() && !matches!(c, '.' | '-'))
+        .unwrap_or(text.len());
+    let typed = text[..len].trim_end_matches(['.', '-']);
     // `2a`, `2-fold` and `2(b)` are something else.
-    let next = text[len..].chars().next();
-    let ends = !next.is_some_and(|c| c.is_alphanumeric() || matches!(c, '-' | '(' | '/' | '%'));
-    if ends && text.starts_with(|c: char| c.is_ascii_digit() || c.is_ascii_uppercase()) {
-        len
-    } else {
-        0
+    let next = text[typed.len()..].chars().next();
+    if next.is_some_and(|c| c.is_alphanumeric() || matches!(c, '-' | '(' | '/' | '%')) {
+        return None;
     }
+    let first = typed.chars().next()?;
+    let count = match kind {
+        Kind::Appendix if first.is_ascii_uppercase() => {
+            let rest = typed[1..].trim_start_matches(['.', '-']);
+            let rest: Option<Vec<u64>> = rest
+                .split('.')
+                .filter(|n| !n.is_empty())
+                .map(|n| n.parse().ok())
+                .collect();
+            let mut count = vec![0, u64::from(first) - 64];
+            count.extend(rest?);
+            count
+        }
+        Kind::Appendix => return None,
+        _ if first.is_ascii_digit() => {
+            let count: Option<Vec<u64>> = typed.split('.').map(|n| n.parse().ok()).collect();
+            count?
+        }
+        _ if "IVX".contains(first) => count_of(&typed.replace('-', ".")),
+        _ => return None,
+    };
+    (!count.is_empty()).then_some((typed.len(), count))
 }
 
-/// The first number behind a word for a section: where it is and its length.
-fn next_number(text: &str) -> Option<(usize, usize)> {
+/// The first number behind a word for a section.
+fn next_number(text: &str) -> Option<(usize, Kind)> {
     for (at, c) in text.char_indices() {
-        if !c.is_ascii_digit() && !c.is_ascii_uppercase() {
+        let digit = c.is_ascii_digit();
+        if !digit && !c.is_ascii_uppercase() {
             continue;
         }
         let before = &text[..at];
         let bare = before.trim_end_matches([' ', '\u{a0}', '\u{202f}']);
-        let word = bare
+        let own = bare
             .rsplit(|c: char| c.is_whitespace() || matches!(c, '(' | '[' | '—' | '–' | '\u{a0}'))
             .next()
             .unwrap_or_default();
-        let word = word.to_lowercase();
-        let words = if c.is_ascii_digit() { WORDS } else { APPENDIX };
-        let signs = word.ends_with('§') && c.is_ascii_digit();
-        if !(signs || bare.len() < before.len() && words.contains(&word.as_str())) {
+        let word = own.to_lowercase();
+        if digit && word.ends_with('§') {
+            return Some((at, Kind::Sign));
+        }
+        if bare.len() == before.len() {
             continue;
         }
-        let len = number(&text[at..]);
-        if len > 0 {
-            return Some((at, len));
+        // `in this section I show`
+        let roman = "IVX".contains(c) && own.starts_with(char::is_uppercase);
+        if (digit || roman) && WORDS.contains(&word.as_str()) {
+            return Some((at, Kind::Section));
+        }
+        if !digit && APPENDIX.contains(&word.as_str()) {
+            return Some((at, Kind::Appendix));
         }
     }
     None
 }
 
+/// Whether all `§ 2` in the text are sections of this paper, not of a law.
+fn own_signs(text: &str, named: &dyn Fn(&[u64]) -> bool) -> bool {
+    text.match_indices('§').all(|(at, sign)| {
+        let rest = text[at + sign.len()..].trim_start_matches(['§', ' ', '\u{a0}', '\u{202f}']);
+        match number(rest, Kind::Sign) {
+            Some((len, count)) => {
+                let word = rest[len..].trim_start().chars().next();
+                named(&count) && !word.is_some_and(char::is_uppercase)
+            }
+            None => rest.is_empty(),
+        }
+    })
+}
+
 /// A further number behind `, ` or ` and `.
-fn another(text: &str) -> Option<(usize, usize)> {
+fn another(text: &str, kind: Kind) -> Option<(usize, usize, Vec<u64>)> {
     const BETWEEN: &[&str] = &[
         ", and ", " and ", " und ", " y ", " et ", " e ", " и ", ", ", "–", " to ", " bis ",
         " or ", " oder ", " & ",
     ];
     let gap = BETWEEN.iter().find(|w| text.starts_with(**w))?.len();
+    let (len, count) = number(&text[gap..], kind)?;
     // `in Section 2, 30 samples` goes on with something else.
-    let len = number(&text[gap..]);
     let rest = &text[gap + len..];
-    let list = len > 0
-        && (rest.is_empty()
-            || rest.starts_with(['.', ',', ';', ')', ':', '–'])
-            || text.starts_with(" and ") && !rest.starts_with(" of"));
-    list.then_some((gap, len))
+    let list = rest.is_empty()
+        || rest.starts_with(['.', ',', ';', ')', ':', '–'])
+        || text.starts_with(" and ") && !rest.starts_with(" of");
+    list.then_some((gap, len, count))
 }
