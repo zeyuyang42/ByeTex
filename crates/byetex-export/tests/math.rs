@@ -1151,3 +1151,20 @@ fn a_rule_that_numbers_and_labels_the_formula_anew() {
     assert!(!tex.contains("equation*"), "{tex}");
     assert!(!tex.contains("label{-}"), "{tex}");
 }
+
+#[test]
+fn typed_numbers_with_letters() {
+    let tex = body(
+        "typed-letters",
+        "$ a = b #h(1fr) (1) $\n\
+         #grid(columns: 3, $c$, $= d,$, [(2a)], $e$, $= f.$, [(2b)])\n\
+         $ g = h #h(1fr) (3) $\nBy (2b) and (3).\n\
+         $ i = j #h(1fr) (4a) $\nand\n$ k = l #h(1fr) (4b) $\n$ m = n #h(1fr) (5) $",
+    );
+    assert!(!tex.contains("\\tag"), "{tex}");
+    assert!(
+        tex.contains("\\begin{subequations}\n\\begin{align}\nc &= d, \\\\\ne &= f. \\label{eq:2b}"),
+        "{tex}"
+    );
+    assert_eq!(tex.matches("begin{subequations}").count(), 2, "{tex}");
+}

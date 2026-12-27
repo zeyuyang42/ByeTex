@@ -638,6 +638,10 @@ struct Count {
     section: usize,
     letter: Option<char>,
     last: usize,
+    /// The letter of the last number, if it had one.
+    sub: Option<char>,
+    /// All typed numbers.
+    all: HashSet<String>,
     /// Typed numbers and the labels of their equations.
     typed: HashMap<String, String>,
     /// Labels made here.
@@ -655,6 +659,7 @@ impl Count {
                 .taken
                 .extend(eq.rows.iter().filter_map(|r| r.label.clone()));
             for number in numbers(eq) {
+                count.all.extend(tag_of(Some(number)).map(str::to_string));
                 all += 1;
                 dotted += usize::from(bare_number(number).contains('.'));
             }
@@ -706,6 +711,7 @@ impl Count {
 
     fn number(&mut self, number: &mut Option<String>, label: &mut Option<String>) {
         let Some(tag) = tag_of(number.as_deref()).map(str::to_string) else {
+            self.sub = None;
             let bare = number.as_deref().map(bare_number).unwrap_or_default();
             let digits = bare.trim_end_matches(|c: char| c.is_ascii_lowercase());
             let digits = digits.rsplit(['.', '-']).next().unwrap_or_default();
@@ -717,16 +723,24 @@ impl Count {
             return;
         };
         let next = self.last + 1;
-        let same = match self.letter {
-            Some(letter) => tag == format!("{letter}.{next}") || tag == format!("{letter}{next}"),
-            None if self.dotted => tag == format!("{}.{next}", self.section),
-            None => tag == next.to_string(),
+        let is = |tag: &str, n: usize| match self.letter {
+            Some(letter) => tag == format!("{letter}.{n}") || tag == format!("{letter}{n}"),
+            None if self.dotted => tag == format!("{}.{n}", self.section),
+            None => tag == n.to_string(),
         };
+        // `4a`, `4b`
+        let sub = tag.chars().last().filter(char::is_ascii_lowercase);
+        let stem = sub.map_or("", |_| &tag[..tag.len() - 1]);
+        let first = sub == Some('a') && is(stem, next) && self.all.contains(&format!("{stem}b"));
+        let after = self.sub.map(|c| char::from((c as u8).saturating_add(1)));
+        let further = sub.is_some() && sub == after && is(stem, self.last);
+        let same = is(&tag, next) || first || further;
         if same {
             // LaTeX comes to the same number.
-            self.last = next;
+            self.last += usize::from(!further);
             *number = Some(format!("({tag})"));
         }
+        self.sub = sub.filter(|_| same);
         let name = match kind(&tag) {
             Some(Kind::Count) => format!("eq:{}", tag.replace(['\'', '′', '*'], "-prime")),
             _ if tag.chars().all(|c| c.is_ascii_alphanumeric()) => format!("eq:{tag}"),
