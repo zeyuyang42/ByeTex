@@ -452,6 +452,10 @@ impl Writer<'_> {
 
     /// Goes right after `\appendix`.
     pub(super) fn appendix_numbers(&self) -> &'static str {
+        // Their own `\appendix` numbers equations by appendix, in house style.
+        if matches!(self.journal.class, "elsarticle" | "revtex4-2") {
+            return "";
+        }
         match self.equation_numbers {
             Numbering {
                 main: None,

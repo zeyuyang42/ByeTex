@@ -194,7 +194,7 @@ impl Writer<'_> {
             }
         }
         if matches!(journal.class, "mnras" | "ascelike")
-            && !(text.is_ascii() && block.is_ascii())
+            && self.has_accented_capitals()
             && self.paper.cjk.is_none()
         {
             // TeX's own way to capitals leaves letters outside ASCII as they
@@ -388,6 +388,19 @@ impl Writer<'_> {
         })
     }
 
+    /// Whether a title that these classes set in capitals has letters outside
+    /// ASCII.
+    fn has_accented_capitals(&self) -> bool {
+        let plain = |body: &crate::ir::Inlines| crate::journals::parts::text_of(body).is_ascii();
+        let front = &self.paper.front;
+        self.lang() != "en"
+            || self.journal.class == "ascelike" && !plain(&front.title)
+            || self.paper.body.iter().any(|block| match block {
+                Block::Heading { level: 1, body, .. } => !plain(body),
+                _ => false,
+            })
+    }
+
     /// Fixed words of the class that babel leaves in English.
     fn class_words(&mut self) {
         let lang = self.lang().to_string();
@@ -554,6 +567,10 @@ impl Writer<'_> {
         let at = encodings.len() - usize::from(script == Some(Script::Cyrillic));
         encodings.insert(at, "T1");
         self.need_with("fontenc", &encodings.join(","));
+        if self.few_foreign && self.can("fontenc") {
+            // Also where the class loads it: it takes more encodings later.
+            self.packages.insert("fontenc".into(), encodings.join(","));
+        }
 
         let main = match lang.as_str() {
             "en" => None,
@@ -561,7 +578,7 @@ impl Writer<'_> {
         };
         let guests = self.languages.iter().copied();
         let mut languages: Vec<&str> = guests.filter(|l| Some(*l) != main).collect();
-        if !self.journal.babel || (main.is_none() && languages.is_empty()) {
+        if !self.journal.babel || (main.is_none() && languages.is_empty()) || self.few_foreign {
             return;
         }
         languages.push(main.unwrap_or("english"));
@@ -571,6 +588,11 @@ impl Writer<'_> {
             languages.push("provide=*");
         }
         self.need_with("babel", &languages.join(","));
+        if main.is_none() {
+            self.setup.push(
+                "\\def\\captionsenglish{} % keeps the class's own words, such as FIG.".into(),
+            );
+        }
         if self.journal.class == "achemso" && languages.contains(&"greek") {
             // The class builds command names from such numbers.
             self.setup

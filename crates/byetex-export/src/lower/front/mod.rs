@@ -12,6 +12,7 @@ mod page;
 mod people;
 pub mod shown;
 pub mod text;
+mod venue;
 mod wording;
 pub mod words;
 
@@ -282,7 +283,22 @@ pub fn resolve(
     body.retain(|b| !matches!(b, Block::Par(line) if line.is_empty()));
     without_rules(&mut body);
     clean(&mut front, &mut body);
+    let rights = venue::read(&mut front);
+    if !rights.is_empty() {
+        let list = shortened(rights.join("; "));
+        ctx.warn(format!(
+            "The publisher's text about rights is left out: {list}"
+        ));
+    }
     Ok((front, body))
+}
+
+fn shortened(list: String) -> String {
+    if list.chars().count() > 200 {
+        list.chars().take(200).collect::<String>() + "…"
+    } else {
+        list
+    }
 }
 
 /// Index of the first section heading; words like `Abstract` do not count.
@@ -733,10 +749,7 @@ fn leftovers(
     front.unplaced.extend(unplaced);
     if !dropped.is_empty() {
         dropped.dedup();
-        let mut list = dropped.join("; ");
-        if list.chars().count() > 200 {
-            list = list.chars().take(200).collect::<String>() + "…";
-        }
+        let list = shortened(dropped.join("; "));
         ctx.warn(format!(
             "Words that only the paper's template prints on the title page are left out: {list}"
         ));

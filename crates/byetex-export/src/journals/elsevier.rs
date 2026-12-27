@@ -23,6 +23,7 @@ const ELSARTICLE: Journal = Journal {
     words: WORDS,
     // Its \thesection reads `Appendix A` after \appendix.
     appendix_word: true,
+    references_last: true,
     front: elsarticle,
     ..BASE
 };
@@ -38,6 +39,7 @@ const CAS: Journal = Journal {
         "xcolor", "xspace",
     ],
     words: WORDS,
+    references_last: true,
     front: cas,
     ..BASE
 };

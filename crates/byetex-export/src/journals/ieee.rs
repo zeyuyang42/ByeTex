@@ -18,6 +18,7 @@ const IEEE: Journal = Journal {
         equation: word("", "Equation"),
     },
     appendix: "\\appendices",
+    references_last: true,
     ..BASE
 };
 

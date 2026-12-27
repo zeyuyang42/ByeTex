@@ -254,7 +254,10 @@ pub fn block(
         if level == 1 && numbering.is_some() && !ctx.in_appendix {
             if !is_lettered(ctx, elem, styles) {
                 ctx.sections += 1;
-            } else if ctx.sections > 0 {
+            } else if ctx.sections > 0
+                || calls_itself_appendix(elem, styles)
+                || out.iter().any(|b| matches!(b, Block::Bibliography { .. }))
+            {
                 // Letters from the first heading on are just a numbering.
                 ctx.in_appendix = true;
                 // Some papers count on and only print letters.
@@ -1035,6 +1038,23 @@ fn push_par(out: &mut Vec<Block>, body: ir::Inlines) {
 /// The heading's own look is the class's business.
 fn heading_styles(styles: StyleChain) -> StyleChain {
     styles
+}
+
+/// Whether references to a section say `Appendix`.
+fn calls_itself_appendix(
+    elem: &typst::foundations::Packed<HeadingElem>,
+    styles: StyleChain,
+) -> bool {
+    use typst::foundations::Smart;
+    match elem.supplement.get_ref(styles) {
+        Smart::Custom(Some(typst::model::Supplement::Content(word))) => {
+            let word = word.plain_text().to_lowercase();
+            ["append", "anhang", "annex", "apéndice", "apêndice"]
+                .iter()
+                .any(|w| word.starts_with(w))
+        }
+        _ => false,
+    }
 }
 
 /// Whether this heading is numbered `A`, perhaps with a word before it.

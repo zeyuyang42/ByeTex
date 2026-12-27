@@ -442,7 +442,10 @@ fn other_scripts_in_formulas() {
         "scripts2",
         "= A\n\nHere $x_\"сумма\" + \"最大\"$ and −1,62 are.",
     );
-    assert!(tex.contains("\\foreignlanguage{russian}{сумма}"), "{tex}");
+    assert!(
+        tex.contains("{\\fontencoding{T2A}\\selectfont сумма}"),
+        "{tex}"
+    );
     assert!(tex.contains("\\text{最大}"), "{tex}");
     assert!(tex.contains("$-1{,}62$"), "{tex}");
 }

@@ -53,7 +53,10 @@ fn unicode_stays_readable() {
     .tex;
     has(
         &tex,
-        &["Café naïve Łódź", "\\foreignlanguage{greek}{Ελλάδα}"],
+        &[
+            "Café naïve Łódź",
+            "{\\fontencoding{LGR}\\selectfont Ελλάδα}",
+        ],
     );
 }
 
@@ -279,9 +282,8 @@ fn words_in_other_scripts_have_their_language() {
         &out,
         &[
             "\\usepackage[LGR,T2A,T1]{fontenc}",
-            "\\usepackage[greek,russian,english]{babel}",
-            "of \\foreignlanguage{russian}{Москва-Сити}, the",
-            "word \\foreignlanguage{greek}{λόγος} and",
+            "of {\\fontencoding{T2A}\\selectfont Москва-Сити}, the",
+            "word {\\fontencoding{LGR}\\selectfont λόγος} and",
             // Code has no language, so its letters find the encoding alone.
             "\\@tfor\\letter:=\\CYRD\\CYRK\\CYRO\\cyrd\\cyro\\do",
         ],
@@ -325,7 +327,7 @@ fn whole_papers_in_other_scripts() {
 fn chinese_and_japanese_words_use_the_font_that_has_them() {
     has(
         &run("arxiv", "The city of 北京.").tex,
-        &["{CJKutf8}", "\\CJK{UTF8}{gbsn}", "of 北京."],
+        &["{CJKutf8}", "of \\begin{CJK}{UTF8}{gbsn}北京\\end{CJK}."],
     );
     has(&run("arxiv", "In 臺灣 and 香港.").tex, &["{UTF8}{bsmi}"]);
     has(&run("arxiv", "The word 日本語の.").tex, &["{UTF8}{min}"]);
@@ -738,4 +740,125 @@ fn numbers_in_indices_are_maths() {
     // The text font has other digits than the formulas.
     let out = run("ieee", source);
     has(&out.tex, &["PbI\\textsubscript{3}", "µm$^{-2}$"]);
+}
+
+const PAGE: &str = "#align(center)[#text(17pt)[*A Title of Some Length*] \\ Ann Lee \\ Example University, Canada]\n";
+
+#[test]
+fn acm_reads_the_conference_from_the_page() {
+    let source = format!(
+        "{PAGE}= Abstract\nWe cache.\n\n\
+         [∗Corresponding author.]\n\nPermission to make digital or hard copies of this work is granted. \\ \
+         _SSMS '25, October 6–8, 2025, Trondheim, Norway_ \\ #link(\"https://doi.org/10.5555/1.2\")\n\
+         = Introduction\nText."
+    );
+    let tex = run("acm-sigconf", &source).tex;
+    has(
+        &tex,
+        &[
+            "\\acmConference[SSMS '25]",
+            "{October 6--8, 2025}{Trondheim, Norway}",
+            "\\acmDOI{10.5555/1.2}",
+            "We cache.",
+        ],
+    );
+    assert!(!tex.contains("Permission"), "{tex}");
+    assert_eq!(tex.matches("Trondheim").count(), 1, "{tex}");
+}
+
+#[test]
+fn acm_figures_have_descriptions_and_teasers_their_place() {
+    let source = format!(
+        "#set page(columns: 2)\n#place(top, scope: \"parent\", float: true)[{PAGE}\
+         #figure(rect(width: 100%, height: 1cm), caption: [The three layouts. They differ.], kind: image) <teaser>]\n\
+         *Abstract.* Phones have outgrown thumbs.\n= Introduction\nSee @teaser.\n\
+         #figure(rect(), kind: image)"
+    );
+    let tex = run("acm-sigconf", &source).tex;
+    has(
+        &tex,
+        &[
+            "\\Description{The three layouts.} % TODO",
+            "\\label{teaser}\n\\end{teaserfigure}\n\\maketitle",
+            "\\Description{} % TODO",
+        ],
+    );
+}
+
+#[test]
+fn ieee_has_appendices_before_acknowledgment_and_references() {
+    let source = "#set heading(numbering: \"1.\")\n= Introduction\nText.\n#heading(numbering: none)[Acknowledgment]\nThanks.\n\
+                  #bibliography(bytes(\"@book{a, title={T}, author={A B}, year=2000}\"), full: true)\n\
+                  #counter(heading).update(0)\n#set heading(numbering: \"A.1\", supplement: [Appendix])\n= Proof\nLong.";
+    let tex = run("ieee-conference", source).tex;
+    let at = |what: &str| {
+        tex.find(what)
+            .unwrap_or_else(|| panic!("no {what} in {tex}"))
+    };
+    assert!(at("\\appendices") < at("{Acknowledgment}"), "{tex}");
+    assert!(at("{Acknowledgment}") < at("\\bibliography{"), "{tex}");
+    let tex = run("lncs", source).tex;
+    assert!(
+        tex.find("\\bibliography{") < tex.find("\\appendix"),
+        "{tex}"
+    );
+}
+
+#[test]
+fn appendices_of_a_paper_without_section_numbers() {
+    let source = "= Introduction\nText.\n#set heading(numbering: \"A.1\", supplement: [Appendix])\n= Proof\nLong.";
+    has(&run("ams", source).tex, &["\\appendix\n\n\\section{Proof}"]);
+}
+
+#[test]
+fn elsevier_numbers_appendix_equations_itself() {
+    let source = "#set heading(numbering: \"1.\")\n#set math.equation(numbering: \"(1)\")\n= Introduction\nText.\n\
+                  #counter(heading).update(0)\n#set heading(numbering: \"A.1\", supplement: [Appendix])\n\
+                  #counter(math.equation).update(0)\n#set math.equation(numbering: n => \"(A.\" + str(n) + \")\")\n\
+                  = Proof\n$ a = b $";
+    assert!(!run("elsevier", source).tex.contains("numberwithin"));
+    assert!(run("ams", source).tex.contains("numberwithin"));
+}
+
+#[test]
+fn a_few_greek_words_leave_the_class_alone() {
+    let tex = run("prb", "We thank Ελένη Παππά.").tex;
+    has(&tex, &["{\\fontencoding{LGR}\\selectfont Ελένη Παππά}"]);
+    assert!(!tex.contains("{babel}"), "{tex}");
+    let tex = run("elsevier-cas", "We thank Ελένη Παππά.").tex;
+    has(&tex, &["\\usepackage[LGR,T1]{fontenc}"]);
+    let long = "Много слов. ".repeat(20);
+    has(
+        &run("prb", &long).tex,
+        &["{babel}", "\\def\\captionsenglish{}"],
+    );
+}
+
+#[test]
+fn chinese_words_stand_in_an_environment() {
+    has(
+        &run("ams", "Paid by *北見の* and others.").tex,
+        &["\\textbf{\\begin{CJK}{UTF8}{min}北見の\\end{CJK}} and"],
+    );
+    let tex = run("ams", "= On 北見の\nText.").tex;
+    has(
+        &tex,
+        &[
+            "\\begin{document}\n\n\\begin{CJK}{UTF8}{min}",
+            "\\clearpage\n\\end{CJK}",
+        ],
+    );
+}
+
+#[test]
+fn mnras_keeps_its_captions_and_capitals() {
+    let tex = run(
+        "mnras",
+        "= Method\nBy Adétò.\n#figure(rect(), caption: [One.])",
+    )
+    .tex;
+    assert!(
+        !tex.contains("\\makeatletter") && !tex.contains("textcase"),
+        "{tex}"
+    );
 }
