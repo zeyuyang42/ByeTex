@@ -84,6 +84,8 @@ pub struct Look {
     pub again: bool,
     /// One of several names below the word `Authors`.
     pub listed_name: bool,
+    /// One of several names that open blocks alike.
+    pub twin: bool,
     /// Every name in it has initials.
     pub signed: bool,
     /// Set like the text of the paper, and how many paragraphs are.
@@ -295,6 +297,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 summary,
                 again: false,
                 listed_name: false,
+                twin: false,
                 signed: false,
                 ordinary: ordinary(item),
                 reference: words::is_reference(&text),
@@ -369,6 +372,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
             look.plain = 0;
         }
     }
+    twins(items, &mut looks);
     beside(items, &mut looks);
     rows(items, &mut looks);
     under_names(items, known, &mut looks);
@@ -588,27 +592,105 @@ fn rows(items: &[Item], looks: &mut [Look]) {
         let person = words::is_name(name) && name.contains(' ') && !words::is_place(name);
         (person && !rest.trim().is_empty() && looks[at].count <= 30).then_some(())
     };
-    let sure = |at: usize| looks[at].byline || looks[at].place || looks[at].mail;
+    // `*Ann Bee*, Red Kite`: the name has a style of its own.
+    let styled = |at: usize, by: &str| {
+        let line = items[at].line().map(|l| l.body.as_slice());
+        let first = match line {
+            Some([Inline::Strong(b) | Inline::SmallCaps(b) | Inline::Emph(b), _, ..]) => plain(b),
+            _ => return false,
+        };
+        let name = looks[at].text.split(by).next().unwrap_or_default();
+        squeeze(&first) == name.trim()
+    };
+    let mailed = |at: usize, by: &str| {
+        let name = looks[at].text.split(by).next().unwrap_or_default();
+        let next = looks.get(at + 1).filter(|l| l.only_mail)?;
+        let mail = words::emails(&next.text).0.into_iter().next()?;
+        let local = fold(mail.split('@').next()?);
+        (people::fits_mail(name, &local) >= 0.5).then_some(())
+    };
+    let sure = |at: usize| {
+        let look = &looks[at];
+        look.byline || look.place || look.mail || ends_in_country(look.text.trim_end_matches(')'))
+    };
     let mut found = Vec::new();
     for by in [" (", " – ", " — ", " | ", " / ", " · ", ", "] {
         let all: Vec<usize> = (0..items.len())
             .filter(|&at| items[at].line().is_some_and(|l| l.heading.is_none()))
             .filter(|&at| looks[at].lead.is_none() && cut(at, by).is_some())
             .collect();
-        for run in all.chunk_by(|&a, &b| b == a + 1 && alike(&items[a], &items[b])) {
+        // `#text(12pt)[Ann Bee] | Oslo`: the longer part tells the size.
+        let near = |a: usize, b: usize| {
+            let size = |i: usize| items[i].line().map_or(0.0, |l| l.size);
+            alike(&items[a], &items[b])
+                || by != ", "
+                    && items[a].par == items[b].par
+                    && (size(a) / size(b).max(1.0)).max(size(b) / size(a).max(1.0)) < 1.35
+        };
+        for run in all.chunk_by(|&a, &b| b == a + 1 && near(a, b)) {
             let known = run.iter().filter(|&&at| sure(at)).count();
             // Hardly anything but people stands in rows such as `Ann Bee | Oslo`.
             let sure = match by {
                 ", " => known > 0 && known + 1 >= run.len(),
                 _ => known > 0 || items[run[0]].from_body && run[0] > 0,
             };
-            if run.len() > 1 && sure {
+            let sure = sure || run.len() > 1 && run.iter().all(|&at| styled(at, by));
+            let alone = run.len() == 1
+                && run[0] > 0
+                && (styled(run[0], by) || mailed(run[0], by).is_some())
+                && !looks[run[0]].prose
+                && !looks[run[0]].text.contains("; ");
+            if run.len() > 1 && sure || alone {
                 found.extend(run.iter().copied());
             }
         }
     }
     for at in found {
         looks[at].byline = true;
+    }
+}
+
+/// Several names in the same type, each with its lines below: none of them
+/// is a subtitle or a remark.
+fn twins(items: &[Item], looks: &mut [Look]) {
+    let name = |at: usize| {
+        let look = &looks[at];
+        look.names > 0.9
+            && (2..=5).contains(&look.count)
+            && !look.place
+            && !look.old
+            && !look.text.contains(|c: char| c == ',' || c.is_ascii_digit())
+    };
+    let end = looks.iter().position(|l| l.lead.is_some());
+    let all: Vec<usize> = (0..end.unwrap_or(looks.len()).min(80))
+        .filter(|&at| items[at].line().is_some_and(|l| l.heading.is_none()) && name(at))
+        .collect();
+    let below = |at: usize| {
+        let next = items.get(at + 1).filter(|n| n.par == items[at].par);
+        next.is_some_and(|n| n.line().is_some() && !name(at + 1))
+    };
+    let twin = |a: usize, b: usize| {
+        let same = items[a].cell.is_some() == items[b].cell.is_some();
+        a != b && same && below(b) && alike(&items[a], &items[b])
+    };
+    let found: Vec<usize> = all
+        .iter()
+        .copied()
+        .filter(|&a| below(a) && all.iter().any(|&b| twin(a, b)))
+        .collect();
+    for at in found {
+        looks[at].twin = true;
+    }
+    // `Ann Bee, Cid Dee` and in the same paragraph where they work
+    for at in 1..end.unwrap_or(looks.len()).min(30) {
+        let (look, next) = (&looks[at - 1], &looks[at]);
+        let all = look.names > 0.9 && look.count <= 30 && !look.place && !look.old;
+        let home = next.place || next.country || next.street;
+        let home = home || next.only_mail || next.text.contains(|c: char| c.is_ascii_digit());
+        let same = items[at].par == items[at - 1].par && items[at - 1].line().is_some();
+        if all && home && same && !next.date && look.text.contains(' ') && !look.mail {
+            looks[at - 1].twin = true;
+        }
     }
 }
 
@@ -986,6 +1068,7 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
         Names => {
             look.names * 6.0 - 3.0 + flag(look.signed, 4.0)
                 + flag(look.known_names, 7.0)
+                + flag(look.twin, 4.0)
                 // The template told who they are.
                 - flag(!look.known_names && !known.told.is_empty(), 5.0)
                 + flag(look.byline && (words < 45.0 || !look.prose), 8.0)

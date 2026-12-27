@@ -463,7 +463,10 @@ fn pieces(items: &[Item], lines: &[usize], how: Cut, hints: &Hints) -> Option<Ve
     let mut link_above = false;
     for &item in lines {
         let line = items[item].line()?;
-        let parts = match cut(&line.body, how) {
+        let (mails, rest) = page::line_mails(&line.body);
+        // `{ann, cid}@x.org` is not cut.
+        let only = !mails.is_empty() && people::only_filler(&rest);
+        let parts = match cut(&line.body, how).filter(|_| !only) {
             Some(parts) => {
                 any = true;
                 parts
@@ -560,6 +563,8 @@ fn pieces(items: &[Item], lines: &[usize], how: Cut, hints: &Hints) -> Option<Ve
 fn is_marked(pieces: &[Piece]) -> bool {
     let named = |p: &&Piece| {
         matches!(p.kind, Kind::Open | Kind::Name)
+            // `4 Quay Street`
+            && !p.text.starts_with(|c: char| c.is_ascii_digit())
             && !p.who.is_empty()
             && p.name / (p.who.len() as f64) < 1.5
     };
@@ -634,6 +639,7 @@ fn cost(sheet: &Sheet, heads: &[bool]) -> f64 {
         }
     }
     out -= sheet.openers(heads);
+    out -= sheet.lines(heads);
     // In a cell the name comes first, and only once.
     for (at, piece) in pieces.iter().enumerate() {
         let item = &items[piece.item];
@@ -766,10 +772,12 @@ struct Sheet<'a> {
     pieces: &'a [Piece],
     items: &'a [Item],
     fits: Vec<Vec<f64>>,
+    /// Cut at `; `
+    list: bool,
 }
 
 impl<'a> Sheet<'a> {
-    fn new(pieces: &'a [Piece], items: &'a [Item]) -> Self {
+    fn new(pieces: &'a [Piece], items: &'a [Item], how: Cut) -> Self {
         let local = |p: &Piece| {
             let mail = p.mails.first()?;
             mail.split('@').next().map(fold)
@@ -787,7 +795,29 @@ impl<'a> Sheet<'a> {
             pieces,
             items,
             fits: pieces.iter().map(row).collect(),
+            list: how == Cut::At("; "),
         }
+    }
+
+    /// `Ann Bee | Oslo`, and the next line like it. A list, such as `Ann Bee;
+    /// Cid Dee`, has only names or none.
+    fn lines(&self, heads: &[bool]) -> f64 {
+        let mut rows = 0;
+        let mut from = 0;
+        let mut out = 0.0;
+        while from < heads.len() {
+            let to = (from + 1..heads.len()).find(|&at| !self.pieces[at].inside);
+            let to = to.unwrap_or(heads.len());
+            let mixed = heads[from..to].contains(&true) && heads[from..to].contains(&false);
+            if self.list {
+                out -= if mixed { 1.0 } else { 0.0 };
+            } else if to - from > 1 {
+                let one = heads[from] && !heads[from + 1..to].contains(&true);
+                rows = if one { rows + 1 } else { -80 };
+            }
+            from = to;
+        }
+        out + 0.3 * f64::from((rows - 1).clamp(0, 3))
     }
 
     /// Where every paragraph opens with one name, all is in order.
@@ -901,8 +931,8 @@ fn units(pieces: &[Piece], heads: &[bool]) -> Block {
 }
 
 /// Tries every way to begin, and betters each one line by line.
-fn best(pieces: &[Piece], items: &[Item], tags: &[Tag]) -> Option<(f64, Vec<bool>)> {
-    let sheet = Sheet::new(pieces, items);
+fn best(pieces: &[Piece], items: &[Item], tags: &[Tag], how: Cut) -> Option<(f64, Vec<bool>)> {
+    let sheet = Sheet::new(pieces, items, how);
     let free = |i: usize| pieces[i].kind == Kind::Open && !pieces[i].who.is_empty();
     let sure = |i: usize| pieces[i].kind == Kind::Name;
     let n = pieces.len();
@@ -991,7 +1021,7 @@ pub fn read(items: &[Item], looks: &[Look], tags: &[Tag], known: &Known) -> Opti
         if pieces.is_empty() || pieces.len() > 80 {
             continue;
         }
-        let Some((mut cost, heads)) = best(&pieces, items, tags) else {
+        let Some((mut cost, heads)) = best(&pieces, items, tags, how) else {
             continue;
         };
         if how != Cut::Whole {

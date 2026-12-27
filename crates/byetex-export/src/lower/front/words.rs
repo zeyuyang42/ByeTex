@@ -3495,8 +3495,18 @@ pub fn is_firm(text: &str) -> bool {
         "osservatorio",
         "observatorio",
     ];
+    // `Bee e Figli S.r.l.`
+    let form = |w: &str| {
+        let form = w.to_lowercase().replace('.', "");
+        w.contains('.')
+            && matches!(
+                &*form,
+                "srl" | "sa" | "bv" | "nv" | "sl" | "spa" | "ev" | "co"
+            )
+    };
+    let short = text.trim().rsplit_once(' ').is_some_and(|(_, w)| form(w));
     let words = tokens(text);
-    words.len() > 1 && words.iter().any(|w| FIRMS.contains(&w.as_str()))
+    words.len() > 1 && (short || words.iter().any(|w| FIRMS.contains(&w.as_str())))
 }
 
 /// `Huttenet (first and second author)`: the place, and which of the names

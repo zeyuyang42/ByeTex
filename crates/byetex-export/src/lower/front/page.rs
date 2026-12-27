@@ -543,20 +543,20 @@ fn people_cells(table: &ir::Table) -> Option<Vec<Vec<Inlines>>> {
     }
     // Everything about a person in one cell.
     let lodged = cells().filter(|c| address(c, 1)).count();
-    if lodged * 2 >= cells().count()
+    let full = |c: &Vec<Inlines>| c.first().is_some_and(|l| plain(l).trim().contains(' '));
+    if (lodged * 2 >= cells().count() || lodged > 0 && cells().all(full))
         && cells().all(|c| person(c) && (address(c, 1) || lodged > 0 && c.len() > 1))
     {
         return Some(cells().cloned().collect());
     }
     // `Ann Bee \\ Red Kite` in every cell, all alike and without a number
     let height = cells().map(Vec::len).max().unwrap_or(0);
-    let alike = cells().count() > 1 && height > 1 && cells().all(|c| c.len() == height);
-    let worded = || {
-        cells()
-            .flatten()
-            .all(|l| !plain(l).contains(|c: char| c.is_ascii_digit()))
-    };
-    let full = |c: &Vec<Inlines>| c.first().is_some_and(|l| plain(l).trim().contains(' '));
+    let ends: Vec<String> = cells().filter_map(|c| c.last()).map(|l| plain(l)).collect();
+    let twice = (1..ends.len()).any(|at| ends[..at].contains(&ends[at]));
+    let alike = height > 1 && cells().all(|c| c.len() == height || twice && c.len() > 1);
+    // `Mill, Otter SO21 2EB` is no measure.
+    let word = |l: &String| !l.contains(|c: char| c.is_ascii_digit()) || l.contains(", ");
+    let worded = || cells().flatten().map(|l| plain(l)).all(|l| word(&l));
     if alike && worded() && cells().all(|c| person(c) && full(c)) {
         return Some(cells().cloned().collect());
     }

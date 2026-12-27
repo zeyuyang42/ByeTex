@@ -353,6 +353,10 @@ fn number_marks(items: &mut [Item]) {
         }
         // The page counts already.
         let numbered = |p: &people::Person| p.marks.iter().any(|m| !people::is_symbol(m));
+        // `3 May 2026`
+        if text.starts_with(|c: char| c.is_ascii_digit()) {
+            continue;
+        }
         if item
             .line()
             .is_some_and(|l| people::persons(&l.body).iter().any(numbered))
@@ -375,7 +379,9 @@ fn number_marks(items: &mut [Item]) {
         }
     }
     let twice = |m: &char| before.iter().filter(|(b, _)| b == m).count() > 1;
-    if marks.len() < 2 || marks.iter().any(twice) {
+    // `Ann Bee†, Cid Dee†` and `† Red Kite`
+    let common = before.len() == 1 && behind.len() > 1 && behind.iter().all(|m| marks.contains(m));
+    if marks.len() < 2 && !common || marks.iter().any(twice) {
         return;
     }
     let number = |c: char| marks.iter().position(|m| *m == c).map(|at| at + 1);
