@@ -271,6 +271,9 @@ impl Writer<'_> {
             self.journal.class,
             "acmart"
                 | "amsart"
+                | "amsproc"
+                | "aomart"
+                | "smfart"
                 | "apa7"
                 | "ijmart"
                 | "philosophersimprint"

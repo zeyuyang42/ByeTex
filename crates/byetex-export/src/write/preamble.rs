@@ -124,6 +124,20 @@ impl Writer<'_> {
         if uses("\\includegraphics") {
             self.need("graphicx");
         }
+        if matches!(
+            journal.class,
+            "amsart" | "amsproc" | "aomart" | "ijmart" | "smfart"
+        ) && !(text.is_ascii() && block.is_ascii())
+        {
+            // The AMS way to capitals takes letters outside ASCII apart, unless
+            // this package is there. smfart lacks the switch.
+            self.need("textcase");
+            if journal.class == "smfart" {
+                self.setup.push(
+                    "\\makeatletter\\AtBeginDocument{\\def\\uppercasenonmath#1{\\MakeTextUppercase{\\toks@{#1}}\\edef#1{\\the\\toks@}}\\let\\MakeUppercase\\MakeTextUppercase}\\makeatother".into(),
+                );
+            }
+        }
         if let Some(family) = self.paper.cjk {
             for (name, word) in own_words(self.lang()) {
                 let word = match *name {
