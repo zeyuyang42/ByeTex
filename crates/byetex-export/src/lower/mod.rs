@@ -16,6 +16,7 @@ pub mod block;
 pub mod figure;
 pub mod front;
 pub mod graphic;
+pub mod headings;
 pub mod inline;
 pub mod math;
 pub mod refs;

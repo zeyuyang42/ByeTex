@@ -1304,7 +1304,7 @@ fn shown_number(
 
 /// The numbers in `§2.1`, `IV.` or `Appendix B:`, or nothing if that is not
 /// all there is.
-fn count_of(text: &str) -> Vec<u64> {
+pub(super) fn count_of(text: &str) -> Vec<u64> {
     const BEFORE: &[&str] = &[
         "section",
         "chapter",

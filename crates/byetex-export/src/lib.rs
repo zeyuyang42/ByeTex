@@ -127,6 +127,7 @@ pub fn read(input: &Path, options: &Options) -> Result<ir::Paper, Error> {
 fn read_world(world: &world::ExportWorld) -> Result<ir::Paper, Error> {
     with_deep_stack(|| {
         let mut paper = engine::evaluate(world)?;
+        lower::headings::finish(&mut paper);
         lower::bib::finish(&mut paper);
         Ok(paper)
     })

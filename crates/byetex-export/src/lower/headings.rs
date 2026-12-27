@@ -1,0 +1,559 @@
+//! Headings that the author numbered by hand, or made of bold lines, and the
+//! places in the text that name them.
+
+use std::collections::HashMap;
+
+use super::bib::everywhere;
+use super::block::count_of;
+use super::front::text;
+use crate::ir::{self, Block, Inline, Inlines, Ref, RefTarget};
+
+pub fn finish(paper: &mut ir::Paper) {
+    bold_lines(paper);
+    typed_numbers(paper);
+    raise(paper);
+    link(paper);
+}
+
+/// Words over the parts of nearly every paper.
+const PARTS: &[&str] = &[
+    "introduction",
+    "background",
+    "methods",
+    "method",
+    "materials and methods",
+    "methodology",
+    "results",
+    "results and discussion",
+    "discussion",
+    "conclusion",
+    "conclusions",
+    "references",
+    "acknowledgements",
+    "acknowledgments",
+    "einleitung",
+    "methoden",
+    "ergebnisse",
+    "diskussion",
+    "fazit",
+    "literatur",
+    "méthodes",
+    "résultats",
+    "références",
+    "introducción",
+    "métodos",
+    "resultados",
+    "conclusiones",
+    "referencias",
+    "introdução",
+    "conclusão",
+    "referências",
+    "introduzione",
+    "metodi",
+    "risultati",
+    "conclusioni",
+    "bibliografia",
+    "введение",
+    "методы",
+    "результаты",
+    "заключение",
+    "литература",
+];
+
+/// The words of a paragraph that is one bold line, as word processors leave
+/// headings behind.
+fn bold_line(block: &Block) -> Option<&Inlines> {
+    let Block::Par(line) = block else {
+        return None;
+    };
+    let [Inline::Strong(body)] = line.as_slice() else {
+        return None;
+    };
+    let words = text::plain(body);
+    let words = words.trim();
+    let short = words.chars().count() <= 90 && words.split_whitespace().count() <= 14;
+    (short && !words.is_empty() && !words.ends_with(['.', ':', ',', ';', '?', '!'])).then_some(body)
+}
+
+fn bold_lines(paper: &mut ir::Paper) {
+    if paper
+        .body
+        .iter()
+        .any(|b| matches!(b, Block::Heading { level: 1.., .. }))
+    {
+        return;
+    }
+    let lines: Vec<&Inlines> = paper.body.iter().filter_map(bold_line).collect();
+    let known = lines
+        .iter()
+        .filter(|l| PARTS.contains(&unnumbered(l).to_lowercase().as_str()))
+        .count();
+    if lines.len() < 3 || known < 2 {
+        return;
+    }
+    for block in &mut paper.body {
+        if let Some(body) = bold_line(block).cloned() {
+            let level = front(&body).map_or(1, |(count, _)| count.len());
+            *block = Block::Heading {
+                level,
+                body,
+                label: None,
+                numbered: false,
+                count: Vec::new(),
+            };
+        }
+    }
+}
+
+fn unnumbered(body: &Inlines) -> String {
+    let words = text::plain(body);
+    match front(body) {
+        Some((_, len)) => words[len..].trim().to_string(),
+        None => words.trim().to_string(),
+    }
+}
+
+const APPENDIX: &[&str] = &[
+    "appendix",
+    "appendices",
+    "app.",
+    "anhang",
+    "annexe",
+    "annex",
+    "apéndice",
+    "appendice",
+    "apêndice",
+    "приложение",
+];
+
+/// `Appendix B: Proofs` or, after the last section, `B. Proofs`: which one it
+/// is, and the bytes before the title.
+fn appendix(body: &Inlines) -> Option<(u64, usize)> {
+    let words = text::plain(body);
+    let mut rest = words.trim_start();
+    let word = rest.split([' ', '\u{a0}']).next()?;
+    let named = APPENDIX.contains(&word.to_lowercase().as_str());
+    if named {
+        rest = rest[word.len()..].trim_start();
+    }
+    let letter = rest.chars().next().filter(char::is_ascii_uppercase)?;
+    let after = &rest[1..];
+    let title = after.trim_start_matches([' ', '\u{a0}', '.', ':', '—', '–', '-', ')']);
+    let closed = after.starts_with(['.', ':', ')']) || named && after.len() > title.len();
+    (closed && title.starts_with(char::is_alphabetic))
+        .then(|| (u64::from(letter) - 64, words.len() - title.len()))
+}
+
+/// The number typed before a title, and how many bytes it takes with the
+/// space behind it.
+fn front(body: &Inlines) -> Option<(Vec<u64>, usize)> {
+    let words = text::plain(body);
+    let start = words.len() - words.trim_start().len();
+    let rest = &words[start..];
+    let number = rest
+        .split([' ', '\u{a0}', '\t', '\u{2003}', '\u{2002}'])
+        .next()?;
+    let after = &rest[number.len()..];
+    let title = after.trim_start();
+    let digits = number.chars().all(|c| c.is_ascii_digit() || c == '.');
+    // `I think` and `A model` are words.
+    let closed = number.ends_with(['.', ')', ':']) || digits;
+    if !closed
+        || title.is_empty()
+        || !title.starts_with(|c: char| c.is_alphabetic() || !c.is_ascii())
+    {
+        return None;
+    }
+    let count = count_of(number.trim_start_matches('§'));
+    (!count.is_empty() && !count.contains(&0)).then_some((count, words.len() - title.len()))
+}
+
+/// Takes the number away where it is plain text at the front.
+fn strip(body: &mut Inlines, mut len: usize) -> bool {
+    let mut left = body.clone();
+    while len > 0 {
+        match left.first_mut() {
+            Some(Inline::Text(t)) if t.len() > len => {
+                if !t.is_char_boundary(len) {
+                    return false;
+                }
+                t.drain(..len);
+                len = 0;
+            }
+            Some(Inline::Text(t)) => {
+                len -= t.len();
+                left.remove(0);
+            }
+            Some(Inline::NoBreakSpace) => {
+                len = len.saturating_sub('\u{a0}'.len_utf8());
+                left.remove(0);
+            }
+            Some(Inline::Strong(b) | Inline::Emph(b) | Inline::SmallCaps(b)) => {
+                return strip(b, len) && {
+                    *body = left;
+                    true
+                };
+            }
+            _ => return false,
+        }
+    }
+    *body = left;
+    true
+}
+
+/// `= 2. Methods`, `== 2.1 Data`: where the numbers count without a gap, the
+/// class prints them.
+fn typed_numbers(paper: &mut ir::Paper) {
+    let mut now: Vec<u64> = Vec::new();
+    // Block, depth below the top and the number of each.
+    let mut found: Vec<(usize, Vec<u64>)> = Vec::new();
+    let mut top = None;
+    let mut letters = false;
+    let mut appendices = None;
+    for (at, block) in paper.body.iter().enumerate() {
+        let Block::Heading {
+            level: level @ 1..,
+            body,
+            numbered,
+            ..
+        } = block
+        else {
+            continue;
+        };
+        if *numbered {
+            return;
+        }
+        let first = appendices.is_none();
+        match appendix(body) {
+            Some((n, _)) if top == Some(*level) && now.len() + found.len() > 1 => {
+                let due = if first {
+                    1
+                } else {
+                    now.first().map_or(1, |n| n + 1)
+                };
+                if n == due {
+                    appendices.get_or_insert(at);
+                    now = vec![n];
+                    found.push((at, now.clone()));
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        let Some((mut count, _)) = front(body) else {
+            continue;
+        };
+        let top = *top.get_or_insert(*level);
+        let depth = level.saturating_sub(top) + 1;
+        // `A.` below `II.` counts within it.
+        if count.len() == 1 && depth == 2 && now.first().is_some() {
+            count = vec![now[0], count[0]];
+            letters = true;
+        }
+        let size = count.len();
+        let goes_on = size > 0
+            && size <= now.len() + 1
+            && count[..size - 1] == now[..size - 1]
+            && count[size - 1] == now.get(size - 1).copied().unwrap_or(0) + 1;
+        if !goes_on || size > 4 {
+            return;
+        }
+        now.clone_from(&count);
+        found.push((at, count));
+    }
+    let is_section = |(at, count): &&(usize, Vec<u64>)| {
+        count.len() == 1 && appendices.is_none_or(|first| *at < first)
+    };
+    let sections = found.iter().filter(is_section).count();
+    if sections < 2 || (letters && sections < 3) {
+        return;
+    }
+    let top = top.unwrap_or(1);
+    let mut stripped = paper.body.clone();
+    for (at, own) in found {
+        if let Block::Heading {
+            level,
+            body,
+            numbered,
+            count,
+            ..
+        } = &mut stripped[at]
+        {
+            let lettered = appendix(body).filter(|_| appendices.is_some_and(|first| at >= first));
+            let len = match lettered {
+                Some((_, len)) if own.len() == 1 => len,
+                _ => front(body).map_or(0, |(_, len)| len),
+            };
+            if !strip(body, len) {
+                return;
+            }
+            *level = top + own.len() - 1;
+            *numbered = true;
+            *count = own;
+        }
+    }
+    paper.body = stripped;
+    if let Some(at) = appendices {
+        paper.body.insert(at, Block::AppendixStart);
+    }
+}
+
+/// Papers with their title in `=` begin their sections with `==`.
+fn raise(paper: &mut ir::Paper) {
+    let levels = paper.body.iter().filter_map(|b| match b {
+        Block::Heading { level, .. } if *level > 0 => Some(*level),
+        _ => None,
+    });
+    let by = levels.min().unwrap_or(1) - 1;
+    if by == 0 {
+        return;
+    }
+    for block in &mut paper.body {
+        if let Block::Heading { level, count, .. } = block {
+            *level = level.saturating_sub(by);
+            if count.len() > by {
+                count.drain(..by);
+            }
+        }
+    }
+    everywhere(paper, &mut |line| {
+        for inline in line {
+            if let Inline::Ref(Ref {
+                target: RefTarget::Heading { level } | RefTarget::Appendix { level },
+                ..
+            }) = inline
+            {
+                *level = level.saturating_sub(by).max(1);
+            }
+        }
+    });
+}
+
+const WORDS: &[&str] = &[
+    "section",
+    "sections",
+    "sec.",
+    "secs.",
+    "sect.",
+    "sects.",
+    "subsection",
+    "subsections",
+    "§",
+    "§§",
+    "abschnitt",
+    "abschnitte",
+    "abschnitten",
+    "abschn.",
+    "kapitel",
+    "sección",
+    "secciones",
+    "seção",
+    "seções",
+    "sezione",
+    "sezioni",
+    "раздел",
+    "разделе",
+    "разделах",
+    "paragraphe",
+];
+
+/// Section numbers typed in the text follow the number that the class prints.
+fn link(paper: &mut ir::Paper) {
+    let mut places: HashMap<Vec<u64>, (usize, usize)> = HashMap::new();
+    let mut twice = false;
+    let mut in_appendix = false;
+    for (at, block) in paper.body.iter().enumerate() {
+        match block {
+            Block::Heading {
+                level,
+                numbered: true,
+                count,
+                ..
+            } if count.len() == *level && *level <= 3 => {
+                let mut count = count.clone();
+                if in_appendix {
+                    count.insert(0, 0);
+                }
+                twice |= places.insert(count, (at, *level)).is_some();
+            }
+            Block::AppendixStart => in_appendix = true,
+            _ => {}
+        }
+    }
+    if places.is_empty() || twice {
+        return;
+    }
+    let mut used: HashMap<usize, String> = HashMap::new();
+    for (at, block) in paper.body.iter().enumerate() {
+        if let Block::Heading {
+            label: Some(label), ..
+        } = block
+        {
+            used.insert(at, label.clone());
+        }
+    }
+    let labels = used.clone();
+    let mut named = |count: &[u64]| -> Option<Inline> {
+        let (at, level) = *places.get(count)?;
+        let label = used.entry(at).or_insert_with(|| {
+            let (kind, count) = match count {
+                [0, rest @ ..] => ("app", rest),
+                _ => ("sec", count),
+            };
+            let numbers: Vec<String> = count.iter().map(u64::to_string).collect();
+            format!("{kind}-{}", numbers.join("-"))
+        });
+        let target = match count {
+            [0, ..] => RefTarget::Appendix { level },
+            _ => RefTarget::Heading { level },
+        };
+        Some(Inline::Ref(Ref {
+            label: label.clone(),
+            target,
+            supplement: Vec::new(),
+            custom: false,
+            page: false,
+            part: false,
+        }))
+    };
+    everywhere(paper, &mut |line| {
+        let mut out: Inlines = Vec::with_capacity(line.len());
+        for i in 0..line.len() {
+            let Inline::Text(t) = &line[i] else {
+                out.push(line[i].clone());
+                continue;
+            };
+            // `[5], Section 2` and `Section 2 of [5]` are about another work.
+            let after_cite = i > 0 && matches!(line[i - 1], Inline::Cite(_));
+            let before_cite = matches!(line.get(i + 1), Some(Inline::Cite(_)));
+            out.extend(named_in(t, after_cite, before_cite, &mut named));
+        }
+        *line = out;
+    });
+    for (at, label) in used {
+        if let (Block::Heading { label: own, .. }, false) =
+            (&mut paper.body[at], labels.contains_key(&at))
+        {
+            *own = Some(label);
+        }
+    }
+}
+
+/// Cuts `Sections 2 and 3.1` at its numbers.
+fn named_in(
+    text: &str,
+    after_cite: bool,
+    before_cite: bool,
+    named: &mut dyn FnMut(&[u64]) -> Option<Inline>,
+) -> Inlines {
+    let mut out: Inlines = Vec::new();
+    // Where the text begins that is not in `out` yet.
+    let mut done = 0;
+    let mut from = 0;
+    while let Some((start, len)) = next_number(&text[from..]) {
+        let (mut start, mut len) = (from + start, len);
+        let foreign = (after_cite && start < 16) || {
+            let rest = text[start + len..].trim_start();
+            let other = ["of ", "in ", "von ", "de ", "der ", "des "]
+                .iter()
+                .find_map(|w| rest.strip_prefix(w));
+            other.is_some_and(|r| {
+                !["this", "the present", "the paper", "our"]
+                    .iter()
+                    .any(|w| r.starts_with(w))
+            }) || (before_cite && rest.chars().count() < 4)
+        };
+        from = start + len;
+        while !foreign {
+            let typed = &text[start..start + len];
+            let letter = typed.chars().next().filter(char::is_ascii_uppercase);
+            let digits = if letter.is_some() { &typed[1..] } else { typed };
+            let count: Option<Vec<u64>> = digits
+                .split('.')
+                .filter(|n| !n.is_empty())
+                .map(|n| n.parse().ok())
+                .collect();
+            let count = count.map(|mut count| {
+                if let Some(letter) = letter {
+                    count.splice(0..0, [0, u64::from(letter) - 64]);
+                }
+                count
+            });
+            let Some(place) = count.and_then(|count| named(&count)) else {
+                break;
+            };
+            out.push(Inline::Text(text[done..start].to_string()));
+            out.push(place);
+            done = start + len;
+            from = done;
+            let Some((gap, more)) = another(&text[done..]) else {
+                break;
+            };
+            (start, len) = (done + gap, more);
+        }
+    }
+    if done < text.len() {
+        out.push(Inline::Text(text[done..].to_string()));
+    }
+    out
+}
+
+/// Length of the number that `text` begins with.
+fn number(text: &str) -> usize {
+    let letter = usize::from(text.starts_with(|c: char| c.is_ascii_uppercase()));
+    let len = text[letter..]
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .map_or(text.len(), |len| letter + len);
+    let len = text[..len].trim_end_matches('.').len();
+    // `2a`, `2-fold` and `2(b)` are something else.
+    let next = text[len..].chars().next();
+    let ends = !next.is_some_and(|c| c.is_alphanumeric() || matches!(c, '-' | '(' | '/' | '%'));
+    if ends && text.starts_with(|c: char| c.is_ascii_digit() || c.is_ascii_uppercase()) {
+        len
+    } else {
+        0
+    }
+}
+
+/// The first number behind a word for a section: where it is and its length.
+fn next_number(text: &str) -> Option<(usize, usize)> {
+    for (at, c) in text.char_indices() {
+        if !c.is_ascii_digit() && !c.is_ascii_uppercase() {
+            continue;
+        }
+        let before = &text[..at];
+        let bare = before.trim_end_matches([' ', '\u{a0}', '\u{202f}']);
+        let word = bare
+            .rsplit(|c: char| c.is_whitespace() || matches!(c, '(' | '[' | '—' | '–' | '\u{a0}'))
+            .next()
+            .unwrap_or_default();
+        let word = word.to_lowercase();
+        let words = if c.is_ascii_digit() { WORDS } else { APPENDIX };
+        let signs = word.ends_with('§') && c.is_ascii_digit();
+        if !(signs || bare.len() < before.len() && words.contains(&word.as_str())) {
+            continue;
+        }
+        let len = number(&text[at..]);
+        if len > 0 {
+            return Some((at, len));
+        }
+    }
+    None
+}
+
+/// A further number behind `, ` or ` and `.
+fn another(text: &str) -> Option<(usize, usize)> {
+    const BETWEEN: &[&str] = &[
+        ", and ", " and ", " und ", " y ", " et ", " e ", " и ", ", ", "–", " to ", " bis ",
+        " or ", " oder ", " & ",
+    ];
+    let gap = BETWEEN.iter().find(|w| text.starts_with(**w))?.len();
+    // `in Section 2, 30 samples` goes on with something else.
+    let len = number(&text[gap..]);
+    let rest = &text[gap + len..];
+    let list = len > 0
+        && (rest.is_empty()
+            || rest.starts_with(['.', ',', ';', ')', ':', '–'])
+            || text.starts_with(" and ") && !rest.starts_with(" of"));
+    list.then_some((gap, len))
+}

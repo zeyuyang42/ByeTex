@@ -908,6 +908,9 @@ impl Writer<'_> {
         let sign = self.paper.section_sign
             && matches!(r.target, RefTarget::Heading { .. })
             && !word.contains('§')
+            && !context.trim_end_matches([' ', '~']).ends_with('§')
+            // Typed as it is, word and number.
+            && !(typed && r.supplement.is_empty() && !r.custom)
             && !r.page;
         let word = match word.as_str() {
             _ if !sign => word,

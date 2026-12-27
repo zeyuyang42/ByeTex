@@ -1146,3 +1146,68 @@ fn a_picture_made_of_placed_things_is_one_picture() {
     assert_eq!(tex.matches("\\includegraphics").count(), 1, "{tex}");
     assert!(!tex.contains("A"), "{tex}");
 }
+
+#[test]
+fn numbers_typed_in_headings_are_real() {
+    let tex = text(
+        "ieee",
+        "= 1. Introduction\nSee Section 2.1, Sections 2 and 3, and Appendix A. Section 2 of @knuth is old; so is @knuth, Section 3.\n\
+         = 2. Methods\n== 2.1 Data\nA.\n= 3. Results\nIn Section 2, 30 samples.\n= Appendix A: Proofs\nB.\n= Funding\nNone.\n#bibliography(\"refs.bib\")",
+    );
+    has(
+        &tex,
+        &[
+            "\\section{Introduction}",
+            "See Section~\\ref{sec-2-1}, Sections~\\ref{sec-2} and \\ref{sec-3}, and Appendix~\\ref{app-1}. Section 2 of~\\cite{knuth}",
+            "\\cite{knuth}, Section 3.",
+            "\\subsection{Data}\n\\label{sec-2-1}",
+            "In Section~\\ref{sec-2}, 30 samples",
+            "\\appendices\n\n\\section{Proofs}",
+            "\\section*{Funding}",
+        ],
+    );
+}
+
+#[test]
+fn numbers_that_do_not_count_stay_in_the_heading() {
+    let tex = text(
+        "elsevier",
+        "= 1907 and after\nA.\n= 3 ways to go\nB.\n= Results\nC.",
+    );
+    has(
+        &tex,
+        &["\\section*{1907 and after}", "\\section*{3 ways to go}"],
+    );
+}
+
+#[test]
+fn bold_lines_as_headings() {
+    let tex = text(
+        "elsevier",
+        "*Introduction*\n\nWe do it.\n\n*Methods*\n\n*Note.* One.\n\n*This is a line that is strong and says something.*\n\n*Results*\n\nIt works.",
+    );
+    has(
+        &tex,
+        &[
+            "\\section*{Introduction}",
+            "\\section*{Methods}",
+            "\\textbf{Note.} One.",
+            "\\textbf{This is a line",
+        ],
+    );
+    // A paper with headings uses bold lines for something else.
+    let tex = text(
+        "elsevier",
+        "= A\n*Introduction*\n\n*Methods*\n\n*Results*\n\nIt works.",
+    );
+    has(&tex, &["\\textbf{Methods}"]);
+}
+
+#[test]
+fn sections_below_a_title_in_a_heading() {
+    let tex = text(
+        "elsevier",
+        "= A long title of a paper\nAda Smith\n\n== First\nA.\n=== Deep\nB.\n== Second\nC.",
+    );
+    has(&tex, &["\\section*{First}", "\\subsection*{Deep}"]);
+}
