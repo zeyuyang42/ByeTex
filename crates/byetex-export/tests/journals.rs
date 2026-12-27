@@ -466,3 +466,26 @@ fn acm_marks_what_only_acm_knows() {
     );
     has(&print("acm", &paper()), &["% \\acmJournal{TODS} % TODO"]);
 }
+
+#[test]
+fn tufte_and_asce_take_commands_and_addresses() {
+    let mut paper = paper();
+    paper.front.title = vec![
+        Inline::Text("The gene ".into()),
+        Inline::Emph(vec![Inline::Text("MYB9".into())]),
+    ];
+    has(
+        &print("tufte", &paper),
+        &["\\title[{The gene MYB9}]{The gene \\emph{MYB9}"],
+    );
+    paper.bib = vec![byetex_export::ir::BibFile {
+        name: "r.bib".into(),
+        text: "@misc{a,\n  title = {A},\n  url = {https://a.org/#b%20c},\n}\n".into(),
+    }];
+    let out = byetex_export::write::write(&paper, find("asce").unwrap());
+    let bib = String::from_utf8(out.assets[0].data.clone()).unwrap();
+    assert!(
+        bib.contains("url = {\\url{https://a.org/#b%20c}},"),
+        "{bib}"
+    );
+}

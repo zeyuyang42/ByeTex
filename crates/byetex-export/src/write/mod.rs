@@ -128,7 +128,7 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
             path: b.name.clone(),
             data: match journal.class {
                 "ascelike" => with_fields(
-                    &text,
+                    &wrapped_urls(&text),
                     &[("phdthesis", "address"), ("mastersthesis", "address")],
                 )
                 .into_bytes(),
@@ -179,6 +179,19 @@ fn without_double_parens(text: &str) -> String {
         rest = &from[list.len() + 2..];
     }
     out + rest
+}
+
+/// For a style that prints addresses as mere text, where `#` and `%` stop LaTeX.
+fn wrapped_urls(bib: &str) -> String {
+    let line = |line: &str| match line
+        .strip_prefix("  url = {")
+        .and_then(|l| l.trim_end_matches(',').strip_suffix('}'))
+    {
+        Some(url) if !url.contains('\\') => format!("  url = {{\\url{{{url}}}}},"),
+        _ => line.to_string(),
+    };
+    let lines: Vec<String> = bib.split('\n').map(line).collect();
+    lines.join("\n")
 }
 
 /// Adds fields as empty ones where they are missing: some bibliography styles
@@ -318,9 +331,13 @@ impl<'a> Writer<'a> {
                     || matches!(self.lang(), "zh" | "ja" | "ko");
                 let scoped = (!elsewhere).then(|| tex::scoped_cjk(&text, family));
                 text = scoped.flatten().unwrap_or_else(|| {
+                    // Some classes print captions or addresses at the very end.
+                    self.setup.push(
+                        "\\AddToHook{enddocument/afterlastpage}{\\endCJK} % closes \\CJK below"
+                            .into(),
+                    );
                     format!(
-                        "\\begin{{CJK}}{{UTF8}}{{{family}}} % sets the Chinese and Japanese characters\n\n\
-                         {text}\\clearpage\n\\end{{CJK}}\n"
+                        "\\CJK{{UTF8}}{{{family}}} % sets the Chinese and Japanese characters\n\n{text}"
                     )
                 });
             }
