@@ -152,7 +152,10 @@ impl Writer<'_> {
 
     /// Whether a footnote can have more than one paragraph.
     pub(super) fn notes_take_paragraphs(&self) -> bool {
-        !matches!(self.journal.class, "revtex4-2" | "jmlr" | "quantumarticle")
+        !matches!(
+            self.journal.class,
+            "revtex4-2" | "aastex631" | "jmlr" | "quantumarticle"
+        )
     }
 
     /// The commands for headings, from the top down.
