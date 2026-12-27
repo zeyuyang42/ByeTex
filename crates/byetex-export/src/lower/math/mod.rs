@@ -171,6 +171,7 @@ pub fn display(
         number,
         per_row,
         ends_par: ends_par(ctx, elem),
+        alias: None,
     };
     if numbering.is_none() {
         typed::read(&mut eq, &fills);

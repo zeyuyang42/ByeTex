@@ -246,6 +246,8 @@ pub struct Equation {
     pub per_row: bool,
     /// What follows starts a new paragraph.
     pub ends_par: bool,
+    /// Another label, which a show rule put on it.
+    pub alias: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

@@ -1135,3 +1135,18 @@ fn a_shaded_part_of_a_formula() {
     let tex = body("shaded", "$ a + #box(fill: yellow, outset: 2pt, $x^2$) $");
     assert!(tex.contains("\\highlight{FFDC00}{$x^2$}"), "{tex}");
 }
+
+#[test]
+fn a_rule_that_numbers_and_labels_the_formula_anew() {
+    let tex = body(
+        "anew",
+        "#let show-equation(it, prefix: \"eqt:\") = {\n  \
+         if not it.block or it.has(\"label\") and str(it.label).starts-with(prefix) { return it }\n  \
+         let eq = math.equation(it.body, block: true, numbering: _ => numbering(\"(1.1)\", 1, 2))\n  \
+         if it.has(\"label\") { [#eq #label(prefix + str(it.label))] } else { [#eq #label(prefix)] }\n}\n\
+         #show math.equation: show-equation\n$ a = b $ <first>\n\n$ c &= d \\ &= e $\n\nSee @eqt:first.",
+    );
+    assert!(tex.contains("\\begin{equation}\\label{first}"), "{tex}");
+    assert!(tex.contains("\\eqref{first}"), "{tex}");
+    assert!(!tex.contains("equation*"), "{tex}");
+}

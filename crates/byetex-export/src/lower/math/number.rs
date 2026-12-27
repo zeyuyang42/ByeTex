@@ -114,6 +114,16 @@ pub fn lower(
     collect(blocks, &mut inner, &mut words);
     words.retain(|(w, _)| is_number(w));
     let (numbers, labels): (Vec<String>, Vec<Option<String>>) = words.into_iter().unzip();
+    if let [one] = inner.as_mut_slice() {
+        eq.alias = one.label.take().filter(|l| eq.label.as_ref() != Some(l));
+        // The rule set the same equation again and gave it a number.
+        if !eq.numbered && one.numbered && numbers.is_empty() && one.rows.len() == eq.rows.len() {
+            one.ends_par = eq.ends_par;
+            one.label = eq.label.take().or_else(|| eq.alias.take());
+            one.alias = eq.alias.take();
+            return Ok(std::mem::take(one));
+        }
+    }
     // The rule sets the formula without numbers and those beside it.
     if !eq.numbered
         && numbers.len() > 1

@@ -263,7 +263,14 @@ pub fn settle(body: &mut Vec<Block>) {
     count.blocks(body);
     // Packages hang labels on something of their own.
     moved.extend(count.taken);
+    let mut aliases = HashMap::new();
+    each_equation(body, &mut |eq| {
+        if let (Some(alias), Some(label)) = (eq.alias.take(), &eq.label) {
+            aliases.insert(alias, label.clone());
+        }
+    });
     let mut mentions = Mentions {
+        aliases,
         labels: count.typed,
         used: HashSet::new(),
         moved,
@@ -804,6 +811,8 @@ struct Mentions {
     moved: HashSet<String>,
     /// The paper has lists with items `(1)`, `(2)`.
     lists: bool,
+    /// Second labels of equations.
+    aliases: HashMap<String, String>,
 }
 
 /// Words that a number in brackets after them belongs to.
@@ -929,6 +938,9 @@ impl Mentions {
             match inline {
                 Inline::Text(text) => self.split(&text, &mut before, &mut listed, &mut out),
                 Inline::Ref(mut r) => {
+                    if let Some(label) = self.aliases.get(&r.label) {
+                        r.label = label.clone();
+                    }
                     if self.moved.contains(&r.label) {
                         r.target = RefTarget::Equation;
                     }
