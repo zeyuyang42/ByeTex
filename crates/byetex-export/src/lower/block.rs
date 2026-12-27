@@ -288,9 +288,12 @@ pub fn block(
             count,
         });
     } else if let Some(elem) = child.to_packed::<TitleElem>() {
-        if let Ok(typst::foundations::Value::Content(body)) =
-            elem.clone().pack().field_by_name("body")
-        {
+        let body = match elem.clone().pack().field_by_name("body") {
+            Ok(typst::foundations::Value::Content(body)) => Some(body),
+            // `#title()` prints what `set document` says.
+            _ => styles.get_cloned(typst::model::DocumentElem::title),
+        };
+        if let Some(body) = body {
             let body = ctx.plain_inlines(&body, locator, styles)?;
             out.push(Block::Heading {
                 level: 0,

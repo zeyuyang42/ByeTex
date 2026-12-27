@@ -282,6 +282,17 @@ pub fn unstyled(body: Inlines) -> Inlines {
     body
 }
 
+/// Takes bold off every part of a line.
+pub fn regular(body: Inlines) -> Inlines {
+    body.into_iter()
+        .flat_map(|inline| match inline {
+            Inline::Strong(b) => regular(b),
+            Inline::Emph(b) => vec![Inline::Emph(regular(b))],
+            other => vec![other],
+        })
+        .collect()
+}
+
 /// Whether a line has bold text only.
 pub fn is_bold(body: &[Inline]) -> bool {
     body.iter().any(|i| matches!(i, Inline::Strong(_)))

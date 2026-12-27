@@ -231,6 +231,7 @@ pub fn fill(
     }
     people.share();
     notes(&mut people);
+    mails.append(&mut people.open);
     let mut open = people.mails(mails, None);
     correspondence(&mut people, corresponding, &mut open);
     let sure = people.finish(front);
@@ -364,8 +365,16 @@ pub fn keyword_line(line: Inlines) -> Vec<Inlines> {
     // The strongest mark in use separates them.
     let marks: &[char] = if all.contains(';') {
         &[';']
+    } else if all.contains('；') {
+        &['；']
     } else if all.contains(['·', '•', '|', '∙']) {
         &['·', '•', '|', '∙']
+    } else if all.contains(['⋄', '◊', '◆', '■', '∗', '‣']) {
+        &['⋄', '◊', '◆', '■', '∗', '‣']
+    } else if all.matches(" / ").count() > 1 && !all.contains(',') {
+        &['/']
+    } else if all.matches(" – ").count() > 1 && !all.contains(',') {
+        &['–']
     } else {
         &[',', '，', '、', '\n', text::GAP]
     };
@@ -483,7 +492,6 @@ fn field(key: &str) -> Option<Field> {
 
 /// Reads one affiliation, whatever its shape.
 fn one_affiliation(people: &mut People, data: Data) -> Option<Affiliation> {
-    let _ = &people;
     match data {
         Data::Map(fields) => {
             let mut out = Affiliation::default();
@@ -535,8 +543,12 @@ fn one_affiliation(people: &mut People, data: Data) -> Option<Affiliation> {
             (!line.is_empty()).then(|| words::affiliation(&line))
         }
         data => {
-            let line = data.plain();
-            (!line.is_empty()).then(|| words::affiliation(&line))
+            // Its members' addresses may stand behind it.
+            let (mails, line) = words::emails(&data.plain());
+            people.open.extend(mails);
+            let line = line.replace("()", "");
+            let line = line.trim_matches(|c: char| c.is_whitespace() || ";,".contains(c));
+            (!line.is_empty()).then(|| words::affiliation(line))
         }
     }
 }
@@ -622,6 +634,24 @@ fn crowd(people: &mut People, data: Data) {
             }
         }
         Data::List(items) => {
+            // `(("Jane Doe", "Acme"), ("Max Moe", "Univ. of X"))`: one of
+            // them tells what the second entries are.
+            let tuple = |d: &Data| match d {
+                Data::List(l) => l.len() >= 2 && l.iter().all(|p| matches!(p, Data::Text(_))),
+                _ => false,
+            };
+            let tells = |d: &Data| match d {
+                Data::List(l) => l.get(1).is_some_and(|p| !words::is_name(&p.plain())),
+                _ => false,
+            };
+            if items.iter().all(tuple) && items.iter().any(tells) {
+                for item in items {
+                    if let Data::List(parts) = item {
+                        record(people, parts);
+                    }
+                }
+                return;
+            }
             // `("Jane Doe", "Univ. of X", "jane@x.org")` for a single author.
             if items.len() > 1
                 && items.iter().all(|i| matches!(i, Data::Text(_)))
@@ -999,6 +1029,22 @@ fn resolve(people: &mut People, data: Data, who: &mut Person) -> Vec<usize> {
                 who.marks
                     .extend(marks.into_iter().filter(|m| people::is_symbol(m)));
                 return known;
+            }
+            // `1☯*`, or `delta-kran` for two keys.
+            let marks = people::marks_of(&line.replace("\\bigstar", "★").replace("\\star", "*"));
+            let fits = |m: &String| people.find(m).is_some() || people::is_symbol(m);
+            if marks.iter().all(fits) {
+                let known = marks.iter().filter_map(|m| people.find(m)).collect();
+                who.marks
+                    .extend(marks.into_iter().filter(|m| people::is_symbol(m)));
+                return known;
+            }
+            let keys: Vec<Option<usize>> = line
+                .split(['-', '+', '/', '&', '_'])
+                .map(|m| people.find(m))
+                .collect();
+            if keys.len() > 1 && keys.iter().all(Option::is_some) {
+                return keys.into_iter().flatten().collect();
             }
             let (mails, rest) = words::emails(&line);
             if who.author.email.is_none() {

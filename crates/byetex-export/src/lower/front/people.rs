@@ -23,6 +23,8 @@ pub struct People {
     pub groups: Vec<(std::ops::Range<usize>, usize)>,
     /// E-mails that fit nobody.
     pub open: Vec<String>,
+    /// Hosts at which everybody is `first.last`.
+    pub patterns: Vec<String>,
     /// Affiliations that became part of another one.
     pub gone: Vec<usize>,
 }
@@ -304,11 +306,28 @@ pub fn refers(text: &str, name: &str) -> bool {
     }
     let capitals = |s: &str| -> String { s.chars().filter(|c| c.is_uppercase()).collect() };
     let bare = words::without_title(name.split(", ").next().unwrap_or(name));
-    let initials = capitals(bare);
+    let bare: Vec<&str> = bare
+        .split_whitespace()
+        .filter(|w| !words::is_degree(w))
+        .collect();
+    let initials = capitals(&bare.join(" "));
+    let part = |letters: &str| {
+        // `M.-B.S.` for Mary-Beth St. Clair
+        let mut rest = letters.chars().peekable();
+        if rest.peek().copied() != initials.chars().next() {
+            return false;
+        }
+        for c in initials.chars() {
+            rest.next_if_eq(&c);
+        }
+        rest.peek().is_none()
+    };
     initials.chars().count() >= 2
         && text.split(|c: char| c.is_whitespace() || ",;&/".contains(c)).any(|w| {
             let letters: String = w.chars().filter(|c| c.is_alphabetic()).collect();
-            letters == initials
+            letters.chars().count() >= 2
+                && letters.chars().all(char::is_uppercase)
+                && part(&letters)
         })
 }
 
@@ -328,11 +347,16 @@ pub fn byline(line: &str) -> Option<Vec<(String, String)>> {
         " sowie ",
         "; ",
     ] {
-        rest = rest.replace(word, ", ");
+        rest = rest.replace(word, " and ");
     }
     let mut out: Vec<(String, String)> = Vec::new();
+    let rest = rest.replace(" and ", ", & ");
     for part in rest.split(',').map(str::trim).filter(|p| !p.is_empty()) {
-        if words::is_name(part) {
+        let next = part.starts_with("& ");
+        let part = part.trim_start_matches("& ");
+        // `A. Bee, North College, Isle of Dee`: the town is no person.
+        let town = !next && out.last().is_some_and(|(_, place)| !place.is_empty());
+        if words::is_name(part) && !town {
             out.push((part.to_string(), String::new()));
             continue;
         }
@@ -796,6 +820,18 @@ pub fn read_note(person: &mut Person, people_affiliations: &mut Vec<(Affiliation
     let mut left = Vec::new();
     for sentence in rest.split(". ") {
         let sentence = sentence.trim().trim_end_matches(['.', ':', ',', ';', ' ']);
+        // `Address for correspondence: …; email:`
+        let whole = sentence;
+        let sentence = match words::head_prefix(sentence) {
+            Some((_, at)) => {
+                let sentence = sentence[at..].trim();
+                match sentence.rsplit_once(';') {
+                    Some((place, word)) if words::head(word).is_some() => place.trim(),
+                    _ => sentence,
+                }
+            }
+            None => sentence,
+        };
         if sentence.is_empty() {
             continue;
         }
@@ -809,7 +845,7 @@ pub fn read_note(person: &mut Person, people_affiliations: &mut Vec<(Affiliation
         {
             people_affiliations.push((words::affiliation(sentence), String::new()));
         } else if !only_filler(sentence) {
-            left.push(sentence.to_string());
+            left.push(whole.to_string());
         }
     }
     if !left.is_empty() {

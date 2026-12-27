@@ -204,6 +204,9 @@ pub fn resolve(
     reader::tidy(&mut items);
     let reading = reader::read(&mut front, &mut items, &known, linked);
     let start = reading.start;
+    if front.affiliations.is_empty() && !front.anonymous {
+        signature(&mut front, &mut body, end, &known, layout, &runs);
+    }
     contacts(&mut front, &mut items[..start]);
     page::translations(&mut front, &mut items[..start], &reading.tags[..start]);
     let titled = !front.title.is_empty();
@@ -231,6 +234,7 @@ pub fn resolve(
         }
     }
     settle(&mut front);
+    hidden_fields(&mut front);
     front.wording = wording::read(&front, &printed);
 
     for note in thanks {
@@ -251,6 +255,21 @@ pub fn resolve(
             front.unplaced.push(line);
         }
     }
+    let mut all: Vec<String> = [&before, &body, &after]
+        .into_iter()
+        .flatten()
+        .map(all_text)
+        .collect();
+    let printed = front_texts(&front);
+    all.extend(printed.iter().map(|words| words.concat()));
+    for line in layout.others(&all) {
+        let line = furniture(&line);
+        let words = tokens(&line);
+        if !words.is_empty() && coverage(&words, &printed) < words.len() {
+            aside(&mut front, &line);
+        }
+    }
+
     let mut text = kept;
     if !whole {
         take_out(&mut body, &items, start);
@@ -542,7 +561,8 @@ fn settle(front: &mut ir::Front) {
     for inline in text::unstyled(uncolored(text::trim(title, &[]))) {
         take_notes(inline, &mut kept, &mut front.thanks);
     }
-    front.title = text::one_line(kept);
+    let kept = text::one_line(kept);
+    front.title = crate::lower::inline::tidy(text::regular(kept));
     front.subtitle = {
         let subtitle = std::mem::take(&mut front.subtitle);
         text::one_line(text::unstyled(uncolored(subtitle)))
@@ -802,6 +822,132 @@ fn leftovers(
         }
     }
     out
+}
+
+/// A header or footer without its page number; empty if nothing else is there.
+fn furniture(line: &str) -> String {
+    let number = |c: char| c.is_ascii_digit() || c.is_whitespace() || "|–—-•·".contains(c);
+    let bare = line.trim_matches(number);
+    let word = bare
+        .split(|c: char| !c.is_alphabetic())
+        .any(|w| w.chars().count() >= 3);
+    let words = tokens(bare);
+    // `Page 1 of 9`
+    let page = words.len() <= 4
+        && words
+            .iter()
+            .all(|w| ["page", "of", "seite", "von", "sur"].contains(&w.as_str()) || w.parse::<u32>().is_ok());
+    if !word || page || words.len() > 60 {
+        return String::new();
+    }
+    line.trim().to_string()
+}
+
+/// Names, addresses and dates below the text, as letters and the AMS have
+/// them.
+fn signature(
+    front: &mut ir::Front,
+    body: &mut Vec<Block>,
+    from: usize,
+    known: &Known,
+    layout: &layout::Layout,
+    runs: &[Run],
+) {
+    let is_end = |b: &Block| match b {
+        Block::Bibliography { .. } | Block::Rule => true,
+        Block::Par(p) => {
+            p.is_empty() || matches!(p.as_slice(), [Inline::Anchor(_)])
+        }
+        _ => false,
+    };
+    let Some(last) = body.iter().rposition(|b| !is_end(b)).filter(|at| *at > from) else {
+        return;
+    };
+    // The whole block has to be about people.
+    let mut found: Option<(Vec<Item>, usize)> = None;
+    for first in (from + 1..=last).rev().take(6) {
+        let mut lines = Lines::default();
+        lines.add(&body[first..=last], true, runs);
+        let mut items = lines.items;
+        reader::locate(&mut items, layout);
+        let mut place = false;
+        let fits = items.iter().all(|i| {
+            let Some(line) = i.line() else { return false };
+            let text = i.text();
+            let mail = text.contains('@');
+            let here = words::is_place(&text) || words::is_street(&text);
+            place |= here;
+            let names = people::persons(&line.body);
+            let name = !names.is_empty()
+                && names
+                    .iter()
+                    .all(|p| words::is_name(&p.author.name) && p.author.name.contains(' '));
+            let short = tokens(&text).len() <= 16 && line.heading.is_none();
+            short && (mail || here || name || words::history(&text).is_some())
+        });
+        if !fits {
+            break;
+        }
+        if place {
+            found = Some((items, first));
+        }
+    }
+    let Some((mut items, first)) = found else {
+        return;
+    };
+    reader::people_at_end(front, &mut items, known);
+    let rest = restore(&items.iter().filter(|i| !i.used).cloned().collect::<Vec<_>>());
+    let mut left = Vec::new();
+    for block in rest {
+        match &block {
+            Block::Par(line) if old_text(front, line) => {}
+            _ => left.push(block),
+        }
+    }
+    body.splice(first..=last, left);
+}
+
+/// Keywords, codes and dates that stand in a note on the title.
+fn hidden_fields(front: &mut ir::Front) {
+    let mut kept = Vec::new();
+    for note in std::mem::take(&mut front.thanks) {
+        let line = plain(&note);
+        let at = |from: usize, words: &[&str]| {
+            let lower = line.to_lowercase();
+            if lower.len() != line.len() {
+                return None;
+            }
+            words
+                .iter()
+                .filter_map(|w| lower[from..].find(w).map(|at| (from + at, w.len())))
+                .min()
+        };
+        let Some((start, len)) = at(0, &["keywords:", "key words:", "keywords and phrases:"]) else {
+            kept.push(note);
+            continue;
+        };
+        if !front.keywords.is_empty() {
+            kept.push(note);
+            continue;
+        }
+        let rest = &line[start + len..];
+        let end = rest.find(". ").map_or(rest.len(), |at| at + 1);
+        front.keywords = data::keyword_line(vec![Inline::Text(rest[..end].trim().to_string())]);
+        for part in [&line[..start], &rest[end..]] {
+            let part = part.trim();
+            let bare = part.trim_start_matches(|c: char| !c.is_alphanumeric());
+            if bare.is_empty() {
+                continue;
+            }
+            let part = vec![Inline::Text(bare.to_string())];
+            if words::is_codes(bare) {
+                front.unplaced.push(part);
+            } else {
+                kept.push(part);
+            }
+        }
+    }
+    front.thanks = kept;
 }
 
 fn aside(front: &mut ir::Front, line: &str) {

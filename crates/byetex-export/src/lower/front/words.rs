@@ -481,6 +481,8 @@ const LEADS: &[(Lead, &[&str])] = &[
         Lead::Keywords,
         &[
             "keywords",
+            "some key words",
+            "keywords and topics",
             "key words",
             "keyword",
             "key-words",
@@ -593,6 +595,8 @@ const LEADS: &[(Lead, &[&str])] = &[
             "trial registration",
             "nomenclature",
             "in brief",
+            "subject areas",
+            "subject area",
             "highlights and implications",
             "practical implications",
             "what this paper adds",
@@ -802,7 +806,11 @@ pub fn says_thanks(text: &str) -> bool {
 
 /// Recognises a run-in heading, given without its closing mark.
 pub fn lead(text: &str) -> Option<Lead> {
-    let text = squeeze(text).to_lowercase();
+    let mut text = squeeze(text).to_lowercase();
+    // `K E Y W O R D S`, `摘 要`
+    if text.split(' ').count() > 1 && text.split(' ').all(|w| w.chars().count() == 1) {
+        text.retain(|c| c != ' ');
+    }
     let text = text.trim_matches(|c: char| !c.is_alphanumeric());
     // `2020 Mathematics Subject Classification`, `Keywords (English)`.
     let text = text
@@ -959,7 +967,12 @@ pub fn history(line: &str) -> Option<(String, Vec<HistoryDate>)> {
     }
     let mut before = String::new();
     let mut found: Vec<HistoryDate> = Vec::new();
-    for word in line.split_whitespace() {
+    // `收稿日期:2025-10-20` has no space inside.
+    let spaced = line
+        .replace("收稿日期", " received ")
+        .replace("修回日期", " revised ")
+        .replace("录用日期", " accepted ");
+    for word in spaced.split_whitespace() {
         let bare = word.trim_matches(|c: char| !c.is_alphanumeric());
         let bare = bare.to_lowercase();
         if let Some((_, stage)) = STAGES.iter().find(|(w, _)| *w == bare) {
@@ -1019,9 +1032,107 @@ pub fn is_kind_of_text(line: &str) -> bool {
         "tesina",
         "originalarbeit",
         "originalbeitrag",
+        "лабораторная",
+        "курсовая",
+        "дипломная",
     ];
+    // What a journal says about the text, in front of a colon.
+    const ABOUT: &[&str] = &[
+        "editor",
+        "editors",
+        "academic editor",
+        "handling editor",
+        "associate editor",
+        "edited by",
+        "reviewer",
+        "reviewers",
+        "reviewed by",
+        "communicated by",
+        "citation",
+        "cite this article",
+        "cite as",
+        "how to cite",
+        "how to cite this article",
+        "to cite this article",
+        "to cite this version",
+        "running head",
+        "running title",
+        "short title",
+        "original article",
+        "abstract id",
+        "submission id",
+        "submitted to",
+        "word count",
+        "words",
+        "license",
+        "licence",
+        "copyright",
+        "журнал",
+        "группа",
+        "преподаватель",
+        "article number",
+        "issue",
+        "volume",
+        "client",
+        "distribution",
+        "issn",
+        "isbn",
+        "ethics",
+        "registration",
+        "sponsor",
+        "funder",
+        "planned recruitment",
+        "contents lists available at",
+        "journal homepage",
+        "article id",
+        "文章编号",
+        "中图分类号",
+    ];
+    let before = line.split([':', '：']).next().unwrap_or_default();
+    let before = tokens(before).join(" ");
+    if line.contains([':', '：']) && ABOUT.contains(&before.as_str())
+        || before.starts_with("contents lists available at")
+    {
+        return true;
+    }
     const WHOLE: &[&str] = &[
         "original article",
+        "study protocol",
+        "protocol",
+        "case report",
+        "letter to the editor",
+        "letter",
+        "technical paper",
+        "technical report",
+        "erratum",
+        "corrigendum",
+        "commentary",
+        "editorial",
+        "perspective",
+        "review",
+        "research",
+        "article",
+        "articles",
+        "tutorial",
+        "discussion paper",
+        "policy brief",
+        "brief communication",
+        "short communication",
+        "brief report",
+        "rapid communication",
+        "title page",
+        "confidential",
+        "article info",
+        "article information",
+        "open access",
+        "check for updates",
+        "proceedings",
+        "extended abstract",
+        "research original investigation",
+        "original investigation",
+        "software",
+        "full paper",
+        "poster",
         "original research",
         "original paper",
         "research article",
@@ -1136,6 +1247,11 @@ const HEADS: &[(Head, &[&str])] = &[
             "correspondence",
             "corresponding author",
             "corresponding authors",
+            "author for correspondence",
+            "address for correspondence",
+            "contact author",
+            "correspondence to",
+            "correspondence address",
             "e-mail",
             "email",
             "e-mails",
@@ -1161,6 +1277,9 @@ const HEADS: &[(Head, &[&str])] = &[
 
 /// Recognises such a word.
 pub fn head(text: &str) -> Option<Head> {
+    if text.len() > 60 {
+        return None;
+    }
     let text = squeeze(text).to_lowercase();
     let text = text.trim_matches(|c: char| !c.is_alphanumeric());
     let text = text.strip_suffix("(s)").or(text.strip_suffix("(s")).unwrap_or(text);
@@ -1282,7 +1401,7 @@ pub fn is_street(text: &str) -> bool {
 const PARTICLES: &[&str] = &[
     "de", "da", "do", "dos", "das", "di", "del", "della", "der", "den", "des", "du", "la", "le",
     "van", "von", "vom", "zu", "zur", "ten", "ter", "el", "al", "bin", "ibn", "ben", "af", "av",
-    "y", "e", "und", "of", "st", "san", "d", "l", "al-", "dalla", "dello",
+    "y", "e", "und", "of", "st", "san", "op", "'t", "‘t", "’t", "ní", "ó", "zum", "d", "l", "al-", "dalla", "dello",
 ];
 
 /// Whether some text could be one person's name.
@@ -1418,10 +1537,119 @@ const PLACES: &[&str] = &[
     "sciences",
     "équipe",
     "umr",
+    "dipartiment",
+    "facoltà",
+    "scuola",
+    "wydział",
+    "katedra",
+    "högskol",
+    "høgskol",
+    "háskól",
+    "yliopisto",
+    "egyetem",
+    "arbeitsgemeinschaft",
+    "landesamt",
+    "bundesamt",
+    "referat",
+    "junta",
+    "consejo",
+    "fundación",
+    "asociación",
+    "ministerio",
+    "ministère",
+    "ministerium",
+    "üniversite",
+    "fakülte",
+    "enstitü",
+    "bölümü",
+    "trường",
+    "viện",
+    "khoa",
+    "университет",
+    "институт",
+    "факульт",
+    "кафедр",
+    "академия",
+    "академии",
+    "πανεπιστ",
+    "ινστιτ",
+    "τμήμα",
+    "ollscoil",
+    "coleg",
+    "politechnik",
+    "universiteit",
+    "guild",
+    "trust",
+    "station",
+    "systems",
+    "technologies",
+    "partners",
+    "bank",
+    "ministry",
+    "association",
+    "cooperative",
+    "department",
+    "programme",
+    "observatorio",
+    "hochschule",
 ];
+
+/// Whether a line is the heading of the paper's first section, typed by hand.
+pub fn is_section(text: &str) -> bool {
+    const FIRST: &[&str] = &[
+        "introduction", "einleitung", "einführung", "introducción", "introduzione", "introdução",
+        "введение", "wstęp", "inleiding", "inledning", "innledning", "indledning", "giriş",
+        "bevezetés", "úvod", "main", "引言", "はじめに", "서론", "background and motivation",
+    ];
+    let bare = text.trim().trim_start_matches(|c: char| {
+        c.is_ascii_digit() || matches!(c, '.' | ')' | ' ' | 'I' | '§' | '\u{a0}')
+    });
+    let whole = text.trim().to_lowercase();
+    let bare = bare.to_lowercase();
+    FIRST.iter().any(|w| whole == *w || bare == *w || format!("i{bare}") == *w)
+}
+
+/// Whether a line gives the place of the paper in a journal: `J. Chem. 12(3),
+/// 45–67 (2025)`, `vol. 9, pp. 101–102`.
+pub fn is_reference(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let words = tokens(text);
+    let years = |w: &String| {
+        w.len() == 4 && w.parse::<i32>().is_ok_and(|y| (1900..2100).contains(&y))
+    };
+    let numbers = words.iter().filter(|w| w.starts_with(|c: char| c.is_ascii_digit())).count();
+    let marks = ["doi", "vol.", "vol ", "pp.", "núm.", "no. ", "issue", "bd."];
+    words.len() <= 40
+        && words.iter().any(years)
+        && numbers >= 3
+        && (marks.iter().any(|m| lower.contains(m))
+            || text.contains(");") || text.contains("):") || text.contains(';') && text.contains('('))
+        || words.len() <= 60 && lower.contains("doi.org/") && words.iter().any(years)
+}
+
+/// Whether a note says where somebody is now, or what else is true of him,
+/// though an organisation is named.
+pub fn is_status(text: &str) -> bool {
+    let lower = text.trim().to_lowercase();
+    [
+        "now at", "present address", "current address", "currently at", "on leave", "deceased",
+        "lead contact", "work done", "work was done", "this work was", "jetzt", "verstorben",
+        "adresse actuelle", "dirección actual", "also at", "former", "permanent address",
+        "current affiliation", "present affiliation", "visiting",
+    ]
+    .iter()
+    .any(|w| lower.starts_with(w))
+}
 
 /// Whether some text names an organisation.
 pub fn is_place(text: &str) -> bool {
+    const HAN: &[&str] = &[
+        "大学", "学院", "研究所", "研究院", "大學", "學院", "病院", "医院", "实验室", "研究室",
+        "대학교", "연구소", "대학",
+    ];
+    if HAN.iter().any(|w| text.contains(w)) {
+        return true;
+    }
     tokens(text).iter().any(|t| {
         PLACES.iter().any(|p| {
             if p.chars().count() <= 4 {
@@ -1674,6 +1902,25 @@ pub fn emails(text: &str) -> (Vec<String>, String) {
             i += 1;
             continue;
         }
+        // `{a@x, b@y}.example.org`: they share the end of the address.
+        let from = (kept..i).rev().find(|&k| matches!(chars[k], '{' | '}'));
+        let to = (i..chars.len()).find(|&k| matches!(chars[k], '{' | '}'));
+        if let (Some(from), Some(to)) = (from, to) {
+            let end = (to + 1..chars.len())
+                .find(|&k| !host(chars[k]))
+                .unwrap_or(chars.len());
+            let shared: String = chars[to + 1..end].iter().collect();
+            let shared = shared.trim_end_matches(['.', '-']);
+            let group: String = chars[from + 1..to].iter().collect();
+            if chars[from] == '{' && chars[to] == '}' && shared.starts_with('.') {
+                let parts = group.split([',', ';']).map(str::trim);
+                found.extend(parts.filter(|p| p.contains('@')).map(|p| format!("{p}{shared}")));
+                rest.extend(&chars[kept..from]);
+                kept = to + 1 + shared.chars().count();
+                i = kept;
+                continue;
+            }
+        }
         let mut end = i + 1;
         while end < chars.len() && host(chars[end]) {
             end += 1;
@@ -1692,6 +1939,7 @@ pub fn emails(text: &str) -> (Vec<String>, String) {
             };
             if let Some(from) = (kept..start).rev().find(|&k| chars[k] == open) {
                 let group: String = chars[from + 1..start - 1].iter().collect();
+                // `{a@x, b@y}.example.org`: each has the start of its own.
                 names = group
                     .split([',', ';', '|'])
                     .map(|n| n.trim().to_string())
@@ -1718,6 +1966,24 @@ pub fn emails(text: &str) -> (Vec<String>, String) {
     }
     rest.extend(&chars[kept.min(chars.len())..]);
     (found, rest)
+}
+
+/// All ORCIDs in a line, each with the text before it.
+pub fn orcids(text: &str) -> impl Iterator<Item = (String, String)> + '_ {
+    let mut before = String::new();
+    text.split(|c: char| c.is_whitespace() || matches!(c, '/' | '(' | ')' | ';' | ','))
+        .filter_map(move |word| {
+            let digits = word.chars().filter(|c| c.is_ascii_digit()).count();
+            let parts: Vec<&str> = word.trim_end_matches('.').split('-').collect();
+            let fits = parts.len() == 4 && parts.iter().all(|p| p.chars().count() == 4);
+            if fits && digits >= 15 {
+                let before = std::mem::take(&mut before);
+                return Some((word.trim_end_matches('.').to_string(), before));
+            }
+            before.push(' ');
+            before.push_str(word);
+            None
+        })
 }
 
 /// `0000-0002-1825-0097`, bare or in a link.

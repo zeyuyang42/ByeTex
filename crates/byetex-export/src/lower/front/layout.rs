@@ -270,7 +270,10 @@ impl Layout {
         let mut rows: Vec<(f64, f64, String, usize, usize)> = Vec::new();
         for (index, print) in self.prints.iter().enumerate() {
             // Only what stands at the edges is not part of the text.
-            let edge = print.y < self.height * 0.12 || print.y > self.height * 0.88;
+            let left = self.margins.iter().copied().fold(f64::INFINITY, f64::min);
+            let edge = print.y < self.height * 0.12
+                || print.y > self.height * 0.88
+                || print.x.start < left - 10.0;
             if print.page > 0 || !edge {
                 continue;
             }

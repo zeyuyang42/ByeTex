@@ -61,6 +61,13 @@ pub struct Look {
     pub dedication: bool,
     /// Words of somebody else, or where they come from.
     pub epigraph: bool,
+    /// The heading of the first section, typed by hand.
+    pub section: bool,
+    /// Where the paper stands in its journal.
+    pub reference: bool,
+    /// Where somebody is now, or what else is true of him.
+    pub status: bool,
+    pub orcid: bool,
     /// Set like the text of the paper, and how many paragraphs are.
     pub plain: usize,
     /// From 0 to 1.
@@ -145,6 +152,8 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
             };
             let mut without = line.body.clone();
             super::page::without_head(&mut without);
+            let names = name_share(&without);
+            let orcid = words::orcid(&text).is_some() || words::orcids(&text).next().is_some();
             let (mails, rest) = super::page::line_mails(&line.body);
             let folded = fold(&text);
             let codes = words::is_codes(&text) && !text.ends_with('.')
@@ -153,10 +162,16 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 ratio: line.size / usual,
                 largest: line.size > 0.0 && (line.size - top).abs() < 0.05,
                 part: opens_part(line),
-                names: name_share(&without),
+                names,
+                section: count <= 8
+                    && (line.bold || line.size > usual * 1.05)
+                    && words::is_section(&text),
+                reference: words::is_reference(&text),
+                status: words::is_status(&super::page::leading_mark(&text).1),
+                orcid,
                 byline: people::byline(&text).is_some(),
                 post: words::is_post(&text),
-                street: words::is_street(&rest),
+                street: !orcid && words::is_street(&rest),
                 dedication: words::is_dedication(&text),
                 epigraph,
                 plain: if ordinary(item) { plain_count } else { 0 },
@@ -170,9 +185,11 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 old: words::is_kind_of_text(&text) || words::submission(&text).is_some(),
                 mark: leading_mark(&line.body),
                 prose: count >= 12
+                    && names < 0.9
                     && (text.ends_with(['.', ':', '?', '!']) || text.contains(". ") || count > 45),
                 thanks: words::says_thanks(&text),
-                licence: words::is_licence(&text),
+                // `© 2026 A. Bee, C. Dee` is how some journals name them.
+                licence: words::is_licence(&text) && !(names > 0.9 && count < 40),
                 web: is_web(&text),
                 lead: found.map(|(what, rest)| (what, text::is_blank(&rest))),
                 codes,
@@ -320,6 +337,9 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
             return if tag == Label { 0.0 } else { -6.0 };
         }
     }
+    if look.section {
+        return if tag == Body { 14.0 } else { -6.0 };
+    }
     if look.epigraph {
         return if tag == Extra { 9.0 } else { -4.0 };
     }
@@ -349,6 +369,8 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 - flag(contact, 5.0)
                 - flag(look.date && words < 8.0, 3.0)
                 - flag(look.old && size < 1.0, 3.0)
+                - flag(look.old && words < 4.0, 5.0)
+                - flag(look.reference, 5.0)
                 - flag(look.licence, 5.0)
                 - flag(look.prose, 3.0)
                 - flag(words < 2.0, 2.0)
@@ -411,8 +433,11 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
             flag(look.mail, 3.0)
                 + flag(look.only_mail, 3.0)
                 + flag(words::says_corresponding(&look.text) && words < 40.0, 3.0)
-                + flag(words::orcid(&look.text).is_some(), 4.0)
-                - flag(!look.mail && !words::says_corresponding(&look.text), 5.0)
+                + flag(look.orcid, 6.0)
+                - flag(
+                    !look.mail && !look.orcid && !words::says_corresponding(&look.text),
+                    5.0,
+                )
                 - flag(look.known_names && look.names > 0.5, 2.0)
                 - flag(look.prose && words > 45.0, 5.0)
                 - flag(look.licence, 3.0)
@@ -429,6 +454,8 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
             flag(look.mark.as_deref().is_some_and(people::is_symbol), 3.0)
                 + flag(words::says_equal(&look.text), 5.0)
                 + flag(look.thanks && words < 90.0, 4.0)
+                + flag(look.status, 5.0)
+                + flag(look.known_names && look.prose && size < -0.1, 5.0)
                 + flag(look.mark.is_some() && look.prose, 1.5)
                 + flag(look.prose && size < -0.2, 0.5)
                 - flag(look.largest && size > 0.5, 5.0)
@@ -438,17 +465,19 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 - 1.0
         }
         Label => {
-            flag(look.old, 5.0)
+            flag(look.old, 6.0)
                 + flag(look.web, 4.0)
+                + flag(look.reference, 6.0)
                 + flag(look.licence, 5.0)
                 + flag(is_shouted(&look.text), 1.0)
                 + flag(look.text.contains('·') && !look.mail, 0.5)
                 - flag(look.known_names, 4.0)
                 - flag(size > 1.0, 2.0 * size)
-                - flag(look.prose && !look.licence, 4.0)
+                - flag(look.prose && !look.licence && !look.old && !look.reference, 4.0)
                 - flag(look.names > 0.9, 1.0)
                 - flag(look.mark.is_some() && !look.old, 2.0)
-                - flag(words > 25.0 && !look.licence, 3.0)
+                - flag(words > 25.0 && !look.licence && !look.old, 3.0)
+                - flag(look.orcid, 3.0)
                 - flag(heading, 6.0)
         }
         Abstract => {
@@ -460,6 +489,8 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 + flag(look.plain == 1 && known.closed, 3.0)
                 - flag(look.plain > 2 || look.plain > 0 && !known.closed, 5.0)
                 - flag(words < 8.0 && !look.part, 1.5)
+                - flag(look.old || look.reference, 5.0)
+                - flag(look.orcid, 5.0)
                 - flag(look.largest && size > 0.5, 6.0)
                 - flag(contact, 2.0)
                 - flag(look.known_names && words < 40.0, 4.0)
@@ -469,7 +500,9 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 - flag(heading, 6.0)
         }
         Keywords | Codes => {
-            flag(tag == Codes && look.codes, 9.0) - flag(look.prose, 3.0)
+            flag(tag == Codes && look.codes, 9.0)
+                - flag(tag == Codes && !look.codes, 6.0)
+                - flag(look.prose, 3.0)
                 - flag(size > 0.6, 4.0)
                 - flag(contact, 3.0)
                 - flag(look.known_names, 5.0)
@@ -527,6 +560,7 @@ fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 
     match (before, after) {
         // A word alone opens what comes next.
         (x, y) if x == y && matches!(la.head, Some((_, true))) => 5.0,
+        (Note, Note) if la.lead.is_some_and(|(_, bare)| bare) => 5.0,
         (Body, Body) => 0.5,
         (Body, _) => -100.0,
         (Title, Title) => {
@@ -612,6 +646,8 @@ fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 
             }
         }
         (Title, Names) => 1.0,
+        // In smaller type below a name stands where somebody works.
+        (Names, Names) if smaller(a, b) => -5.0,
         (Names, Names) => {
             if near || same_look {
                 0.5
@@ -656,6 +692,14 @@ fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 
             0 => 0.0,
             d => -0.2 * f64::from(d - 1),
         },
+    }
+}
+
+/// Whether the second piece is in smaller type.
+fn smaller(a: &Item, b: &Item) -> bool {
+    match (a.line(), b.line()) {
+        (Some(a), Some(b)) => b.size > 0.0 && a.size - b.size > 0.3,
+        _ => false,
     }
 }
 
