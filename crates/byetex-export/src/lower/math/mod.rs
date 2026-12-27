@@ -167,7 +167,8 @@ pub fn display(
         label: elem
             .label()
             .map(label_name)
-            .filter(|l| !l.starts_with("byetex:")),
+            // `<->` tells a package something.
+            .filter(|l| !l.starts_with("byetex:") && l.contains(char::is_alphanumeric)),
         number,
         per_row,
         ends_par: ends_par(ctx, elem),
