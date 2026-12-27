@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use super::Writer;
-use crate::ir::{Block, Inline, Theorem};
+use crate::ir::{Block, Theorem};
 
 /// What the whole paper needs, worked out before anything is printed.
 #[derive(Debug, Default)]
@@ -163,6 +163,8 @@ impl Plan {
                 let other = own || wrong > 0 || within != 1 || !shared;
                 if reworded || !counted.is_empty() && other {
                     plan.theirs = &[];
+                    // The class's own ones count by a `theorem` of its own.
+                    plan.options.push("acmthm=false");
                 }
             }
             "llncs" => {
@@ -221,6 +223,11 @@ impl Plan {
             plan.base = Some("theorem");
         }
         plan
+    }
+
+    /// Whether `2.1` stands for the first theorem of section 2.
+    pub fn by_section(&self) -> bool {
+        self.within > 0 && self.envs.iter().any(|e| e.numbered)
     }
 
     fn base(&self, env: &Env) -> &str {
@@ -503,6 +510,18 @@ impl Writer<'_> {
             (e.under.is_some(), !base, e.style, plan.base(e) != e.name)
         });
         let mut out = String::new();
+        if self.journal.class == "llncs" {
+            // babel brings the class's own words at the start.
+            for env in plan.envs.iter().filter(|e| class.contains(&&*e.name)) {
+                if self.paper.lang != "en" || plan.is_reworded(&env.name, &env.word) {
+                    let word = crate::tex::escape(&env.word);
+                    out.push_str(&format!(
+                        "\\AtBeginDocument{{\\renewcommand{{\\{}name}}{{{word}}}}}\n",
+                        env.name
+                    ));
+                }
+            }
+        }
         let mut current = 0;
         for env in order {
             let style = env.style;
@@ -583,19 +602,7 @@ impl Writer<'_> {
         if ams {
             self.need("amsthm");
         }
-        let spare = (theorem.kind == "proof" && self.journal.class == "llncs")
-            .then(|| theorem.name.as_deref().map(after_proof))
-            .flatten();
-        // "Sketch of proof" has no room for the class's word.
-        let odd = spare.is_some() && !theorem.name.as_deref().is_some_and(opens_with_proof);
-        let own_word = !odd && spare.as_ref().is_some_and(|rest| rest.is_empty());
-        let name = match spare
-            .as_ref()
-            .filter(|_| !own_word && !odd)
-            .or(theorem.name.as_ref())
-        {
-            // The class prints its word in front of what is in the brackets.
-            _ if own_word => String::new(),
+        let name = match &theorem.name {
             Some(name) => {
                 let name = self.inlines(name);
                 if name.contains(']') {
@@ -606,8 +613,9 @@ impl Writer<'_> {
             }
             None => String::new(),
         };
-        // The class's proof takes no other heading.
-        let titled = odd || self.journal.class == "jmlr" && theorem.kind == "proof";
+        // The proofs of these classes take no other heading, or only one in
+        // brackets.
+        let titled = matches!(self.journal.class, "jmlr" | "llncs") && theorem.kind == "proof";
         let titled = titled && !name.is_empty();
         if titled {
             self.define(
@@ -706,32 +714,6 @@ impl Writer<'_> {
             }
         }
     }
-}
-
-fn opens_with_proof(name: &[Inline]) -> bool {
-    let words = crate::journals::parts::text_of(&name.to_vec());
-    let first = words
-        .split(|c: char| !c.is_alphabetic())
-        .find(|w| !w.is_empty());
-    first.is_some_and(|word| crate::lower::theorem::family(word) == Some("proof"))
-}
-
-/// What stands after the first word of "Proof (sketch)" or "Proof of Lemma 2".
-fn after_proof(name: &[Inline]) -> Vec<Inline> {
-    let mut rest = name.to_vec();
-    if let Some(Inline::Text(text)) = rest.first_mut() {
-        let word = text.find(|c: char| !c.is_alphabetic());
-        let after = text.split_off(word.unwrap_or(text.len()));
-        *text = after.trim_start().to_string();
-        if let [Inline::Text(all)] = rest.as_mut_slice() {
-            let inner = all.trim().strip_prefix('(');
-            if let Some(inner) = inner.and_then(|t| t.strip_suffix(')')) {
-                *all = inner.to_string();
-            }
-        }
-        rest.retain(|i| !matches!(i, Inline::Text(t) if t.is_empty()));
-    }
-    rest
 }
 
 /// A definition for llncs, in the looks of its own ones.

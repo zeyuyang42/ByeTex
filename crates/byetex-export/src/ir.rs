@@ -310,6 +310,29 @@ pub struct Figure {
     /// Panels, when the body is a grid of sub-figures.
     pub panels: Vec<Panel>,
     pub panel_columns: usize,
+    pub letters: Letters,
+}
+
+/// What the panels of a figure are counted with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Letters {
+    #[default]
+    Lower,
+    Upper,
+    Roman,
+    Cyrillic,
+}
+
+impl Letters {
+    pub fn get(self, i: usize) -> Option<&'static str> {
+        let all = match self {
+            Self::Lower => "a b c d e f g h i j k l m n o p q r s t u v w x y z",
+            Self::Upper => "A B C D E F G H I J K L M N O P Q R S T U V W X Y Z",
+            Self::Roman => "i ii iii iv v vi vii viii ix x xi xii",
+            Self::Cyrillic => "а б в г д е ж з и к л м н п",
+        };
+        all.split(' ').nth(i)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -430,6 +453,8 @@ pub struct Asset {
     pub data: Vec<u8>,
     /// Natural width in points, when known.
     pub width_pt: Option<f64>,
+    /// Height over width, when known.
+    pub ratio: Option<f64>,
 }
 
 #[derive(Debug, Clone)]

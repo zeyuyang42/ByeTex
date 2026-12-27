@@ -972,6 +972,7 @@ fn word_is_appendix(word: &str) -> bool {
         "appendice",
         "приложение",
         "phụ lục",
+        "§",
         "",
     ]
     .iter()

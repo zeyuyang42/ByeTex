@@ -148,6 +148,18 @@ impl Writer<'_> {
         }
     }
 
+    /// Height of the text on a page, a little less than the class has.
+    pub(super) fn text_height(&self) -> f64 {
+        match self.journal.class {
+            "IEEEtran" | "mnras" | "revtex4-2" => 660.0,
+            "jmlr" | "nature" | "quantumarticle" => 600.0,
+            "amsart" | "amsproc" => 560.0,
+            "ijmart" => 485.0,
+            "philosophersimprint" => 445.0,
+            _ => 535.0,
+        }
+    }
+
     /// Whether amsthm can be loaded. Otherwise the class has its own `proof`.
     pub(super) fn takes_amsthm(&self) -> bool {
         !matches!(

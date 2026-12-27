@@ -52,6 +52,8 @@ pub struct Writer<'a> {
     in_argument: bool,
     /// The float being printed spans both columns.
     wide: bool,
+    /// By how much the pictures of a figure give way for it to fit the page.
+    shrink: f64,
     /// Share of the line the current panel takes.
     panel: Option<f64>,
     /// Footnotes waiting for the end of the float or table they stand in.
@@ -266,6 +268,7 @@ impl<'a> Writer<'a> {
             in_box: false,
             in_argument: false,
             wide: false,
+            shrink: 1.0,
             panel: None,
             held_notes: Vec::new(),
             equation_numbers: Default::default(),
@@ -292,6 +295,7 @@ impl<'a> Writer<'a> {
         for option in self.theorem_plan.options.clone() {
             self.option(option);
         }
+        self.refers_to_sections |= self.theorem_plan.by_section();
         let mut front = (self.journal.front)(self);
         let ordered = order(&paper.body, self.journal);
         let mut body = ordered.as_slice();
