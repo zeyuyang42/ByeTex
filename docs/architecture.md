@@ -48,8 +48,9 @@ The CLI owns all filesystem I/O and process spawning (typst, tectonic).
 
 ## Code Map
 
-A Cargo workspace of two crates: a pure conversion library and a CLI binary.
-The CLI depends on the core.
+A Cargo workspace of three crates: a pure conversion library, the exporter for the
+other direction (`byetex-export`, Typst → journal LaTeX, see [`export.md`](export.md)),
+and a CLI binary that depends on both.
 
 ### `crates/byetex-core` — the conversion library
 

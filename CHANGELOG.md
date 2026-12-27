@@ -5,6 +5,13 @@ Notable changes to ByeTex. Format loosely follows
 
 ## [0.7.4] — unreleased
 
+### Added
+- **`byetex export`: a Typst paper as LaTeX in a journal's own class.** 65 journal
+  formats (`--list`), with title page, live references and citations, native
+  equations, tables, theorems, algorithms and a `.bib` file. A `.tex` input moves a
+  paper from one journal to another. The Typst compiler is built in, which needs
+  Rust 1.92; `--no-default-features` leaves it out. See `docs/export.md`.
+
 ### Fixed
 - **Beamer decks rendered at roughly twice their real physical size.** touying's
   `aspect-ratio:` only selects a Typst presentation *preset* —
