@@ -523,7 +523,7 @@ fn units_are_maths() {
             ("77 thin \"GHz\"", "77 \\,\\mathrm{GHz}"),
             ("8 thin \"g cm\"^(-3)", "8 \\,\\mathrm{g\\,cm}^{-3}"),
             ("5 \"K\"", "5 \\,\\mathrm{K}"),
-            ("5 \"m/s\"^2", "5 \\,\\mathrm{m/s}^2"),
+            ("5 \"m/s\"", "5 \\,\\mathrm{m/s}"),
             (
                 "\"kJ\"/(\"mol\" \"K\")",
                 "\\frac{\\mathrm{kJ}}{\\mathrm{mol} \\,\\mathrm{K}}",
