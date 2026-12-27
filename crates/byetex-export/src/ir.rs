@@ -160,6 +160,8 @@ pub struct EquationRow {
     pub number: Option<String>,
     /// Estimated width in thousandths of an em.
     pub width: u32,
+    /// Width of every cell between the `&`s.
+    pub cells: Vec<u32>,
     /// Where the row may be broken if it is too long for the column.
     pub breaks: Vec<Break>,
 }
@@ -184,6 +186,8 @@ pub enum BreakKind {
     Relation,
     /// Before `+`, `-`, …
     Binary,
+    /// Between two factors.
+    Factor,
     /// Before an operator inside brackets.
     Inner,
 }

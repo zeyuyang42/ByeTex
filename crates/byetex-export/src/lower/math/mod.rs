@@ -83,8 +83,10 @@ pub fn display(
             } else {
                 breaks = number::row_breaks(&row, &tex);
             }
+            let milli = |em: f32| (em.max(0.0) * 1000.0) as u32;
             ir::EquationRow {
-                width: (row.width().max(0.0) * 1000.0) as u32,
+                cells: row.cells.iter().map(|c| milli(c.extent.width)).collect(),
+                width: milli(row.width()),
                 tex,
                 label: row.label,
                 // Unless marked; only used when rows are numbered one by one.

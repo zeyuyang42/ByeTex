@@ -4,11 +4,14 @@ use codex::styling::{MathStyle, MathVariant};
 use typst::diag::SourceResult;
 use typst::foundations::{Content, NativeElement, Packed, Resolve, StyleChain, SymbolElem};
 use typst::introspection::{MetadataElem, SplitLocator, TagElem};
-use typst::layout::{BoxElem, HElem, HideElem, Rel, Spacing};
+use typst::layout::{BoxElem, Em, HElem, HideElem, Rel, Spacing};
 use typst::math::*;
 use typst::model::{EmphElem, FootnoteElem, LinkElem, RefElem, StrongElem};
 use typst::routines::{Arenas, RealizationKind};
-use typst::text::{LinebreakElem, RawElem, SpaceElem, TextElem};
+use typst::text::{
+    BottomEdge, BottomEdgeMetric, LinebreakElem, RawElem, SpaceElem, TextElem, TextSize, TopEdge,
+    TopEdgeMetric,
+};
 use typst::utils::default_math_class;
 use typst::visualize::RectElem;
 use typst_html::HtmlElem;
@@ -123,6 +126,8 @@ pub fn close(raw: Vec<Raw>, around: Env) -> Group {
         ),
         len: 1,
         dangling: false,
+        open: false,
+        after_tall: false,
         only: None,
         breaks: Vec::new(),
     }
@@ -146,6 +151,10 @@ impl Row {
                 out.push_str(if tight { " &" } else { " & " });
             }
             out.push_str(&cell.tex);
+            // `x = & y`: TeX would set `=` without its right-hand space.
+            if cell.open && i % 2 == 0 && i + 1 < self.cells.len() {
+                out.push_str("{}");
+            }
         }
         out.trim().to_string()
     }
@@ -622,6 +631,21 @@ fn symbol(
                     item.spaced = false;
                     let class = default_math_class(c).unwrap_or(MathClass::Normal);
                     classify(item, c, class);
+                    item.native = Native::Beside;
+                    let command = match class {
+                        MathClass::Relation => "\\mathrel",
+                        MathClass::Binary | MathClass::Vary => "\\mathbin",
+                        MathClass::Opening => "\\mathopen",
+                        MathClass::Closing => "\\mathclose",
+                        MathClass::Large => {
+                            item.native = Native::Operator(true);
+                            "\\mathop"
+                        }
+                        _ => "",
+                    };
+                    if !command.is_empty() {
+                        item.body = Body::Tex(format!("{command}{{{}}}", item.tex()));
+                    }
                 }
             }
         }
@@ -808,15 +832,17 @@ fn text(ctx: &mut Ctx, content: &str, styles: StyleChain, out: &mut Out) {
         if !plain {
             let mut tex = String::new();
             let mut alphabet = Alphabet::Default;
+            let mut heavy = false;
             for c in content.chars() {
                 if let Glyph::Letter(l) = symbols::glyph(c, style_of(styles, c, italic)) {
                     alphabet = l.alphabet;
+                    heavy = l.bold;
                 }
                 tex.push(c);
             }
             item.body = Body::Letters {
                 alphabet,
-                bold: false,
+                bold: heavy,
                 tex,
             };
         }
@@ -1918,9 +1944,19 @@ fn draw(
     styles: StyleChain,
     out: &mut Out,
 ) -> SourceResult<()> {
-    let equation = elem
-        .is::<SymbolElem>()
-        .then(|| EquationElem::new(elem.clone()).pack());
+    // A symbol has to be drawn whole, also below the line, and in its size.
+    let symbol = elem.to_packed::<SymbolElem>();
+    let unit = scale(styles.get(EquationElem::size));
+    let equation = symbol.map(|_| {
+        EquationElem::new(elem.clone())
+            .pack()
+            .set(TextElem::size, TextSize(Em::new(unit.into()).into()))
+            .set(TextElem::top_edge, TopEdge::Metric(TopEdgeMetric::Bounds))
+            .set(
+                TextElem::bottom_edge,
+                BottomEdge::Metric(BottomEdgeMetric::Bounds),
+            )
+    });
     let content = equation.as_ref().unwrap_or(elem);
     if let Some(graphic) = crate::lower::graphic::draw(ctx, content, styles, locator)? {
         let width = match graphic.width {
@@ -1928,10 +1964,13 @@ fn draw(
             _ => 2.0,
         };
         let height = 1.0;
-        let tex = format!(
-            "\\vcenter{{\\hbox{{{}}}}}",
-            part(ctx, vec![Inline::Graphic(graphic)])
-        );
+        let picture = part(ctx, vec![Inline::Graphic(graphic)]);
+        let letter = symbol.is_some_and(|s| s.text.chars().all(char::is_alphanumeric));
+        let tex = if letter {
+            format!("\\hbox{{{picture}}}")
+        } else {
+            format!("\\vcenter{{\\hbox{{{picture}}}}}")
+        };
         let mut item = made(
             tex,
             MathClass::Normal,
