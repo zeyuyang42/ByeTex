@@ -1344,7 +1344,9 @@ fn authors(
     let better = whole.0 + 0.01 < lines.0;
     // Two readings that are as good as each other
     let close = (whole.0 - lines.0).abs() < 0.5;
-    let doubt = close && block::outcome(&lines.3) != block::outcome(&whole.3);
+    let same = block::outcome(&lines.3) == block::outcome(&whole.3);
+    let doubt = close && !same;
+    let doubt = doubt || block.doubt && (better || same);
     let (_, front_, items_, people) = if better { whole } else { lines };
     *front = front_;
     items.clone_from_slice(&items_);

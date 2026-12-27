@@ -35,6 +35,8 @@ pub struct Block {
     pub shared: bool,
     /// The lines it has read.
     pub used: Vec<usize>,
+    /// One line could as well be a name, or none.
+    pub doubt: bool,
 }
 
 /// Stands for a separator while a line is cut.
@@ -740,6 +742,11 @@ fn sizes(sheet: &Sheet, heads: &[bool]) -> f64 {
     let shared = all.len() > 1 && homes == 1 && all.last().is_some_and(|u| u.places > 0);
     if shared {
         out += 0.2;
+        // `Ann Bee \\ ann@x.org \\ Tidal Studies \\ Oslo`
+        let (last, first) = (all.len() - 1, all[0].mails + usize::from(all[0].served));
+        if first > 0 && all[last].mails == 0 && !all[last].served {
+            out += 0.9;
+        }
     } else if homes > 0 {
         out += 1.5 * (all.len() - homes) as f64;
     }
@@ -764,6 +771,14 @@ fn sizes(sheet: &Sheet, heads: &[bool]) -> f64 {
         }
         if unit.mails > 0 && unit.mails < unit.who {
             out += 0.4 * (unit.who - unit.mails) as f64;
+            // `Ann Bee \\ Tidal Studies \\ ann@x.org`
+            let fits = sheet.fits[unit.mail].get(unit.name);
+            let stacked = heads.get(unit.name + 1) == Some(&true)
+                && !sheet.pieces[unit.name + 1].inside
+                && sheet.pieces[unit.name].who.len() == 1;
+            if unit.mails == 1 && stacked && fits.is_some_and(|f| *f >= 0.5) {
+                out += 0.4;
+            }
         }
         if unit.who == 1 && unit.mails == 1 {
             out += sheet.stranger(unit.name, unit.mail, heads);
@@ -1013,6 +1028,22 @@ fn best(pieces: &[Piece], items: &[Item], tags: &[Tag], how: Cut) -> Option<(f64
     out
 }
 
+/// Whether some line, and those equal to it, would do as well the other way.
+fn in_doubt(pieces: &[Piece], items: &[Item], how: Cut, heads: &[bool]) -> bool {
+    let sheet = Sheet::new(pieces, items, how);
+    let now = cost(&sheet, heads);
+    let free = |i: &usize| pieces[*i].kind == Kind::Open && !pieces[*i].who.is_empty();
+    (0..pieces.len()).filter(free).any(|at| {
+        let mut other = heads.to_vec();
+        for o in (0..pieces.len()).filter(free) {
+            if pieces[o].words == pieces[at].words {
+                other[o] = !heads[at];
+            }
+        }
+        cost(&sheet, &other) < now + 0.6
+    })
+}
+
 /// The reading of the author block that fits best, if it can be read by
 /// where the lines stand.
 pub fn read(items: &[Item], looks: &[Look], tags: &[Tag], known: &Known) -> Option<Block> {
@@ -1021,7 +1052,7 @@ pub fn read(items: &[Item], looks: &[Look], tags: &[Tag], known: &Known) -> Opti
         return None;
     }
     let hints = Hints::new(items, known);
-    let mut out: Option<(f64, Vec<Piece>, Vec<bool>)> = None;
+    let mut out: Option<(f64, Vec<Piece>, Vec<bool>, Cut)> = None;
     for &how in CUTS {
         let Some(pieces) = pieces(items, &lines, how, &hints) else {
             continue;
@@ -1039,11 +1070,12 @@ pub fn read(items: &[Item], looks: &[Look], tags: &[Tag], known: &Known) -> Opti
             cost += 0.2;
         }
         if out.as_ref().is_none_or(|(c, ..)| cost + 1e-6 < *c) {
-            out = Some((cost, pieces, heads));
+            out = Some((cost, pieces, heads, how));
         }
     }
-    let (cost, pieces, heads) = out?;
+    let (cost, pieces, heads, how) = out?;
     let mut block = units(&pieces, &heads);
+    block.doubt = in_doubt(&pieces, items, how, &heads);
     // `Report of the Harbour Committee` alone names nobody.
     let told = |u: &Unit| !u.places.is_empty() || !u.mails.is_empty();
     let own = |u: &Unit| {

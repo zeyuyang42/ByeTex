@@ -2373,3 +2373,59 @@ fn what_is_said_of_all_authors_is_no_note_on_the_last() {
         p.front.asides
     );
 }
+
+#[test]
+fn a_note_that_can_only_be_a_place() {
+    let p = one(&format!(
+        "{TOP}Ann Bee#footnote[Kestrel & Daughters], Cid Dee#footnote[Nordlys, Bodø]{BELOW}"
+    ));
+    assert_eq!(homes(&p, 0), ["Kestrel & Daughters"]);
+    assert_eq!(homes(&p, 1), ["Nordlys, Bodø"]);
+    assert!(p.front.authors.iter().all(|a| a.note.is_none()));
+    // What a note says of somebody stays one.
+    let p = one(&format!("{TOP}Ann Bee#footnote[Lead Contact], Cid Dee#footnote[Deceased] \\\nNorth College, Oslo{BELOW}"));
+    assert_eq!(homes(&p, 0), ["North College, Oslo"]);
+}
+
+#[test]
+fn symbols_that_lead_to_places_nobody_knows() {
+    let p = one(&format!("{TOP}Ann Bee#super[†], Cid Dee#super[‡]\n\n#super[†] Kestrel & Daughters, Pine Hollow \\\n#super[‡] Nordlys, Bodø{BELOW}"));
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+    assert_eq!(homes(&p, 0), ["Kestrel & Daughters, Pine Hollow"]);
+    assert_eq!(homes(&p, 1), ["Nordlys, Bodø"]);
+}
+
+#[test]
+fn a_person_whose_name_is_a_word_for_faculty() {
+    let p = one(&format!(
+        "{TOP}#align(center)[Bui Van Khoa \\\nIndependent, Porto \\\nkhoa\\@x.org]{BELOW}"
+    ));
+    assert_eq!(names(&p.front), ["Bui Van Khoa"]);
+    assert_eq!(homes(&p, 0), ["Independent, Porto"]);
+}
+
+#[test]
+fn rows_whose_places_nobody_knows() {
+    for by in ["|", "–", "·"] {
+        let p = one(&format!("{TOP}#align(center)[Osric Vale {by} Red Kite \\\nXimena Ibarra {by} Pine Hollow Mill \\\nZofia Wrzos {by} Red Kite]{BELOW}"));
+        assert_eq!(
+            names(&p.front),
+            ["Osric Vale", "Ximena Ibarra", "Zofia Wrzos"],
+            "{by}"
+        );
+        assert_eq!(homes(&p, 1), ["Pine Hollow Mill"], "{by}");
+    }
+}
+
+#[test]
+fn two_ways_to_read_the_authors_are_told() {
+    let p = one(&format!(
+        "{TOP}#align(center)[Osric Vale \\\nTidal Studies \\\nMoor Edge Hall]{BELOW}"
+    ));
+    assert!(
+        p.warnings.iter().any(|w| w.contains("read in two ways")),
+        "{:?} {:?}",
+        names(&p.front),
+        p.warnings
+    );
+}
