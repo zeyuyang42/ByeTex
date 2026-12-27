@@ -688,6 +688,8 @@ fn a_word_alone_is_a_quantity() {
         "word",
         &[
             ("sqrt(\"area\")", "\\sqrt{\\mathrm{area}}"),
+            ("bold(\"Per\")", "\\mathbf{Per}"),
+            ("M in bold(\"Per\"), N", "M \\in \\mathbf{Per}, N"),
             (
                 "\"mass\" / (\"two words\")",
                 "\\frac{\\mathrm{mass}}{\\text{two words}}",

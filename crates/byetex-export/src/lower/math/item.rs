@@ -845,9 +845,14 @@ fn quantity(tokens: &[Token], at: usize) -> bool {
     };
     let before = at.checked_sub(1).and_then(|i| tokens.get(i)).map(class);
     let after = tokens.get(at + 1).map(class);
-    *look == TextLook::default()
-        && plain.chars().all(|c| c.is_ascii_alphabetic())
-        && (before.is_some() || after.is_some())
+    if !plain.chars().all(|c| c.is_ascii_alphabetic()) {
+        return false;
+    }
+    // `bold("Per")` is a name wherever it stands.
+    if *look != TextLook::default() {
+        return true;
+    }
+    (before.is_some() || after.is_some())
         && before.is_none_or(|c| matches!(c, Some(Relation | Binary | Unary | Opening)))
         && after.is_none_or(|c| matches!(c, Some(Relation | Binary | Closing)))
 }
