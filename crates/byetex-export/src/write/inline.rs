@@ -898,8 +898,10 @@ impl Writer<'_> {
         }
         let command = match r.target {
             _ if r.page => "pageref",
-            // Captions are read twice.
-            _ if r.part => "protect\\subref",
+            _ if r.part => {
+                self.define("\\MakeRobust\\subref % for captions");
+                "subref"
+            }
             RefTarget::Equation => "eqref",
             _ => "ref",
         };

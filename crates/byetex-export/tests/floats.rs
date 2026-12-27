@@ -699,14 +699,15 @@ fn parts_go_by_their_letters_in_the_caption() {
     has(
         &out,
         &[
-            "\\caption{\\protect\\subref{a}: load. Panel~\\protect\\subref{b}: mean.}",
+            "\\MakeRobust\\subref",
+            "\\caption{\\subref{a}: load. Panel~\\subref{b}: mean.}",
             "small (Fig.~\\ref{b})",
         ],
     );
     // Prints the letter without brackets.
     has(
         &run_for(source, "acm-sigconf"),
-        &["Panel (\\protect\\subref{b}): mean."],
+        &["Panel (\\subref{b}): mean."],
     );
     // Neither package works here.
     has(&run_for(source, "jmlr"), &["\\caption{\\ref{a}: load."]);
