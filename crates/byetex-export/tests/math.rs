@@ -702,7 +702,7 @@ fn times_maths_borrows_what_it_lacks() {
     let dir = std::env::temp_dir().join(format!("byetex-times-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("paper.typ");
-    std::fs::write(&path, "$product.co_i epsilon.alt bold(alpha)$").unwrap();
+    std::fs::write(&path, "= A\nThe sign ∐ and $epsilon.alt bold(alpha)$").unwrap();
     let options = Options {
         journal: "economica".into(),
         ..Options::default()

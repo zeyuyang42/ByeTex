@@ -279,6 +279,26 @@ impl Writer<'_> {
         out
     }
 
+    /// Gives a class with mathptmx the signs in `text` that it lacks.
+    pub(super) fn complete_times(&mut self, text: &str) {
+        if self.journal.class != "ecca" {
+            return;
+        }
+        for name in commands(text) {
+            if name == "boldsymbol" {
+                self.define(
+                    "\\AtBeginDocument{\\let\\boldsymbol\\pmb} % mathptmx has no bold maths",
+                );
+            }
+            if let Some((_, font, sign)) = TIMES.iter().find(|(n, ..)| *n == name) {
+                self.define(font);
+                self.define(&format!(
+                    "\\let\\{name}\\relax\\DeclareMathSymbol{{\\{name}}}{{{sign}"
+                ));
+            }
+        }
+    }
+
     fn load_for(&mut self, tex: &str) {
         for name in commands(tex) {
             for (package, options, names) in PACKAGES {
@@ -295,19 +315,6 @@ impl Writer<'_> {
             if name == "vec" && self.journal.class == "llncs" {
                 // The class prints vectors in bold.
                 self.option("orivec");
-            }
-            if self.journal.class == "ecca" {
-                if name == "boldsymbol" {
-                    self.define(
-                        "\\AtBeginDocument{\\let\\boldsymbol\\pmb} % mathptmx has no bold maths",
-                    );
-                }
-                if let Some((_, font, sign)) = TIMES.iter().find(|(n, ..)| *n == name) {
-                    self.define(font);
-                    self.define(&format!(
-                        "\\let\\{name}\\relax\\DeclareMathSymbol{{\\{name}}}{{{sign}"
-                    ));
-                }
             }
             let small = name == "mathbbm" && self.preamble.iter().any(|l| l == SMALL_BLACKBOARD);
             for (command, line) in DEFINITIONS {

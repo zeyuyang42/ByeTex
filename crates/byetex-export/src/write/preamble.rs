@@ -176,6 +176,8 @@ impl Writer<'_> {
             self.setup
                 .push("\\ifdefined\\lesssim\\else\\usepackage{amssymb}\\fi".into());
         }
+        self.complete_times(text);
+        self.complete_times(&block);
         if uses("\\includegraphics") {
             self.need("graphicx");
         }
