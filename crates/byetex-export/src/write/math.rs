@@ -411,10 +411,20 @@ fn top_level_points(tex: &str) -> Vec<usize> {
 /// number of alignment points.
 fn spread(rows: &[EquationRow], limit: u32) -> (Vec<String>, usize) {
     let columns = rows.iter().map(|r| points(&r.tex)).max().unwrap_or(0);
+    let left = |r: &EquationRow| r.cells.first().map_or(0, |c| c.width);
+    let widest = rows.iter().map(left).max().unwrap_or(0);
+    // Everything starts where the widest left side ends.
+    let shift = |r: &EquationRow| widest.saturating_sub(left(r));
+    let wide = rows.iter().any(|r| r.width + shift(r) > limit);
+    if columns == 1 && wide && widest > limit / 3 {
+        if let Some(lines) = hanging(rows, limit) {
+            return (lines, columns);
+        }
+    }
     let mut lines = Vec::new();
     for row in rows {
         match if columns == 1 {
-            broken_aligned(row, limit)
+            broken_aligned(row, limit.saturating_sub(shift(row)))
         } else {
             None
         } {
@@ -423,6 +433,26 @@ fn spread(rows: &[EquationRow], limit: u32) -> (Vec<String>, usize) {
         }
     }
     (lines, columns)
+}
+
+/// A long left side that only the first row has: it gets a line of its own.
+fn hanging(rows: &[EquationRow], limit: u32) -> Option<Vec<String>> {
+    let mut lines = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        let [point] = top_level_points(&row.tex)[..] else {
+            return None;
+        };
+        let (left, right) = (row.tex[..point].trim(), &row.tex[point + 1..]);
+        let width = row.cells.get(1)?.width;
+        if left.is_empty() == (i == 0) || !row.cells[1].sign || width + 2500 > limit {
+            return None;
+        }
+        if i == 0 {
+            lines.push(format!("& {left}"));
+        }
+        lines.push(format!("&\\quad {}", unspaced(right)));
+    }
+    Some(lines)
 }
 
 /// `a &= b, & c &= d` with too little room: one statement below the other.
@@ -460,12 +490,7 @@ fn broken_aligned(row: &EquationRow, limit: u32) -> Option<Vec<String>> {
         _ => return None,
     };
     let start = point + 1;
-    // The first break after `&` is where the right side begins.
-    let left = row
-        .breaks
-        .iter()
-        .find(|b| b.at >= start && row.tex[start..b.at].trim().is_empty())
-        .map_or(row.width / 4, |b| b.width);
+    let left = row.cells.first().map_or(0, |c| c.width);
     let lines = fold(row, start, left, limit.saturating_sub(left));
     if lines.len() < 2 {
         return None;
