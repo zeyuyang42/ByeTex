@@ -773,7 +773,7 @@ Text."#);
     assert!(tex("mnras").contains("\\date{Accepted 14 August 2025. Received 3 June 2025}"));
     let out = byetex_export::write::write(&p, find("lncs").unwrap());
     for line in [
-        "\n% From the original title page: Received 3 June 2025\n",
+        "\n% From the original title page: (Received 3 June 2025; accepted 14 August 2025)\n",
         "\n% From the original title page: Doctoral thesis, extended chapter\n",
     ] {
         assert!(out.tex.contains(line), "{}", out.tex);
@@ -940,10 +940,8 @@ fn comments_keep_the_papers_own_words() {
     let p = one("#set document(title: [Ein Titel])\n#set text(lang: \"de\")\n#title()\n\nAnn Lee\n\n\
          ORIGINALARBEIT #h(1fr) Eingegangen: 3. Februar 2025\n\n*Zusammenfassung.* Kurz gesagt.\n\n= Eins\nText.");
     let tex = byetex_export::write::write(&p, find("lncs").unwrap()).tex;
-    for line in ["ORIGINALARBEIT", "Eingegangen 3. Februar 2025"] {
-        let line = format!("% From the original title page: {line}\n");
-        assert!(tex.contains(&line), "{line}{tex}");
-    }
+    let line = "% From the original title page: ORIGINALARBEIT Eingegangen: 3. Februar 2025\n";
+    assert!(tex.contains(line), "{tex}");
 }
 
 /// The addresses of one author.
@@ -1289,7 +1287,7 @@ fn a_doi_without_a_place_is_told() {
     );
     let tex = byetex_export::write::write(&p, find("ieee").unwrap());
     assert!(
-        format!("{tex:?}").contains("original title page: DOI 10.5555/toast.2026.8"),
+        format!("{tex:?}").contains("original title page: DOI: 10.5555/toast.2026.8"),
         "{tex:?}"
     );
 }
@@ -2428,4 +2426,28 @@ fn two_ways_to_read_the_authors_are_told() {
         names(&p.front),
         p.warnings
     );
+}
+
+#[test]
+fn a_line_of_the_old_layout_is_told_as_it_stood() {
+    let page = |line: &str| {
+        one(&format!(
+            "{TOP}Ann Bee \\\nNorth College, Oslo, Norway\n\n{line}{BELOW}"
+        ))
+    };
+    let tex = |line: &str, journal: &str| {
+        byetex_export::write::write(&page(line), find(journal).unwrap()).tex
+    };
+    let told = |line: &str| format!("% From the original title page: {line}\n");
+    let line = "Accepted 2025 March 3. Received 2025 February 21; in original form 2024 October 8";
+    for journal in ["ieee", "acm", "lncs", "elsevier", "prl"] {
+        assert!(tex(line, journal).contains(&told(line)), "{journal}");
+    }
+    // ACM's class says `Received`, but not `Recibido`.
+    let line = "Received 3 June 2025";
+    assert!(!tex(line, "acm").contains(&told(line)));
+    assert!(tex(line, "lncs").contains(&told(line)));
+    let line = "Recibido: 11 de marzo de 2024";
+    assert!(tex(line, "acm").contains(&told(line)));
+    assert!(tex(line, "acm").contains("\\received{11 de marzo de 2024}"));
 }

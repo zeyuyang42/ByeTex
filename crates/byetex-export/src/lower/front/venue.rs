@@ -36,23 +36,32 @@ pub fn read(front: &mut Front) -> Vec<String> {
             let Some(line) = par(&block) else { continue };
             for line in lines(&line) {
                 let text = plain(&line);
-                if !note(&mut event, &text) {
+                if note(&mut event, &text) {
+                    front.lines.push(squeeze(&text));
+                } else {
                     dropped.push(squeeze(&text));
                 }
             }
         }
     }
     for line in front.unplaced.iter().flat_map(lines) {
-        note(&mut event, &plain(&line));
+        if note(&mut event, &plain(&line)) {
+            front.lines.push(squeeze(&plain(&line)));
+        }
     }
     front.asides.retain(|line| {
         let rights = is_permission(line);
         if rights {
             dropped.push(line.clone());
         }
-        !rights && !note(&mut event, line)
+        let told = !rights && note(&mut event, line);
+        if told {
+            front.lines.push(line.clone());
+        }
+        !rights && !told
     });
     if note(&mut event, &plain(&front.date)) {
+        front.lines.push(squeeze(&plain(&front.date)));
         front.date.clear();
     }
     if event != Event::default() {

@@ -464,19 +464,12 @@ fn affiliation(w: &mut Writer, a: &crate::ir::Affiliation) -> String {
     }
     let mut field = |w: &mut Writer, name: &str, value: Option<&str>| {
         if let Some(value) = value.filter(|v| !v.is_empty()) {
-            if name.is_empty() {
-                let street = value.replace('\n', " ");
-                out.push_str(&format!("  % Street, which ACM does not print: {street}\n"));
-                return;
-            }
             let value = w.text(value);
             out.push_str(&format!("  \\{name}{{{}}}\n", w.keep_case(value)));
         }
     };
     field(w, "department", department);
     field(w, "institution", Some(institution));
-    // The class has given up `\streetaddress`.
-    field(w, "", address.as_deref());
     field(w, "city", city);
     field(w, "state", region);
     field(w, "postcode", postcode.as_deref());

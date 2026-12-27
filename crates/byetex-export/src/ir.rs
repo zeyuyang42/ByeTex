@@ -69,6 +69,9 @@ pub struct Front {
     /// What only the old layout needed, such as `Submission #142`. Kept as a
     /// comment.
     pub asides: Vec<String>,
+    /// Lines whose dates or conference went into fields, word for word, for
+    /// the classes that do not print all of it.
+    pub lines: Vec<String>,
     pub wording: Wording,
     pub event: Option<Event>,
 }

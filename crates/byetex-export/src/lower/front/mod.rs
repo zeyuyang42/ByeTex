@@ -1280,9 +1280,14 @@ fn leftovers(
                     .skip(1)
                     .all(|l| words::history(&squeeze(&plain(&l.body))).is_some());
             if dates {
+                let from = front.lines.len();
                 for line in lines().skip(1) {
                     old_text(front, &line.body);
                 }
+                // As it stood there
+                let whole = lines().map(|l| squeeze(&plain(&l.body)));
+                front.lines.truncate(from);
+                front.lines.push(whole.collect::<Vec<_>>().join(" "));
                 continue;
             }
             // `ACM Reference Format:` tells how the old layout wants to be
@@ -1741,6 +1746,9 @@ fn old_text(front: &mut ir::Front, line: &Inlines) -> bool {
             if !front.history.contains(&step) {
                 front.history.push(step);
             }
+        }
+        if !front.lines.contains(&line) {
+            front.lines.push(line);
         }
         return true;
     }
