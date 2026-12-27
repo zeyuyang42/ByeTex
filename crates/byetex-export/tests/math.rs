@@ -367,6 +367,7 @@ fn chemistry_and_functions() {
             ("D = tau \"diag\"(x)", "D = \\tau \\operatorname{diag}(x)"),
             ("Gamma tack.r e : A -> B", "\\Gamma \\vdash e : A \\to B"),
             ("a equiv b quad (mod p)", "a \\equiv b \\pmod{p}"),
+            ("A triangle.stroked.t B", "A \\mathbin{\\triangle} B"),
             ("bb(k) bb(b)", "\\Bbbk \\mathbbm{b}"),
         ],
     );
@@ -403,6 +404,18 @@ fn words_stay_upright_in_italic_theorems() {
 fn arrows_over_vectors_in_llncs() {
     let tex = journal("orivec", "lncs", "= A\n\nWe see $arrow(E)$ here.");
     assert!(tex.contains("orivec"), "{tex}");
+}
+
+#[test]
+fn two_symbol_packages_share_a_name() {
+    // Both stmaryrd and wasysym define `\\lightning`.
+    let tex = journal(
+        "lightning",
+        "ieee",
+        "= A\n\nHere $a arrow.zigzag b, x_♀$ too.",
+    );
+    assert!(tex.contains("wasysym"), "{tex}");
+    assert!(tex.contains("\\let\\lightning\\relax"), "{tex}");
 }
 
 #[test]

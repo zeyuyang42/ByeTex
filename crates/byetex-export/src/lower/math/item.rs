@@ -743,6 +743,10 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                     MathClass::Binary if prev.is_some() => Some(BreakKind::Binary),
                     _ => None,
                 };
+                if after_operand && infix.is_some() && item.symbol == Some('△') {
+                    // An ordinary symbol for LaTeX.
+                    item.body = Body::Tex("\\mathbin{\\triangle}".into());
+                }
                 let gap = if wide { 0.3 } else { gap };
                 out.push(Token {
                     raw: Raw::Item(item),

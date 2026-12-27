@@ -622,8 +622,7 @@ const SYMBOLS: &[(char, &str)] = &[
     ('⧫', "\\blacklozenge"),
     ('⋄', "\\diamond"),
     ('★', "\\bigstar"),
-    // A binary sign, unlike `\triangle`.
-    ('△', "\\bigtriangleup"),
+    ('△', "\\triangle"),
     ('▵', "\\vartriangle"),
     ('▽', "\\bigtriangledown"),
     ('▿', "\\triangledown"),
