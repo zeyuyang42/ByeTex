@@ -101,7 +101,7 @@ impl Writer<'_> {
     fn is_short(&self) -> bool {
         let text = self.paper.body.iter().map(|b| match b {
             Block::Figure(_) => 0.0,
-            other => self.lines(other),
+            other => self.height(other, false),
         });
         let lines = self.title_lines() + text.sum::<f64>();
         (0.5 * PAGE..1.4 * PAGE).contains(&lines)
@@ -110,13 +110,26 @@ impl Writer<'_> {
     /// Height of the title and the abstract in lines of a column.
     fn title_lines(&self) -> f64 {
         let front = &self.paper.front;
-        25.0 + front.abstract_.iter().map(|b| self.lines(b)).sum::<f64>()
+        25.0 + front
+            .abstract_
+            .iter()
+            .map(|b| self.height(b, false))
+            .sum::<f64>()
     }
 
     /// Rough height in lines of a column.
     fn lines(&self, block: &Block) -> f64 {
+        self.height(block, true)
+    }
+
+    /// The height with or without figures: where these go depends on that of
+    /// the rest.
+    fn height(&self, block: &Block, figures: bool) -> f64 {
         let room = self.line_width() / self.page().sizes[0];
-        let all = |blocks: &[Block]| blocks.iter().map(|b| self.lines(b)).sum::<f64>();
+        let all = |blocks: &[Block]| {
+            let each = blocks.iter().map(|b| self.height(b, figures));
+            each.sum::<f64>()
+        };
         let text = |body: &[Inline]| (super::measure::inlines(body) / room).ceil();
         match block {
             Block::Heading { .. } => 2.5,
@@ -129,6 +142,7 @@ impl Writer<'_> {
             Block::Algorithm(a) => 3.0 + a.lines.len() as f64,
             Block::Code { text, .. } => text.lines().count() as f64,
             Block::Table(t) => 1.0 + t.rows.len() as f64,
+            Block::Figure(_) if !figures => 0.0,
             Block::Figure(f) => {
                 let caption = f.caption.as_deref().map_or(0.0, text);
                 let body: f64 = f

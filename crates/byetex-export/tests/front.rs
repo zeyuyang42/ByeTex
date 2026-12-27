@@ -216,11 +216,8 @@ fn text_without_a_role_is_kept_once() {
         "#let paper(title: none, report-line: none, abstract: none, body) = { [#title]; parbreak(); report-line; parbreak(); [*Abstract* #abstract]; body }",
         "#import \"template.typ\": *\n#show: paper.with(title: [T], report-line: [Report of the Harbour Committee], abstract: [Short.])\n= A\nB",
     );
-    assert_eq!(p.front.unplaced.len(), 1);
-    assert_eq!(
-        words(&p.front.unplaced[0]),
-        "Report of the Harbour Committee"
-    );
+    assert_eq!(p.front.asides, ["Report of the Harbour Committee"]);
+    assert!(p.front.unplaced.is_empty());
     assert_eq!(said(&p.body), "A\nB\n");
 }
 
@@ -947,4 +944,961 @@ fn comments_keep_the_papers_own_words() {
         let line = format!("% From the original title page: {line}\n");
         assert!(tex.contains(&line), "{line}{tex}");
     }
+}
+
+/// The addresses of one author.
+fn homes(p: &Paper, author: usize) -> Vec<String> {
+    let author = &p.front.authors[author];
+    let home = |i: &usize| {
+        let a = &p.front.affiliations[*i];
+        let first = a.department.iter().chain([&a.institution]);
+        let rest = [&a.address, &a.city, &a.region, &a.country];
+        let parts = first.chain(rest.into_iter().flatten());
+        parts.cloned().collect::<Vec<_>>().join(", ")
+    };
+    author.affiliations.iter().map(home).collect()
+}
+
+#[test]
+fn authors_in_boxes_side_by_side() {
+    let p = one("#align(center)[#text(17pt)[*A Fine Title for Boxes*]]\n\
+         #align(center)[#box(width: 45%)[*Ann Bee*\\ North University\\ Oslo, Norway\\ #link(\"mailto:ann@north.example\")]\
+         #h(1fr)#box(width: 45%)[*Cid Dee*\\ South University\\ Rome, Italy\\ #link(\"mailto:cid@south.example\")]]\n\n\
+         *Abstract.* We show something short here.\n\n= Introduction\nText.");
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+    assert_eq!(homes(&p, 0), ["North University, Oslo, Norway"]);
+    assert_eq!(homes(&p, 1), ["South University, Rome, Italy"]);
+    assert_eq!(
+        p.front.authors[1].email.as_deref(),
+        Some("cid@south.example")
+    );
+}
+
+#[test]
+fn one_address_for_mails_with_the_same_end() {
+    let p = by_hand(
+        "Ann Bee, Cid Dee",
+        "North University, Oslo, Norway\n\n#raw(\"{ann.bee,cid.dee}@north.example\")",
+    );
+    let mails: Vec<_> = p.front.authors.iter().map(|a| a.email.as_deref()).collect();
+    assert_eq!(
+        mails,
+        [Some("ann.bee@north.example"), Some("cid.dee@north.example")]
+    );
+}
+
+#[test]
+fn addresses_of_nobody_in_particular_belong_to_all() {
+    let p = by_hand(
+        "Ann Bee, Cid Dee, Eva Foss",
+        "North University, Oslo, Norway\n\nSouth University, Rome, Italy",
+    );
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee", "Eva Foss"]);
+    for at in 0..3 {
+        let home = homes(&p, at).join("; ");
+        assert_eq!(
+            home,
+            "North University, Oslo, Norway; South University, Rome, Italy"
+        );
+    }
+}
+
+#[test]
+fn letters_are_signed_below_the_text() {
+    let long = "In a recent article it was argued that toast lands on its buttered side because of the butter, and we disagree.";
+    let p = one(&format!(
+        "#text(16pt)[*Comment on the Fall of Toast*]\n\nSir, {long}\n\nFirst. {long}\n\nThen. {long}\n\n\
+         #align(right)[Yours sincerely,\n\n*Ann Bee*\\ *Cid Dee*\n\n_Kitchen Group, North University, Oslo, Norway_\\ ann\\@north.example]"
+    ));
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+    assert_eq!(
+        homes(&p, 1),
+        ["Kitchen Group, North University, Oslo, Norway"]
+    );
+    assert!(p.front.abstract_.is_empty(), "{:?}", p.front.abstract_);
+    let text = said(&p.body);
+    assert_eq!(text.matches("In a recent article").count(), 3, "{text}");
+    assert!(
+        text.contains("Yours sincerely,") && !text.contains("Oslo"),
+        "{text}"
+    );
+}
+
+#[test]
+fn headers_and_footers_are_told() {
+    let p = one("#set page(header: [Bulletin of Toast 54 (2026) L17], footer: [Preprint of the Toast Society])\n\
+         #align(center)[#text(17pt)[*A Fine Title*]\n\nAnn Bee\n\nNorth University, Oslo, Norway]\n\n\
+         *Abstract.* We show something short here.\n\n= Introduction\nText.");
+    let told = p.front.asides.join("\n");
+    assert!(told.contains("Bulletin of Toast 54 (2026) L17"), "{told}");
+    assert!(told.contains("Preprint of the Toast Society"), "{told}");
+}
+
+#[test]
+fn ordinary_text_is_no_title_page() {
+    for text in [
+        "Some opening words that nobody would call a title.\n\nMore of the same follows.",
+        "*Definition of terms.* These are words.\n\nOthers follow.",
+        "We measure $x$ first.\n\nThen we stop.",
+    ] {
+        let p = one(text);
+        assert!(p.front.title.is_empty(), "{:?}", p.front.title);
+        assert!(
+            p.front.abstract_.is_empty() && p.front.asides.is_empty(),
+            "{:?}",
+            p.front
+        );
+        assert_eq!(p.body.len(), 2, "{:?}", p.body);
+    }
+}
+
+#[test]
+fn the_largest_line_is_the_title() {
+    // Bold names and a kind of paper stand in smaller type.
+    let p = one("#text(9pt)[RESEARCH ARTICLE]\n\n#text(20pt)[Slow Bread]\n\n*Ann Bee*\n\n\
+         _North University, Oslo, Norway_\n\n*Summary* We show something short here.\n\n= Introduction\nText.");
+    assert_eq!(words(&p.front.title), "Slow Bread");
+    assert_eq!(names(&p.front), ["Ann Bee"]);
+    assert_eq!(p.front.asides, ["RESEARCH ARTICLE"]);
+    assert_eq!(said(&p.front.abstract_), "We show something short here.\n");
+}
+
+#[test]
+fn labels_of_a_structured_abstract_stay() {
+    let p = one("#align(center)[#text(17pt)[*A Fine Title*]\n\nAnn Bee, MD\n\nNorth University, Oslo, Norway]\n\n\
+         *Importance* Toast falls often.\n\n*Objective* To count how often it falls.\n\n\
+         *Results* It fell 7 times.\n\n*Conclusion* Eat it at the table.\n\n= Introduction\nText.");
+    let text = said(&p.front.abstract_);
+    for label in ["Importance", "Objective", "Results", "Conclusion"] {
+        assert!(text.contains(label), "{text}");
+    }
+    assert_eq!(p.front.authors.len(), 1, "{:?}", names(&p.front));
+    assert_eq!(said(&p.body), "Introduction\nText.\n");
+}
+
+#[test]
+fn grades_and_counts_are_told() {
+    let p = by_hand(
+        "Ann Bee, _Senior Member, IEEE_, and Cid Dee, _Fellow, IEEE_",
+        "North University, Oslo, Norway",
+    );
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+    let told = p.front.asides.join("\n");
+    assert!(told.contains("Senior Member, IEEE"), "{told}");
+    let p = one("#align(center)[#text(16pt)[*A Title*]\n\nAnn Bee]\n*Abstract.* We show something short here. (Words: 6)\n\n= One\nText.");
+    assert_eq!(said(&p.front.abstract_), "We show something short here.\n");
+    assert_eq!(p.front.asides, ["Words: 6"]);
+}
+
+#[test]
+fn a_figure_on_the_title_page_is_no_abstract() {
+    let p = one("#set page(columns: 2)\n#place(top, scope: \"parent\", float: true)[#align(center)[#text(17pt)[*A Fine Title*]\n\n\
+         Ann Bee\n\nNorth University, Oslo, Norway]\n#figure(rect(), caption: [A box.]) <box>]\n\
+         *Abstract.* We show something short here.\n= Introduction\nSee @box.");
+    assert_eq!(said(&p.front.abstract_), "We show something short here.\n");
+    assert!(
+        matches!(p.body.first(), Some(Block::Figure(_))),
+        "{:?}",
+        p.body
+    );
+    // Its place depends on the length of the page, which must not depend on it.
+    byetex_export::write::write(&p, find("ieee").unwrap());
+}
+
+#[test]
+fn summaries_in_many_languages() {
+    for (word, keys) in [
+        ("Resumen", "Palabras clave"),
+        ("Zusammenfassung", "Schlüsselwörter"),
+        ("Аннотация", "Ключевые слова"),
+        ("Tóm tắt", "Từ khóa"),
+        ("Streszczenie", "Słowa kluczowe"),
+    ] {
+        let p = one(&format!(
+            "#align(center)[#text(17pt)[*A Fine Title*]\n\nĐặng Thị Ánh\n\nNorth University, Oslo, Norway]\n\n\
+             *{word}* We show something short here.\n\n*{keys}:* toast, butter\n\n= Introduction\nText."
+        ));
+        assert_eq!(
+            said(&p.front.abstract_),
+            "We show something short here.\n",
+            "{word}"
+        );
+        assert_eq!(p.front.keywords.len(), 2, "{keys}: {:?}", p.front.keywords);
+        assert_eq!(names(&p.front), ["Đặng Thị Ánh"]);
+    }
+}
+
+#[test]
+fn a_town_on_its_own_line_is_no_second_address() {
+    let template = "#let paper(title: none, authors: (), body) = {\n\
+        align(center)[#text(17pt, strong(title))\n\n#grid(columns: authors.len(), column-gutter: 20pt,\n\
+        ..authors.map(a => [*#a.name* \\ #a.house \\ #a.town \\ #a.mail]))]\n body }";
+    let text = "#import \"template.typ\": paper\n#show: paper.with(title: [A Fine Title], authors: (\n\
+        (name: \"Ann Bee\", house: \"North University\", town: \"Oslo, Norway\", mail: \"ann@north.org\"),\n\
+        (name: \"Cid Dee\", house: \"South College\", town: \"Lyon, France\", mail: \"cid@south.org\")))\n= One\nText.";
+    let p = with_template(template, text);
+    assert_eq!(homes(&p, 0), ["North University, Oslo, Norway"]);
+    assert_eq!(homes(&p, 1), ["South College, Lyon, France"]);
+}
+
+#[test]
+fn a_sentence_says_who_works_where() {
+    let p = one("#set page(columns: 2)\n#place(top, scope: \"parent\", float: true)[#align(center)[#text(20pt)[A Fine Title]\n\n\
+         Ann Bee, Cid Dee, and Eve Fox]]\n#place(bottom, float: true)[#text(8pt)[\n\
+         A. Bee and C. Dee are with the Department of Toast, North University, Oslo, Norway (e-mail: bee\\@north.org; dee\\@north.org).\n\n\
+         E. Fox is with South College, Lyon, France.]]\n_Abstract_---We show something short here.\n= Introduction\nText.");
+    let toast = "Department of Toast, North University, Oslo, Norway";
+    assert_eq!(homes(&p, 0), [toast]);
+    assert_eq!(homes(&p, 1), [toast]);
+    assert_eq!(homes(&p, 2), ["South College, Lyon, France"]);
+    assert_eq!(p.front.authors[1].email.as_deref(), Some("dee@north.org"));
+}
+
+#[test]
+fn notes_that_are_never_printed_stay_out() {
+    let template = "#let paper(title: none, authors: (), funding: none, body) = {\n\
+        align(center)[#text(17pt, strong(title))\n\n#authors.join(\", \")]\n body }";
+    let text = "#import \"template.typ\": paper\n#show: paper.with(title: [A Fine Title], authors: (\"Ann Bee\", \"Cid Dee\"),\n\
+        funding: [Paid by the Secret Toast Fund under grant 7.])\n= One\nText.";
+    let p = with_template(template, text);
+    let tex = byetex_export::write::write(&p, find("ieee").unwrap());
+    let tex = format!("{:?}{tex:?}", p.front);
+    assert!(!tex.contains("Secret Toast"), "{tex}");
+}
+
+#[test]
+fn a_history_in_the_words_of_the_journal() {
+    use byetex_export::ir::Stage::{Accepted, Published, Received, Revised};
+    let p = one("#align(center)[#text(17pt)[*A Fine Title*]\n\nAnn Bee]\n\n#text(8pt)[_Article history:_ \\\n\
+         Received 14 October 2025 \\ Received in revised form 9 January 2026 \\ Accepted 2 February 2026 \\\n\
+         Available online 11 February 2026]\n\n*Abstract.* We show something short here.\n\n= One\nText.");
+    let steps: Vec<_> = p
+        .front
+        .history
+        .iter()
+        .map(|h| (h.stage, h.date.as_str()))
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            (Received, "14 October 2025"),
+            (Revised, "9 January 2026"),
+            (Accepted, "2 February 2026"),
+            (Published, "11 February 2026"),
+        ]
+    );
+    assert_eq!(said(&p.body), "One\nText.\n");
+}
+
+#[test]
+fn authors_removed_for_review_are_no_thanks() {
+    let p = one(
+        "#align(center)[#text(17pt)[*A Fine Title*]\n\n[Author names removed for peer review]]\n\n\
+         *Abstract.* We show something short here.\n\n= One\nText.",
+    );
+    assert!(p.front.thanks.is_empty(), "{:?}", p.front.thanks);
+}
+
+#[test]
+fn addresses_below_the_text_by_their_marks() {
+    let p = one("#text(17pt)[*A Fine Title*]\n\n*Ann Bee*#super[1✉] & *Cid Dee*#super[2]\n\n\
+         *We show something short here, and it is quite true for all.*\n\n= One\nText.\n\n#line(length: 100%)\n\
+         #text(8pt)[#super[1]North University, Oslo, Norway. #super[2]South College, Lyon, France. \
+         #super[✉]e-mail: ann\\@north.org]");
+    assert_eq!(homes(&p, 0), ["North University, Oslo, Norway"]);
+    assert_eq!(homes(&p, 1), ["South College, Lyon, France"]);
+    assert_eq!(p.front.authors[0].email.as_deref(), Some("ann@north.org"));
+    assert!(p.front.authors[0].corresponding);
+    assert_eq!(said(&p.body), "One\nText.\n");
+}
+
+#[test]
+fn a_list_of_the_authors_in_the_margin() {
+    let p = one("#grid(columns: (3fr, 1fr), [#text(20pt)[*A Fine Title*]\n\n_Ann Bee and Cid Dee_\n\n\
+         #text(9pt)[We looked at toast for many days. We found that toast falls on the buttered side in most of our kitchens. Nobody knows why.]],\n\
+         [#set text(8pt)\n*Authors*\\ Ann Bee, North University, Oslo, Norway, ann\\@north.org\\ Cid Dee, South College, Lyon, France\n\n\
+         *Received*\\ 2 Feb 2025\n\n*Accepted*\\ 9 Jun 2025])\n= One\nText.");
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+    assert_eq!(homes(&p, 0), ["North University, Oslo, Norway"]);
+    assert_eq!(p.front.authors[0].email.as_deref(), Some("ann@north.org"));
+    let dates: Vec<_> = p.front.history.iter().map(|h| h.date.as_str()).collect();
+    assert_eq!(dates, ["2 Feb 2025", "9 Jun 2025"]);
+    assert!(said(&p.front.abstract_).starts_with("We looked at toast"));
+}
+
+#[test]
+fn the_cover_of_a_thesis() {
+    let p = one("#align(center)[#text(16pt)[*A Fine Title*]\n\nby\n\nAnn Bee\n\n\
+         A THESIS SUBMITTED IN PARTIAL FULFILLMENT OF\\ THE REQUIREMENTS FOR THE DEGREE OF\\ MASTER OF ARTS\n\nin\n\n\
+         The Faculty of Toast\n\nTHE UNIVERSITY OF THE NORTH\n\n© Ann Bee, 2025]\n#pagebreak()\n\
+         #heading(numbering: none)[Abstract]\nWe show something short here.\n#pagebreak()\n= One\nText.");
+    assert_eq!(names(&p.front), ["Ann Bee"]);
+    let asides = p.front.asides.join(" ");
+    assert!(
+        asides.contains("MASTER OF ARTS") && asides.contains("© Ann Bee, 2025"),
+        "{asides}"
+    );
+}
+
+#[test]
+fn title_and_names_in_one_paragraph() {
+    let p = one(
+        "#align(center)[#text(17pt)[*A Very Fine Title*]\n#text(11pt)[Ann Bee and Cid Dee]]\n\n\
+         *Abstract.* We show something short here.\n\n= One\nText.",
+    );
+    assert_eq!(words(&p.front.title), "A Very Fine Title");
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+}
+
+#[test]
+fn people_in_rows_and_brackets() {
+    for people in [
+        "Ann Bee · North University · ann\\@north.org\\ Cid Dee · South College · cid\\@south.org",
+        "Ann Bee (North University), Cid Dee (South College)",
+    ] {
+        let p = one(&format!(
+            "#text(17pt)[*A Fine Title*]\n\n{people}\n\n*Abstract.* We show something short here.\n\n= One\nText."
+        ));
+        assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+        assert_eq!(homes(&p, 0), ["North University"]);
+        assert_eq!(homes(&p, 1), ["South College"]);
+    }
+}
+
+#[test]
+fn marks_in_the_middle_of_a_note() {
+    let p = one("#align(center)[#text(17pt)[*A Fine Title*]\n\nAnn Bee#super[\\*†] #h(1em) Cid Dee#super[\\*] #h(1em) Eve Fox#super[‡]\n\n\
+         North University, Oslo, Norway]\n#place(bottom, float: true)[#text(8pt)[\\*Equal contribution. †Corresponding author. ‡Now at South College.]]\n\
+         *Abstract.* We show something short here.\n\n= One\nText.");
+    let of = |f: fn(&byetex_export::ir::Author) -> bool| -> Vec<bool> {
+        p.front.authors.iter().map(f).collect()
+    };
+    assert_eq!(of(|a| a.equal_contribution), [true, true, false]);
+    assert_eq!(
+        p.front.authors[2].note.as_deref().map(words).as_deref(),
+        Some("Now at South College.")
+    );
+    assert_eq!(of(|a| a.corresponding), [true, false, false]);
+}
+
+#[test]
+fn a_doi_without_a_place_is_told() {
+    let p = one(
+        "#text(17pt)[*A Fine Title*]\n\nAnn Bee\n\n*Abstract.* We show something short here.\n\n\
+         DOI: 10.5555/toast.2026.8\n\n= One\nText.",
+    );
+    let tex = byetex_export::write::write(&p, find("ieee").unwrap());
+    assert!(
+        format!("{tex:?}").contains("original title page: DOI 10.5555/toast.2026.8"),
+        "{tex:?}"
+    );
+}
+
+#[test]
+fn addresses_in_a_numbered_list() {
+    let p = one("#text(17pt)[*A Fine Title*]\n\nAnn Bee#super[1], Cid Dee#super[2,\\*]\n\n\
+         #enum(numbering: n => super[#n], [North University, Oslo, Norway], [South College, Lyon, France])\n\
+         #super[\\*]Corresponding author. E-mail: cid\\@south.org\n\n\
+         *We show something short here, and it is quite true for all of us, as nobody doubts any more in these days.*\n\n\
+         #text(8pt)[toast | butter | falling bread]\n\n= One\nText.");
+    assert_eq!(homes(&p, 0), ["North University, Oslo, Norway"]);
+    assert_eq!(homes(&p, 1), ["South College, Lyon, France"]);
+    assert_eq!(p.front.authors[1].email.as_deref(), Some("cid@south.org"));
+    assert!(said(&p.front.abstract_).starts_with("We show something"));
+    assert_eq!(keywords(&p.front), ["toast", "butter", "falling bread"]);
+}
+
+#[test]
+fn title_and_subtitle_as_headings() {
+    let p = one("#set heading(numbering: \"1.\")\n#heading(level: 1, numbering: none)[A Very Fine Title]\n\
+         #heading(level: 3, numbering: none)[In Two Parts]\nWritten by *Ann Bee* and *Cid Dee* #h(1fr) Oslo, 2 October 2025\n\n\
+         #heading(level: 2, numbering: none)[Abstract]\nWe show something short here.\n= The toast\nText.\n= The butter\nText.");
+    assert_eq!(words(&p.front.title), "A Very Fine Title");
+    assert_eq!(words(&p.front.subtitle), "In Two Parts");
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+    assert_eq!(said(&p.front.abstract_), "We show something short here.\n");
+}
+
+#[test]
+fn a_chinese_title_page() {
+    let p = one("#align(center)[#text(18pt)[*城市屋顶蜜蜂的飞行距离*]\n\n王小明#super[1]，李娜#super[2,\\*]\n\n\
+         （1. 江城大学 生命科学学院，江城 430000；2. 南湖农业研究所，南湖 310000）]\n\n*摘　要：*本文跟踪了三百只蜜蜂。\n\n\
+         *关键词：*蜜蜂；城市\n\n收稿日期：2025-03-02；基金项目：江城市科学基金；\\*通信作者：李娜，E-mail: lina\\@nanhu.org\n= 引言\n蜜蜂。");
+    assert_eq!(names(&p.front), ["王小明", "李娜"]);
+    assert_eq!(p.front.authors[1].email.as_deref(), Some("lina@nanhu.org"));
+    assert_eq!(said(&p.front.abstract_), "本文跟踪了三百只蜜蜂。\n");
+    assert_eq!(p.front.affiliations.len(), 2);
+    assert_eq!(p.front.history.len(), 1, "{:?}", p.front.history);
+}
+
+#[test]
+fn a_paper_without_sections() {
+    let p = one("#text(17pt)[*A Fine Title*]\n\nAnn Bee and Cid Dee\n\n\
+         *Toast falls in kitchens and in offices. Here we show that it falls on the buttered side. Nobody at our institute knows why it does so.*\n\n\
+         Toast is thin. This text begins without a heading, as is usual in this journal. It goes on for some lines so that it looks like a text.\n\n\
+         *Results*\n\nThe butter matters.");
+    assert!(
+        said(&p.front.abstract_).starts_with("Toast falls"),
+        "{:?}",
+        p.front
+    );
+    assert!(said(&p.body).starts_with("Toast is thin."));
+    assert!(
+        said(&p.body).ends_with("Results\nThe butter matters.\n"),
+        "{}",
+        said(&p.body)
+    );
+}
+
+#[test]
+fn a_letter_to_the_editor() {
+    let p = one("#text(15pt)[*Letter to the Editor: Toast Falls on Mondays*]\n\nDear Editor,\n\n\
+         We read the article by Knot and Bow with interest. In our clinic we counted 300 slices of toast.\n\n\
+         Sincerely,\n\nAnn Bee \\\nNorth University, Oslo, Norway \\\nann\\@north.org");
+    assert_eq!(names(&p.front), ["Ann Bee"]);
+    assert_eq!(homes(&p, 0), ["North University, Oslo, Norway"]);
+    assert!(
+        said(&p.body).starts_with("Dear Editor,\nWe read the article"),
+        "{}",
+        said(&p.body)
+    );
+}
+
+#[test]
+fn headings_typed_into_the_text() {
+    let p = one("#align(center)[*ON FINE TOAST*\n\n#smallcaps[A. Bee] AND #smallcaps[C. Dee]\n\n_Communicated by E. Fox_]\n\n\
+         #text(9pt)[#smallcaps[Abstract]. We show something short here.]\n\n\
+         *1. Introduction.* Let $C$ be a slice. We say that $C$ is _fine_ if it falls.\n\n*2. The proof.* Suppose not.\n\n#v(1cm)\n\
+         #smallcaps[North University, Oslo, Norway]\\\n_Email address_: `bee@north.org`\n\n\
+         #smallcaps[South College, Lyon, France]\\\n_Email address_: `dee@south.org`");
+    assert_eq!(names(&p.front), ["A. Bee", "C. Dee"]);
+    assert_eq!(homes(&p, 0), ["North University, Oslo, Norway"]);
+    assert_eq!(homes(&p, 1), ["South College, Lyon, France"]);
+    assert!(
+        said(&p.body).starts_with("1. Introduction."),
+        "{}",
+        said(&p.body)
+    );
+    assert_eq!(p.front.asides, ["Communicated by E. Fox"]);
+}
+
+#[test]
+fn a_manuscript_in_one_size() {
+    let p = one("#align(right)[Running head: TOAST]\n#align(center)[*Fallen Toast and Exam Results in Secondary School*\n\n\
+         Ann J. Bee¹ and Cid O. Dee²\n\n¹ Department of Toast, North University\n\n² South College, University of Lyon]\n\n\
+         #align(center)[*Author Note*]\nCorrespondence concerning this article should be addressed to Ann J. Bee, Department of Toast, North University. Email: bee\\@north.org\n\
+         #pagebreak()\n#align(center)[*Abstract*]\nWe show something short here.\n#pagebreak()\n\
+         #align(center)[*Fallen Toast and Exam Results in Secondary School*]\nToast has fallen for years.\n\n#align(center)[*Method*]\nWe collected toast.");
+    assert_eq!(
+        words(&p.front.title),
+        "Fallen Toast and Exam Results in Secondary School"
+    );
+    assert_eq!(names(&p.front), ["Ann J. Bee", "Cid O. Dee"]);
+    assert_eq!(p.front.authors[0].email.as_deref(), Some("bee@north.org"));
+    assert_eq!(said(&p.front.abstract_), "We show something short here.\n");
+}
+
+#[test]
+fn people_in_columns_and_what_they_are_called() {
+    let p = one("#align(center)[#text(17pt)[A Fine Title]\n\n#table(columns: 2, stroke: none,\n\
+         [Ann Bee], [Cid Dee (he/him)], [TU Split], [Univ. of Tartu], [Croatia], [Estonia], [`ann@tus.org`], [`cid@ut.org`])]\n\n\
+         *Abstract.* We show something short here.\n\n= One\nText.");
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+    assert_eq!(homes(&p, 0), ["TU Split, Croatia"]);
+    assert_eq!(homes(&p, 1), ["Univ. of Tartu, Estonia"]);
+    assert_eq!(p.front.authors[1].email.as_deref(), Some("cid@ut.org"));
+}
+
+#[test]
+fn two_names_above_the_title() {
+    let p = one(
+        "Ann Bee#footnote[North University, Oslo] \\\nCid Dee#footnote[South College, Lyon]\n\n\
+         #text(15pt)[*FINE TOAST*]\n\n*Abstract:* We show something short here.\n\n= One\nText.",
+    );
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+    assert_eq!(words(&p.front.title), "FINE TOAST");
+}
+
+#[test]
+fn a_page_with_a_date_behind_the_name() {
+    let p = one("#text(20pt)[*A Fine Title*]\n\n*DRAFT v0.3* — not for circulation\n\nAnn Bee, 12 Jan 2026\n\n\
+         We show something short here. It is about toast, and toast falls on its buttered side.\n\n= One\nText.");
+    assert_eq!(words(&p.front.title), "A Fine Title");
+    assert_eq!(names(&p.front), ["Ann Bee"]);
+    assert_eq!(homes(&p, 0), [""; 0]);
+    assert!(p.front.asides.iter().any(|a| a.contains("DRAFT")));
+}
+
+#[test]
+fn words_by_one_and_data_by_another() {
+    let p = one("#text(28pt)[Fog.]\n#text(14pt)[What keepers wrote down]\n\nWords by Ann Bee\\\nData by Cid Dee and Lena Voss\n\n\
+         = One\nText.");
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee", "Lena Voss"]);
+}
+
+#[test]
+fn a_note_ends_with_whose_address_it_is() {
+    let p = one("#align(center)[#text(16pt)[*A Fine Title*]\n\nAnn Bee#footnote[Corresponding author. E-mail address: ann\\@north.org (A. Bee).], Cid Dee]\n\n\
+         *Abstract.* We show something short here.\n\n= One\nText.");
+    assert_eq!(p.front.authors[0].email.as_deref(), Some("ann@north.org"));
+    assert!(p.front.authors[0].corresponding);
+    assert!(p.front.authors[0].note.is_none());
+}
+
+#[test]
+fn labels_in_front_of_everything() {
+    let p = one("#set text(lang: \"de\")\n#text(20pt)[Wie laut ist es?]\n\n\
+         *Verfasserinnen:* Dr. Ulrike Bee, Prof. Dr. Maren Dee\\\n*Einrichtung:* Hochschule Seeburg, Fachbereich Bauphysik\\\n\
+         *Kontakt:* bee\\@hs.org\n\n*Kurzfassung.* Es ist laut.\n\n= Eins\nText.");
+    assert_eq!(p.front.authors.len(), 2);
+    assert_eq!(homes(&p, 1), ["Hochschule Seeburg, Fachbereich Bauphysik"]);
+    assert_eq!(p.front.authors[0].email.as_deref(), Some("bee@hs.org"));
+}
+
+#[test]
+fn two_summaries_side_by_side() {
+    let p = one("#align(center)[#text(16pt)[*A Fine Title*]\n\nAnn Bee]\n\n#table(columns: 2, stroke: none,\n\
+         [*Resumen* \\ Algo corto. \\ *Palabras clave:* pan, té], [*Abstract* \\ Something short. \\ *Keywords:* toast, tea])\n\n= One\nText.");
+    assert!(
+        said(&p.front.abstract_).starts_with("Algo corto."),
+        "{}",
+        said(&p.front.abstract_)
+    );
+    assert_eq!(p.front.keywords.len(), 2);
+}
+
+#[test]
+fn initials_can_only_be_people() {
+    let p = one("#align(center)[*A. V. Krylova, P. S. Dorokhov*\n\n*CREAK DOORS AND WET AIR*\n\n_Northern Technical University_]\n\n\
+         _Abstract._ Doors creak in winter.\n\n= One\nText.");
+    assert_eq!(names(&p.front), ["A. V. Krylova", "P. S. Dorokhov"]);
+    assert_eq!(words(&p.front.title), "CREAK DOORS AND WET AIR");
+}
+
+#[test]
+fn symbols_from_maths_as_marks() {
+    let p = one("#align(center)[#text(16pt)[*A Fine Title*]\n\n*Ann Bee*#super[$dagger$] #h(1cm) *Cid Dee*#super[$diamond$]\\\n\
+         #super[$dagger$]North Labs #h(5mm) #super[$diamond$]South University]\n\n*Abstract.* Short.\n\n= One\nText.");
+    assert_eq!(homes(&p, 0), ["North Labs"]);
+    assert_eq!(homes(&p, 1), ["South University"]);
+}
+
+#[test]
+fn a_report_under_the_name_of_its_house() {
+    let p = one("#align(center)[UNIVERSITY OF NORTH HARBOUR\\\nDepartment of Economics\\\nWorking Paper Series\n\n\
+         *THE PRICE OF WAITING*\n\nAnn Bee\\\nCid Dee\n\nJuly 2026\n\nAbstract]\n\nPatients pay with time.\n\n= One\nText.");
+    assert_eq!(words(&p.front.title), "THE PRICE OF WAITING");
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+}
+
+#[test]
+fn marks_in_brackets_and_with_colons() {
+    let p = one("#align(center)[#text(16pt)[*A Fine Title*]\n\n*Ann Bee*#super[(1)], *Cid Dee*#super[(2)]\n\n\
+         (1) North University, Oslo\\\n(2) South College, Lyon]\n\n*Abstract.* Short.\n\n= One\nText.");
+    assert_eq!(homes(&p, 0), ["North University, Oslo"]);
+    assert_eq!(homes(&p, 1), ["South College, Lyon"]);
+    let p = one(
+        "#text(16pt)[*A Fine Title*]\n\n*Ann Bee* #super[1] \\@annbee, *Cid Dee* #super[2]\n\n\
+         1: North University, 2: South College\n\n*Abstract.* Short.\n\n= One\nText.",
+    );
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+    assert_eq!(homes(&p, 0), ["North University"]);
+    assert_eq!(homes(&p, 1), ["South College"]);
+}
+
+#[test]
+fn whose_address_it_is_in_brackets() {
+    let p = one("#text(8pt)[_Article_] #text(18pt)[*Moss on Roofs in Two Countries*]\n\n*Ann Bee #super[1,\\*], Cid Dee #super[1]*\n\n\
+         #super[1] North University, Oslo, Norway; ann\\@north.org (A.B.); cid\\@north.org (C.D.)\\\n\\* Correspondence: ann\\@north.org\n\n\
+         *Abstract:* Short.\n\n= One\nText.");
+    assert_eq!(words(&p.front.title), "Moss on Roofs in Two Countries");
+    assert_eq!(homes(&p, 1), ["North University, Oslo, Norway"]);
+    assert_eq!(p.front.authors[1].email.as_deref(), Some("cid@north.org"));
+}
+
+#[test]
+fn a_name_and_a_place_on_every_line() {
+    let p = one("#text(20pt)[*How High Do Kites Fly?*]\n\nMILENA BEE, Slovak Kite University, Slovakia\\\n\
+         ROBERTO DE LA CRUZ, Universidad del Viento, Mexico\\\nA. J. PEMBERTON, Kite and String Ltd., United Kingdom\n\n\
+         *Abstract.* Short.\n\n= One\nText.");
+    assert_eq!(
+        names(&p.front),
+        ["MILENA BEE", "ROBERTO DE LA CRUZ", "A. J. PEMBERTON"]
+    );
+    assert_eq!(homes(&p, 2), ["Kite and String Ltd., United Kingdom"]);
+}
+
+#[test]
+fn keywords_in_a_note_on_the_first_page() {
+    let p = one("#align(center)[#text(16pt)[*A Fine Title*]\n\nAnn Bee]\n\n*Abstract.* Short.\n\n\
+         #footnote(numbering: _ => [])[2020 _Mathematics Subject Classification_. 78A10. _Key words and phrases_. Snow, light.]\n\n= One\nText.");
+    assert_eq!(p.front.keywords.len(), 2);
+    assert!(p.front.thanks.is_empty(), "{:?}", p.front.thanks);
+}
+
+#[test]
+fn a_turkish_title_page() {
+    let p = one("#set text(lang: \"tr\")\nAkdeniz Balık Dergisi\n\nAraştırma Makalesi\n\n\
+         #align(center)[#text(14pt)[*Balıkçı Teknelerinin Renkleri*]\n\nElif Karagöz, Mehmet Çınar]\n\n\
+         *Öz:* Balıkçı tekneleri mavidir.\n\n*Anahtar Kelimeler:* tekne, renk\n\n= Giriş\nDeniz.");
+    assert_eq!(names(&p.front), ["Elif Karagöz", "Mehmet Çınar"]);
+    assert_eq!(said(&p.front.abstract_), "Balıkçı tekneleri mavidir.\n");
+}
+
+#[test]
+fn authors_and_addresses_beside_the_title() {
+    let p = one("#grid(columns: (4.5cm, 1fr), gutter: 6mm, [#text(8pt)[*Authors*\\ Ann Bee#super[1]\\ Cid Dee#super[2]\\\n#v(2mm)\n\
+         *Affiliations*\\ #super[1] North University, Leeds, UK\\ #super[2] South Museum, Lyon, France\\\n#v(2mm)\n\
+         *Corresponding author*\\ Cid Dee\\ cid\\@south.org]],\n[#text(19pt)[*Why Shirts Button on Different Sides*]\n\n*Abstract*\\ Something short is shown here.])\n\n= One\nText.");
+    assert_eq!(
+        words(&p.front.title),
+        "Why Shirts Button on Different Sides"
+    );
+    assert_eq!(homes(&p, 0), ["North University, Leeds, UK"]);
+    assert_eq!(homes(&p, 1), ["South Museum, Lyon, France"]);
+    assert!(p.front.authors[1].corresponding);
+}
+
+#[test]
+fn the_small_print_of_a_proceedings_paper() {
+    let p = one("#align(center)[#text(16pt)[*A Fine Title*]\n\nAnn Bee]\n\n*Abstract---*Something short.\n\n= One\nText.\n\
+         #place(bottom)[#text(7pt)[Permission to make digital or hard copies of all or part of this work is granted without fee.]]");
+    // The converter says so in a note.
+    assert!(!format!("{:?}{:?}", p.body, p.front).contains("Permission"));
+}
+
+#[test]
+fn notes_by_initials_under_a_bold_summary() {
+    let p = one("#text(20pt)[*People smile less at self-checkout*]\n\n*Ann Bee#super[a,1] and Cid Dee#super[b,1,2]*\n\n\
+         #text(8pt)[#super[a]Department of Psychology, Harbour University; and #super[b]Institute for Retail, Brno]\n\n\
+         *Shoppers smile at cashiers. We filmed 1,900 shoppers in eight shops. At self-checkout they smiled a quarter as often as elsewhere.*\n\n\
+         #text(7pt)[#super[1]A.B. and C.D. contributed equally to this work.\\ #super[2]To whom correspondence may be addressed. Email: cid\\@inst.org.]\n\n\
+         Shops are changing.\n\n= Results\nText.");
+    assert_eq!(
+        homes(&p, 0),
+        ["Department of Psychology, Harbour University"]
+    );
+    assert!(p.front.authors[0].equal_contribution && p.front.authors[1].equal_contribution);
+    assert_eq!(p.front.authors[1].email.as_deref(), Some("cid@inst.org"));
+    assert!(
+        format!("{:?}", p.body).contains("Shops are changing"),
+        "{:?}",
+        p.front.asides
+    );
+}
+
+#[test]
+fn what_nobody_owns_is_told() {
+    let p = one("#align(center)[#text(16pt)[*A Fine Title*]\n\nAnn Bee#super[1], Cid Dee#super[2]\n\n\
+         #super[1] North University, Oslo\\ #super[2] South College, Lyon]\n\nQuux Institute of Blargh, Frobtown and more\n\n\
+         #super[\\*] Correspondence: ann\\@north.org; Tel.: +1-555-0100\n\n*Abstract.* Short.\n\n= One\nText.");
+    assert!(
+        p.front.asides.iter().any(|a| a.contains("Quux")),
+        "{:?}",
+        p.front.asides
+    );
+    assert!(
+        p.front.asides.iter().any(|a| a.contains("555-0100")),
+        "{:?}",
+        p.front.asides
+    );
+    assert!(!p.front.asides.iter().any(|a| a.contains("Ann Bee")));
+}
+
+#[test]
+fn a_town_below_the_house_in_a_stack() {
+    let person = |name: &str, house: &str, town: &str, mail: &str| {
+        format!("stack(dir: ttb, spacing: 0.6em, [{name}], text(9pt)[{house}], text(9pt)[{town}], text(9pt, raw(\"{mail}\")))")
+    };
+    let p = one(&format!(
+        "#align(center)[#text(16pt)[*A Fine Title*]\n\n#stack(dir: ltr, spacing: 2em, {}, {})\n\n#text(9pt)[\\* Corresponding author]]\n\n*Abstract.* Short.\n\n= One\nText.",
+        person("Ann Bee#super[\\*]", "Institute of Cold", "Inverness, Scotland", "ann@ics.org"),
+        person("Cid Dee", "Lapland College", "Rovaniemi, Finland", "cid@ltc.org"),
+    ));
+    assert_eq!(homes(&p, 0), ["Institute of Cold, Inverness, Scotland"]);
+    assert_eq!(homes(&p, 1), ["Lapland College, Rovaniemi, Finland"]);
+    assert!(p.front.authors[0].corresponding && !p.front.authors[1].corresponding);
+}
+
+const BELOW: &str = "\n\n*Abstract.* We looked at thirty bridges and found that most of them were red.\n\n= One\nText.";
+
+#[test]
+fn ids_in_brackets_behind_names() {
+    let p = one(&format!(
+        "#align(center)[#text(14pt)[*A Fine Title*]\n\nAnn Bee#super[1]#super[\\[0000-0000-2145-9930\\]], Cid Dee#super[1,2]#super[\\[0000-0000-7781-0042\\]], and \\\n Eva Fox#super[2]#super[\\[0000-0000-3310-556X\\]]\n\n#super[1] North University, Oslo\\ #super[2] South College, Lyon]{BELOW}"
+    ));
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee", "Eva Fox"]);
+    assert_eq!(
+        p.front.authors[2].orcid.as_deref(),
+        Some("0000-0000-3310-556X")
+    );
+    assert_eq!(homes(&p, 1).len(), 2);
+}
+
+#[test]
+fn the_title_is_larger_than_the_name_of_the_journal() {
+    let p = one(&format!(
+        "#grid(columns: (1fr, auto), text(12pt)[limits in Soil Science], text(7pt)[DOI 10.5555/x.2026.1])\n\n#text(20pt)[*Worms avoid loud ground*]\n\nAnn Bee#super[1], Cid Dee#super[1]\n\n#super[1] North University, Oslo{BELOW}"
+    ));
+    assert_eq!(words(&p.front.title), "Worms avoid loud ground");
+    assert!(p.front.asides.iter().any(|a| a.contains("Soil Science")));
+}
+
+#[test]
+fn the_running_head_is_not_the_title() {
+    let p = one(&format!(
+        "#set page(header: align(center, text(8pt)[*Bandits for Bus Drivers: Learning Routes*]))\n#place(top, scope: \"parent\", float: true, align(center)[#text(14pt)[*Bandits for Bus Drivers: \\ Learning Routes*]\n\n*Ann Bee*#super[1] #h(1.5em) *Cid Dee*#super[2]\n\n#super[1] North University, Oslo\\ #super[2] South College, Lyon]){BELOW}"
+    ));
+    assert_eq!(
+        words(&p.front.title),
+        "Bandits for Bus Drivers: Learning Routes"
+    );
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+}
+
+#[test]
+fn addresses_joined_by_bars() {
+    let p = one(&format!(
+        "#align(center)[#text(16pt)[*Bread*]\n\nAnn Bee · Cid Dee\n\nNorth College, Oslo\n\n#text(7pt)[ann.bee | c.dee \\@ north.example.org]]{BELOW}"
+    ));
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+    assert_eq!(
+        p.front.authors[0].email.as_deref(),
+        Some("ann.bee@north.example.org")
+    );
+    assert_eq!(
+        p.front.authors[1].email.as_deref(),
+        Some("c.dee@north.example.org")
+    );
+}
+
+#[test]
+fn a_street_is_nobody() {
+    let p = one(&format!(
+        "#text(16pt)[*A Fine Title*]\n\n*Dr Ann Bee* \\ North College \\ Oslo \\ E-mail: ann\\@north.org\n\nMs Cid Dee \\ Violins Ltd \\ Unit 3, The Old Brewery \\ Kisumu Road \\ Port Callum PC1 1AA \\ Scotland \\ E-mail: shop\\@violins.org{BELOW}"
+    ));
+    assert_eq!(p.front.authors.len(), 2, "{:?}", names(&p.front));
+    assert!(homes(&p, 1)[0].contains("Kisumu Road"));
+    assert_eq!(
+        p.front.authors[1].email.as_deref(),
+        Some("shop@violins.org")
+    );
+}
+
+#[test]
+fn a_sentence_about_the_author() {
+    let p = one(&format!(
+        "#text(24pt)[*Moss Is Not a Problem*]\n\n#text(11pt)[*Ann Bee*] \\ #text(8pt)[is a botanist at the Nordic Wetland Trust and gardens badly.]{BELOW}"
+    ));
+    assert_eq!(homes(&p, 0), ["Nordic Wetland Trust"]);
+    assert!(p.front.authors[0]
+        .note
+        .as_ref()
+        .is_some_and(|n| words(n).contains("gardens badly")));
+}
+
+#[test]
+fn two_scripts_for_one_person() {
+    let p = one(&format!(
+        "#text(20pt)[Honey and Thyme]\n#line(length: 40%)\n#stack(dir: ttb, spacing: 9pt, [Σπύρος Αγγελινάρας / _Spyros Angelinaras_ #super[α]], [Ann Bee #super[β]])\n\n#text(9pt)[#super[α] University of the Sea Islands, Nisaki \\ #super[β] North College, Oslo]{BELOW}"
+    ));
+    assert_eq!(
+        names(&p.front),
+        ["Σπύρος Αγγελινάρας (Spyros Angelinaras)", "Ann Bee"]
+    );
+    assert_eq!(homes(&p, 1), ["North College, Oslo"]);
+}
+
+#[test]
+fn a_table_of_versions_is_no_part_of_the_text() {
+    let p = one(&format!(
+        "#text(17pt)[*A Report on Grass*]\n\nAnn Bee, North College, Oslo\n\n#table(columns: 2, [v1 2025-03-02], [first version], [v2 2025-10-19], [more data]){BELOW}"
+    ));
+    assert!(
+        p.front.asides.iter().any(|a| a.contains("2025-10-19")),
+        "{:?}",
+        p.front.asides
+    );
+    assert!(!p
+        .body
+        .iter()
+        .any(|b| matches!(b, byetex_export::ir::Block::Table(_))));
+}
+
+#[test]
+fn addresses_in_a_table_of_marks() {
+    let p = one(&format!(
+        "#text(18pt)[*Why kettles whistle*]\n\n*Ann Bee* #super[1,†] , *Cid Dee* #super[2,†] and *Eva Fox* #super[2,\\*]\n\n#table(columns: 2, stroke: none, [#super[1]], [Acoustics Laboratory, North University, Oslo], [#super[2]], [South College, Lyon], [#super[\\*]], [Correspondence: eva\\@south.org], [#super[†]], [These authors contributed equally to this work.]){BELOW}"
+    ));
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee", "Eva Fox"]);
+    assert_eq!(homes(&p, 2), ["South College, Lyon"]);
+    assert!(p.front.authors[2].corresponding && p.front.authors[0].equal_contribution);
+    assert_eq!(p.front.authors[2].email.as_deref(), Some("eva@south.org"));
+}
+
+#[test]
+fn addresses_in_the_margin_before_the_names() {
+    let p = one(&format!(
+        "#set page(margin: (left: 6.5cm, right: 1.5cm, y: 2cm))\n#place(left, dx: -5.5cm, block(width: 4.8cm, text(7.5pt)[*Cite this:* \\ _Soft Things_, 2025, *3*, 12\n\n#super[a] Department of Foams, North University, UK. \\ #super[b] School of Bubbles, Cape Vincent, Canada.]))\n#text(16pt)[*The head on a beer*]\n\nAnn Bee,#super[a] and Cid Dee#super[a,b]{BELOW}"
+    ));
+    assert_eq!(homes(&p, 0), ["Department of Foams, North University, UK"]);
+    assert_eq!(homes(&p, 1).len(), 2);
+    assert!(p
+        .front
+        .asides
+        .iter()
+        .any(|a| a.contains("Soft Things") && a.contains("12")));
+}
+
+#[test]
+fn a_name_an_address_and_a_place_on_each_line() {
+    let p = one(&format!(
+        "#text(20pt)[*Sleeping cats*]\n\nAnn Bee (`ann@feline.org`), _Feline Institute, Beirut_ \\\nCid Dee (`cid@okl.org`), _Independent researcher, Malmö_{BELOW}"
+    ));
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+    assert_eq!(homes(&p, 1), ["Independent researcher, Malmö"]);
+    assert_eq!(p.front.authors[0].email.as_deref(), Some("ann@feline.org"));
+}
+
+#[test]
+fn places_by_family_name() {
+    let p = one(&format!(
+        "#text(20pt)[*Shadows*]\n\nDr. Ann Bee, Prof. Lotte van der Dee, PhD\n\n#text(8pt)[Bee: Faculty of Optics, Enugu University, Nigeria. van der Dee: Cycling Lab, Water University, The Netherlands.]{BELOW}"
+    ));
+    assert_eq!(
+        homes(&p, 0),
+        ["Faculty of Optics, Enugu University, Nigeria"]
+    );
+    assert_eq!(
+        homes(&p, 1),
+        ["Cycling Lab, Water University, The Netherlands"]
+    );
+}
+
+#[test]
+fn towns_in_brackets() {
+    let p = one("#align(center, text(16pt)[*Pigeons in a square*])\n#align(center)[_By_ Ann Bee (São Miguel), Cid Dee (Aarfluss) _and_ T. K. Raman (Madurai)]\n\n= One\nText.");
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee", "T. K. Raman"]);
+    assert_eq!(homes(&p, 0), ["São Miguel"]);
+}
+
+#[test]
+fn several_people_below_the_word_authors() {
+    let p = one("#grid(columns: (2fr, 1fr), [#text(24pt)[*Lost Gloves*]\n\nGloves are lost one at a time. This paper asks what the owner should do with the other one, and shows that a market for single gloves cannot exist.], [#set text(8pt)\n*Authors* \\ Ann Bee \\ _Glove Institute, Oslo_ \\ Cid Dee-Fox \\ _University of Lyon_\n\n*Series* \\ Discussion Paper 2026-04])\n\n= One\nText.");
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee-Fox"]);
+    assert_eq!(homes(&p, 0), ["Glove Institute, Oslo"]);
+    assert_eq!(homes(&p, 1), ["University of Lyon"]);
+    assert!(p
+        .front
+        .asides
+        .iter()
+        .any(|a| a.contains("Discussion Paper")));
+}
+
+#[test]
+fn a_table_of_people_with_its_head() {
+    let p = one(&format!(
+        "#text(9pt)[SHORT PAPER · Open Access]\n\n#text(20pt)[*Phantom Jams*]\n#table(columns: 4, [*Name*], [*Affiliation*], [*E-mail*], [*Role*], [Ann Bee], [Crowd Lab, Oslo], [ann\\@crowd.org], [Lead], [Cid Dee], [Dept. of Physics, South College], [cid\\@south.org], [Theory]){BELOW}"
+    ));
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+    assert_eq!(homes(&p, 1), ["Dept. of Physics, South College"]);
+    assert!(p.front.authors[1]
+        .note
+        .as_ref()
+        .is_some_and(|n| words(n).contains("Theory")));
+}
+
+#[test]
+fn short_names_in_a_note_are_the_same_people() {
+    let p = one(&format!(
+        "#text(17pt)[*Dogs*]\n\nAnneliese Bee · Kwabena Ofori-Dee{BELOW}\n#place(bottom, float: true)[#text(7.5pt)[✉ A. Bee \\ bee\\@dogs.org \\ K. Ofori-Dee \\ k.ofori\\@west.org]]"
+    ));
+    assert_eq!(names(&p.front), ["Anneliese Bee", "Kwabena Ofori-Dee"]);
+}
+
+#[test]
+fn an_english_title_without_a_telling_word() {
+    let p = one("#text(18pt)[Cisza w pociągach]\n\n#text(12pt)[Silence in Suburban Trains]\n\nAnn Bee, North College, Oslo\n\n*Streszczenie:* W pociągach pasażerowie rzadko rozmawiają, a artykuł opisuje, jak cisza powstaje.\n\n*Abstract:* Passengers of suburban trains seldom talk. The article describes how the silence comes about.\n\n= Wstęp\nTekst.");
+    assert!(p.front.subtitle.is_empty(), "{:?}", p.front.subtitle);
+    assert!(said(&p.front.abstract_).contains("Silence in Suburban Trains"));
+}
+
+#[test]
+fn a_citation_in_a_line_that_becomes_a_comment() {
+    let p = paper(&[
+        ("paper.typ", "#align(center)[#text(16pt)[*A Fine Title*]\n\nAnn Bee]\n\n#text(8pt)[Preprint. A shorter version has appeared as @bee2020.]\n\n*Abstract.* We looked at thirty bridges.\n\n= One\nText.\n#bibliography(\"r.bib\")"),
+        ("r.bib", "@article{bee2020, title={Short}, author={Bee, Ann}, journal={J}, year={2020}}"),
+    ]);
+    assert!(
+        p.front.asides.iter().any(|a| a.contains("[bee2020]")),
+        "{:?}",
+        p.front.asides
+    );
+}
+
+#[test]
+fn several_notes_of_one_author_at_elsevier() {
+    let mut p = one(&format!(
+        "#align(center)[#text(16pt)[*A Fine Title*]\n\nAnn Bee#footnote[Deceased.]#footnote[Now at the Old Museum, Oslo.], Cid Dee\n\nNorth College, Oslo]{BELOW}"
+    ));
+    p.front.authors[0].orcid = Some("0000-0000-2145-9930".into());
+    let tex = byetex_export::write::write(&p, find("elsevier").unwrap()).tex;
+    // The class keeps only the last of several.
+    assert!(tex.contains("\\fnref{fn1,fn2}"), "{tex}");
+}
+
+#[test]
+fn submitted_to_a_journal_is_no_date() {
+    let p = one(&format!(
+        "#text(18pt)[*Firms and Fog*]\n\nMs Ann Bee, Cid Dee\n\nNorth College, Oslo\n\nSubmitted to Journal of Fog 11 August 2026{BELOW}"
+    ));
+    assert!(p.front.history.is_empty(), "{:?}", p.front.history);
+    assert!(
+        p.front.asides.iter().any(|a| a.contains("Journal of Fog")),
+        "{:?}",
+        p.front
+    );
+    let tex = byetex_export::write::write(&p, find("ieee").unwrap()).tex;
+    assert!(!tex.contains("M. A. Bee"), "{tex}");
+}
+
+#[test]
+fn dates_and_marks_as_russian_journals_have_them() {
+    let p = one("#align(center)[*СНЕГ НА КРЫШАХ ТРАМВАЕВ*\n\n*© 2026 г. А. П. Лебяжьева#super[1], И. С. Громов#super[2]*\n\n_#super[1]Институт метеорологии, Верхнеозёрск, Россия_ \\\n_#super[2]Верхнеозёрский трамвайный парк, Верхнеозёрск, Россия_\n\nПоступила в редакцию 12.01.2026 г. \\ После доработки 03.03.2026 г. \\ Принята к публикации 15.03.2026 г.]\n\n*Аннотация.* Измерена скорость таяния снега на крышах 40 трамваев.\n\n= Введение\nСнег падает.");
+    assert_eq!(names(&p.front), ["А. П. Лебяжьева", "И. С. Громов"]);
+    assert_eq!(
+        homes(&p, 0),
+        ["Институт метеорологии, Верхнеозёрск, Россия"]
+    );
+    assert_eq!(
+        homes(&p, 1),
+        ["Верхнеозёрский трамвайный парк, Верхнеозёрск, Россия"]
+    );
+    assert_eq!(p.front.history.len(), 3, "{:?}", p.front.history);
+}
+
+#[test]
+fn sections_that_run_into_their_text_are_the_paper() {
+    let p = one("#align(center)[#text(16pt)[*Folding Umbrellas*]\n\nby\n\n#smallcaps[Ingeborg Bee] (Graz) and #smallcaps[Rashid Dee] (Kuwait City)]\n\n*Summary.* An umbrella with ribs can be folded in two ways, and the bound is sharp.\n\n*1. Introduction.* Umbrellas have ribs.\n\n*2. Proof.* By induction.\n\nIngeborg Bee \\\nInstitut für Geometrie, Technische Hochschule Graz, 8010 Graz, Austria \\\nbee\\@geo.org\n\nRashid Dee \\\nDepartment of Mathematics, Gulf College, Kuwait City, Kuwait \\\nrashid\\@gulf.org");
+    assert_eq!(names(&p.front), ["Ingeborg Bee", "Rashid Dee"]);
+    assert!(
+        homes(&p, 1).iter().any(|a| a.contains("Gulf College")),
+        "{:?}",
+        p.front
+    );
+    assert_eq!(p.front.authors[0].email.as_deref(), Some("bee@geo.org"));
+    let body: String = p.body.iter().map(|b| format!("{b:?}")).collect();
+    assert!(
+        body.contains("Umbrellas have ribs") && body.contains("By induction"),
+        "{body}"
+    );
+}
+
+#[test]
+fn what_follows_the_contact_in_a_column() {
+    let p = one(&format!(
+        "#place(left, dx: -2cm)[#block(width: 3cm)[#text(7pt)[*\\*Correspondence:* \\ Ann Bee \\ ann\\@x.org \\ \\ *Received:* 2 May 2026 \\ \\ *Citation:* \\ Bee A and Dee C (2026) Blue buses. Front. Bus. 3:77.]]]\n#text(20pt)[*Blue buses*]\n\n*Ann Bee#super[1]\\* and Cid Dee#super[1]*\n\n#text(8pt)[#super[1] Department of Zoology, North College, Oslo, Norway]{BELOW}"
+    ));
+    assert!(p.front.authors[0].corresponding && !p.front.authors[1].corresponding);
+    assert_eq!(p.front.history.len(), 1);
 }

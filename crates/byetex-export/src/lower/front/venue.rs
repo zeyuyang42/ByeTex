@@ -45,6 +45,16 @@ pub fn read(front: &mut Front) -> Vec<String> {
     for line in front.unplaced.iter().flat_map(lines) {
         note(&mut event, &plain(&line));
     }
+    front.asides.retain(|line| {
+        let rights = is_permission(line);
+        if rights {
+            dropped.push(line.clone());
+        }
+        !rights && !note(&mut event, line)
+    });
+    if note(&mut event, &plain(&front.date)) {
+        front.date.clear();
+    }
     if event != Event::default() {
         front.event = Some(event);
     }
@@ -116,6 +126,23 @@ fn note(event: &mut Event, text: &str) -> bool {
     let last = parts[at].split(' ').next_back().unwrap_or_default();
     set(&mut event.year, last);
     true
+}
+
+/// `EX '25, 4th Example Conference, Trondheim`, or only the name.
+pub fn named(event: &mut Event, text: &str) {
+    let line = squeeze(text).replace(['‘', '’'], "'");
+    let Some((short, rest)) = line.split_once(", ").filter(|(s, _)| is_short(s)) else {
+        event.name = text.to_string();
+        return;
+    };
+    event.short = short.to_string();
+    let place = rest.rsplit_once(", ").filter(|(name, place)| {
+        name.split(' ').count() > 2 && !place.contains(|c: char| c.is_ascii_digit())
+    });
+    event.name = place.map_or(rest, |(name, _)| name).to_string();
+    if let Some((_, place)) = place.filter(|_| event.place.is_empty()) {
+        event.place = place.to_string();
+    }
 }
 
 /// `CHI '25`

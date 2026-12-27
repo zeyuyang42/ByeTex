@@ -155,6 +155,8 @@ fn elsarticle(w: &mut Writer) -> String {
         if author.corresponding {
             name.push_str("\\corref{cor1}");
         }
+        // Of several `\fnref` the class prints only the last.
+        let mut signs = Vec::new();
         for note in behind {
             let n = match note {
                 Note::New(n, text) => {
@@ -163,7 +165,10 @@ fn elsarticle(w: &mut Writer) -> String {
                 }
                 Note::Again(n) => n,
             };
-            name.push_str(&format!("\\fnref{{fn{n}}}"));
+            signs.push(format!("fn{n}"));
+        }
+        if !signs.is_empty() {
+            name.push_str(&format!("\\fnref{{{}}}", signs.join(",")));
         }
         let marks = parts::marks(author);
         let marks = if marks.is_empty() {
