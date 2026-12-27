@@ -228,7 +228,12 @@ impl Writer<'_> {
 
     /// A table that runs over pages.
     pub(super) fn long_table(&mut self, table: &Table, fit: &Fit, caption: String) -> String {
-        self.need("longtable");
+        if self.journal.class == "apa7" {
+            // The class loads it only with an option of that name.
+            self.define("\\usepackage{longtable}");
+        } else {
+            self.need("longtable");
+        }
         let (spec, body) = self.rows(table, fit);
         let mut out = String::from("{");
         if let Some(size) = fit.size {

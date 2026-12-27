@@ -407,10 +407,13 @@ impl Writer<'_> {
         if env == "proof" && !ams {
             match self.journal.class {
                 "llncs" => body.push_str("\\qed"),
-                "mnras" | "spie" => self.define(
-                    "\\renewenvironment{proof}[1][Proof]\n  \
-                     {\\par\\noindent\\textit{#1.} }{\\hspace*{\\fill}$\\square$\\par}",
-                ),
+                "mnras" | "spie" => {
+                    self.need("amssymb");
+                    self.define(
+                        "\\renewenvironment{proof}[1][Proof]\n  \
+                         {\\par\\noindent\\textit{#1.} }{\\hspace*{\\fill}$\\square$\\par}",
+                    );
+                }
                 _ => {}
             }
         }

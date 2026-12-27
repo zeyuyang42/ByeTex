@@ -101,6 +101,15 @@ impl Writer<'_> {
                 let body = self.blocks(body);
                 self.held_notes = held;
                 self.in_argument = outer;
+                let body = if self.notes_take_paragraphs() {
+                    body.trim().to_string()
+                } else {
+                    // `\par` would end the command's argument.
+                    body.trim()
+                        .replace("\n\n", "\n\\endgraf\n")
+                        .replace("\\par\n", "\\endgraf\n")
+                        .replace("\\par\\", "\\endgraf\\")
+                };
                 if self.in_float || self.in_table {
                     // LaTeX loses the text of notes in floats and tables.
                     let label = label.as_ref().map(|l| self.label(l));
