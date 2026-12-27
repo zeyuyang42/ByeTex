@@ -93,6 +93,8 @@ pub enum Block {
         body: Inlines,
         label: Option<String>,
         numbered: bool,
+        /// The author's number, level by level; empty when there is none.
+        count: Vec<u64>,
     },
     /// Everything after this is an appendix.
     AppendixStart,
@@ -413,6 +415,9 @@ pub enum Inline {
     Emph(Inlines),
     SmallCaps(Inlines),
     Underline(Inlines),
+    Overline(Inlines),
+    /// Set at an angle, in degrees counted against the clock.
+    Turned(i32, Inlines),
     Strike(Inlines),
     Sub(Inlines),
     Super(Inlines),

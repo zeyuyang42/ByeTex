@@ -240,6 +240,8 @@ pub fn clean(body: &mut Inlines) {
             | Inline::Emph(b)
             | Inline::SmallCaps(b)
             | Inline::Underline(b)
+            | Inline::Overline(b)
+            | Inline::Turned(_, b)
             | Inline::Colored(_, b) => clean(b),
             _ => {}
         }

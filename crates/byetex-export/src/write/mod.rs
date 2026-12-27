@@ -58,6 +58,10 @@ pub struct Writer<'a> {
     refers_to_sections: bool,
     /// The lowest level of heading among them.
     deepest_section: usize,
+    /// Section numbers as LaTeX will count them.
+    counts: [u64; 3],
+    /// Some text has a long part that cannot be broken.
+    stiff: bool,
     /// Labels that running text points at.
     targets: HashSet<String>,
     /// What stands before the text being printed, when that is a part of a
@@ -180,6 +184,8 @@ impl<'a> Writer<'a> {
             equation_numbers: Default::default(),
             refers_to_sections: false,
             deepest_section: 0,
+            counts: [0; 3],
+            stiff: false,
             targets: HashSet::new(),
             before: None,
             cited_later: false,

@@ -56,6 +56,8 @@ pub struct Ctx<'a, 'e> {
     /// Elements whose start tag sat just before the current paragraph.
     pub open: Vec<Content>,
     pub in_appendix: bool,
+    /// What the section counter showed before the first appendix.
+    pub before_appendix: u64,
     /// Hash of already drawn pictures → asset index.
     pub drawn: HashMap<u128, usize>,
     /// Shapes met so far, to tell a drawing from text.
@@ -135,6 +137,7 @@ pub fn document(
         base: Look::default(),
         open: Vec::new(),
         in_appendix: false,
+        before_appendix: 0,
         drawn: HashMap::new(),
         seen: figure::Seen::default(),
         figures: 0,

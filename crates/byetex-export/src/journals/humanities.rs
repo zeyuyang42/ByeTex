@@ -254,7 +254,7 @@ fn imprint(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
     let short = parts::short_title(w, 50).map_or(String::new(), |s| format!("[{s}]"));
-    let mut out = format!("\\title{short}{{{}}}\n", parts::title(w));
+    let mut out = format!("\\title{short}{{\\hspace{{0pt}}{}}}\n", parts::title(w));
     let names: Vec<String> = front.authors.iter().map(|a| w.name(&a.name)).collect();
     let short = parts::short_authors(w);
     out.push_str(&format!(

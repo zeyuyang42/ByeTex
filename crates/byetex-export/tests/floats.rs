@@ -466,3 +466,35 @@ fn a_figure_placed_across_the_page_is_wide() {
     let out = run("#set page(columns: 2)\n= One\nWords.\n#place(top, scope: \"parent\", float: true)[#figure(image(\"a.png\"), caption: [Teaser.])]");
     has(&out, &["\\begin{figure*}"]);
 }
+
+#[test]
+fn long_formulas_in_the_text_get_looser_lines() {
+    let out = run("Then $alpha + beta (x_1 + x_2 + x_3 + x_4 + x_5 + x_6 + x_7)$ holds.");
+    has(&out, &["\\setlength{\\emergencystretch}"]);
+    let out = run("Then $x$ holds.");
+    lacks(&out, &["emergencystretch"]);
+}
+
+#[test]
+fn pictures_fill_their_boxes() {
+    let out = run("An icon #box(height: 10pt, image(\"a.png\")) here.\n\n\
+         #figure(box(width: 40%, image(\"b.png\", width: 100%)), caption: [B])");
+    has(&out, &["\\includegraphics[width=10.0bp]{figures/a.png}"]);
+    lacks(&out, &["\\includegraphics[width=\\linewidth]"]);
+}
+
+#[test]
+fn numbers_in_a_column_of_their_own_go() {
+    let out = run(
+        "#figure(kind: \"algorithm\", supplement: [Algorithm], caption: [Search],\n\
+         grid(columns: 2, align(right, text(0.8em)[1]), align(left)[*while* $b != 0$ *do*],\n\
+         align(right, text(0.8em)[2]), pad(left: 1em, align(left)[halve $b$])))",
+    );
+    has(
+        &out,
+        &[
+            "\\begin{algorithmic}[1]\n\\State \\textbf{while}",
+            "\\State \\hspace{1.5em}halve $b$\n\\end{algorithmic}",
+        ],
+    );
+}

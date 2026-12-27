@@ -1,11 +1,14 @@
 //! Tables and grids.
 
 use typst::diag::SourceResult;
-use typst::foundations::{Content, Packed, Resolve, Smart, StyleChain};
+use typst::foundations::{Content, Packed, Resolve, SequenceElem, Smart, StyleChain, StyledElem};
 use typst::introspection::SplitLocator;
 use typst::layout::resolve::{Cell, CellGrid, Entry, LinePosition};
-use typst::layout::{Dir, FixAlignment, FixedAlignment, GridCell, GridElem, Sizing};
+use typst::layout::{
+    Dir, FixAlignment, FixedAlignment, GridCell, GridElem, HElem, PadElem, Sizing, Spacing,
+};
 use typst::model::{TableCell, TableElem};
+use typst::text::{SpaceElem, TextElem};
 use typst::visualize::{Color, Paint};
 
 use super::{algorithm, figure, Ctx};
@@ -127,13 +130,32 @@ fn cells(
                     }),
                     Smart::Auto => None,
                 });
+            let mut body = ctx.blocks(&cell_body(cell), locator, styles)?;
+            let words = body.iter_mut().find_map(|b| match b {
+                // Not one of our own marks.
+                Block::Par(p) if !matches!(p.as_slice(), [Inline::Anchor(_)]) => Some(p),
+                _ => None,
+            });
+            if let (Some(cell), Some(text)) = (cell.body.to_packed::<TableCell>(), words) {
+                // Rows that belong to the one above are often set in.
+                let halves = (indent(&cell.body, styles) * 2.0).round().min(8.0) as usize;
+                if halves > 0 && !matches!(align, Some(ir::Align::Center | ir::Align::Right)) {
+                    let mut gap = "\u{2003}".repeat(halves / 2);
+                    gap.push_str(["", "\u{2002}"][halves % 2]);
+                    if let Some(Inline::Text(t)) = text.first_mut() {
+                        let own = |c: char| c.is_whitespace() || c == super::front::text::GAP;
+                        *t = t.trim_start_matches(own).to_string();
+                    }
+                    text.insert(0, Inline::Text(gap));
+                }
+            }
             row.cells.push(ir::Cell {
                 x,
                 colspan: cell.colspan.get(),
                 rowspan: cell.rowspan.get(),
                 align,
                 fill: cell.fill.as_ref().and_then(color),
-                body: ctx.blocks(&cell_body(cell), locator, styles)?,
+                body,
             });
         }
         table.rows.push(row);
@@ -158,6 +180,36 @@ fn cells(
             .or_else(|| common_align(&table.rows, x));
     }
     Ok(table)
+}
+
+/// How far, in ems, a cell's text starts from the edge.
+fn indent(body: &Content, styles: StyleChain) -> f64 {
+    let size = styles.resolve(TextElem::size).to_pt().max(1.0);
+    if let Some(gap) = body.to_packed::<HElem>() {
+        match gap.amount {
+            Spacing::Rel(rel) => rel.abs.resolve(styles).to_pt() / size,
+            Spacing::Fr(_) => 0.0,
+        }
+    } else if let Some(pad) = body.to_packed::<PadElem>() {
+        pad.left.get(styles).abs.resolve(styles).to_pt() / size
+    } else if let Some(styled) = body.to_packed::<StyledElem>() {
+        indent(&styled.child, styles)
+    } else if let Some(all) = body.to_packed::<SequenceElem>() {
+        let mut total = 0.0;
+        for child in &all.children {
+            if child.is::<SpaceElem>() {
+                continue;
+            }
+            let more = indent(child, styles);
+            total += more;
+            if !child.is::<HElem>() {
+                break;
+            }
+        }
+        total
+    } else {
+        0.0
+    }
 }
 
 /// The alignment most cells of a column have.
@@ -413,6 +465,9 @@ fn pseudocode_rows(table: ir::Table, out: &mut Vec<Block>) {
         let mut more = Vec::new();
         for (i, cell) in row.cells.into_iter().enumerate() {
             let mut body = cell.body;
+            while let [Block::Align(_, inner)] = &mut body[..] {
+                body = std::mem::take(inner);
+            }
             if i == 0 && body.is_empty() {
                 continue;
             }

@@ -515,6 +515,8 @@ pub fn words_inline(body: &[Inline]) -> usize {
             | Inline::Emph(b)
             | Inline::SmallCaps(b)
             | Inline::Underline(b)
+            | Inline::Overline(b)
+            | Inline::Turned(_, b)
             | Inline::Highlight(b)
             | Inline::Quoted(b)
             | Inline::Colored(_, b)

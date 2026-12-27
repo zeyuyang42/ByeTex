@@ -188,6 +188,8 @@ pub fn text_of(inlines: &[Inline]) -> String {
             | Inline::Emph(b)
             | Inline::SmallCaps(b)
             | Inline::Underline(b)
+            | Inline::Overline(b)
+            | Inline::Turned(_, b)
             | Inline::Strike(b)
             | Inline::Sub(b)
             | Inline::Super(b)

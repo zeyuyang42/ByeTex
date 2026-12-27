@@ -364,3 +364,9 @@ fn french_marks_stay_with_their_word() {
     );
     has(&tex, &["Il dit «~oui~»~; et $x$~: non~!"]);
 }
+
+#[test]
+fn a_line_over_text_stays() {
+    let out = run("ieee", "The mean #overline[AB] of both.");
+    has(&out.tex, &["$\\overline{\\mbox{AB}}$"]);
+}
