@@ -117,8 +117,8 @@ static STYLED: LazyLock<HashMap<char, (char, MathStyle)>> = LazyLock::new(|| {
 
 pub fn glyph(c: char, style: MathStyle) -> Glyph {
     let (c, style) = match STYLED.get(&c) {
-        Some(&(base, style)) => (base, style),
-        None => (c, style),
+        Some(&(base, own)) if base != c => (base, own),
+        _ => (c, style),
     };
     if let Some(letter) = letter(c, style) {
         return Glyph::Letter(letter);
@@ -133,13 +133,11 @@ pub fn glyph(c: char, style: MathStyle) -> Glyph {
     }
 }
 
-/// Characters of running text that every LaTeX font has or `\text` can take.
+/// Characters of running text that the standard LaTeX fonts have. Letters of
+/// other scripts are drawn: no maths font has them.
 fn is_texty(c: char) -> bool {
-    matches!(c,
-        '\u{a1}'..='\u{24f}' | '\u{370}'..='\u{52f}' | '\u{1e00}'..='\u{1fff}'
-        | '\u{2010}'..='\u{2027}' | '\u{2030}'..='\u{2031}' | '\u{2039}'..='\u{203f}'
-        | '\u{20a0}'..='\u{20bf}' | '\u{3000}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}'
-        | '\u{ac00}'..='\u{d7af}' | '\u{ff00}'..='\u{ffef}' | '℃' | '℉' | '№' | '™' | '℠')
+    matches!(c, '\u{a1}'..='\u{17e}' | '\u{218}'..='\u{21b}')
+        || "–—‘’‚“”„‹›‰‱※№™℠℃€₡₦₩₫₱".contains(c)
 }
 
 /// Characters that LaTeX writes as a sub- or superscript.
@@ -235,6 +233,8 @@ fn letter(c: char, style: MathStyle) -> Option<Letter> {
         'ı' => "\\imath",
         'ȷ' => "\\jmath",
         'ϝ' | 'Ϝ' => "\\digamma",
+        '∂' => "\\partial",
+        '∇' => "\\nabla",
         _ => return None,
     };
     make(alphabet, false, tex)
@@ -296,9 +296,9 @@ const GREEK_LOWER: &[(char, &str, &str)] = &[
     ('π', "\\pi", "\\uppi"),
     ('ϖ', "\\varpi", "\\upvarpi"),
     ('ρ', "\\rho", "\\uprho"),
-    ('ϱ', "\\varrho", "\\upvarrho"),
+    ('ϱ', "\\varrho", ""),
     ('σ', "\\sigma", "\\upsigma"),
-    ('ς', "\\varsigma", "\\upvarsigma"),
+    ('ς', "\\varsigma", ""),
     ('τ', "\\tau", "\\uptau"),
     ('υ', "\\upsilon", "\\upupsilon"),
     ('φ', "\\varphi", "\\upvarphi"),
@@ -473,7 +473,7 @@ const SYMBOLS: &[(char, &str)] = &[
     ('[', "["),
     ('\\', "\\backslash"),
     (']', "]"),
-    ('^', "\\wedge"),
+    ('^', "\\text{\\textasciicircum}"),
     ('_', "\\_"),
     ('`', "\\text{`}"),
     ('{', "\\{"),
@@ -521,13 +521,11 @@ const SYMBOLS: &[(char, &str)] = &[
     ('⌟', "\\lrcorner"),
     ('⟦', "\\llbracket"),
     ('⟧', "\\rrbracket"),
-    ('⟮', "\\bigl\\lgroup"),
-    ('⟯', "\\bigr\\rgroup"),
     (' ', "\\ "),
     ('⎰', "\\lmoustache"),
     ('⎱', "\\rmoustache"),
-    ('⟅', "\\lbag"),
-    ('⟆', "\\rbag"),
+    ('⟅', "\\mathopen{\\lbag}"),
+    ('⟆', "\\mathclose{\\rbag}"),
     ('⦇', "\\llparenthesis"),
     ('⦈', "\\rrparenthesis"),
     // Letter-likes.
@@ -653,6 +651,7 @@ const SYMBOLS: &[(char, &str)] = &[
     ('·', "\\cdot"),
     ('⋅', "\\cdot"),
     ('∘', "\\circ"),
+    ('⚬', "\\circ"),
     ('•', "\\bullet"),
     ('∙', "\\bullet"),
     ('⋆', "\\star"),
@@ -706,7 +705,7 @@ const SYMBOLS: &[(char, &str)] = &[
     ('≀', "\\wr"),
     ('⨿', "\\amalg"),
     ('⊺', "\\intercal"),
-    ('⅋', "\\bindnasrepma"),
+    ('⅋', "\\mathbin{\\bindnasrepma}"),
     ('⫴', "\\interleave"),
     ('⫽', "\\sslash"),
     ('⫾', "\\talloblong"),
@@ -863,8 +862,6 @@ const SYMBOLS: &[(char, &str)] = &[
     ('⫆', "\\supseteqq"),
     ('⫋', "\\subsetneqq"),
     ('⫌', "\\supsetneqq"),
-    ('⪿', "\\subsetplus"),
-    ('⫀', "\\supsetplus"),
     ('⋐', "\\Subset"),
     ('⋑', "\\Supset"),
     ('⊏', "\\sqsubset"),

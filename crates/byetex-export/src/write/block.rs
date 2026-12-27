@@ -22,9 +22,18 @@ impl Writer<'_> {
                 }
                 out.push_str("\\begin{subequations}\n");
             }
+            // An equation is a part of its paragraph; other things are not.
+            if out.ends_with('\n') && !out.ends_with("\n\n") && !matches!(block, Block::Par(_)) {
+                out.push('\n');
+            }
             self.block(block, &mut out);
             if runs.iter().any(|r| r.1 == i) {
-                out.push_str("\\end{subequations}\n");
+                let gap = out.ends_with("\n\n");
+                out.truncate(out.trim_end().len());
+                out.push_str("\n\\end{subequations}\n");
+                if gap {
+                    out.push('\n');
+                }
             }
         }
         out

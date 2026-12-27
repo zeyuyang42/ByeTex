@@ -4,11 +4,14 @@ use codex::styling::{MathStyle, MathVariant};
 use typst::diag::SourceResult;
 use typst::foundations::{Content, NativeElement, Packed, Resolve, StyleChain, SymbolElem};
 use typst::introspection::{MetadataElem, SplitLocator, TagElem};
-use typst::layout::{BoxElem, HElem, HideElem, Rel, Spacing};
+use typst::layout::{BoxElem, Em, HElem, HideElem, Rel, Spacing};
 use typst::math::*;
 use typst::model::{EmphElem, FootnoteElem, LinkElem, RefElem, StrongElem};
 use typst::routines::{Arenas, RealizationKind};
-use typst::text::{LinebreakElem, RawElem, SpaceElem, TextElem};
+use typst::text::{
+    BottomEdge, BottomEdgeMetric, LinebreakElem, RawElem, SpaceElem, TextElem, TextSize, TopEdge,
+    TopEdgeMetric,
+};
 use typst::utils::default_math_class;
 use typst::visualize::RectElem;
 use typst_html::HtmlElem;
@@ -123,6 +126,8 @@ pub fn close(raw: Vec<Raw>, around: Env) -> Group {
         ),
         len: 1,
         dangling: false,
+        open: false,
+        after_tall: false,
         only: None,
         breaks: Vec::new(),
     }
@@ -146,12 +151,19 @@ impl Row {
                 out.push_str(if tight { " &" } else { " & " });
             }
             out.push_str(&cell.tex);
+            // `x = & y`: TeX would set `=` without its right-hand space.
+            if cell.open && i % 2 == 0 && i + 1 < self.cells.len() {
+                out.push_str("{}");
+            }
         }
         out.trim().to_string()
     }
 
     pub fn width(&self) -> f32 {
-        self.cells.iter().map(|c| c.extent.width).sum()
+        let signs = self.cells.iter().skip(1).filter(|c| c.dangling).count();
+        let cells: f32 = self.cells.iter().map(|c| c.extent.width).sum();
+        // The room before the `=` in `x &= y`.
+        cells + 0.5 * signs as f32
     }
 
     pub fn is_empty(&self) -> bool {
@@ -161,19 +173,43 @@ impl Row {
 
 /// Splits pieces at line breaks and alignment points.
 pub fn split(raw: Vec<Raw>, around: Env) -> Vec<Row> {
+    split_cells(raw, around, false)
+}
+
+/// `apart`: columns have room between them, so that no space is needed there.
+pub fn split_cells(raw: Vec<Raw>, around: Env, apart: bool) -> Vec<Row> {
     let mut rows = Vec::new();
     let mut row = Row::default();
     let mut cell = Vec::new();
+    let mut spaced = false;
     for piece in raw {
         match piece {
             Raw::Break => {
                 row.cells.push(finish(std::mem::take(&mut cell), around));
                 rows.push(std::mem::take(&mut row));
             }
-            Raw::Align => row.cells.push(finish(std::mem::take(&mut cell), around)),
+            Raw::Align => {
+                spaced = !apart && matches!(cell.last(), Some(Raw::Space));
+                row.cells.push(finish(std::mem::take(&mut cell), around));
+            }
             Raw::Label(label) => row.label = Some(label),
             Raw::Marker => row.marked = true,
-            other => cell.push(other),
+            mut other => {
+                // `x &"if" y` keeps its space.
+                if let (true, true, Raw::Item(item)) = (spaced, cell.is_empty(), &mut other) {
+                    if let Body::Text { before, .. } = &mut item.body {
+                        // Pairs of columns stand apart anyway.
+                        *before = row.cells.len() % 2 == 1
+                            && row.cells.last().is_some_and(|c| c.len > 0 && !c.open);
+                    }
+                }
+                if !matches!(other, Raw::Space) {
+                    spaced = false;
+                }
+                if !(cell.is_empty() && matches!(other, Raw::Space)) {
+                    cell.push(other);
+                }
+            }
         }
     }
     row.cells.push(finish(cell, around));
@@ -291,7 +327,7 @@ fn element(
         tex.push_str(&format!("{{{}}}", body.tex));
         let mut extent = body.extent;
         extent.width += 0.85 * unit;
-        extent.up += 0.15 * unit;
+        extent.up += 0.2 * unit;
         push(out, tex, MathClass::Normal, styles, extent);
     } else if let Some(elem) = elem.to_packed::<AccentElem>() {
         accent(ctx, elem, locator, styles, out)?;
@@ -622,6 +658,21 @@ fn symbol(
                     item.spaced = false;
                     let class = default_math_class(c).unwrap_or(MathClass::Normal);
                     classify(item, c, class);
+                    item.native = Native::Beside;
+                    let command = match class {
+                        MathClass::Relation => "\\mathrel",
+                        MathClass::Binary | MathClass::Vary => "\\mathbin",
+                        MathClass::Opening => "\\mathopen",
+                        MathClass::Closing => "\\mathclose",
+                        MathClass::Large => {
+                            item.native = Native::Operator(true);
+                            "\\mathop"
+                        }
+                        _ => "",
+                    };
+                    if !command.is_empty() {
+                        item.body = Body::Tex(format!("{command}{{{}}}", item.tex()));
+                    }
                 }
             }
         }
@@ -725,7 +776,8 @@ fn letter_extent(c: char, item: &Item, unit: f32) -> Extent {
     let (width, up, down) = match c {
         'i' | 'l' | 'j' | '!' | '\'' | '(' | ')' | '[' | ']' | '|' => (0.36, 0.75, 0.25),
         ',' | '.' | ';' | ':' | '⋅' | '·' => (0.28, 0.45, 0.2),
-        'm' | 'w' => (0.8, 0.45, 0.0),
+        '…' | '⋯' | '⋱' => (1.25, 0.45, 0.0),
+        'm' | 'w' | 'ω' | 'π' | 'ψ' | 'φ' => (0.74, 0.45, 0.0),
         'M' | 'W' => (0.97, 0.7, 0.0),
         'A'..='Z' => (0.74, 0.7, 0.0),
         'b' | 'd' | 'f' | 'h' | 'k' | 't' => (0.5, 0.7, 0.05),
@@ -790,6 +842,8 @@ fn text(ctx: &mut Ctx, content: &str, styles: StyleChain, out: &mut Out) {
                 if item.symbol.and_then(symbols::raised).is_none() {
                     item.symbol = None;
                 }
+                // `5 "m"` keeps its space.
+                item.spaced = one;
                 out.push(Raw::Item(Box::new(item)));
             }
             return;
@@ -808,15 +862,17 @@ fn text(ctx: &mut Ctx, content: &str, styles: StyleChain, out: &mut Out) {
         if !plain {
             let mut tex = String::new();
             let mut alphabet = Alphabet::Default;
+            let mut heavy = false;
             for c in content.chars() {
                 if let Glyph::Letter(l) = symbols::glyph(c, style_of(styles, c, italic)) {
                     alphabet = l.alphabet;
+                    heavy = l.bold;
                 }
                 tex.push(c);
             }
             item.body = Body::Letters {
                 alphabet,
-                bold: false,
+                bold: heavy,
                 tex,
             };
         }
@@ -855,7 +911,7 @@ fn words(ctx: &mut Ctx, content: &str) -> String {
     let mut run = String::new();
     for c in content.chars() {
         let sign = !c.is_ascii() && !c.is_alphabetic();
-        match symbols::symbol(c).filter(|_| sign) {
+        match symbols::symbol(c).filter(|tex| sign && !tex.starts_with("\\text")) {
             Some(sign) => {
                 out.push_str(&plain_words(ctx, &std::mem::take(&mut run)));
                 out.push_str(&format!("${sign}$"));
@@ -1003,7 +1059,7 @@ fn stacked(num: &Group, den: &[Group], unit: f32) -> Extent {
     }
     let shift = if unit < 1.0 { 0.4 } else { 0.55 } * unit;
     Extent::new(
-        num.extent.width.max(below.width) + 0.24 * unit,
+        num.extent.width.max(below.width) + 0.3 * unit,
         shift + num.extent.down + num.extent.up,
         shift + below.up + below.down - 0.1,
     )
@@ -1450,6 +1506,13 @@ fn scripts(
     let sup = tr.is_some() || primes > 0;
     let sub = br.is_some();
     if sup || sub {
+        // The star changes nothing in running text, but survives a move into a
+        // display.
+        if let (false, Limits::Display, Body::Operator { tex: name, .. }) =
+            (display, &item.limits, &item.body)
+        {
+            tex = format!("\\operatorname*{{{name}}}");
+        }
         // `x^2` cannot take another superscript as it is.
         if (sup && item.scripts.0) || (sub && item.scripts.1) || item.native == Native::Stacked {
             tex = format!("{{{tex}}}");
@@ -1697,7 +1760,8 @@ pub fn fenced(
     glue(&mut tex, &body.tex, true);
     tex.push_str(&format!(" \\right{r}"));
     let mut extent = body.extent;
-    extent.width += 1.0 * unit;
+    // Brackets get wider as they grow, and `\left … \right` adds room.
+    extent.width += (0.5 + 0.35 * (extent.up + extent.down)).min(1.9);
     let mut item = made(tex, MathClass::Normal, styles, extent);
     if open.is_some() {
         item.class = MathClass::Opening;
@@ -1769,24 +1833,18 @@ fn flat(open: Option<Raw>, mut raw: Vec<Raw>, shut: Option<Raw>, out: &mut Out) 
     let paired = symbol(&open).is_some();
     out.extend(side(open, true));
 
-    // One bar with room on both sides separates: `{x | x > 0}`, `P(A | B)`.
-    let bars: Vec<usize> = (0..raw.len())
-        .filter(|&i| {
-            raw[i]
-                .item()
-                .is_some_and(|b| b.symbol == Some('|') && b.scripts == (false, false))
-        })
-        .collect();
-    for &i in &bars {
-        let spaced =
-            i > 0 && matches!(raw[i - 1], Raw::Space) && matches!(raw.get(i + 1), Some(Raw::Space));
-        if let Raw::Item(item) = &mut raw[i] {
-            if item.middle || (paired && bars.len() == 1 && spaced) {
+    for piece in &mut raw {
+        if let Raw::Item(item) = piece {
+            if item.middle {
                 item.body = Body::Tex("\\mid".into());
                 item.class = MathClass::Relation;
                 item.rclass = MathClass::Relation;
+                item.symbol = None;
             }
         }
+    }
+    if paired {
+        separators(&mut raw);
     }
     out.append(&mut raw);
     out.extend(side(shut, false));
@@ -1918,9 +1976,19 @@ fn draw(
     styles: StyleChain,
     out: &mut Out,
 ) -> SourceResult<()> {
-    let equation = elem
-        .is::<SymbolElem>()
-        .then(|| EquationElem::new(elem.clone()).pack());
+    // A symbol has to be drawn whole, also below the line, and in its size.
+    let symbol = elem.to_packed::<SymbolElem>();
+    let unit = scale(styles.get(EquationElem::size));
+    let equation = symbol.map(|_| {
+        EquationElem::new(elem.clone())
+            .pack()
+            .set(TextElem::size, TextSize(Em::new(unit.into()).into()))
+            .set(TextElem::top_edge, TopEdge::Metric(TopEdgeMetric::Bounds))
+            .set(
+                TextElem::bottom_edge,
+                BottomEdge::Metric(BottomEdgeMetric::Bounds),
+            )
+    });
     let content = equation.as_ref().unwrap_or(elem);
     if let Some(graphic) = crate::lower::graphic::draw(ctx, content, styles, locator)? {
         let width = match graphic.width {
@@ -1928,10 +1996,13 @@ fn draw(
             _ => 2.0,
         };
         let height = 1.0;
-        let tex = format!(
-            "\\vcenter{{\\hbox{{{}}}}}",
-            part(ctx, vec![Inline::Graphic(graphic)])
-        );
+        let picture = part(ctx, vec![Inline::Graphic(graphic)]);
+        let letter = symbol.is_some_and(|s| s.text.chars().all(char::is_alphanumeric));
+        let tex = if letter {
+            format!("\\hbox{{{picture}}}")
+        } else {
+            format!("\\vcenter{{\\hbox{{{picture}}}}}")
+        };
         let mut item = made(
             tex,
             MathClass::Normal,

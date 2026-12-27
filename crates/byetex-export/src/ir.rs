@@ -170,6 +170,8 @@ pub struct Equation {
     pub number: Option<String>,
     /// Every row carries its own number, see [`EquationRow::numbered`].
     pub per_row: bool,
+    /// What follows starts a new paragraph.
+    pub ends_par: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -183,8 +185,17 @@ pub struct EquationRow {
     pub number: Option<String>,
     /// Estimated width in thousandths of an em.
     pub width: u32,
+    /// What stands between the `&`s.
+    pub cells: Vec<EquationCell>,
     /// Where the row may be broken if it is too long for the column.
     pub breaks: Vec<Break>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EquationCell {
+    pub width: u32,
+    /// Starts with a relation or an operator.
+    pub sign: bool,
 }
 
 /// A place in a formula where a line may end.
@@ -207,6 +218,8 @@ pub enum BreakKind {
     Relation,
     /// Before `+`, `-`, …
     Binary,
+    /// Between two factors.
+    Factor,
     /// Before an operator inside brackets.
     Inner,
 }

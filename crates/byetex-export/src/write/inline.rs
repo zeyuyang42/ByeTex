@@ -269,6 +269,8 @@ impl Writer<'_> {
                     gap(close.starts_with('\'') && body.ends_with('\'')),
                 ));
             }
+            // `$$` would open a display.
+            Inline::Math(tex) if tex.trim().is_empty() => {}
             Inline::Math(math) => {
                 let math = &self.math(math);
                 if !math.trim().is_empty() {

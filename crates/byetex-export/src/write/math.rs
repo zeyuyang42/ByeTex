@@ -8,6 +8,7 @@ const PACKAGES: &[(&str, &str, &[&str])] = &[
     ("mathrsfs", "", &["mathscr"]),
     ("cancel", "", &["cancel", "bcancel", "xcancel"]),
     ("nicefrac", "", &["nicefrac"]),
+    ("adjustbox", "", &["adjustbox"]),
     ("xcolor", "", &["textcolor"]),
     ("pifont", "", &["ding"]),
     ("yhmath", "", &["wideparen"]),
@@ -77,8 +78,6 @@ const PACKAGES: &[(&str, &str, &[&str])] = &[
             "sslash",
             "talloblong",
             "bigsqcap",
-            "subsetplus",
-            "supsetplus",
             "mapsfrom",
             "longmapsfrom",
             "Mapsto",
@@ -215,6 +214,7 @@ impl Writer<'_> {
                 let room = if numbered { limit - NUMBER } else { limit };
                 match broken(row, room) {
                     Some(lines) => (surround("split", &lines), "equation"),
+                    None if row.width > room => (shrunk(&row.tex), "equation"),
                     None => (row.tex.clone(), "equation"),
                 }
             }
@@ -225,7 +225,18 @@ impl Writer<'_> {
                     1 => "split",
                     _ => "aligned",
                 };
-                if numbered {
+                let total: u32 = (0..=columns)
+                    .filter_map(|c| {
+                        let cells = rows.iter().filter_map(|r| r.cells.get(c));
+                        cells.map(|c| c.width).max()
+                    })
+                    .sum();
+                let wide = columns > 1 && total > limit * 19 / 20;
+                if let Some(lines) = wide.then(|| stacked(rows, limit)).flatten() {
+                    (surround("split", &lines), "equation")
+                } else if wide {
+                    (shrunk(&surround(inner, &lines)), "equation")
+                } else if numbered {
                     (surround(inner, &lines), "equation")
                 } else {
                     let env = if columns == 0 { "gather" } else { "align" };
@@ -241,6 +252,9 @@ impl Writer<'_> {
         out.push_str(&format!(
             "\\begin{{{env}{star}}}{head}\n{body}\n\\end{{{env}{star}}}\n"
         ));
+        if eq.ends_par {
+            out.push('\n');
+        }
     }
 
     /// Rows with numbers of their own.
@@ -248,11 +262,7 @@ impl Writer<'_> {
         let columns = eq.rows.iter().map(|r| points(&r.tex)).max().unwrap_or(0);
         let mut label = eq.label.clone();
         // `(1a)`, `(1b)`, …
-        let letters = eq
-            .rows
-            .iter()
-            .filter(|r| r.numbered)
-            .all(|r| r.number.as_deref().and_then(sub_number).is_some());
+        let letters = lettered(eq);
         let mut lines = Vec::new();
         for row in &eq.rows {
             let mut parts = match columns {
@@ -287,6 +297,9 @@ impl Writer<'_> {
             text = format!("\\begin{{subequations}}{label}\n{text}\\end{{subequations}}\n");
         }
         out.push_str(&text);
+        if eq.ends_par {
+            out.push('\n');
+        }
     }
 
     fn tag(&mut self, tag: &str) -> String {
@@ -309,6 +322,10 @@ impl Writer<'_> {
         seen.blocks(&self.paper.body);
         let numbering = seen.decide();
         self.equation_numbers = numbering;
+        for (whole, row) in seen.shared {
+            let row = self.label(&row);
+            self.labels.insert(whole, row);
+        }
         if let Some(level) = numbering.main {
             let within = if level == 1 { "section" } else { "subsection" };
             self.define(&format!("\\numberwithin{{equation}}{{{within}}}"));
@@ -335,10 +352,15 @@ impl Writer<'_> {
 }
 
 /// Room for a formula, in thousandths of an em.
-const COLUMN: u32 = 25_000;
-const PAGE: u32 = 36_000;
+const COLUMN: u32 = 24_400;
+const PAGE: u32 = 34_000;
 /// Room for the number next to it.
 const NUMBER: u32 = 2_500;
+
+/// The last resort for a formula that is too wide and has no place to break.
+fn shrunk(tex: &str) -> String {
+    format!("\\adjustbox{{max width=0.92\\columnwidth}}{{%\n$\\displaystyle {tex}$}}")
+}
 
 /// Names of the commands in a piece of LaTeX.
 fn commands(tex: &str) -> Vec<&str> {
@@ -395,10 +417,20 @@ fn top_level_points(tex: &str) -> Vec<usize> {
 /// number of alignment points.
 fn spread(rows: &[EquationRow], limit: u32) -> (Vec<String>, usize) {
     let columns = rows.iter().map(|r| points(&r.tex)).max().unwrap_or(0);
+    let left = |r: &EquationRow| r.cells.first().map_or(0, |c| c.width);
+    let widest = rows.iter().map(left).max().unwrap_or(0);
+    // Everything starts where the widest left side ends.
+    let shift = |r: &EquationRow| widest.saturating_sub(left(r));
+    let wide = rows.iter().any(|r| r.width + shift(r) > limit);
+    if columns == 1 && wide && widest > limit / 3 {
+        if let Some(lines) = hanging(rows, limit) {
+            return (lines, columns);
+        }
+    }
     let mut lines = Vec::new();
     for row in rows {
         match if columns == 1 {
-            broken_aligned(row, limit)
+            broken_aligned(row, limit.saturating_sub(shift(row)))
         } else {
             None
         } {
@@ -407,6 +439,51 @@ fn spread(rows: &[EquationRow], limit: u32) -> (Vec<String>, usize) {
         }
     }
     (lines, columns)
+}
+
+/// A long left side that only the first row has: it gets a line of its own.
+fn hanging(rows: &[EquationRow], limit: u32) -> Option<Vec<String>> {
+    let mut lines = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        let [point] = top_level_points(&row.tex)[..] else {
+            return None;
+        };
+        let (left, right) = (row.tex[..point].trim(), &row.tex[point + 1..]);
+        let width = row.cells.get(1)?.width;
+        if left.is_empty() == (i == 0) || !row.cells[1].sign || width + 2500 > limit {
+            return None;
+        }
+        if i == 0 {
+            lines.push(format!("& {left}"));
+        }
+        lines.push(format!("&\\quad {}", unspaced(right)));
+    }
+    Some(lines)
+}
+
+/// `a &= b, & c &= d` with too little room: one statement below the other.
+fn stacked(rows: &[EquationRow], limit: u32) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    for row in rows {
+        let mut cells = Vec::new();
+        let mut from = 0;
+        for at in top_level_points(&row.tex) {
+            cells.push(&row.tex[from..at]);
+            from = at + 1;
+        }
+        cells.push(&row.tex[from..]);
+        for (i, pair) in cells.chunks(2).enumerate() {
+            let [left, right] = pair else { return None };
+            let sign = row.cells.get(2 * i + 1).is_some_and(|c| c.sign);
+            let both = row.cells.iter().skip(2 * i).take(2);
+            let width = both.map(|c| c.width).sum::<u32>();
+            if unspaced(left).is_empty() || !sign || width > limit {
+                return None;
+            }
+            out.push(format!("{} &{}", unspaced(left), right.trim()));
+        }
+    }
+    Some(out)
 }
 
 /// A long row with one alignment point: everything after it wraps.
@@ -419,31 +496,21 @@ fn broken_aligned(row: &EquationRow, limit: u32) -> Option<Vec<String>> {
         _ => return None,
     };
     let start = point + 1;
-    // The first break after `&` is where the right side begins.
-    let left = row
-        .breaks
-        .iter()
-        .find(|b| row.tex[start..b.at.max(start)].trim().is_empty() && b.at >= start)
-        .map_or(row.width / 4, |b| b.width);
-    let breaks: Vec<Break> = row
-        .breaks
-        .iter()
-        .filter(|b| b.at > start && !row.tex[start..b.at].trim().is_empty())
-        .copied()
-        .collect();
-    let lines = fold(row, start, left, &breaks, limit.saturating_sub(left));
+    let left = row.cells.first().map_or(0, |c| c.width);
+    let lines = fold(row, start, left, limit.saturating_sub(left));
     if lines.len() < 2 {
         return None;
     }
-    let mut out = Vec::new();
-    for (i, (kind, line)) in lines.into_iter().enumerate() {
-        out.push(match (i, kind) {
-            (0, _) => format!("{}&{line}", &row.tex[..point]),
-            (_, BreakKind::Relation | BreakKind::Comma) => format!("&{line}"),
-            _ => format!("&\\quad {line}"),
-        });
-    }
-    Some(out)
+    Some(
+        lines
+            .iter()
+            .enumerate()
+            .map(|(i, line)| match i {
+                0 => row.tex[..line.to].trim().to_string(),
+                _ => line.aligned(row, limit),
+            })
+            .collect(),
+    )
 }
 
 /// Breaks a long one-line formula, for `split`.
@@ -451,58 +518,116 @@ fn broken(row: &EquationRow, limit: u32) -> Option<Vec<String>> {
     if row.width <= limit || row.breaks.is_empty() {
         return None;
     }
-    let relation = row
-        .breaks
-        .iter()
-        .find(|b| b.kind == BreakKind::Relation)
-        .copied();
+    let relation = row.breaks.iter().find(|b| b.kind == BreakKind::Relation);
     let clause = row.breaks.iter().find(|b| b.kind == BreakKind::Clause);
-    let late = |b: &Break| b.width > limit * 9 / 20;
-    let lines: Vec<String> = match relation {
-        // Everything lines up at the first relation.
-        Some(first) if !late(&first) && clause.is_none_or(|c| c.at > first.at) => {
-            let after: Vec<Break> = row
-                .breaks
+    // Everything lines up at the first relation, unless that comes late.
+    let anchor = relation
+        .filter(|r| r.width <= limit * 9 / 20 && clause.is_none_or(|c| c.at > r.at))
+        .copied();
+    let (lines, anchor) = {
+        let plain = || fold(row, 0, 0, limit.saturating_sub(1000));
+        let cost = |lines: &[Line], room: u32| {
+            let ends = lines.iter().skip(1).map(|l| l.before).chain([row.width]);
+            lines
                 .iter()
-                .filter(|b| b.at > first.at)
-                .copied()
-                .collect();
-            fold(row, first.at, first.width, &after, limit - first.width)
-                .into_iter()
-                .enumerate()
-                .map(|(i, (kind, line))| match (i, kind) {
-                    (0, _) => format!("{} &{line}", row.tex[..first.at].trim()),
-                    (_, BreakKind::Relation | BreakKind::Comma) => format!("&{line}"),
-                    _ => format!("&\\quad {line}"),
+                .zip(ends)
+                .map(|(l, end)| {
+                    let wide = end.saturating_sub(l.before) > room;
+                    let kind = match l.kind {
+                        BreakKind::Inner => 2,
+                        BreakKind::Factor => 1,
+                        _ => 0,
+                    };
+                    1 + u32::from(wide) * 4 + kind
                 })
-                .collect()
+                .sum::<u32>()
+        };
+        match anchor {
+            Some(first) => {
+                let room = limit - first.width;
+                let lines = fold(row, first.at, first.width, room);
+                let other = plain();
+                if cost(&other, limit - 1000) < cost(&lines, room) {
+                    (other, None)
+                } else {
+                    (lines, anchor)
+                }
+            }
+            None => (plain(), None),
         }
-        _ => fold(row, 0, 0, &row.breaks, limit.saturating_sub(1000))
-            .into_iter()
+    };
+    if lines.len() < 2 {
+        return None;
+    }
+    Some(
+        lines
+            .iter()
             .enumerate()
-            .map(|(i, (kind, line))| match (i, kind) {
-                (0, _) | (_, BreakKind::Clause | BreakKind::Comma) => format!("& {line}"),
-                _ => format!("&\\quad {line}"),
+            .map(|(i, line)| match (i, anchor) {
+                (0, Some(first)) => format!(
+                    "{} &{}",
+                    row.tex[..first.at].trim(),
+                    row.tex[first.at..line.to].trim()
+                ),
+                (0, None) => format!("& {}", row.tex[..line.to].trim()),
+                (_, Some(_)) => line.aligned(row, limit),
+                (_, None) => match line.kind {
+                    BreakKind::Clause | BreakKind::Comma => {
+                        format!("& {}", unspaced(&row.tex[line.from..line.to]))
+                    }
+                    _ => format!("&\\quad {}", row.tex[line.from..line.to].trim()),
+                },
             })
             .collect(),
-    };
-    (lines.len() > 1).then_some(lines)
+    )
+}
+
+/// One line of a broken formula.
+struct Line {
+    /// The break before it.
+    kind: BreakKind,
+    from: usize,
+    to: usize,
+    /// Width of everything before it.
+    before: u32,
+}
+
+impl Line {
+    /// Prints a line after the first, with its `&`.
+    fn aligned(&self, row: &EquationRow, limit: u32) -> String {
+        let text = &row.tex[self.from..self.to];
+        match self.kind {
+            BreakKind::Relation => format!("&{}", text.trim()),
+            BreakKind::Binary | BreakKind::Factor | BreakKind::Inner => {
+                format!("&\\quad {}", text.trim())
+            }
+            BreakKind::Clause | BreakKind::Comma => {
+                // Another statement lines up at its own relation.
+                let own = row
+                    .breaks
+                    .iter()
+                    .find(|b| b.kind == BreakKind::Relation && b.at > self.from && b.at < self.to);
+                match own {
+                    Some(b) if b.width.saturating_sub(self.before) < limit / 3 => format!(
+                        "{} &{}",
+                        unspaced(&row.tex[self.from..b.at]),
+                        row.tex[b.at..self.to].trim()
+                    ),
+                    _ => format!("&\\quad {}", unspaced(text)),
+                }
+            }
+        }
+    }
 }
 
 /// Fills lines of the given width from `start` on, breaking at the best kind of
-/// place that fits. Returns each line with the kind of break before it.
-fn fold(
-    row: &EquationRow,
-    start: usize,
-    offset: u32,
-    breaks: &[Break],
-    room: u32,
-) -> Vec<(BreakKind, String)> {
-    let (lines, last) = fill(row, start, offset, breaks, room);
+/// place that fits.
+fn fold(row: &EquationRow, start: usize, offset: u32, room: u32) -> Vec<Line> {
+    let (lines, last) = fill(row, start, offset, room);
     if last < room / 4 {
         // A lone word on the last line: spread the text more evenly.
         for part in [17, 14, 11] {
-            let (even, last) = fill(row, start, offset, breaks, room * part / 20);
+            let (even, last) = fill(row, start, offset, room * part / 20);
             if even.len() == lines.len() && last >= room / 4 {
                 return even;
             }
@@ -512,25 +637,27 @@ fn fold(
 }
 
 /// The lines, and the width of the last one.
-fn fill(
-    row: &EquationRow,
-    start: usize,
-    offset: u32,
-    breaks: &[Break],
-    room: u32,
-) -> (Vec<(BreakKind, String)>, u32) {
+fn fill(row: &EquationRow, start: usize, offset: u32, room: u32) -> (Vec<Line>, u32) {
     let mut lines = Vec::new();
     let mut from = start;
     let mut done = offset;
     let mut kind = BreakKind::Relation;
-    loop {
-        if row.width.saturating_sub(done) <= room {
-            break;
-        }
-        let ahead: Vec<&Break> = breaks.iter().filter(|b| b.at > from).collect();
-        let fits: Vec<&&Break> = ahead
+    while row.width.saturating_sub(done) > room {
+        let ahead: Vec<&Break> = row
+            .breaks
+            .iter()
+            .filter(|b| {
+                b.at > from
+                    && !row.tex[from..b.at].trim().is_empty()
+                    && row.tex[b.at..].trim().len() > 1
+                    // No lone `\frac{1}{2}` on a line.
+                    && (b.kind != BreakKind::Factor || b.width > done + room / 3)
+            })
+            .collect();
+        let fits: Vec<&Break> = ahead
             .iter()
             .filter(|b| b.width.saturating_sub(done) <= room && b.width > done + room / 6)
+            .copied()
             .collect();
         // Outer places first; if nothing fits, the nearest place after.
         let next = [
@@ -538,27 +665,29 @@ fn fill(
             BreakKind::Comma,
             BreakKind::Relation,
             BreakKind::Binary,
+            BreakKind::Factor,
             BreakKind::Inner,
         ]
         .iter()
-        .find_map(|k| fits.iter().rev().find(|b| b.kind == *k).map(|b| ***b))
-        .or_else(|| ahead.first().map(|b| **b));
+        .find_map(|k| fits.iter().rev().find(|b| b.kind == *k))
+        .or(ahead.first());
         let Some(next) = next else { break };
-        lines.push((kind, row.tex[from..next.at].trim().to_string()));
+        lines.push(Line {
+            kind,
+            from,
+            to: next.at,
+            before: done,
+        });
         from = next.at;
         done = next.width;
         kind = next.kind;
     }
-    let mut last = row.tex[from..].trim();
-    if kind == BreakKind::Clause {
-        last = unspaced(last);
-    }
-    lines.push((kind, last.to_string()));
-    for (kind, line) in &mut lines {
-        if *kind == BreakKind::Clause {
-            *line = unspaced(line).to_string();
-        }
-    }
+    lines.push(Line {
+        kind,
+        from,
+        to: row.tex.len(),
+        before: done,
+    });
     (lines, row.width.saturating_sub(done))
 }
 
@@ -567,6 +696,14 @@ fn unspaced(line: &str) -> &str {
     let line = line.trim();
     let line = line.strip_prefix("\\qquad").unwrap_or(line).trim_start();
     line.strip_prefix("\\quad").unwrap_or(line).trim_start()
+}
+
+/// Whether the rows are numbered `(1a)`, `(1b)`, …
+fn lettered(eq: &Equation) -> bool {
+    eq.rows
+        .iter()
+        .filter(|r| r.numbered)
+        .all(|r| r.number.as_deref().and_then(sub_number).is_some())
 }
 
 /// The digits and the letter of `(3b)`.
@@ -638,6 +775,9 @@ struct Seen {
     main: [usize; 3],
     /// With a dot, without, some other way.
     appendix: [usize; 3],
+    /// Labels of whole blocks whose rows all have labels of their own, and the
+    /// first of those: LaTeX allows one label per number.
+    shared: Vec<(String, String)>,
 }
 
 impl Seen {
@@ -662,6 +802,14 @@ impl Seen {
                 }
                 Block::Equation(eq) if eq.numbered => {
                     if eq.per_row {
+                        let mut numbered = eq.rows.iter().filter(|r| r.numbered);
+                        let full = numbered.clone().all(|r| r.label.is_some());
+                        let first = numbered.next().and_then(|r| r.label.clone());
+                        if let (Some(whole), Some(row), true, false) =
+                            (&eq.label, first, full, lettered(eq))
+                        {
+                            self.shared.push((whole.clone(), row));
+                        }
                         for row in &eq.rows {
                             self.number(row.number.as_deref());
                         }

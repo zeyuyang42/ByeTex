@@ -16,6 +16,8 @@ use typst::foundations::{Content, Packed, StyleChain};
 use typst::introspection::SplitLocator;
 use typst::math::{EquationElem, MathSize};
 use typst::routines::Pair;
+use typst::text::{TextElem, WeightDelta};
+use typst::{World, WorldExt};
 
 use self::item::Env;
 use super::{label_name, Ctx};
@@ -36,7 +38,15 @@ pub fn inline(
         size: MathSize::Text,
         color: ctx.base.color,
     };
-    Ok(walk::close(raw, env).tex)
+    let tex = walk::close(raw, env).tex;
+    let WeightDelta(delta) = styles.get(TextElem::delta);
+    let weight = i64::from(styles.get(TextElem::weight).to_number()) + delta;
+    // In `*strong*` text.
+    Ok(if weight >= 600 && !tex.is_empty() {
+        format!("\\boldsymbol{{{tex}}}")
+    } else {
+        tex
+    })
 }
 
 /// A displayed equation.
@@ -83,8 +93,17 @@ pub fn display(
             } else {
                 breaks = number::row_breaks(&row, &tex);
             }
+            let milli = |em: f32| (em.max(0.0) * 1000.0) as u32;
             ir::EquationRow {
-                width: (row.width().max(0.0) * 1000.0) as u32,
+                cells: row
+                    .cells
+                    .iter()
+                    .map(|c| ir::EquationCell {
+                        width: milli(c.extent.width),
+                        sign: c.dangling,
+                    })
+                    .collect(),
+                width: milli(row.width()),
                 tex,
                 label: row.label,
                 // Unless marked; only used when rows are numbered one by one.
@@ -101,7 +120,31 @@ pub fn display(
         label: elem.label().map(label_name),
         number,
         per_row,
+        ends_par: ends_par(ctx, elem),
     })
+}
+
+/// Whether the author left an empty line after the equation. Typst's layout
+/// does not tell, as it indents no paragraph there.
+fn ends_par(ctx: &Ctx, elem: &Packed<EquationElem>) -> bool {
+    let span = elem.span();
+    let world = &ctx.engine.world;
+    let after = || {
+        let source = world.source(span.id()?).ok()?;
+        let range = world.range(span)?;
+        let text = source.text();
+        if !text.get(range.clone())?.ends_with('$') {
+            return None;
+        }
+        let rest = text.get(range.end..)?.trim_start_matches([' ', '\t']);
+        let rest = match rest.strip_prefix('<') {
+            Some(label) => label.split_once('>')?.1,
+            None => rest,
+        };
+        let blank = &rest[..rest.len() - rest.trim_start().len()];
+        Some(blank.matches('\n').count() > 1)
+    };
+    after().unwrap_or(false)
 }
 
 /// A tagged equation between blocks; `shown` is what its show rules made of it.

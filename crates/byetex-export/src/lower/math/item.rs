@@ -169,6 +169,28 @@ impl Item {
     }
 }
 
+fn text_command(look: TextLook) -> &'static str {
+    match look {
+        TextLook { mono: true, .. } => "\\texttt",
+        TextLook { sans: true, .. } => "\\textsf",
+        TextLook { bold: true, .. } => "\\textbf",
+        TextLook { italic: true, .. } => "\\textit",
+        _ => "\\text",
+    }
+}
+
+/// Words with a look of their own among others; spaces stay outside.
+fn styled(look: TextLook, tex: &str) -> String {
+    let bare = tex.trim();
+    let start = tex.len() - tex.trim_start().len();
+    if bare.is_empty() {
+        return tex.to_string();
+    }
+    let command = text_command(look);
+    let (before, after) = (&tex[..start], &tex[start + bare.len()..]);
+    format!("{before}{command}{{{bare}}}{after}")
+}
+
 fn words(
     look: TextLook,
     plain: &str,
@@ -185,11 +207,7 @@ fn words(
         (true, TextLook { bold: true, .. }) => "\\mathbf",
         (true, TextLook { italic: true, .. }) => "\\mathit",
         (true, _) => "\\mathrm",
-        (false, TextLook { mono: true, .. }) => "\\texttt",
-        (false, TextLook { sans: true, .. }) => "\\textsf",
-        (false, TextLook { bold: true, .. }) => "\\textbf",
-        (false, TextLook { italic: true, .. }) => "\\textit",
-        (false, _) => "\\text",
+        (false, _) => text_command(look),
     };
     let space = |on: bool| if on { " " } else { "" };
     if tex.trim().is_empty() {
@@ -234,9 +252,13 @@ pub struct Group {
     pub len: usize,
     /// Starts with a sign that wants something on its left.
     pub dangling: bool,
+    /// Ends in a relation or operator, which wants something on its right.
+    pub open: bool,
     /// The piece, when there is just one.
     pub only: Option<Box<Item>>,
     pub breaks: Vec<Break>,
+    /// Ends in something tall, such as a fraction or grown brackets.
+    pub after_tall: bool,
 }
 
 impl Group {
@@ -316,9 +338,51 @@ pub struct Env {
     pub color: Option<Color>,
 }
 
+/// One bar with room on both sides separates: `{x | x > 0}`, `KL(p || q)`.
+pub fn separators(raw: &mut [Raw]) {
+    let mut depth = 0i32;
+    let mut bars = Vec::new();
+    for (i, piece) in raw.iter().enumerate() {
+        let Some(item) = piece.item() else { continue };
+        match item.class {
+            MathClass::Opening if item.rclass == MathClass::Opening => depth += 1,
+            MathClass::Closing => depth -= 1,
+            _ if depth == 0
+                && matches!(item.symbol, Some('|' | '‖'))
+                && item.scripts == (false, false) =>
+            {
+                bars.push(i);
+            }
+            _ => {}
+        }
+    }
+    let [bar] = bars[..] else { return };
+    let room = |i: Option<usize>| {
+        i.and_then(|i| raw.get(i))
+            .is_some_and(|r| matches!(r, Raw::Space))
+    };
+    if !room(bar.checked_sub(1)) || !room(Some(bar + 1)) {
+        return;
+    }
+    if let Raw::Item(item) = &mut raw[bar] {
+        let tex = if item.symbol == Some('|') {
+            "\\mid"
+        } else {
+            "\\parallel"
+        };
+        item.body = Body::Tex(tex.into());
+        item.class = MathClass::Relation;
+        item.rclass = MathClass::Relation;
+        item.symbol = None;
+    }
+}
+
 /// Joins pieces: spaces words apart, merges letters, switches size and colour
 /// where a piece departs from its surroundings.
-pub fn finish(raw: Vec<Raw>, env: Env) -> Group {
+pub fn finish(mut raw: Vec<Raw>, env: Env) -> Group {
+    if env.size >= MathSize::Text {
+        separators(&mut raw);
+    }
     let mut tokens = tokens(raw);
     colons(&mut tokens);
     let compact = env.size <= MathSize::Script;
@@ -336,6 +400,10 @@ pub fn finish(raw: Vec<Raw>, env: Env) -> Group {
             out.only = Some(Box::new((*one).clone()));
         }
     }
+
+    out.open = visible
+        .last()
+        .is_some_and(|i| matches!(i.rclass, MathClass::Relation | MathClass::Binary));
 
     let mut depth = 0usize;
     let mut i = 0;
@@ -482,6 +550,13 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                         *prev = prev.max(em);
                         continue;
                     }
+                    // `\quad \,` is just a wide space.
+                    // So is the author's own `\,` before a differential.
+                    let room = em.min(0.9);
+                    let wide = |t: &Token| matches!(t.raw, Raw::Skip { em, .. } if em >= room);
+                    if out.last().is_some_and(wide) {
+                        continue;
+                    }
                 }
                 space = false;
                 out.push(Token {
@@ -501,15 +576,22 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                 }
                 let prev = last.and_then(|i| out[i].raw.item());
                 // `+` and `-` are infix when something precedes them.
-                let after_operand = prev.is_some_and(|p| {
-                    matches!(
+                let before = out[..last.map_or(0, |i| i + 1)]
+                    .iter()
+                    .rev()
+                    .find_map(|t| t.raw.item());
+                let after_operand = match before {
+                    Some(p) => matches!(
                         p.rclass,
                         MathClass::Normal
                             | MathClass::Alphabetic
                             | MathClass::Closing
                             | MathClass::Fence
-                    )
-                });
+                            | MathClass::Unary
+                    ),
+                    // `& quad + c`
+                    None => last.is_some(),
+                };
                 if item.class == MathClass::Vary {
                     let class = if after_operand {
                         MathClass::Binary
@@ -525,7 +607,15 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                     Some(p) => gap(p.rclass, item.class) * f32::from(u8::from(!script)),
                 };
                 let mut wide = prev.is_some_and(|p| p.spaced) || item.spaced;
-                wide = wide && space && gap == 0.0;
+                // Signs in scripts stand close.
+                let close = script
+                    && prev.is_some_and(|p| {
+                        matches!(
+                            p.rclass,
+                            MathClass::Relation | MathClass::Binary | MathClass::Punctuation
+                        )
+                    });
+                wide = wide && space && gap == 0.0 && !close;
                 if wide {
                     let mut done = false;
                     if let Body::Text { before, tex, .. } = &mut item.body {
@@ -555,7 +645,7 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                         });
                     }
                 }
-                if merge(&mut out, &item, space) {
+                if merge(&mut out, &item, space) || join(&mut out, &item, space) {
                     space = false;
                     continue;
                 }
@@ -648,6 +738,66 @@ fn merge(out: &mut [Token], item: &Item, space: bool) -> bool {
     glue(at, bt, false);
     prev.extent.beside(item.extent);
     prev.symbol = None;
+    true
+}
+
+/// `"if" "possible"` is one text.
+fn join(out: &mut [Token], item: &Item, space: bool) -> bool {
+    let Some(Token {
+        raw: Raw::Item(prev),
+        ..
+    }) = out.last_mut()
+    else {
+        return false;
+    };
+    if prev.scripts != (false, false)
+        || (prev.size, prev.color) != (item.size, item.color)
+        || item.size < MathSize::Text
+    {
+        return false;
+    }
+    let (
+        Body::Text {
+            look: a,
+            plain,
+            tex,
+            prose,
+            ..
+        },
+        Body::Text {
+            look: b,
+            plain: next_plain,
+            tex: next_tex,
+            prose: next_prose,
+            ..
+        },
+    ) = (&mut prev.body, &item.body)
+    else {
+        return false;
+    };
+    if !*next_prose || a != b && !*prose {
+        return false;
+    }
+    // `#[some *bold* words]`
+    let styled = (a != b).then(|| {
+        if *a != TextLook::default() {
+            *tex = styled(*a, tex);
+            *a = TextLook::default();
+        }
+        match b {
+            b if *b == TextLook::default() => next_tex.clone(),
+            b => styled(*b, next_tex),
+        }
+    });
+    let next_tex = styled.as_ref().unwrap_or(next_tex);
+    *prose = true;
+    if space && !tex.ends_with(' ') && !next_tex.starts_with(' ') {
+        plain.push(' ');
+        tex.push(' ');
+    }
+    plain.push_str(next_plain);
+    tex.push_str(next_tex);
+    prev.extent.beside(item.extent);
     true
 }
 
@@ -745,8 +895,18 @@ fn pretty(prev: &Item, item: &Item, space: bool) -> bool {
         };
         return !(compact && short(sign));
     }
+    let slash = |i: &Item| i.symbol == Some('/');
+    if slash(prev) || slash(item) {
+        return false;
+    }
     if l == Punctuation {
-        return !compact;
+        // `0,91` is one number.
+        let digits = |i: &Item| matches!(&i.body, Body::Tex(t) if t.starts_with(|c: char| c.is_ascii_digit()));
+        return !compact && (space || !digits(item));
+    }
+    let bar = |i: &Item| i.symbol == Some('|') && i.class == Fence;
+    if bar(prev) || bar(item) {
+        return space && !compact;
     }
     if l == Opening {
         return !compact && command(prev);
@@ -810,6 +970,22 @@ fn write(out: &mut Group, token: &Token, compact: bool, depth: &mut usize) {
             if item.class == MathClass::Punctuation && !compact && *depth == 0 {
                 comma = true;
             }
+            // `\left( … \right) \exp( … )`
+            let tall = |e: Extent| e.up + e.down > 1.5;
+            let factor = *depth == 0
+                && !compact
+                && token.infix.is_none()
+                && out.after_tall
+                && matches!(item.class, MathClass::Large | MathClass::Opening);
+            if factor {
+                out.breaks.push(Break {
+                    at: out.tex.len(),
+                    width: milli(out.extent.width),
+                    kind: BreakKind::Factor,
+                });
+            }
+            out.after_tall =
+                tall(item.extent) && !matches!(item.rclass, MathClass::Large | MathClass::Opening);
             let after_skip = out.tex.ends_with("quad") || out.tex.ends_with("\\enspace");
             glue(&mut out.tex, &tex, token.space || after_skip);
             out.extent.beside(item.extent);
