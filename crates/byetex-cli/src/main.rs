@@ -3,9 +3,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
-mod paper;
-
 // `materialize_project` lives in byetex-core now; no local module needed.
+mod paper;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -324,10 +323,10 @@ fn main() -> Result<()> {
                 );
             }
         }
-        Command::Scan(args) => paper::scan(args),
-        Command::Check(args) => paper::check(args),
         Command::Skills { action } => run_skills(action),
         Command::Corpus { action } => run_corpus(action),
+        Command::Scan(args) => paper::scan(args),
+        Command::Check(args) => paper::check(args),
         Command::AgentBrief {
             input,
             no_compile,
