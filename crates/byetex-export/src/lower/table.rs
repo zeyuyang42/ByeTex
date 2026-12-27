@@ -129,8 +129,10 @@ pub fn grid(
                 Some(c) => c.body.clone(),
                 None => cell.body.clone(),
             };
+            ctx.watch.mark(out, super::front::CELL);
             out.extend(ctx.blocks(&body, locator, styles)?);
         }
     }
+    ctx.watch.mark(out, super::front::CELLS_END);
     Ok(())
 }

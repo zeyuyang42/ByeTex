@@ -3,9 +3,10 @@
 //! This mirrors `typst::compile`, with two changes. The rule table is ours: for
 //! the target we run under, only inline elements have a rule, and all it does
 //! is wrap them so that paragraphs still form around them. Everything else
-//! arrives untouched, after the user's own show rules. And the paper's
-//! `#show: template.with(…)` call is traced, so its arguments (title, authors,
-//! abstract, …) reach [`lower::front`] as values rather than as centred text.
+//! arrives untouched, after the user's own show rules. And calls of the
+//! paper's functions pass by [`lower::front::call`], so that a template's
+//! arguments (title, authors, abstract, …) reach us as values rather than as
+//! centred text.
 
 use std::num::NonZeroUsize;
 use std::sync::LazyLock;
@@ -16,7 +17,7 @@ use typst::diag::{FileResult, SourceDiagnostic, SourceResult, StrResult};
 use typst::engine::{Engine, Route, Sink, Traced};
 use typst::foundations::{
     Bytes, Content, Datetime, Duration, Label, NativeElement, NativeRuleMap, Selector, ShowFn,
-    StyleChain, Target, TargetElem, Value,
+    StyleChain, Target, TargetElem,
 };
 use typst::introspection::{
     DocumentPosition, EmptyIntrospector, Introspector, Location, MAX_ITERS,
@@ -28,8 +29,8 @@ use typst::model::{
     StrongElem,
 };
 use typst::routines::Routines;
-use typst::syntax::ast::{self, AstNode};
-use typst::syntax::{FileId, LinkedNode, Source, Span, SyntaxKind, VirtualPath};
+use typst::syntax::ast;
+use typst::syntax::{FileId, LinkedNode, RootedPath, Source, SyntaxKind, VirtualPath};
 use typst::text::{
     Font, FontBook, HighlightElem, OverlineElem, RawElem, SmallcapsElem, StrikeElem, SubElem,
     SuperElem, UnderlineElem,
@@ -55,7 +56,7 @@ pub const BODY_END: &str = "byetex-body-end";
 static ROUTINES: LazyLock<Routines> = LazyLock::new(|| Routines {
     rules,
     eval_string: typst_eval::eval_string,
-    eval_closure: typst_eval::eval_closure,
+    eval_closure: lower::front::call::eval_closure,
     realize: typst_realize::realize,
     layout_frame: typst_layout::layout_frame,
     html_module: typst_html::module,
@@ -137,10 +138,10 @@ fn wrap(elem: Content) -> Content {
         .spanned(span)
 }
 
-/// The world as the compiler sees it: the main file with body markers added.
+/// The world as the compiler sees it: one file with body markers added.
 struct MarkedWorld<'a> {
     inner: &'a ExportWorld,
-    main: Source,
+    changed: Source,
 }
 
 impl World for MarkedWorld<'_> {
@@ -154,8 +155,8 @@ impl World for MarkedWorld<'_> {
         self.inner.main()
     }
     fn source(&self, id: FileId) -> FileResult<Source> {
-        if id == self.main.id() {
-            Ok(self.main.clone())
+        if id == self.changed.id() {
+            Ok(self.changed.clone())
         } else {
             self.inner.source(id)
         }
@@ -171,77 +172,124 @@ impl World for MarkedWorld<'_> {
     }
 }
 
-/// Finds the paper's template call and marks where its own text starts and
-/// ends. Returns the marked source and the span of the template expression.
-fn mark_body(source: Source) -> (Source, Option<Span>) {
-    let text = source.text().to_string();
+/// Marks where the author's own text starts and ends, so that it can be told
+/// from what a template prints around it. `None` if nothing wraps the text.
+fn mark_body(source: &Source) -> Option<Source> {
+    let text = source.text();
     let root = LinkedNode::new(source.root());
-    let marker = |name: &str| format!("#metadata(\"{name}\")");
+    let start = format!("#metadata(\"{BODY_START}\")#parbreak()");
+    let end = format!("#parbreak()#metadata(\"{BODY_END}\")");
+    let mut inserts: Vec<(usize, String)> = Vec::new();
 
-    // `#show: template.with(…)`: the last selector-less show rule whose
-    // transform is a call or a name, at the top level of the file.
-    let mut found = None;
     for node in root.children() {
+        // `#show: template.with(…)`, `#show: doc => paper(…, doc)`. Several may
+        // follow each other; the text starts after the last one that comes
+        // before the first section.
         if let Some(show) = node.cast::<ast::ShowRule>() {
-            let transform = show.transform();
-            if show.selector().is_none()
-                && matches!(
-                    transform,
-                    ast::Expr::FuncCall(_) | ast::Expr::Ident(_) | ast::Expr::FieldAccess(_)
-                )
-            {
-                found = Some((node.range(), transform.to_untyped().span()));
+            if show.selector().is_none() && !matches!(show.transform(), ast::Expr::SetRule(_)) {
+                inserts.push((node.range().end, format!(";{start}")));
+            }
+            continue;
+        }
+        if matches!(node.kind(), SyntaxKind::Heading | SyntaxKind::ModuleInclude) {
+            break;
+        }
+        // `#paper(title: …)[ … ]`: a call whose content block holds the paper.
+        if node.kind() == SyntaxKind::FuncCall {
+            if let Some(range) = paper_block(&node, text.len()) {
+                inserts.push((range.start + 1, start.clone()));
+                inserts.push((range.end - 1, end.clone()));
+                return Some(splice(source, inserts));
             }
         }
     }
-    if let Some((range, _)) = found {
-        let mut marked = String::with_capacity(text.len() + 80);
-        marked.push_str(&text[..range.end]);
-        marked.push(';');
-        marked.push_str(&marker(BODY_START));
-        marked.push_str(&text[range.end..]);
-        marked.push('\n');
-        marked.push_str(&marker(BODY_END));
-        let source = Source::new(source.id(), marked);
-        // Spans are renumbered on parsing, so look the expression up again.
-        let span = LinkedNode::new(source.root())
-            .children()
-            .filter(|n| n.kind() == SyntaxKind::ShowRule && n.range().start == range.start)
-            .find_map(|n| {
-                n.cast::<ast::ShowRule>()
-                    .map(|s| s.transform().to_untyped().span())
-            });
-        return (source, span);
+    if inserts.is_empty() {
+        return None;
     }
+    inserts.push((text.len(), format!("\n{end}")));
+    Some(splice(source, inserts))
+}
 
-    // `#paper(title: …)[ … ]`: a top-level call whose trailing content block
-    // holds most of the file.
-    for node in root.children() {
-        let Some(call) = node.cast::<ast::FuncCall>() else {
-            continue;
-        };
-        let args = node.children().find(|n| n.kind() == SyntaxKind::Args);
-        let Some(block) = args.and_then(|args| {
-            args.children()
-                .filter(|n| n.kind() == SyntaxKind::ContentBlock)
-                .last()
-        }) else {
-            continue;
-        };
-        let range = block.range();
-        if range.len() * 2 < text.len() {
-            continue;
+/// The content block of a call that has sections in it, or most of the file.
+fn paper_block(call: &LinkedNode, len: usize) -> Option<std::ops::Range<usize>> {
+    let args = call.children().find(|n| n.kind() == SyntaxKind::Args)?;
+    let mut blocks = Vec::new();
+    for arg in args.children() {
+        match arg.kind() {
+            SyntaxKind::ContentBlock => blocks.push(arg),
+            SyntaxKind::Named => blocks.extend(
+                arg.children()
+                    .filter(|n| n.kind() == SyntaxKind::ContentBlock),
+            ),
+            _ => {}
         }
-        let mut marked = String::with_capacity(text.len() + 80);
-        marked.push_str(&text[..range.start + 1]);
-        marked.push_str(&marker(BODY_START));
-        marked.push_str(&text[range.start + 1..range.end - 1]);
-        marked.push_str(&marker(BODY_END));
-        marked.push_str(&text[range.end - 1..]);
-        let _ = call;
-        return (Source::new(source.id(), marked), None);
     }
-    (source, None)
+    let block = blocks.into_iter().max_by_key(|b| b.range().len())?;
+    let has_sections = block.children().any(|markup| {
+        markup
+            .children()
+            .any(|n| matches!(n.kind(), SyntaxKind::Heading | SyntaxKind::ModuleInclude))
+    });
+    // `#align(center)[= Title]` is a call around a heading, too.
+    let is_layout = matches!(
+        call.cast::<ast::FuncCall>()?.callee(),
+        ast::Expr::Ident(name) if matches!(
+            name.as_str(),
+            "align" | "block" | "box" | "pad" | "place" | "text" | "figure" | "heading" | "grid"
+                | "stack" | "rect" | "move" | "par" | "table" | "columns" | "page"
+        )
+    );
+    let big = block.range().len() * 2 >= len;
+    (has_sections && (big || !is_layout) || big && !is_layout).then(|| block.range())
+}
+
+/// Puts text into a source file; the places are in order.
+fn splice(source: &Source, inserts: Vec<(usize, String)>) -> Source {
+    let text = source.text();
+    let mut marked = String::with_capacity(text.len() + 256);
+    let mut from = 0;
+    for (at, insert) in inserts {
+        marked.push_str(&text[from..at]);
+        marked.push_str(&insert);
+        from = at;
+    }
+    marked.push_str(&text[from..]);
+    Source::new(source.id(), marked)
+}
+
+/// Marks the paper's text in the main file, or in the file that the main one
+/// includes when the template call is there.
+fn mark(world: &ExportWorld, main: &Source) -> Option<Source> {
+    let mut queue = vec![main.clone()];
+    let mut seen = 0;
+    while let Some(source) = queue.pop() {
+        if let Some(marked) = mark_body(&source) {
+            return Some(marked);
+        }
+        seen += 1;
+        if seen > 40 {
+            break;
+        }
+        let mut included: Vec<Source> = source
+            .root()
+            .children()
+            .filter_map(|n| n.cast::<ast::ModuleInclude>())
+            .filter_map(|include| match include.source() {
+                ast::Expr::Str(path) => Some(path.get().to_string()),
+                _ => None,
+            })
+            .filter_map(|path| {
+                let id = source.id();
+                let path = id.get().vpath().parent()?.join(&path).ok()?;
+                let id = RootedPath::new(id.get().root().clone(), path).intern();
+                world.source(id).ok()
+            })
+            .collect();
+        // Depth first, in the order of the text.
+        included.reverse();
+        queue.extend(included);
+    }
+    None
 }
 
 /// Compiles the paper and lowers it to the neutral model.
@@ -249,10 +297,19 @@ pub fn evaluate(world: &ExportWorld) -> Result<ir::Paper, Error> {
     let main = world
         .source(world.main())
         .map_err(|e| Error::Typst(vec![format!("{e}")]))?;
-    let (main, template) = mark_body(main);
-    let world = MarkedWorld { inner: world, main };
-    compile(&world, template).map_err(|errors| {
-        let mut lines: Vec<String> = errors.iter().map(|e| describe(&world, e)).collect();
+    if let Some(marked) = mark(world, &main) {
+        let world = MarkedWorld {
+            inner: world,
+            changed: marked,
+        };
+        if let Ok(paper) = compile(&world) {
+            return Ok(paper);
+        }
+        // A template may trip over the markers; or the paper has an error,
+        // which is then reported for the file as the author wrote it.
+    }
+    compile(world).map_err(|errors| {
+        let mut lines: Vec<String> = errors.iter().map(|e| describe(world, e)).collect();
         lines.dedup();
         Error::Typst(lines)
     })
@@ -269,7 +326,7 @@ fn describe(world: &dyn World, diag: &SourceDiagnostic) -> String {
     format!("{}{}", place.unwrap_or_default(), diag.message)
 }
 
-fn compile(world: &dyn World, template: Option<Span>) -> SourceResult<ir::Paper> {
+fn compile(world: &dyn World) -> SourceResult<ir::Paper> {
     let library = world.library();
     let base = StyleChain::new(&library.styles);
     let target = TargetElem::target.set(TARGET).wrap();
@@ -277,7 +334,7 @@ fn compile(world: &dyn World, template: Option<Span>) -> SourceResult<ir::Paper>
     let world = world.track();
 
     let main = world.source(world.main()).expect("main was loaded before");
-    let traced = Traced::new(template.unwrap_or(Span::detached()));
+    let traced = Traced::default();
     let mut sink = Sink::new();
     let content = typst_eval::eval(
         world,
@@ -289,13 +346,7 @@ fn compile(world: &dyn World, template: Option<Span>) -> SourceResult<ir::Paper>
     )?
     .content();
     let captured = Captured {
-        template: sink
-            .values()
-            .into_iter()
-            .find_map(|(value, _)| match value {
-                Value::Func(func) => Some(func),
-                _ => None,
-            }),
+        calls: lower::front::call::found(sink.values()),
     };
 
     let empty = EmptyIntrospector;

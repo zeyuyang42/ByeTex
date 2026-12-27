@@ -23,6 +23,7 @@ typst-library = "=0.15.1"
 typst-pdf = "=0.15.1"
 typst-realize = "=0.15.1"
 typst-syntax = "=0.15.1"
+unicode-normalization = "0.1"
 
 [dev-dependencies]
 tempfile.workspace = true

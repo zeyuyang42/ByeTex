@@ -103,6 +103,14 @@ pub enum Block {
     Bibliography {
         title: Option<Inlines>,
     },
+    /// A reference list that the author typed, with a label on each entry.
+    References(Vec<Reference>),
+}
+
+#[derive(Debug, Clone)]
+pub struct Reference {
+    pub key: String,
+    pub body: Inlines,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
