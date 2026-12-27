@@ -213,6 +213,12 @@ fn words(
     if tex.trim().is_empty() {
         return "\\ ".to_string();
     }
+    // In a statement in italics `\textsf` slants, `\mathsf` does not.
+    let letters = !prose && !plain.is_empty() && plain.chars().all(|c| c.is_ascii_alphabetic());
+    if letters && look.sans && !look.mono {
+        let space = |on: bool| if on { "\\ " } else { "" };
+        return format!("{}\\mathsf{{{tex}}}{}", space(before), space(after));
+    }
     format!("{command}{{{}{tex}{}}}", space(before), space(after))
 }
 

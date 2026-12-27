@@ -1,7 +1,9 @@
 //! Tables and grids.
 
 use typst::diag::SourceResult;
-use typst::foundations::{Content, Packed, Resolve, SequenceElem, Smart, StyleChain, StyledElem};
+use typst::foundations::{
+    Content, Fold, Packed, Resolve, SequenceElem, Smart, StyleChain, StyledElem,
+};
 use typst::introspection::SplitLocator;
 use typst::layout::resolve::{Cell, CellGrid, Entry, LinePosition};
 use typst::layout::{
@@ -296,6 +298,26 @@ fn visible(stroke: &Stroke) -> Option<f64> {
     (width > 0.0).then_some(width)
 }
 
+/// One side of a cell, and whether the cell asks for it itself.
+type Side<'a> = (&'a Option<std::sync::Arc<Stroke>>, bool);
+
+/// Thickness of the line between two cells. The later cell wins, also with a
+/// line of no width, unless only the earlier one asks for its own.
+fn border(first: Option<Side>, second: Option<Side>) -> Option<f64> {
+    let own = |side: Option<Side>| side.is_some_and(|(_, own)| own);
+    let (wins, loses) = if own(first) && !own(second) {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    let stroke = |side: Option<Side>| side.and_then(|(stroke, _)| stroke.as_deref().cloned());
+    match (stroke(wins), stroke(loses)) {
+        (Some(wins), Some(loses)) => visible(&wins.fold(loses)),
+        (Some(one), None) | (None, Some(one)) => visible(&one),
+        (None, None) => None,
+    }
+}
+
 /// The line above row `y`, put together from drawn lines and cell borders the
 /// way Typst does it: a drawn line wins over the borders.
 fn row_rule(grid: &CellGrid, y: usize, columns: usize, rows: usize) -> ir::RowRule {
@@ -313,12 +335,9 @@ fn row_rule(grid: &CellGrid, y: usize, columns: usize, rows: usize) -> ir::RowRu
                 continue; // inside a merged cell
             }
         }
-        let border = [
-            above.and_then(|(_, c)| c.stroke.bottom.as_deref()),
-            below.and_then(|(_, c)| c.stroke.top.as_deref()),
-        ];
-        let width = border.into_iter().flatten().filter_map(visible);
-        *part = width.max_by(f64::total_cmp).map(|w| (0, w));
+        let above = above.map(|(_, c)| (&c.stroke.bottom, c.stroke_overridden.bottom));
+        let below = below.map(|(_, c)| (&c.stroke.top, c.stroke_overridden.top));
+        *part = border(above, below).map(|w| (0, w));
         // With gutter, lines below a row are stored with that row.
         let lines = |y: Option<usize>, position| {
             y.and_then(|y| grid.hlines.get(y))
@@ -378,11 +397,9 @@ fn column_rule(grid: &CellGrid, x: usize, columns: usize, rows: usize) -> bool {
             }
         }
         open += 1;
-        let border = [
-            left.and_then(|(_, c)| c.stroke.right.as_deref()),
-            right.and_then(|(_, c)| c.stroke.left.as_deref()),
-        ];
-        let mut line = border.into_iter().flatten().any(|s| visible(s).is_some());
+        let left = left.map(|(_, c)| (&c.stroke.right, c.stroke_overridden.right));
+        let right = right.map(|(_, c)| (&c.stroke.left, c.stroke_overridden.left));
+        let mut line = border(left, right).is_some();
         for drawn in grid.vlines.get(x).into_iter().flatten() {
             if drawn.start <= y && drawn.end.is_none_or(|end| y < end.get()) {
                 line = drawn

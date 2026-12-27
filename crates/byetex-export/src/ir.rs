@@ -413,6 +413,8 @@ pub struct Theorem {
     pub numbered: bool,
     /// The number as the author's PDF prints it, e.g. `2.3`.
     pub number: Option<String>,
+    /// The author set the statement in italics as a whole.
+    pub italic: bool,
     pub body: Vec<Block>,
 }
 

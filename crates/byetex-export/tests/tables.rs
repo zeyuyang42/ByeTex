@@ -292,3 +292,15 @@ fn empty_cells_of_a_figure_stay() {
     );
     has(&out, &["\\begin{tabular}{lcr}", " &  & draws $r$ \\\\"]);
 }
+
+#[test]
+fn a_border_of_no_width_hides_the_one_above_it() {
+    let out = run("#figure(caption: [T.], table(columns: 2, \
+         stroke: (x, y) => (top: if y <= 1 { 0.6pt } else { 0pt }, bottom: 0.6pt), \
+         [A], [B], [1], [2], [3], [4], [5], [6]))");
+    assert_eq!(out.tex.matches("\\midrule").count(), 1, "{}", out.tex);
+    has(
+        &out,
+        &["\\toprule\nA & B", "3 & 4 \\\\\n5 & 6 \\\\\n\\bottomrule"],
+    );
+}
