@@ -62,6 +62,8 @@ pub struct Ctx<'a, 'e> {
     pub seen: figure::Seen,
     /// How many figures we are inside of.
     pub figures: usize,
+    /// Lowering a paragraph, which can be split at a block inside it.
+    pub hold: bool,
     /// Inside pseudocode, where indents carry meaning.
     pub pseudocode: bool,
     /// Top-level headings with ordinary numbers so far.
@@ -134,6 +136,7 @@ pub fn document(
         drawn: HashMap::new(),
         seen: figure::Seen::default(),
         figures: 0,
+        hold: false,
         pseudocode: false,
         sections: 0,
         share: 1.0,
@@ -222,24 +225,24 @@ impl Ctx<'_, '_> {
         styles: StyleChain,
     ) -> SourceResult<Vec<ir::Block>> {
         let locator = locator.next(&content.span());
-        self.realize(
+        let hold = std::mem::replace(&mut self.hold, false);
+        let out = self.realize(
             Kind::Flow,
             content,
             locator,
             styles,
             |ctx, pairs, inline, locator| {
                 if inline {
-                    let body = inline::inlines(ctx, pairs, locator)?;
-                    Ok(if body.is_empty() {
-                        Vec::new()
-                    } else {
-                        vec![ir::Block::Par(body)]
-                    })
+                    let mut out = Vec::new();
+                    block::par(ctx, &mut out, |ctx| inline::inlines(ctx, pairs, locator))?;
+                    Ok(out)
                 } else {
                     block::blocks(ctx, pairs, locator)
                 }
             },
-        )
+        );
+        self.hold = hold;
+        out
     }
 
     /// Lowers a body to text. Paragraph breaks become line breaks.
