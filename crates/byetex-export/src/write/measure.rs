@@ -3,19 +3,35 @@
 
 use crate::ir::{Block, Inline};
 
+/// Widths of the letters from space to `~` in hundredths of an em, from
+/// Computer Modern; Times is a little narrower.
+#[rustfmt::skip]
+const WIDTHS: [u8; 95] = [
+    33, 28, 50, 83, 50, 83, 78, 28, 39, 39, 50, 78, 28, 33, 28, 50, 50, 50, 50, 50, 50, 50, 50,
+    50, 50, 50, 28, 28, 78, 78, 78, 47, 78, 75, 71, 72, 76, 68, 65, 78, 75, 36, 51, 78, 62, 92,
+    75, 78, 68, 78, 74, 56, 72, 75, 75, 103, 75, 75, 61, 28, 50, 28, 61, 78, 28, 50, 56, 44, 56,
+    44, 31, 50, 56, 28, 31, 53, 28, 83, 56, 50, 56, 53, 39, 39, 39, 56, 53, 72, 53, 53, 44, 50,
+    28, 50, 61,
+];
+
 /// Width of a character in ems of a serif font.
 pub fn em(c: char) -> f64 {
     match c {
-        'i' | 'j' | 'l' | '.' | ',' | ':' | ';' | '\'' | '|' | '!' | 'I' => 0.28,
-        'f' | 't' | 'r' | '(' | ')' | '[' | ']' | '-' | '/' | ' ' => 0.36,
-        'm' | 'w' | 'M' | 'W' | '%' | '@' | '—' => 0.85,
+        ' '..='~' => {
+            let at = (c as usize).saturating_sub(32);
+            WIDTHS.get(at).map_or(0.5, |w| f64::from(*w) / 100.0)
+        }
         '\u{300}'..='\u{36f}' => 0.0,
         '\u{1100}'..='\u{11ff}' | '\u{2e80}'..='\u{9fff}' | '\u{ac00}'..='\u{d7ff}' => 1.0,
-        '\u{f900}'..='\u{ffef}' => 1.0,
-        c if c.is_uppercase() => 0.72,
-        _ => 0.5,
+        '\u{f900}'..='\u{ffef}' | '—' => 1.0,
+        '±' | '×' | '−' | '≤' | '≥' | '≈' | '→' => 0.78,
+        c if c.is_uppercase() => 0.74,
+        _ => 0.53,
     }
 }
+
+/// How much wider bold letters are.
+pub const BOLD: f64 = 1.15;
 
 pub fn text(text: &str) -> f64 {
     text.chars().map(em).sum()
@@ -88,7 +104,7 @@ pub fn inlines(body: &[Inline]) -> f64 {
 fn inline_width(inline: &Inline) -> f64 {
     match inline {
         Inline::Text(t) => text(t),
-        Inline::Strong(b) => inlines(b) * 1.1,
+        Inline::Strong(b) => inlines(b) * BOLD,
         Inline::Sub(b) | Inline::Super(b) => inlines(b) * 0.7,
         Inline::Emph(b)
         | Inline::SmallCaps(b)

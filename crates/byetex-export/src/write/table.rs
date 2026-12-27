@@ -88,7 +88,7 @@ impl Writer<'_> {
             for natural in [&natural, &broken] {
                 let is_broken = std::ptr::eq(natural, &broken);
                 for (step, (&pt, &size)) in sizes.iter().zip(&SIZES).enumerate() {
-                    let tiny = step == 3 || pt < 8.0;
+                    let tiny = step == 3 || pt < 7.9;
                     // Small print is for tables that have nowhere else to go.
                     if tiny && (!last || !is_broken) {
                         continue;
@@ -462,6 +462,9 @@ impl Writer<'_> {
     }
 }
 
+/// Signs that hold on to what stands on both sides.
+const SIGNS: &[&str] = &["=", "<", ">", "≤", "≥", "±", "×", "≈", "+", "/"];
+
 /// The words of a heading, each with what is stuck to it.
 fn words(body: &[Inline]) -> Vec<Vec<Inline>> {
     let mut words = vec![Vec::new()];
@@ -482,7 +485,21 @@ fn words(body: &[Inline]) -> Vec<Vec<Inline>> {
         }
     }
     words.retain(|w| !w.is_empty());
-    words
+    // "n = 12" is one word.
+    let mut out: Vec<Vec<Inline>> = Vec::new();
+    let mut open = false;
+    for word in words {
+        let sign = matches!(word.as_slice(), [Inline::Text(t)] if SIGNS.contains(&t.as_str()));
+        match out.last_mut() {
+            Some(last) if open || sign => {
+                last.push(Inline::Text(" ".into()));
+                last.extend(word);
+            }
+            _ => out.push(word),
+        }
+        open = sign;
+    }
+    out
 }
 
 type Wrap = fn(Vec<Inline>) -> Inline;
@@ -506,7 +523,11 @@ fn least(body: &[Block]) -> f64 {
         return whole;
     }
     let (inner, _) = unwrap(text);
-    let bold = if inner.len() == text.len() { 1.0 } else { 1.1 };
+    let bold = if inner.len() == text.len() {
+        1.0
+    } else {
+        measure::BOLD
+    };
     let word = words(inner)
         .iter()
         .map(|w| measure::inlines(w) * bold)
@@ -521,7 +542,7 @@ fn break_at(body: &[Inline], width: f64) -> Vec<Inline> {
     if measure::inlines(body) <= width + 0.01 || body.iter().any(|i| matches!(i, Inline::Break)) {
         return body.to_vec();
     }
-    let bold = if wrapped { 1.1 } else { 1.0 };
+    let bold = if wrapped { measure::BOLD } else { 1.0 };
     let mut lines: Vec<Vec<Inline>> = Vec::new();
     let mut used = f64::MAX;
     for word in words(inner) {
