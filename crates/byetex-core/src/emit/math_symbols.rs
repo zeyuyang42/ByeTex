@@ -10,8 +10,10 @@ pub(crate) fn lookup_math_symbol(name: &str) -> Option<&'static str> {
         "\\beta" => "beta",
         "\\gamma" => "gamma",
         "\\delta" => "delta",
-        "\\epsilon" => "epsilon",
-        "\\varepsilon" => "epsilon.alt",
+        // Typst names these two pairs the other way round from LaTeX: its plain
+        // `epsilon` is ε (`\varepsilon`) and its plain `phi` is φ (`\varphi`).
+        "\\epsilon" => "epsilon.alt",
+        "\\varepsilon" => "epsilon",
         "\\zeta" => "zeta",
         "\\eta" => "eta",
         "\\theta" => "theta",
@@ -30,8 +32,8 @@ pub(crate) fn lookup_math_symbol(name: &str) -> Option<&'static str> {
         "\\varsigma" => "sigma.alt",
         "\\tau" => "tau",
         "\\upsilon" => "upsilon",
-        "\\phi" => "phi",
-        "\\varphi" => "phi.alt",
+        "\\phi" => "phi.alt",
+        "\\varphi" => "phi",
         "\\chi" => "chi",
         "\\psi" => "psi",
         "\\omega" => "omega",
