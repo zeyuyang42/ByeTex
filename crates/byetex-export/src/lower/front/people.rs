@@ -199,6 +199,48 @@ impl People {
         open
     }
 
+    /// `Email: ann@x.org (Bee), cid@x.org (Dee)` in the note of one of them.
+    pub fn share_mails(&mut self, at: usize) {
+        let Some(note) = &self.persons[at].author.note else {
+            return;
+        };
+        let line = squeeze(&text::plain(note));
+        let (mails, _) = words::emails(&line);
+        if mails.len() < 2 || line.contains('{') {
+            return;
+        }
+        let mut left = line.clone();
+        let mut owners = Vec::new();
+        for mail in &mails {
+            let Some((before, after)) = left.split_once(mail.as_str()) else {
+                return;
+            };
+            let named = after
+                .trim_start()
+                .strip_prefix('(')
+                .and_then(|a| a.split_once(')'));
+            let local = fold(mail.split('@').next().unwrap_or_default());
+            let fits = |p: &Person| match named {
+                Some((who, _)) => refers(who, &p.author.name),
+                None => name_score(&p.author.name, &local) > 0,
+            };
+            let mut all = (0..self.persons.len()).filter(|&i| fits(&self.persons[i]));
+            let (Some(one), None) = (all.next(), all.next()) else {
+                return;
+            };
+            if owners.contains(&one) || self.persons[one].author.email.is_some() {
+                return;
+            }
+            owners.push(one);
+            left = format!("{before}{}", named.map_or(after, |(_, rest)| rest));
+        }
+        for (one, mail) in owners.into_iter().zip(mails) {
+            self.persons[one].author.email = Some(mail);
+        }
+        let left = super::page::without_empty(&left);
+        self.persons[at].author.note = Some(vec![Inline::Text(left)]);
+    }
+
     /// Reads `AB, 0000-0001-…; CD, 0000-0002-…`. Returns whether everybody
     /// was found.
     pub fn ids_by_name(&mut self, line: &str) -> bool {
@@ -463,7 +505,10 @@ pub fn bracketed(line: &str) -> Option<Vec<(String, String)>> {
         let all = name.replace(" and ", ", ").replace(" & ", ", ");
         let all: Vec<&str> = all.split(", ").filter(|n| !n.is_empty()).collect();
         let full = |n: &&str| words::is_name(n) && n.contains(' ');
-        if place.contains('@') || !(words::is_name(name) || all.len() > 1 && all.iter().all(full)) {
+        // `Ann Bee (ann@x.org)`: a person as others write her.
+        if place.contains('@') && !words::is_place(&words::emails(place).1)
+            || !(words::is_name(name) || all.len() > 1 && all.iter().all(full))
+        {
             return None;
         }
         let several = all.len() > 1 && all.iter().all(full);
@@ -495,7 +540,10 @@ pub fn byline(line: &str) -> Option<Vec<(String, String)>> {
 /// `Cid Dee, South University and Roof Institute`: one person.
 fn lodged(line: &str) -> Option<Vec<(String, String)>> {
     let line = squeeze(line);
-    let (name, place) = line.split_once(", ")?;
+    // `Ann Bee / North College`
+    let by = [" / ", " - "];
+    let by = by.into_iter().find(|w| line.matches(w).count() == 1);
+    let (name, place) = line.split_once(by.unwrap_or(", "))?;
     let person = |p: &str| words::is_name(p) && p.contains(' ') && !words::is_place(p);
     let mut others = place.split([',', '&']).flat_map(|p| p.split(" and "));
     let one = person(name)
@@ -610,6 +658,14 @@ fn run_on(line: &str) -> Option<Vec<(String, String)>> {
                 place.push_str(part);
             }
             (None, None) => return None,
+        }
+    }
+    // `Ann Bee and Cid Dee, North College`: both work there.
+    if let Some(((_, place), before)) = out.split_last_mut() {
+        if words::is_place(place) && before.iter().all(|(_, p)| p.is_empty()) {
+            for (_, other) in before {
+                other.clone_from(place);
+            }
         }
     }
     let placed = out.iter().any(|(_, place)| !place.is_empty());
@@ -963,7 +1019,17 @@ enum Piece {
 
 /// Reads a line of authors: names with their marks, footnotes and links.
 pub fn persons(body: &[Inline]) -> Vec<Person> {
-    inverted(body).unwrap_or_else(|| listed(body))
+    let mut all = inverted(body).unwrap_or_else(|| listed(body));
+    // `Ann Bee (corresponding author)`
+    for author in all.iter_mut().map(|p| &mut p.author) {
+        if let Some((name, said)) = author.name.split_once(" (") {
+            if words::says_corresponding(said) && said.ends_with(')') {
+                author.name = name.to_string();
+                author.corresponding = true;
+            }
+        }
+    }
+    all
 }
 
 /// `Bee, Ann; Dee, Cid` and `Bee, A., Dee, C. D.`: the family name first.
@@ -1245,19 +1311,33 @@ pub fn math_mark(tex: &str) -> String {
 }
 
 fn cut_text(text: &str, out: &mut Vec<Piece>) {
+    // `(ann@x.org), Cid Dee (…)`: the address of the one before the comma.
+    if let Some((before, (mail, after))) = text
+        .split_once('(')
+        .and_then(|(b, rest)| Some((b, rest.split_once(')')?)))
+    {
+        if mail.contains('@') && words::emails(mail).0 == [mail] {
+            cut_text(before, out);
+            out.push(Piece::Email(mail.to_string()));
+            cut_text(after, out);
+            return;
+        }
+    }
     let (mails, text) = if text.contains('@') {
         words::emails(text)
     } else {
         (Vec::new(), text.to_string())
     };
-    let text = match words::orcid(&text) {
-        Some(id) => {
-            let rest = text.replace(&id, "");
-            out.push(Piece::Orcid(id));
-            rest
+    // `, Cid Dee (0000-…)`: what stands before it ends the one above.
+    if let Some(id) = words::orcid(&text) {
+        if let Some((before, after)) = text.split_once(&id) {
+            cut_text(before, out);
+            out.push(Piece::Orcid(id.clone()));
+            cut_text(after, out);
+            out.extend(mails.into_iter().map(Piece::Email));
+            return;
         }
-        None => text,
-    };
+    }
     // `Ann Bee @annbee`
     let handle = |w: &&str| w.len() > 2 && w.starts_with('@') && !w.contains('.');
     let handles: Vec<&str> = text.split_whitespace().filter(handle).collect();

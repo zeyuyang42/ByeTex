@@ -1048,6 +1048,8 @@ pub const FILLER: &[&str] = &[
     "email",
     "e",
     "mail",
+    "mails",
+    "emails",
     "address",
     "addresses",
     "orcid",
@@ -1102,6 +1104,26 @@ pub const FILLER: &[&str] = &[
 ];
 
 /// Whether a note names the corresponding author.
+/// `Both authors: North College`, without the first words.
+pub fn of_all(text: &str) -> Option<&str> {
+    let (who, place) = text.split_once(": ")?;
+    let who = who.trim().to_lowercase();
+    [
+        "both authors",
+        "all authors",
+        "the authors",
+        "authors",
+        "beide autoren",
+        "alle autoren",
+        "les auteurs",
+        "los autores",
+        "gli autori",
+        "os autores",
+    ]
+    .contains(&who.as_str())
+    .then(|| place.trim())
+}
+
 pub fn says_corresponding(text: &str) -> bool {
     let text = text.to_lowercase();
     [
@@ -1971,6 +1993,7 @@ const HEADS: &[(Head, &[&str])] = &[
             "contact author",
             "correspondence to",
             "correspondence address",
+            "e-mails",
             "e-mail",
             "email",
             "e-mails",
@@ -2309,6 +2332,14 @@ pub fn is_phone(text: &str) -> bool {
         "room",
     ];
     let words = tokens(text);
+    // `+47 555 0100`
+    let digits = text.chars().filter(char::is_ascii_digit).count();
+    if (8..=15).contains(&digits)
+        && text.trim().starts_with(['+', '('])
+        && !text.contains(char::is_alphabetic)
+    {
+        return true;
+    }
     words.len() <= 20
         && words.iter().any(|w| WORDS.contains(&w.as_str()))
         && text.chars().filter(char::is_ascii_digit).count() >= 3
@@ -2536,6 +2567,10 @@ pub fn is_name(text: &str) -> bool {
         "С", "У", "ДЛЯ", "ПО", "UND", "DAS", "ZU", "NEL",
     ];
     if words.iter().any(|w| SMALL.contains(w)) || words[0] == "The" {
+        return false;
+    }
+    // `A Six-Year Study`
+    if words[0] == "A" && words.len() > 2 {
         return false;
     }
     let mut proper = 0;
@@ -3210,11 +3245,19 @@ pub fn post_at(text: &str) -> Option<(&str, &str)> {
         " da ", " do ", " de la ", " del ", " de l’", " à l’", " an der ", " at the ", " at ",
         " alla ", " presso ",
     ];
-    let cut = LINKS.iter().filter_map(|w| Some((text.find(w)?, w.len())));
-    let (at, len) = cut.min()?;
-    let (post, place) = (&text[..at], &text[at + len..]);
-    (is_post(post) && !is_place(post) && is_place(place) && place.starts_with(char::is_uppercase))
-        .then_some((post, place))
+    let cut = |(at, len): (usize, usize)| {
+        let (post, place) = (&text[..at], &text[at + len..]);
+        let whole = is_post(post) && !is_place(post) && is_place(place);
+        (whole && place.starts_with(char::is_uppercase)).then_some((post, place))
+    };
+    // `Mestranda em Botânica, Universidade do Norte`
+    let comma = || text.find(", ").map(|at| (at, 2)).and_then(cut);
+    LINKS
+        .iter()
+        .filter_map(|w| Some((text.find(w)?, w.len())))
+        .min()
+        .and_then(cut)
+        .or_else(comma)
 }
 
 /// `is a botanist at the Wetland Trust and gardens badly`: the place in a

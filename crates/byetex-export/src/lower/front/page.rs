@@ -1630,6 +1630,7 @@ pub fn line_mails(body: &[Inline]) -> (Vec<String>, String) {
         let lower = end.to_lowercase();
         let word = [
             "e-mails",
+            "e-mails",
             "e-mail",
             "emails",
             "email",

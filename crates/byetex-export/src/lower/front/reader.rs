@@ -1049,6 +1049,10 @@ impl Mails {
 
 /// An address that further lines may continue.
 struct Open {
+    /// Whose place it is: the next author's is another one.
+    who: std::ops::Range<usize>,
+    /// Whether a raised mark stands before it.
+    raised: bool,
     place: usize,
     par: usize,
     cell: Option<usize>,
@@ -1202,7 +1206,10 @@ fn crowd(
             let before = &items[l];
             let between = l + 1..at;
             before.cell == item.cell
-                && between.clone().all(|i| tags[i] == Tag::Names)
+                && between.clone().all(|i| {
+                    let word = looks[i].text.trim().to_lowercase();
+                    tags[i] == Tag::Names || ["and", "und", "et", "y", "&"].contains(&word.as_str())
+                })
                 && (before.par == item.par || near(before, item))
         });
         match groups.last_mut().filter(|_| goes_on) {
@@ -1787,8 +1794,17 @@ fn place(
         *open = None;
         return true;
     }
+    let first = body
+        .iter()
+        .find(|i| !text::is_blank(std::slice::from_ref(i)));
+    let raised = matches!(first, Some(Inline::Super(_)));
     let parts = page::marked_parts(body);
-    if parts.iter().any(|(mark, _)| mark.is_some()) && marked_names {
+    // `1 Hedge Road` below `¹ North College,` begins with no mark.
+    let street = open.as_ref().is_some_and(|o| o.raised && o.par == item.par)
+        && !raised
+        && parts.len() == 1
+        && whole.starts_with(|c: char| c.is_ascii_digit());
+    if parts.iter().any(|(mark, _)| mark.is_some()) && marked_names && !street {
         let mut all = true;
         for (mark, part) in parts {
             all &= match mark {
@@ -1803,6 +1819,8 @@ fn place(
             };
         }
         *open = people.affiliations.len().checked_sub(1).map(|place| Open {
+            who: group.who.clone(),
+            raised,
             place,
             par: item.par,
             cell: item.cell,
@@ -1883,6 +1901,7 @@ fn place(
     let town = tags::ends_in_country(&line) && !words::is_place(&line) && group.who.len() == 1;
     let goes_on = open
         .as_ref()
+        .filter(|o| o.who == group.who)
         .filter(|o| {
             o.par == item.par
                 || o.cell.is_some() && o.cell == item.cell
@@ -1914,6 +1933,8 @@ fn place(
         let a = people.affiliations.len() - 1;
         people.groups.push((group.who.clone(), a));
         *open = Some(Open {
+            who: group.who.clone(),
+            raised: false,
             place: a,
             par: item.par,
             cell: item.cell,

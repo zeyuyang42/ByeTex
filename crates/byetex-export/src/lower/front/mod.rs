@@ -364,6 +364,7 @@ pub fn resolve(
         None => all.clone(),
     };
     stays.extend(items[start..].iter().map(Item::text));
+    bare_date(&mut front);
     lost(&mut front, &items[..start], &kept, &stays);
     unowned(&mut front);
     let printed = front_texts(&front);
@@ -756,15 +757,31 @@ fn fall_back(front: &mut ir::Front, info: &DocumentInfo, known: &Known) {
     }
 }
 
-/// Footnotes on the title are thanks; how the title looks is not our matter.
-fn settle(front: &mut ir::Front) {
-    for word in ["Dated: ", "Dated ", "Date: ", "Datum: ", "Fecha: "] {
+/// `_Dated: May 3, 2026_` as the date alone.
+fn bare_date(front: &mut ir::Front) {
+    // `*Date:* May 2026`
+    if let [Inline::Emph(word) | Inline::Strong(word), rest @ ..] = front.date.as_slice() {
+        let word = squeeze(&plain(word)).to_lowercase();
+        if !rest.is_empty() && ["date:", "dated:", "datum:", "fecha:"].contains(&word.as_str()) {
+            front.date = text::trim(rest.to_vec(), &[]);
+        }
+    }
+    for word in ["Dated: ", "Date: ", "Datum: ", "Fecha: "] {
+        // `_Dated: May 3, 2026_`
+        if let [Inline::Emph(all) | Inline::Strong(all)] = front.date.as_mut_slice() {
+            front.date = std::mem::take(all);
+        }
         if let Some(Inline::Text(t)) = front.date.first_mut() {
             if let Some(rest) = t.strip_prefix(word) {
                 *t = rest.to_string();
             }
         }
     }
+}
+
+/// Footnotes on the title are thanks; how the title looks is not our matter.
+fn settle(front: &mut ir::Front) {
+    bare_date(front);
     // `(Received 3 June; accepted 14 August)` is no date of the paper.
     if old_text(front, &front.date.clone()) {
         front.date.clear();
@@ -1294,9 +1311,6 @@ fn leftovers(
                     let bare = t.trim().strip_prefix('(').and_then(|t| t.strip_suffix(')'));
                     if let Some(bare) = bare.filter(|b| !b.contains(['(', ')'])) {
                         *t = bare.to_string();
-                    }
-                    if let Some(bare) = t.strip_prefix("Date:") {
-                        *t = bare.trim_start().to_string();
                     }
                 }
             }

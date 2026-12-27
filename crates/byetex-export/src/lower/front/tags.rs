@@ -212,7 +212,9 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
             };
             let mut without = line.body.clone();
             super::page::without_head(&mut without);
-            let names = name_share(&without);
+            // `ORCID iDs: Ann Bee 0000-…; Cid Dee 0000-…` tells more of them.
+            let ids = tokens(&text).first().is_some_and(|w| w == "orcid");
+            let names = if ids { 0.0 } else { name_share(&without) };
             let marked = names > 0.9 && {
                 let found = people::persons(&without);
                 found.iter().any(|p| !p.marks.is_empty())
@@ -375,9 +377,9 @@ fn one_group(looks: &mut [Look]) {
                 .last()
                 .is_some_and(|w| SURE.contains(&w.as_str()))
     };
-    if looks[..end].iter().any(named) {
-        return;
-    }
+    // Among others it has to say so: `The DEEP Collaboration`.
+    let others = looks[..end].iter().any(named);
+    let group = |l: &Look| group(l) && (!others || l.text.trim().starts_with("The "));
     let mut found = looks[..end].iter_mut().filter(|l| group(l));
     if let (Some(one), None) = (found.next(), found.next()) {
         one.names = 1.0;

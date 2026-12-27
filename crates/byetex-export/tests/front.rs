@@ -2268,3 +2268,86 @@ fn the_web_page_of_an_institute_is_told() {
         .any(|a| a.contains("https://snails.org/north"));
     assert!(all, "{:?} {:?}", p.front.asides, p.front.unplaced);
 }
+
+#[test]
+fn everybody_has_the_place_below_the_own_name() {
+    let p = one(&format!(
+        "{TOP}#align(center)[Ann Bee \\\nNorth College \\\nCid Dee \\\nSouth University]{BELOW}"
+    ));
+    assert_eq!(homes(&p, 0), ["North College"]);
+    assert_eq!(homes(&p, 1), ["South University"]);
+}
+
+#[test]
+fn one_place_behind_two_names_is_the_place_of_both() {
+    for line in [
+        "Ann Bee and Cid Dee, North College, Oslo",
+        "Ann Bee \\\nand \\\nCid Dee \\\nNorth College, Oslo",
+    ] {
+        let p = one(&format!("{TOP}#align(center)[{line}]{BELOW}"));
+        assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+        assert_eq!(homes(&p, 0), ["North College, Oslo"], "{line}");
+        assert_eq!(homes(&p, 1), ["North College, Oslo"], "{line}");
+    }
+}
+
+#[test]
+fn what_stands_in_brackets_behind_a_name_is_hers() {
+    let p = one(&format!("{TOP}Ann Bee (0000-0001-2345-6789)#super[1], Cid Dee (0000-0002-3456-7890)#super[2]\n\n#super[1] North College \\\n#super[2] South University{BELOW}"));
+    let ids: Vec<_> = p
+        .front
+        .authors
+        .iter()
+        .map(|a| a.orcid.clone().unwrap_or_default())
+        .collect();
+    assert_eq!(ids, ["0000-0001-2345-6789", "0000-0002-3456-7890"]);
+    let p = one(&format!("{TOP}Ann Bee#super[1] (x17\\@x.org), Cid Dee#super[2] (y23\\@y.org)\n\n#super[1] North College \\\n#super[2] South University{BELOW}"));
+    let mails: Vec<_> = p
+        .front
+        .authors
+        .iter()
+        .map(|a| a.email.clone().unwrap_or_default())
+        .collect();
+    assert_eq!(mails, ["x17@x.org", "y23@y.org"]);
+    let p = one(&format!("{TOP}Ann Bee (North College, ann\\@x.org), Cid Dee (South University, cid\\@y.org) and Eve Fay (Roof Institute){BELOW}"));
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee", "Eve Fay"]);
+    assert_eq!(homes(&p, 1), ["South University"]);
+    assert_eq!(p.front.authors[1].email.as_deref(), Some("cid@y.org"));
+    let p = one(&format!(
+        "{TOP}Ann Bee _(corresponding author)_, Cid Dee \\\nNorth College{BELOW}"
+    ));
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+    assert!(p.front.authors[0].corresponding);
+}
+
+#[test]
+fn one_footnote_for_both() {
+    let p = one(&format!("{TOP}Ann Bee and Cid Dee#footnote[Both authors: North College, Oslo. Email: ann\\@x.org (Bee), cid\\@x.org (Dee). We thank Eve Fay for the ladder.]{BELOW}"));
+    assert_eq!(p.front.authors[0].email.as_deref(), Some("ann@x.org"));
+    assert_eq!(p.front.authors[1].email.as_deref(), Some("cid@x.org"));
+    assert_eq!(homes(&p, 0), ["North College, Oslo"]);
+    assert_eq!(homes(&p, 1), ["North College, Oslo"]);
+}
+
+#[test]
+fn a_study_is_no_author() {
+    let p = one(&format!("#text(20pt)[Slow Snails] \\\n#text(12pt)[A Six-Year Study]\n\n*Ann Bee* · *Cid Dee*\n\n#text(9pt)[North College, Oslo]{BELOW}"));
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+    assert_eq!(words(&p.front.subtitle), "A Six-Year Study");
+}
+
+#[test]
+fn a_telephone_number_is_no_place() {
+    let p = one(&format!("{TOP}#align(center)[Ann Bee \\\nNorth College \\\nOslo, Norway \\\nann\\@x.org \\\n+47 555 0100]{BELOW}"));
+    assert_eq!(homes(&p, 0), ["North College, Oslo, Norway"]);
+}
+
+#[test]
+fn a_street_with_the_number_of_a_mark() {
+    let p = one(&format!("{TOP}Ann Bee#super[1], Cid Dee#super[2]\n\n#super[1]Department of Snails, North College, \\\n2 Hedge Road, Oslo, Norway \\\n#super[2]Roof Institute, Turin, Italy{BELOW}"));
+    assert_eq!(
+        homes(&p, 0),
+        ["Department of Snails, North College, 2 Hedge Road, Oslo, Norway"]
+    );
+    assert_eq!(homes(&p, 1), ["Roof Institute, Turin, Italy"]);
+}
