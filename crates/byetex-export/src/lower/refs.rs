@@ -240,7 +240,7 @@ pub fn cites(
     }
     if let (Some(cite), Some(elem)) = (&mut group, group_elem) {
         let spelled = !matches!(cite.form, ir::CiteForm::Normal | ir::CiteForm::Hidden);
-        if spelled && elem.location().is_some() {
+        if false && spelled {
             let content = elem.realize(ctx.engine)?;
             let mut shown = ctx.plain_inlines(&content, locator, styles)?;
             if cite.form == ir::CiteForm::Prose {
