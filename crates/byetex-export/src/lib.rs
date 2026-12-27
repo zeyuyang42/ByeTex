@@ -19,6 +19,7 @@ pub mod engine;
 pub mod ir;
 pub mod journals;
 pub mod lower;
+pub mod rtl;
 pub mod tex;
 pub mod world;
 pub mod write;

@@ -382,3 +382,39 @@ fn a_running_title_ends_before_a_preposition() {
         &["\\title[Clustered horseshoe priors]{Clustered"],
     );
 }
+
+#[test]
+fn running_heads_of_ams_classes_fit() {
+    let mut paper = paper();
+    paper.front.title = vec![Inline::Text("Moving Targets to Thumbs".into())];
+    let sub = "Comparing Shifted and Fan-Shaped Home Screens for One-Handed Use";
+    paper.front.subtitle = vec![Inline::Text(sub.into())];
+    let first = paper.front.authors[0].clone();
+    let named = |name: &str| byetex_export::ir::Author {
+        name: name.into(),
+        ..first.clone()
+    };
+    paper.front.authors = ["Radoslava Minkova", "Haruto Blackwood", "Tensaye Lindqvist"]
+        .map(named)
+        .to_vec();
+    let short = print("ams", &paper);
+    has(
+        &short,
+        &[
+            "\\title[Moving Targets to Thumbs]{Moving",
+            "\\author{Haruto Blackwood}",
+        ],
+    );
+    paper.front.authors.push(named("Marguerite Osei-Tutu"));
+    has(
+        &print("ams", &paper),
+        &["\\author[H. Blackwood]{Haruto Blackwood}"],
+    );
+    for name in ["Ann Alphabetical", "Bea Alphabetical"] {
+        paper.front.authors.push(named(name));
+    }
+    has(
+        &print("annals", &paper),
+        &["\\renewcommand{\\shortauthors}{R. Minkova et al.}"],
+    );
+}

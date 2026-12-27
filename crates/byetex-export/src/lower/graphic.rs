@@ -8,11 +8,11 @@ use typst::foundations::{
 };
 use typst::introspection::SplitLocator;
 use typst::layout::{
-    Abs, Axes, Frame, FrameItem, PageElem, Point, Region, Rel, Sides, Size, Sizing, Transform,
+    Abs, Axes, Dir, Frame, FrameItem, PageElem, Point, Region, Rel, Sides, Size, Sizing, Transform,
 };
 use typst::loading::DataSource;
 use typst::model::DocumentInfo;
-use typst::text::{BottomEdge, TextElem, TextSize, TopEdge};
+use typst::text::{BottomEdge, TextDir, TextElem, TextSize, TopEdge};
 use typst::utils::hash128;
 use typst::visualize::{
     ExchangeFormat, ImageElem, ImageFit, ImageFormat, RasterFormat, VectorFormat,
@@ -305,13 +305,17 @@ pub fn glyphs(
     ctx: &mut Ctx,
     front: &ir::Front,
     body: &[ir::Block],
+    lang: &str,
     locator: &mut SplitLocator,
     styles: StyleChain,
 ) -> SourceResult<(Option<&'static str>, Option<ir::Glyphs>)> {
     // Every string of the paper shows up in its debug text.
     let mut text = format!("{front:?}{body:?}{:?}", ctx.math_parts);
+    let main = crate::rtl::is_language(lang);
+    let mut words = crate::rtl::words_in_debug(&text, main);
     for bib in &ctx.bib {
         text.push_str(&bib.text);
+        crate::rtl::collect(&bib.text, false, &mut words);
     }
     let mut chars: std::collections::BTreeSet<char> = text
         .chars()
@@ -324,9 +328,13 @@ pub fn glyphs(
     let paged = TargetElem::target.set(Target::Paged).wrap();
     let styles = styles.chain(&paged);
     let mut found = Vec::new();
+    let mut whole = Vec::new();
     let mut pages = ecow::EcoVec::new();
-    for c in chars {
-        let content = TextElem::packed(c.to_string())
+    let letters = chars.iter().map(|c| (c.to_string(), false));
+    for (text, is_word) in letters.chain(words.into_iter().map(|w| (w, true))) {
+        let dir = if is_word { Dir::RTL } else { Dir::LTR };
+        let content = TextElem::packed(text.clone())
+            .set(TextElem::dir, TextDir(Smart::Custom(dir)))
             .set(TextElem::size, TextSize(Abs::pt(10.0).into()))
             .set(TextElem::top_edge, TopEdge::Length(Abs::pt(10.0).into()))
             .set(
@@ -338,22 +346,29 @@ pub fn glyphs(
             &content,
             locator.next(&content.span()),
             styles,
-            Region::new(Size::splat(Abs::pt(100.0)), Axes::splat(false)),
+            Region::new(
+                Size::new(Abs::pt(400.0), Abs::pt(100.0)),
+                Axes::splat(false),
+            ),
         )?;
         if !has_glyphs(&frame) || frame.width().to_pt() < 0.1 {
             continue;
         }
-        found.push(c);
+        if is_word {
+            whole.push(text);
+        } else {
+            found.extend(text.chars());
+        }
         pages.push(Page {
             frame,
             bleed: Sides::splat(Abs::zero()),
             fill: Smart::Custom(None),
             numbering: None,
             supplement: Content::empty(),
-            number: found.len() as u64,
+            number: (found.len() + whole.len()) as u64,
         });
     }
-    if found.is_empty() {
+    if pages.is_empty() {
         return Ok((cjk, None));
     }
     let doc = PagedDocument::new(pages, DocumentInfo::default());
@@ -361,6 +376,7 @@ pub fn glyphs(
     let asset = add_asset(ctx, "figures/letters.pdf", data, None);
     let glyphs = ir::Glyphs {
         chars: found,
+        words: whole,
         asset,
     };
     Ok((cjk, Some(glyphs)))

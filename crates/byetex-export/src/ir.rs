@@ -30,6 +30,8 @@ pub const MATH_PART_END: char = '\u{e001}';
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Glyphs {
     pub chars: Vec<char>,
+    /// Words from right to left, on the pages after those.
+    pub words: Vec<String>,
     /// Index into [`Paper::assets`].
     pub asset: usize,
 }

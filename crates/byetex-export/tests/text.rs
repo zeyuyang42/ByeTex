@@ -418,3 +418,22 @@ fn acknowledgements_in_the_class_environment() {
     );
     has(&text("ieee", body), &["\\section*{Acknowledgements}"]);
 }
+
+#[test]
+fn words_from_right_to_left_are_drawn_whole() {
+    let export = run(
+        "ieee",
+        "The word שלום, and שלום עולם here, see @knuth.\n#bibliography(\"refs.bib\")",
+    );
+    let tex = &export.tex;
+    let word = tex.split("The word \\rtlword{").nth(1).unwrap();
+    assert!(word.contains("{שלום}, and \\rtltext{\\rtlword{"), "{tex}");
+    has(tex, &["{עולם}} here", "\\TeXXeTstate=1"]);
+    // No letter on its own is needed.
+    assert!(!tex.contains("\\DeclareUnicodeCharacter{05"), "{tex}");
+    assert!(export
+        .assets
+        .iter()
+        .any(|a| a.path == "figures/letters.pdf"));
+    assert!(export.warnings.iter().any(|w| w.contains("XeLaTeX")));
+}

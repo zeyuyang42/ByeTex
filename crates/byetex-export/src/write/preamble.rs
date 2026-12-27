@@ -181,7 +181,16 @@ impl Writer<'_> {
 
         // Characters that need a definition, wherever they ended up.
         let mut texts = vec![text, block.as_str()];
-        texts.extend(self.paper.bib.iter().map(|b| b.text.as_str()));
+        let bibs: Vec<String> = self
+            .paper
+            .bib
+            .iter()
+            .map(|b| self.bib_text(&b.text))
+            .collect();
+        texts.extend(bibs.iter().map(String::as_str));
+        let has_words = texts.iter().any(|t| t.contains("\\rtlword{"));
+        let texts: Vec<String> = texts.iter().map(|t| crate::rtl::without_words(t)).collect();
+        let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
         let glyphs = self.paper.glyphs.as_ref();
         let chars = glyphs.map_or(&[][..], |g| &g.chars);
         let path = glyphs
@@ -192,6 +201,24 @@ impl Writer<'_> {
         self.languages_and_encodings(&extras.encodings);
         for package in &extras.packages {
             self.need(package);
+        }
+        if has_words {
+            self.used_assets.extend(glyphs.map(|g| g.asset));
+            self.need("graphicx");
+            self.setup.push(format!(
+                "% Arabic, Persian or Hebrew words, drawn one per page of a PDF because\n\
+                 % pdfLaTeX has no fonts for them. For XeLaTeX, let \\rtlword print \\textarabic{{#2}}.\n\
+                 \\TeXXeTstate=1\n\
+                 \\DeclareRobustCommand{{\\rtlword}}[2]{{\\leavevmode\\raisebox{{-0.25em}}\
+                 {{\\beginL\\includegraphics[page=#1,height=1.25em]{{{path}}}\\endL}}}}\n\
+                 \\DeclareRobustCommand{{\\rtltext}}[1]{{\\leavevmode\\beginR#1\\endR}}\n\
+                 \\makeatletter\\AtBeginDocument{{\\ifdefined\\pdfstringdefDisableCommands\\pdfstringdefDisableCommands\
+                 {{\\let\\rtlword\\@secondoftwo\\let\\rtltext\\@firstofone}}\\fi}}\\makeatother % for bookmarks"
+            ));
+            self.warn(
+                "Arabic, Persian and Hebrew words are set as pictures, because pdfLaTeX has no \
+                 fonts for them. A journal will want such a paper in XeLaTeX or LuaLaTeX.",
+            );
         }
         if extras.lines.iter().any(|l| l.contains("\\glyphpicture{")) {
             self.used_assets.extend(glyphs.map(|g| g.asset));

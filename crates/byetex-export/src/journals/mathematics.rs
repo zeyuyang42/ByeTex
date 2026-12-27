@@ -110,8 +110,24 @@ fn ams_authors(w: &mut Writer, orcid: bool) -> String {
     let paper = w.paper;
     let front = &paper.front;
     let mut out = String::new();
+    // The names share one line above the left pages.
+    let room = 60;
+    let width = |names: Vec<String>| -> usize { names.iter().map(|n| n.chars().count() + 2).sum() };
+    let full = width(front.authors.iter().map(|a| a.name.clone()).collect());
+    let short = width(
+        front
+            .authors
+            .iter()
+            .map(|a| parts::initials(&a.name))
+            .collect(),
+    );
     for (n, author) in front.authors.iter().enumerate() {
-        out.push_str(&format!("\\author{{{}}}\n", w.name(&author.name)));
+        let name = w.name(&author.name);
+        out.push_str(&if full > room && short <= room {
+            format!("\\author[{}]{{{name}}}\n", parts::short_name(w, author))
+        } else {
+            format!("\\author{{{name}}}\n")
+        });
         for &i in &author.affiliations {
             // A shared address is printed once, with the names it belongs to.
             let owners: Vec<usize> = front
@@ -144,6 +160,10 @@ fn ams_authors(w: &mut Writer, orcid: bool) -> String {
         if let (Some(id), true) = (&author.orcid, orcid) {
             out.push_str(&format!("\\orcid{{{}}}\n", w.text(id)));
         }
+    }
+    if full > room && short > room {
+        let short = parts::short_authors(w);
+        out.push_str(&format!("\\renewcommand{{\\shortauthors}}{{{short}}}\n"));
     }
     let say = parts::Say {
         orcid: !orcid,

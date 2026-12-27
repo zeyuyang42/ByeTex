@@ -44,7 +44,15 @@ pub fn short_title(w: &mut Writer, max: usize) -> Option<String> {
     words(&w.paper.front.title, &mut plain);
     let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
     if plain.chars().count() <= max {
-        return None;
+        // acmart keeps the subtitle out of the running head.
+        let mut sub = String::new();
+        words(&w.paper.front.subtitle, &mut sub);
+        let whole = plain.chars().count() + 2 + sub.trim().chars().count();
+        if sub.trim().is_empty() || whole <= max || w.journal.class == "acmart" {
+            return None;
+        }
+        let head = w.text(plain.trim_end_matches(':'));
+        return Some(w.keep_case(head));
     }
     if let Some((head, _)) = plain.split_once(": ") {
         if head.contains(' ') && head.chars().count() <= max {
@@ -60,14 +68,16 @@ pub fn short_title(w: &mut Writer, max: usize) -> Option<String> {
         "sous", "par", "para", "con", "en", "per", "nel", "nella",
     ];
     let list: Vec<&str> = plain.split(' ').collect();
-    for (i, word) in list.iter().enumerate().rev().filter(|(i, _)| *i >= 2) {
-        let head = list[..i].join(" ");
-        let whole = !head.ends_with([',', ':', ';', '-', '–', '—']);
-        // `A priori` or `Learning to` say too little.
-        let len = head.chars().count();
-        if JOINTS.contains(word) && whole && len <= max && len * 5 >= max * 2 {
-            let head = w.text(&head);
-            return Some(w.keep_case(head));
+    for joints in [JOINTS, &["and", "und", "et", "y", "e"]] {
+        for (i, word) in list.iter().enumerate().rev().filter(|(i, _)| *i >= 2) {
+            let head = list[..i].join(" ");
+            let whole = !head.ends_with([',', ':', ';', '-', '–', '—']);
+            // `Learning` alone says too little.
+            let len = head.chars().count();
+            if joints.contains(word) && whole && len <= max && len * 5 >= max * 2 {
+                let head = w.text(&head);
+                return Some(w.keep_case(head));
+            }
         }
     }
     let mut short = String::new();
