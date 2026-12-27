@@ -313,4 +313,4 @@ fn tugboat(w: &mut Writer) -> String {
 }
 
 /// The class forgets the list that every LaTeX class has.
-const OUP_DESCRIPTION: &str = "\\newenvironment{description}{\\list{}{\\labelwidth0pt \\itemindent-\\leftmargin\\def\\makelabel##1{\\hspace\\labelsep\\normalfont\\bfseries ##1}}}{\\endlist}";
+const OUP_DESCRIPTION: &str = "\\newenvironment{description}{\\list{}{\\labelsep.5em\\labelwidth0pt \\itemindent-\\leftmargin\\def\\makelabel##1{\\hspace\\labelsep\\normalfont\\bfseries ##1}}}{\\endlist}";

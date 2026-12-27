@@ -1029,3 +1029,8 @@ fn the_word_between_two_authors_is_in_the_language() {
     has(&run("smf", body).tex, &["\\selectlanguage{spanish}"]);
     assert!(!run("ams", "Text.").tex.contains("@@and"));
 }
+
+#[test]
+fn oup_divides_words() {
+    assert!(run("oup", "Text.").tex.contains("\\language=0"));
+}

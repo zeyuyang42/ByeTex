@@ -218,6 +218,11 @@ impl Writer<'_> {
                     .into(),
             );
         }
+        // The class asks for a language that TeX Live has no patterns for.
+        if journal.class == "oup-authoring-template" {
+            self.setup
+                .push("\\language=0 % divides words at the end of a line".into());
+        }
         if self.lang() == "vi" {
             for (name, word) in own_words("vi") {
                 let word = crate::tex::escape(word);
@@ -561,7 +566,7 @@ impl Writer<'_> {
             ));
         };
         let abstract_ = if translated || self.paper.cjk.is_some() {
-            "\\abstractname"
+            "\\abstractname{}"
         } else {
             "Abstract"
         };
@@ -575,7 +580,7 @@ impl Writer<'_> {
             "jmlr" => {
                 patch("abstract", "Abstract", abstract_);
                 patch("keywords", "Keywords", &word);
-                patch("appendix", "Appendix", "\\appendixname");
+                patch("appendix", "Appendix", "\\appendixname{}");
             }
             "spie" => {
                 patch("NR@sect", "APPENDIX", appendix);
@@ -599,7 +604,7 @@ impl Writer<'_> {
             }
             // The part of the command behind its optional argument.
             "nature" => lines.push(
-                "\\makeatletter\\expandafter\\patchcmd\\csname\\string\\NAT@figcaption\\endcsname{Figure}{\\figurename}{}{}\\makeatother"
+                "\\makeatletter\\expandafter\\patchcmd\\csname\\string\\NAT@figcaption\\endcsname{Figure}{\\figurename{}}{}{}\\makeatother"
                     .into(),
             ),
             "ltugboat" => patch("abstract", "Abstract", abstract_),
