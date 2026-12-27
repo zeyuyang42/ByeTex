@@ -118,6 +118,12 @@ impl Writer<'_> {
                     out.push_str("\\footnotemark{}");
                     return;
                 }
+                // REVTeX writes notes to a file, where these would fall apart.
+                let written = self.journal.class == "revtex4-2";
+                let body = match body.contains("\\begin{") || body.contains("\\endgraf") {
+                    true if written => format!("\\unexpanded{{{body}}}"),
+                    _ => body,
+                };
                 out.push_str(&format!("\\footnote{{{}}}", body.trim()));
                 if let Some(label) = label {
                     let at = out.len() - 1;
