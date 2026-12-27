@@ -250,11 +250,11 @@ impl Writer<'_> {
             }
             Inline::Quoted(b) => {
                 let (open, close) = match self.lang() {
-                    "de" | "cs" | "sk" | "sl" => ("„", "``"),
+                    "de" | "cs" | "sk" | "sl" => ("„", "“"),
                     "fr" => ("«~", "~»"),
                     "es" | "it" | "pt" => ("«", "»"),
-                    "pl" | "ro" | "hu" => ("„", "''"),
-                    "sv" | "fi" => ("''", "''"),
+                    "pl" | "ro" | "hu" => ("„", "”"),
+                    "sv" | "fi" => ("”", "”"),
                     _ => ("``", "''"),
                 };
                 let body = self.nested(b, before, out);

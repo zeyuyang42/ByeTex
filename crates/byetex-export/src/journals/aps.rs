@@ -11,6 +11,8 @@ const REVTEX: Journal = Journal {
     class: "revtex4-2",
     columns: 2,
     citations: Citations::Natbib { author_year: false },
+    // The class picks the style for the journal.
+    bib_style: "",
     provides: &["natbib", "url"],
     clashes: &["caption", "subcaption", "cite"],
     front,

@@ -3,55 +3,43 @@
 use super::{parts, word, Journal, Words, BASE};
 use crate::write::Writer;
 
-pub static JOURNALS: &[Journal] = &[
-    Journal {
-        id: "lncs",
-        name: "Springer LNCS, LNAI, LNBI and CCIS proceedings",
-        publisher: "Springer",
-        class: "llncs",
-        options: "runningheads",
-        bib_style: "splncs04",
-        // amsthm redefines the class's proof; caption undoes its captions.
-        clashes: &["amsthm", "caption", "subcaption", "natbib"],
-        theorems: &[
-            "theorem",
-            "case",
-            "claim",
-            "conjecture",
-            "corollary",
-            "definition",
-            "example",
-            "exercise",
-            "lemma",
-            "note",
-            "problem",
-            "proof",
-            "property",
-            "proposition",
-            "question",
-            "remark",
-            "solution",
-        ],
-        words: Words {
-            figure: word("Fig.", "Figure"),
-            table: word("Table", "Table"),
-            section: word("Sect.", "Section"),
-            equation: word("Eq.", "Equation"),
-        },
-        front: llncs,
-        ..BASE
+pub static JOURNALS: &[Journal] = &[Journal {
+    id: "lncs",
+    name: "Springer LNCS, LNAI, LNBI and CCIS proceedings",
+    publisher: "Springer",
+    class: "llncs",
+    options: "runningheads",
+    bib_style: "splncs04",
+    // amsthm redefines the class's proof; caption undoes its captions.
+    clashes: &["amsthm", "caption", "subcaption", "natbib"],
+    theorems: &[
+        "theorem",
+        "case",
+        "claim",
+        "conjecture",
+        "corollary",
+        "definition",
+        "example",
+        "exercise",
+        "lemma",
+        "note",
+        "problem",
+        "proof",
+        "property",
+        "proposition",
+        "question",
+        "remark",
+        "solution",
+    ],
+    words: Words {
+        figure: word("Fig.", "Figure"),
+        table: word("Table", "Table"),
+        section: word("Sect.", "Section"),
+        equation: word("Eq.", "Equation"),
     },
-    Journal {
-        id: "kluwer",
-        name: "Kluwer (now Springer) journals",
-        publisher: "Springer",
-        class: "kluwer",
-        bib_style: "klunum",
-        close: "\\end{article}\n",
-        front: kluwer,
-        ..BASE
-    },
-];
+    front: llncs,
+    ..BASE
+}];
 
 fn llncs(w: &mut Writer) -> String {
     let paper = w.paper;
@@ -134,49 +122,6 @@ fn llncs(w: &mut Writer) -> String {
             ));
         }
     }
-    out.push_str(&parts::unplaced(w));
-    out
-}
-
-fn kluwer(w: &mut Writer) -> String {
-    let paper = w.paper;
-    let front = &paper.front;
-    let mut out = String::from("\\begin{article}\n\\begin{opening}\n");
-    let title = parts::title(w);
-    let funding = parts::funding_thanks(w);
-    out.push_str(&format!("\\title{{{title}{funding}}}\n"));
-    for group in parts::groups(&front.authors) {
-        for author in &group {
-            let (given, family) = parts::split_name(&author.name);
-            let thanks = parts::thanks(w, author, parts::Say::ALL);
-            out.push_str(&format!(
-                "\\author{{{} \\surname{{{}}}{thanks}}}\n",
-                w.text(&given),
-                w.text(&family)
-            ));
-        }
-        let places: Vec<String> = group[0]
-            .affiliations
-            .iter()
-            .map(|&i| w.affiliation(i))
-            .collect();
-        if !places.is_empty() {
-            out.push_str(&format!("\\institute{{{}}}\n", places.join("; ")));
-        }
-    }
-    let short = parts::short_authors(w);
-    out.push_str(&format!("\\runningauthor{{{short}}}\n"));
-    if let Some(short) = parts::short_title(w, 50) {
-        out.push_str(&format!("\\runningtitle{{{short}}}\n"));
-    }
-    let date = parts::date(w);
-    if !date.is_empty() {
-        out.push_str(&format!("\\date{{{date}}}\n"));
-    }
-    out.push_str(parts::abstract_env(w).trim_end());
-    out.push('\n');
-    out.push_str(&parts::keywords_command(w, ", "));
-    out.push_str("\\end{opening}\n\n");
     out.push_str(&parts::unplaced(w));
     out
 }

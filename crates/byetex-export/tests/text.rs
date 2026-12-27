@@ -1,0 +1,248 @@
+//! Running text: characters, markup, links, references and citations.
+
+use std::fs;
+
+use byetex_export::{export, Export, Options};
+
+const BIB: &str = r#"
+@article{knuth, author = {Donald E. Knuth}, title = {Literate programming}, journal = {Comput. J.}, year = {1984}, volume = {27}, pages = {97--111}}
+@book{lamport, author = {Leslie Lamport}, title = {LaTeX}, publisher = {Addison-Wesley}, year = {1994}}
+"#;
+
+fn run(journal: &str, body: &str) -> Export {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("paper.typ");
+    fs::write(dir.path().join("refs.bib"), BIB).unwrap();
+    fs::write(&path, body).unwrap();
+    let options = Options {
+        journal: journal.into(),
+        ..Default::default()
+    };
+    export(&path, &options).unwrap()
+}
+
+/// The text of the document environment.
+fn text(journal: &str, body: &str) -> String {
+    let tex = run(journal, body).tex;
+    let start = tex.find("\\begin{document}").unwrap();
+    tex[start..].to_string()
+}
+
+#[track_caller]
+fn has(tex: &str, needles: &[&str]) {
+    for needle in needles {
+        assert!(tex.contains(needle), "missing {needle}\n{tex}");
+    }
+}
+
+#[test]
+fn special_characters_are_escaped() {
+    let tex = text("arxiv", "100% of A&B \\#1 \\$5 a\\_b {x} \\~ ^ \\\\ end");
+    has(
+        &tex,
+        &["100\\% of A\\&B \\#1 \\$5 a\\_b \\{x\\}", "\\textbackslash"],
+    );
+}
+
+#[test]
+fn unicode_stays_readable() {
+    let tex = run(
+        "arxiv",
+        "= A\nCafé naïve Łódź, 25 °C, 3 × 4 → ok, π and Ελλάδα.",
+    )
+    .tex;
+    has(&tex, &["Café naïve Łódź", "{alphabeta}", "Ελλάδα"]);
+}
+
+#[test]
+fn letters_without_a_font_become_pictures() {
+    let out = run("arxiv", "= A\nThe word 漢字 and Привет.");
+    has(&out.tex, &["漢字", "\\DeclareUnicodeCharacter{6F22}"]);
+    assert!(out.assets.iter().any(|a| a.path == "figures/letters.pdf"));
+    assert!(out.warnings.iter().any(|w| w.contains("pictures")));
+}
+
+#[test]
+fn quotes_follow_the_language() {
+    has(
+        &text("arxiv", "She said \"no 'really' no\"."),
+        &["``no `really' no''"],
+    );
+    let german = run("arxiv", "#set text(lang: \"de\")\nEr sagte \"nein\".").tex;
+    has(&german, &["„nein“", "[ngerman,provide=*]{babel}"]);
+}
+
+#[test]
+fn code_and_long_names_can_break() {
+    let tex = text(
+        "arxiv",
+        "Use `--no-ff` and `a_very_long_function_name_here`.",
+    );
+    has(&tex, &["-{}-no-ff", "\\allowbreak"]);
+}
+
+#[test]
+fn spaces_inside_markup_are_kept() {
+    let tex = text("arxiv", "a #strong[ b ]c #emph[d].");
+    has(&tex, &["a \\textbf{b} c \\emph{d}."]);
+}
+
+#[test]
+fn addresses_break_and_titles_have_plain_twins() {
+    let tex = text(
+        "arxiv",
+        "= Bounds on $x$\nSee https://example.org/a_long/path?q=1%20x&b=2#frag and #link(\"https://a.org\")[this page].",
+    );
+    has(
+        &tex,
+        &[
+            "\\section*{Bounds on \\texorpdfstring{$x$}{x}}",
+            "\\url{https://example.org/a_long/path?q=1\\%20x&b=2\\#frag}",
+            "\\href{https://a.org}{this page}",
+        ],
+    );
+}
+
+const FLOATS: &str = "#set heading(numbering: \"1.\")
+#set math.equation(numbering: \"(1)\")
+= Intro <intro>
+#figure(rect(), caption: [One]) <one>
+#figure(table(columns: 2, [a], [b]), caption: [Two]) <two>
+$ x = 1 $ <eq>
+
+";
+
+fn refs(journal: &str, body: &str) -> String {
+    text(journal, &format!("{FLOATS}{body}"))
+}
+
+#[test]
+fn references_use_the_house_words() {
+    let tex = refs(
+        "ieee",
+        "In @one and @two, see @intro and @eq. @one shows it. @eq holds.",
+    );
+    has(
+        &tex,
+        &[
+            "In Fig.~\\ref{one} and Table~\\ref{two}, see Section~\\ref{intro} and",
+            "\\eqref{eq}. Fig.~\\ref{one} shows it. Equation~\\eqref{eq} holds.",
+        ],
+    );
+    let tex = refs("lncs", "In @one. @one shows it, e.g. @one.");
+    has(
+        &tex,
+        &["In Fig.~\\ref{one}. Figure~\\ref{one} shows it, e.g. Fig.~\\ref{one}"],
+    );
+}
+
+#[test]
+fn typed_words_are_not_doubled() {
+    let tex = refs(
+        "elsevier",
+        "In Figure @one, Fig. @one[], Eq. @eq, Eqs. @eq and Table #ref(<two>, supplement: none).",
+    );
+    has(
+        &tex,
+        &["In Figure~\\ref{one}, Fig.~\\ref{one}, Eq.~\\eqref{eq}, Eqs.~\\eqref{eq} and Table~\\ref{two}."],
+    );
+}
+
+#[test]
+fn the_authors_own_supplement_stays() {
+    let tex = refs("ieee", "In @one[Panel] and @two[Tables].");
+    has(&tex, &["In Panel~\\ref{one} and Tables~\\ref{two}."]);
+}
+
+#[test]
+fn show_rules_do_not_break_references() {
+    let tex = text(
+        "arxiv",
+        &format!(
+            "#show ref: it => {{ let el = it.element
+              if el != none and el.func() == math.equation {{
+                link(el.location(), numbering(el.numbering, ..counter(math.equation).at(el.location())))
+              }} else if el != none and el.func() == heading {{ link(el.location(), el.body) }} else {{ text(blue, it) }} }}
+            #show link: set text(blue)\n#show cite: set text(blue)\n{FLOATS}By @eq, in @intro and @one, see @knuth.\n#bibliography(\"refs.bib\")"
+        ),
+    );
+    has(
+        &tex,
+        &["By \\eqref{eq}, in \\hyperref[intro]{Intro} and Figure~\\ref{one}, see~\\cite{knuth}."],
+    );
+}
+
+#[test]
+fn links_to_places_are_live() {
+    let tex = text(
+        "arxiv",
+        "#link(<here>)[there]\n\nSome #[marked words]<here> and #link(<there>)[x].\n\n#[a] <there>",
+    );
+    has(
+        &tex,
+        &["\\hyperref[here]{there}", "\\label{here}", "marked words"],
+    );
+}
+
+fn cites(journal: &str, body: &str) -> String {
+    text(journal, &format!("{body}\n\n#bibliography(\"refs.bib\")"))
+}
+
+#[test]
+fn numeric_citations() {
+    let tex = cites(
+        "ieee",
+        "As shown @knuth @lamport and @lamport[p. 5]. #cite(<knuth>, form: \"prose\") says so in #cite(<knuth>, form: \"year\"), as #cite(<knuth>, form: \"author\") did.",
+    );
+    has(
+        &tex,
+        &[
+            "As shown~\\cite{knuth,lamport} and~\\cite[p.~5]{lamport}. D. E. Knuth~\\cite{knuth} says so in 1984\\nocite{knuth}, as D. E. Knuth",
+        ],
+    );
+}
+
+#[test]
+fn author_year_citations() {
+    let tex = cites(
+        "elsevier-harvard",
+        "As shown @knuth @lamport. #cite(<knuth>, form: \"prose\") says so in #cite(<knuth>, form: \"year\"), as #cite(<knuth>, form: \"author\") did; following @lamport.",
+    );
+    has(
+        &tex,
+        &[
+            "As shown~\\citep{knuth,lamport}. \\citet{knuth} says so in \\citeyear{knuth}, as \\citeauthor{knuth} did; following \\citet{lamport}.",
+        ],
+    );
+}
+
+#[test]
+fn supplements_in_a_row() {
+    let tex = cites("elsevier-harvard", "Known @knuth[p. 5] @lamport[ch. 2].");
+    has(
+        &tex,
+        &["Known~\\citetext{\\citealp[p.~5]{knuth}; \\citealp[ch.~2]{lamport}}."],
+    );
+    let tex = cites("ieee", "Known @knuth[p. 5] @lamport.");
+    has(&tex, &["Known~\\cite[p.~5]{knuth}, \\cite{lamport}."]);
+}
+
+#[test]
+fn unnumbered_sections_get_numbers_only_when_needed() {
+    let tex = run("prl", &format!("{FLOATS}See @intro.")).tex;
+    has(&tex, &["\\setcounter{secnumdepth}{3}"]);
+    let tex = run("prl", &format!("{FLOATS}See @one.")).tex;
+    assert!(!tex.contains("secnumdepth"), "{tex}");
+}
+
+#[test]
+fn brackets_after_a_line_break_are_text() {
+    let tex = text("arxiv", "one \\ [two] \\ \\*three");
+    has(&tex, &["one \\\\\n{}[two] \\\\\n{}*three"]);
+}
+
+#[test]
+fn notes_can_be_referred_to() {
+    let tex = text("arxiv", "First#footnote[Note.] <n> and again @n.");
+    has(&tex, &["First\\footnote{\\label{n}Note.}", "\\ref{n}"]);
+}

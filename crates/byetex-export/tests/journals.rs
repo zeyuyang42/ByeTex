@@ -1,0 +1,185 @@
+//! Title pages, packages and house style per journal.
+
+use std::fs;
+
+use byetex_export::ir::{Affiliation, Author, Front, Inline, Paper};
+use byetex_export::journals::{all, find};
+use byetex_export::{export, Options};
+
+fn paper() -> Paper {
+    let text = |t: &str| vec![Inline::Text(t.into())];
+    let place = |name: &str, city: &str| Affiliation {
+        institution: name.into(),
+        city: Some(city.into()),
+        country: Some("Norway".into()),
+        ..Default::default()
+    };
+    Paper {
+        front: Front {
+            title: text("A title"),
+            authors: vec![
+                Author {
+                    name: "Ada B. Lovelace".into(),
+                    email: Some("ada_l@example.org".into()),
+                    orcid: Some("0000-0002-1825-0097".into()),
+                    affiliations: vec![0, 1],
+                    corresponding: true,
+                    ..Default::default()
+                },
+                Author {
+                    name: "Charles Babbage".into(),
+                    affiliations: vec![0],
+                    ..Default::default()
+                },
+            ],
+            affiliations: vec![
+                place("First University", "Oslo"),
+                place("Second Lab", "Bergen"),
+            ],
+            abstract_: vec![byetex_export::ir::Block::Par(text("What we did."))],
+            keywords: vec![text("engines"), text("notes")],
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+fn print(journal: &str, paper: &Paper) -> String {
+    byetex_export::write::write(paper, find(journal).unwrap()).tex
+}
+
+#[track_caller]
+fn has(tex: &str, needles: &[&str]) {
+    for needle in needles {
+        assert!(tex.contains(needle), "missing {needle}\n{tex}");
+    }
+}
+
+#[test]
+fn ids_are_unique_and_many() {
+    let mut ids: Vec<_> = all().map(|j| j.id).collect();
+    let count = ids.len();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), count);
+    assert!(count >= 50, "{count}");
+}
+
+#[test]
+fn every_journal_prints_everything_the_title_page_has() {
+    let paper = paper();
+    for journal in all() {
+        let tex = print(journal.id, &paper);
+        for needle in [
+            "A title",
+            "Lovelace",
+            "Babbage",
+            "First University",
+            "Second Lab",
+            "What we did.",
+            "engines",
+            "notes",
+            "0000-0002-1825-0097",
+        ] {
+            assert!(tex.contains(needle), "{}: no {needle}\n{tex}", journal.id);
+        }
+        assert!(
+            tex.contains("ada_l@example.org")
+                || tex.contains("ada\\_l@example.org")
+                || tex.contains("ada\\_\\allowbreak{}l@"),
+            "{}: no address\n{tex}",
+            journal.id
+        );
+    }
+}
+
+#[test]
+fn every_journal_survives_an_empty_title_page() {
+    for journal in all() {
+        let tex = print(journal.id, &Paper::default());
+        assert!(tex.contains("\\end{document}"), "{}", journal.id);
+    }
+}
+
+#[test]
+fn front_matter_follows_the_class() {
+    let paper = paper();
+    let before = |tex: &str, a: &str, b: &str| {
+        let (i, j) = (tex.find(a), tex.find(b));
+        assert!(i.is_some() && j.is_some() && i < j, "{a} before {b}\n{tex}");
+    };
+    let acm = print("acm-sigconf", &paper);
+    before(&acm, "\\begin{abstract}", "\\maketitle");
+    has(
+        &acm,
+        &[
+            "\\institution{First University}",
+            "\\orcid{0000-0002-1825-0097}",
+        ],
+    );
+    let ieee = print("ieee", &paper);
+    before(&ieee, "\\maketitle", "\\begin{abstract}");
+    has(&ieee, &["\\begin{IEEEkeywords}"]);
+    let elsevier = print("elsevier", &paper);
+    has(
+        &elsevier,
+        &[
+            "\\begin{frontmatter}",
+            "\\affiliation[1]",
+            "\\cortext[cor1]",
+        ],
+    );
+    let prl = print("prl", &paper);
+    has(
+        &prl,
+        &[
+            "\\affiliation{First University, Oslo, Norway}",
+            "ada\\_l@example.org}",
+        ],
+    );
+    let lncs = print("lncs", &paper);
+    has(
+        &lncs,
+        &[
+            "\\inst{1,2}",
+            "\\orcidID{0000-0002-1825-0097}",
+            "\\institute{",
+        ],
+    );
+    let ams = print("ams", &paper);
+    before(&ams, "\\begin{abstract}", "\\maketitle");
+}
+
+#[test]
+fn an_address_shared_by_authors_is_printed_once() {
+    let paper = paper();
+    for id in [
+        "elsevier",
+        "lncs",
+        "arxiv",
+        "mnras",
+        "spie",
+        "nature",
+        "ams",
+        "ieee-conference",
+    ] {
+        let tex = print(id, &paper);
+        assert_eq!(tex.matches("First University").count(), 1, "{id}\n{tex}");
+    }
+}
+
+#[test]
+fn packages_the_class_loads_are_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("paper.typ");
+    fs::write(&path, "= One\n$x$ and #link(\"https://a.org\")[a].").unwrap();
+    let tex = |id: &str| {
+        let options = Options {
+            journal: id.into(),
+            ..Default::default()
+        };
+        export(&path, &options).unwrap().tex
+    };
+    assert!(!tex("acm").contains("{hyperref}"));
+    assert!(tex("ieee").contains("[hidelinks]{hyperref}"));
+}

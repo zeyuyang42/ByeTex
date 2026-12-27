@@ -63,39 +63,12 @@ pub static JOURNALS: &[Journal] = &[
         ..AMS
     },
     Journal {
-        id: "ejp",
-        name: "Electronic Journal of Probability",
-        options: "EJP",
-        ..EJP
-    },
-    Journal {
-        id: "ecp",
-        name: "Electronic Communications in Probability",
-        options: "ECP",
-        ..EJP
-    },
-    Journal {
-        id: "complexity",
-        name: "computational complexity",
-        publisher: "Birkhäuser",
-        class: "cc",
-        bib_style: "cc2",
-        citations: Citations::Natbib { author_year: true },
-        provides: &[
-            "amsfonts", "amsmath", "amssymb", "babel", "fontenc", "multicol", "natbib", "url",
-        ],
-        clashes: &["amsthm", "cleveref", "hyperref"],
-        babel: false,
-        words: Words::KEEP,
-        front: complexity,
-        ..BASE
-    },
-    Journal {
         id: "jmlr",
         name: "Journal of Machine Learning Research",
         publisher: "JMLR",
         class: "jmlr",
-        bib_style: "plainnat",
+        // The class names its style itself.
+        bib_style: "",
         citations: Citations::Natbib { author_year: true },
         provides: &[
             "algorithm2e",
@@ -130,45 +103,6 @@ pub static JOURNALS: &[Journal] = &[
         ..BASE
     },
 ];
-
-const EJP: Journal = Journal {
-    publisher: "Institute of Mathematical Statistics",
-    class: "ejpecp",
-    bib_style: "amsplain",
-    provides: &[
-        "amsfonts",
-        "amsmath",
-        "amssymb",
-        "amsthm",
-        "geometry",
-        "graphicx",
-        "hyperref",
-        "mathtools",
-        "microtype",
-    ],
-    theorems: &[
-        "theorem",
-        "assumption",
-        "claim",
-        "condition",
-        "conjecture",
-        "corollary",
-        "definition",
-        "example",
-        "exercise",
-        "fact",
-        "hypothesis",
-        "lemma",
-        "notation",
-        "problem",
-        "proposition",
-        "question",
-        "remark",
-    ],
-    words: AMS.words,
-    front: ejp,
-    ..BASE
-};
 
 /// `\author`, `\address`, `\email`, … as every amsart relative reads them.
 fn ams_authors(w: &mut Writer, orcid: bool) -> String {
@@ -274,111 +208,6 @@ fn smf(w: &mut Writer) -> String {
     out.push_str(&ams_end(w));
     out.push_str(&parts::abstract_env(w));
     out.push_str("\\maketitle\n\n");
-    out.push_str(&parts::unplaced(w));
-    out
-}
-
-fn ejp(w: &mut Writer) -> String {
-    let paper = w.paper;
-    let front = &paper.front;
-    let title = parts::title(w);
-    let funding: String = parts::funding(w)
-        .iter()
-        .map(|t| format!("\\support{{{t}}}"))
-        .collect();
-    let short = parts::short_title(w, 60).unwrap_or_else(|| title.clone());
-    let mut top = parts::date_comment(w);
-    top.push_str(&format!("\\SHORTTITLE{{{short}}}\n"));
-    top.push_str(&format!("\\TITLE{{{title}{funding}}}\n"));
-    let mut names = Vec::new();
-    for author in &front.authors {
-        let mut say: Vec<String> = author
-            .affiliations
-            .iter()
-            .map(|&i| parts::stop(&w.affiliation(i)))
-            .collect();
-        if let Some(email) = &author.email {
-            say.push(format!("\\EMAIL{{{}}}", w.text(email)));
-        }
-        let rest = parts::Say {
-            email: false,
-            ..parts::Say::ALL
-        };
-        say.extend(parts::remarks(w, author, rest));
-        let note = if say.is_empty() {
-            String::new()
-        } else {
-            format!("\\footnote{{{}}}", say.join(" "))
-        };
-        names.push(format!("{}{note}", w.text(&author.name).replace(' ', "~")));
-    }
-    top.push_str(&format!(
-        "\\AUTHORS{{%\n  {}}}\n",
-        names.join("\n  \\and\n  ")
-    ));
-    let keywords = parts::keywords(w, "; ").unwrap_or_default();
-    top.push_str(&format!("\\KEYWORDS{{{keywords}}}\n"));
-    top.push_str("\\AMSSUBJ{} % TODO: AMS 2020 subject classes\n");
-    let body = parts::abstract_text(w).unwrap_or_default();
-    top.push_str(&format!("\\ABSTRACT{{{body}}}"));
-    w.title_block(&top);
-    parts::unplaced(w)
-}
-
-fn complexity(w: &mut Writer) -> String {
-    let paper = w.paper;
-    let front = &paper.front;
-    let mut top = parts::date_comment(w);
-    let title = parts::title(w);
-    top.push_str(&format!("\\title{{{title}}}\n"));
-    let mut names = Vec::new();
-    for author in &front.authors {
-        let mut lines = vec![w.text(&author.name)];
-        for &i in &author.affiliations {
-            if let Some(a) = front.affiliations.get(i) {
-                lines.extend(parts::address_lines(w, a));
-            }
-        }
-        if let Some(email) = &author.email {
-            lines.push(format!("\\email{{{}}}", w.text(email)));
-        }
-        if let Some(url) = &author.url {
-            lines.push(format!("\\homepage{{{}}}", crate::tex::url(url)));
-        }
-        names.push(lines.join(" \\\\\n  "));
-    }
-    top.push_str(&format!(
-        "\\author{{%\n  {}}}\n",
-        names.join("\n  \\and\n  ")
-    ));
-    let contact = front
-        .authors
-        .iter()
-        .find(|a| a.corresponding && a.email.is_some())
-        .or_else(|| front.authors.iter().find(|a| a.email.is_some()))
-        .and_then(|a| a.email.as_deref())
-        .map(|m| w.text(m))
-        .unwrap_or_default();
-    top.push_str(&format!("\\contact{{{contact}}}\n"));
-    top.push_str(&parts::abstract_env(w));
-    top.push_str(&parts::keywords_env(w, "keywords", ", "));
-    w.title_block(top.trim_end());
-    let mut out = String::new();
-    let mut notes = parts::funding(w);
-    for author in &front.authors {
-        let say = parts::Say {
-            orcid: true,
-            ..Default::default()
-        };
-        let rest = parts::remarks(w, author, say);
-        if !rest.is_empty() {
-            let name = w.text(&parts::initials(&author.name));
-            notes.push(format!("{name}: {}", rest.join(" ")));
-        }
-    }
-    for note in notes {
-        out.push_str(&format!("\\noindent {note}\n\n"));
-    }
     out.push_str(&parts::unplaced(w));
     out
 }

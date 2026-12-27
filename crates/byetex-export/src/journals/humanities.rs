@@ -1,4 +1,4 @@
-//! Psychology, economics, philosophy, statistics.
+//! Psychology, economics, philosophy.
 
 use super::{parts, word, Citations, Journal, Words, BASE};
 use crate::write::Writer;
@@ -55,20 +55,27 @@ pub static JOURNALS: &[Journal] = &[
         ..BASE
     },
     Journal {
-        id: "ajae",
-        name: "American Journal of Agricultural Economics",
-        publisher: "AAEA",
-        class: "ajae",
-        options: "author",
-        bib_style: "ajae",
+        id: "erae",
+        name: "European Review of Agricultural Economics",
+        publisher: "Oxford University Press",
+        class: "erae",
+        bib_style: "erae",
         ..ECON
     },
     Journal {
-        id: "restud",
-        name: "The Review of Economic Studies",
-        publisher: "Oxford University Press",
-        class: "regstud",
-        bib_style: "regstud",
+        id: "itax",
+        name: "International Tax and Public Finance",
+        publisher: "Springer",
+        class: "itaxpf",
+        bib_style: "itaxpf",
+        ..ECON
+    },
+    Journal {
+        id: "rural-studies",
+        name: "Journal of Rural Studies",
+        publisher: "Elsevier",
+        class: "jrurstud",
+        bib_style: "jrurstud",
         ..ECON
     },
     Journal {
@@ -109,40 +116,6 @@ pub static JOURNALS: &[Journal] = &[
         ],
         words: Words::KEEP,
         front: imprint,
-        ..BASE
-    },
-    Journal {
-        id: "cjs",
-        name: "The Canadian Journal of Statistics",
-        publisher: "Statistical Society of Canada",
-        class: "cjs-rcs-article",
-        bib_style: "cjs-rcs-en",
-        citations: Citations::Natbib { author_year: true },
-        provides: &[
-            "amsmath",
-            "amsthm",
-            "babel",
-            "enumitem",
-            "fontenc",
-            "graphicx",
-            "hyperref",
-            "microtype",
-            "natbib",
-            "url",
-            "xcolor",
-        ],
-        theorems: &[
-            "theorem",
-            "lemma",
-            "proposition",
-            "corollary",
-            "definition",
-            "remark",
-            "example",
-        ],
-        babel: false,
-        words: FIGURE,
-        front: cjs,
         ..BASE
     },
 ];
@@ -269,6 +242,8 @@ fn econ(w: &mut Writer) -> String {
         out.push_str(&format!("\\affiliation{{{}}}\n", places.join("\\\\\n")));
     }
     let date = parts::date(w);
+    // An empty date leaves the class with a `\\` after nothing.
+    let date = if date.is_empty() { "~" } else { &date };
     out.push_str(&format!("\\date{{{date}}}\n"));
     out.push_str(&parts::keywords_command(w, ", "));
     out.push_str("\\maketitle\n\n");
@@ -309,81 +284,6 @@ fn imprint(w: &mut Writer) -> String {
     for note in notes {
         out.push_str(&format!("\\noindent {note}\n\n"));
     }
-    out.push_str(&parts::unplaced(w));
-    out
-}
-
-fn cjs(w: &mut Writer) -> String {
-    let paper = w.paper;
-    let front = &paper.front;
-    let french = w.lang() == "fr";
-    w.option(if french {
-        "english,french"
-    } else {
-        "french,english"
-    });
-    let mut top = parts::date_comment(w);
-    top.push_str(&format!("\\title{{{}}}\n", parts::title(w)));
-    let mut notes = parts::funding(w);
-    for author in &front.authors {
-        let (given, family) = parts::split_name(&author.name);
-        let mut options = Vec::new();
-        if let Some(orcid) = &author.orcid {
-            options.push(format!("orcid={}", w.text(orcid)));
-        }
-        if let Some(email) = &author.email {
-            options.push(format!("email={}", w.text(email)));
-        }
-        if author.corresponding {
-            options.push("corresponding".into());
-        }
-        let options = if options.is_empty() {
-            String::new()
-        } else {
-            format!("[{}]", options.join(", "))
-        };
-        top.push_str(&format!(
-            "\\author{options}{{{} \\surname{{{}}}}}\n",
-            w.text(&given),
-            w.text(&family)
-        ));
-        for &i in &author.affiliations {
-            top.push_str(&format!("\\affil{{{}}}\n", w.affiliation(i)));
-        }
-        let say = parts::Say {
-            url: true,
-            ..Default::default()
-        };
-        let rest = parts::remarks(w, author, say);
-        if !rest.is_empty() {
-            let name = w.text(&parts::initials(&author.name));
-            notes.push(format!("{name}: {}", rest.join(" ")));
-        }
-    }
-    if let Some(body) = parts::abstract_text(w) {
-        let env = if french {
-            "frenchabstract"
-        } else {
-            "englishabstract"
-        };
-        top.push_str(&format!("\\begin{{{env}}}\n{body}\n\\end{{{env}}}\n"));
-    }
-    let paper_words: Vec<String> = front.keywords.iter().map(|k| w.inlines(k)).collect();
-    if !paper_words.is_empty() {
-        let items: String = paper_words
-            .iter()
-            .map(|k| format!("\\item {k}\n"))
-            .collect();
-        top.push_str(&format!("\\begin{{keywords}}\n{items}\\end{{keywords}}\n"));
-    }
-    if !notes.is_empty() {
-        top.push_str(&format!(
-            "\\begin{{funding}}\n{}\n\\end{{funding}}\n",
-            notes.join("\n\n")
-        ));
-    }
-    w.title_block(top.trim_end());
-    let mut out = String::from("\\maketitle\n\n");
     out.push_str(&parts::unplaced(w));
     out
 }

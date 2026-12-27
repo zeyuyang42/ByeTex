@@ -241,7 +241,8 @@ pub fn cites(
     if let (Some(cite), Some(elem)) = (&mut group, group_elem) {
         let spelled = !matches!(cite.form, ir::CiteForm::Normal | ir::CiteForm::Hidden);
         if spelled && elem.location().is_some() {
-            let content = elem.realize(ctx.engine)?;
+            // Fails until the compiler has seen the bibliography once.
+            let content = elem.realize(ctx.engine).unwrap_or_default();
             let mut shown = ctx.plain_inlines(&content, locator, styles)?;
             if cite.form == ir::CiteForm::Prose {
                 shown = without_number(shown);

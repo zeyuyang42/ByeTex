@@ -130,8 +130,7 @@ impl<'a> Writer<'a> {
         } else {
             self.bibliography()
         };
-        let close = self.journal.close;
-        let text = format!("{front}{body}{tail}{close}");
+        let text = format!("{front}{body}{tail}");
         let preamble = self.finish_preamble(&text);
         format!("{preamble}\n\\begin{{document}}\n\n{text}\\end{{document}}\n")
     }
@@ -204,7 +203,12 @@ impl Writer<'_> {
 
     /// Escapes plain text.
     pub fn text(&mut self, text: &str) -> String {
-        tex::escape(text)
+        let text = tex::escape(text);
+        if self.lang() == "en" {
+            return text;
+        }
+        // „So“ reads better than „So``.
+        text.replace("``", "“").replace("''", "”")
     }
 
     /// An affiliation on one line.
