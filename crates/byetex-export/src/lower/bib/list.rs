@@ -51,11 +51,11 @@ pub fn is_reference_word(title: &str) -> bool {
 pub fn references(paper: &mut ir::Paper) {
     items(paper);
     // By chapter, each list counts from one again.
-    let lists = paper.body.iter().filter(|b| is_heading(b)).count();
+    let lists = paper.body.iter().filter(|b| title(b).is_some()).count();
     let mut lists = if lists > 1 { Some((0, 0)) } else { None };
     let mut at = 0;
     while at < paper.body.len() {
-        if is_heading(&paper.body[at]) {
+        if title(&paper.body[at]).is_some() {
             match paper.body.get(at + 1) {
                 // The class prints its own heading over the list.
                 Some(Block::Bibliography { title: None } | Block::References(_)) => {
@@ -74,10 +74,25 @@ pub fn references(paper: &mut ir::Paper) {
     }
 }
 
-fn is_heading(block: &Block) -> bool {
-    let Block::Heading { body, .. } = block else {
-        return false;
+/// The words over a reference list: a heading, or a line that looks like one.
+fn title(block: &Block) -> Option<&Inlines> {
+    let body = match block {
+        Block::Heading { body, .. } => body,
+        Block::Par(line) => match line.as_slice() {
+            [Inline::Strong(body) | Inline::SmallCaps(body) | Inline::Underline(body)] => body,
+            [Inline::Text(t)] if t.chars().all(|c| !c.is_lowercase()) => line,
+            _ => return None,
+        },
+        Block::Align(_, inner) => match inner.as_slice() {
+            [one @ Block::Par(_)] => return title(one),
+            _ => return None,
+        },
+        _ => return None,
     };
+    names_a_list(body).then_some(body)
+}
+
+fn names_a_list(body: &Inlines) -> bool {
     let words = text::plain(body).to_lowercase();
     let words = words.trim_start_matches(|c: char| !c.is_alphabetic());
     // "References for Chapter 3".
@@ -89,8 +104,21 @@ fn is_heading(block: &Block) -> bool {
     HEADINGS.contains(&words)
 }
 
-/// Figures of the kind `bibitem`, as our own LaTeX → Typst converter writes
-/// them, cited by `@label`.
+/// Whether figures of this kind are the entries of a list. `bibitem` is what
+/// our own LaTeX → Typst converter writes.
+fn is_entry(kind: &str) -> bool {
+    let kind = kind.to_lowercase().replace(['-', '_', ' '], "");
+    let stem = kind
+        .trim_end_matches("entry")
+        .trim_end_matches("item")
+        .trim_end_matches("figure");
+    matches!(
+        stem,
+        "bib" | "biblio" | "bibliography" | "ref" | "refs" | "reference" | "cite" | "citation"
+    )
+}
+
+/// Figures with one entry each, cited by `@label`.
 fn items(paper: &mut ir::Paper) {
     let mut keys: HashMap<String, ()> = HashMap::new();
     let mut body: Vec<Block> = Vec::with_capacity(paper.body.len());
@@ -100,15 +128,18 @@ fn items(paper: &mut ir::Paper) {
                 kind: ir::FigureKind::Other(kind),
                 body: inner,
                 label,
-                caption: None,
+                caption,
                 ..
-            }) if kind == "bibitem" => {
+            }) if is_entry(&kind) && (caption.is_none() || inner.is_empty()) => {
                 let count = keys.len() + 1;
                 let old = label.unwrap_or_else(|| format!("ref{count}"));
                 let entry = Reference {
                     key: old.clone(),
                     label: None,
-                    body: crate::lower::inline::flatten(inner),
+                    body: match caption {
+                        Some(caption) => caption,
+                        None => entry_text(inner),
+                    },
                     title: None,
                 };
                 keys.insert(old, ());
@@ -195,26 +226,111 @@ fn join_cites(line: &mut Inlines) {
     }
 }
 
-/// Splits `[12] A. Author, …` into its label and the rest.
-fn labelled(body: &Inlines) -> Option<(String, Inlines)> {
-    // An anchor may stand before the label.
-    let first = body.iter().position(|i| !matches!(i, Inline::Anchor(_)))?;
-    let Inline::Text(start) = &body[first] else {
-        return None;
+/// An entry without the label that the author printed before it.
+fn entry_text(blocks: Vec<Block>) -> Inlines {
+    if let [Block::List(list)] = blocks.as_slice() {
+        if let [item] = list.items.as_slice() {
+            return crate::lower::inline::flatten(item.body.clone());
+        }
+    }
+    let body = crate::lower::inline::flatten(blocks);
+    match labelled(&body) {
+        Some((_, rest, true)) => rest,
+        _ => body,
+    }
+}
+
+/// Splits `[12] A. Author, …` into its label and the rest, and says whether
+/// this can only be a label. Raised numbers and `(12)` may be something else.
+fn labelled(body: &Inlines) -> Option<(String, Inlines, bool)> {
+    // Anchors may stand before the label or in it.
+    let is_anchor = |i: &Inline| matches!(i, Inline::Anchor(_));
+    let mut anchors: Inlines = Vec::new();
+    let mut rest: Inlines = Vec::new();
+    for inline in body {
+        let near = rest
+            .iter()
+            .all(|i| matches!(i, Inline::Text(t) if !t.contains([']', ')'])));
+        match inline {
+            i if is_anchor(i) && near => anchors.push(i.clone()),
+            i => rest.push(i.clone()),
+        }
+    }
+    let mut rest = crate::lower::inline::tidy(rest);
+    let whole = |text: &str| -> Option<String> {
+        let text = text.trim();
+        let inner = text.strip_prefix('[')?.strip_suffix(']')?;
+        fits(inner).then(|| inner.trim().to_string())
     };
-    let (label, rest) = start.trim_start().strip_prefix('[')?.split_once(']')?;
+    let (label, sure) = match rest.first_mut()? {
+        Inline::Text(start) => {
+            let text = start.trim_start();
+            let (open, close) = if text.starts_with('(') {
+                ('(', ')')
+            } else {
+                ('[', ']')
+            };
+            let (label, after) = text.strip_prefix(open)?.split_once(close)?;
+            let (label, after) = (label.trim().to_string(), after.trim_start().to_string());
+            let number = label.chars().all(|c| c.is_ascii_digit());
+            if !fits(&label) || open == '(' && !number {
+                return None;
+            }
+            *start = after;
+            (label, open == '[')
+        }
+        Inline::Super(b) => {
+            let label = text::plain(b).trim().to_string();
+            if label.is_empty() || !label.chars().all(|c| c.is_ascii_digit()) {
+                return None;
+            }
+            rest.remove(0);
+            (label, false)
+        }
+        Inline::Strong(b) | Inline::Emph(b) | Inline::Colored(_, b) => {
+            let label = whole(&text::plain(b))?;
+            rest.remove(0);
+            (label, true)
+        }
+        _ => return None,
+    };
+    if let Some(Inline::Text(t)) = rest.first_mut() {
+        *t = t.trim_start().to_string();
+    }
+    rest.retain(|i| !matches!(i, Inline::Text(t) if t.is_empty()));
+    anchors.extend(rest);
+    Some((label, anchors, sure))
+}
+
+fn fits(label: &str) -> bool {
     let label = label.trim();
-    let fits = !label.is_empty()
+    !label.is_empty()
         && label.chars().count() <= 24
         && label.chars().any(char::is_alphanumeric)
-        && !label.contains('[');
-    if !fits {
-        return None;
-    }
-    let mut out = body.clone();
-    out[first] = Inline::Text(rest.trim_start().to_string());
-    out.retain(|i| !matches!(i, Inline::Text(t) if t.is_empty()));
-    Some((label.to_string(), out))
+        && !label.contains('[')
+}
+
+/// Whether nothing but a label stands in `body`.
+fn is_alone(body: &Inlines) -> bool {
+    body.iter().all(|i| matches!(i, Inline::Anchor(_)))
+}
+
+/// The rows of a table that has a label in its first column and an entry in
+/// its second.
+fn rows(table: &ir::Table) -> Option<Vec<(String, Inlines, bool)>> {
+    let row = |row: &ir::Row| {
+        let [label, entry] = row.cells.as_slice() else {
+            return None;
+        };
+        let label = crate::lower::inline::flatten(label.body.clone());
+        let (label, mut anchors, sure) = labelled(&label)?;
+        if !is_alone(&anchors) {
+            return None;
+        }
+        anchors.extend(crate::lower::inline::flatten(entry.body.clone()));
+        Some((label, anchors, sure))
+    };
+    table.rows.iter().map(row).collect()
 }
 
 /// Reads the labelled list below the heading at `at`. Where there are several,
@@ -232,22 +348,65 @@ fn typed(paper: &mut ir::Paper, at: usize, lists: &mut Option<(usize, usize)>) {
         match &paper.body[next] {
             Block::Par(body) => {
                 let lines = text::split(body, &|_| false, true);
-                let read: Vec<_> = lines.iter().filter_map(labelled).collect();
-                if read.is_empty() || read.len() < lines.len() {
+                let lines: Vec<_> = lines.iter().filter(|l| !l.is_empty()).collect();
+                let read: Vec<_> = lines.iter().filter_map(|l| labelled(l)).collect();
+                if read.is_empty() || !lines.first().is_some_and(|l| labelled(l).is_some()) {
                     break;
                 }
-                let alone = read.len() == 1 && read[0].1.is_empty();
-                entries.extend(read);
+                // A line without a label goes on with the entry above it.
+                for line in lines {
+                    match (labelled(line), entries.last_mut()) {
+                        (Some((label, body, own)), _) => {
+                            sure &= own;
+                            entries.push((label, body));
+                        }
+                        (None, Some((_, last))) => {
+                            last.push(Inline::Text(" ".into()));
+                            last.extend(line.iter().cloned());
+                        }
+                        (None, None) => return,
+                    }
+                }
+                let alone = read.len() == 1 && is_alone(&read[0].1);
                 if alone {
                     // A grid: the label in one cell, the entry in the next.
                     match (paper.body.get(next + 1), entries.last_mut()) {
                         (Some(Block::Par(body)), Some(last)) if next + 1 < end => {
-                            last.1 = body.clone();
+                            last.1.extend(body.iter().cloned());
                             next += 1;
                         }
                         _ => return,
                     }
                 }
+            }
+            Block::Table(table) if entries.is_empty() => {
+                let Some(read) = rows(table) else { break };
+                for (label, body, own) in read {
+                    sure &= own;
+                    entries.push((label, body));
+                }
+                next += 1;
+                break;
+            }
+            Block::Terms(items) if entries.is_empty() => {
+                let mut read = Vec::new();
+                for (term, body) in items {
+                    let Some((label, mut anchors, own)) = labelled(term) else {
+                        break;
+                    };
+                    if !is_alone(&anchors) {
+                        break;
+                    }
+                    sure &= own;
+                    anchors.extend(crate::lower::inline::flatten(body.clone()));
+                    read.push((label, anchors));
+                }
+                if read.len() < items.len() {
+                    break;
+                }
+                entries = read;
+                next += 1;
+                break;
             }
             Block::List(list) if list.ordered && entries.is_empty() => {
                 sure = list.pattern.as_deref().is_some_and(|p| p.starts_with('['));
@@ -278,23 +437,26 @@ fn typed(paper: &mut ir::Paper, at: usize, lists: &mut Option<(usize, usize)>) {
         }
     }
     // Labels further down: some entries have a shape that we cannot read.
-    let missed = paper.body[next..end]
+    let missed = paper.body[next.min(end)..end]
         .iter()
-        .any(|b| matches!(b, Block::Par(body) if labelled(body).is_some()));
+        .any(|b| matches!(b, Block::Par(body) if labelled(body).is_some_and(|l| l.2)));
     if entries.is_empty() || missed {
         return;
     }
-    if !sure {
-        // `1.` is a label only when the text cites by it.
-        let mut cited = false;
-        text::visit(&mut paper.body[..at].to_vec(), &mut |line| {
-            cited |= line.iter().any(
-                |i| matches!(i, Inline::Text(t) if groups(t, &labels).iter().any(|g| g.1.is_some())),
-            );
-        });
-        if !cited {
-            return;
-        }
+    let (mut cited, mut raised) = (false, 0);
+    text::visit(&mut paper.body[..at].to_vec(), &mut |line| {
+        cited |= line.iter().any(
+            |i| matches!(i, Inline::Text(t) if groups(t, &labels).iter().any(|g| g.1.is_some())),
+        );
+        raised += (0..line.len())
+            .filter(|&i| raised_keys(line, i, &labels).is_some())
+            .count();
+    });
+    // Raised numbers cite only in papers that do not cite in brackets.
+    let raised = !cited && raised > 0 && 3 * raised >= entries.len();
+    // `1.` is a label only when the text cites by it.
+    if !sure && !cited && !raised {
+        return;
     }
 
     let anchors: Vec<String> = entries
@@ -315,7 +477,7 @@ fn typed(paper: &mut ir::Paper, at: usize, lists: &mut Option<(usize, usize)>) {
             title: None,
         })
         .collect::<Vec<_>>();
-    if let (Some(first), Block::Heading { body, .. }) = (list.first_mut(), &paper.body[at]) {
+    if let (Some(first), Some(body)) = (list.first_mut(), title(&paper.body[at])) {
         let words = text::plain(body);
         first.title = (!is_reference_word(words.trim())).then(|| body.clone());
     }
@@ -325,10 +487,26 @@ fn typed(paper: &mut ir::Paper, at: usize, lists: &mut Option<(usize, usize)>) {
         // `[#link(<r1>)[1]]`: the citation is the link.
         for inline in line.iter_mut() {
             if let Inline::Jump { label, body } = inline {
+                if let ([Inline::Cite(cite)], true) = (body.as_slice(), anchors.contains(label)) {
+                    *inline = Inline::Cite(cite.clone());
+                    continue;
+                }
                 let words = text::plain(body);
                 let bare = words.trim_matches(['[', ']']);
                 if anchors.contains(label) && labels.contains_key(bare) {
                     *inline = Inline::Text(words);
+                }
+            }
+        }
+        if raised {
+            for i in 0..line.len() {
+                if let Some(keys) = raised_keys(line, i, &labels) {
+                    line[i] = cite(keys);
+                    if let Some(Inline::Text(before)) = i.checked_sub(1).map(|i| &mut line[i]) {
+                        if !before.ends_with(char::is_whitespace) {
+                            before.push(' ');
+                        }
+                    }
                 }
             }
         }
@@ -346,7 +524,7 @@ fn typed(paper: &mut ir::Paper, at: usize, lists: &mut Option<(usize, usize)>) {
             };
             for (words, keys) in groups(&words, &labels) {
                 line.push(match keys {
-                    Some(keys) => cite(keys.into_iter().map(|k| (k, None)).collect()),
+                    Some(keys) => cite(keys),
                     None => Inline::Text(words),
                 });
             }
@@ -354,6 +532,7 @@ fn typed(paper: &mut ir::Paper, at: usize, lists: &mut Option<(usize, usize)>) {
     };
     let Some((count, from)) = lists else {
         everywhere(paper, &mut link);
+        drop_anchors(paper, &anchors);
         return;
     };
     let mut chapter: Vec<Block> = paper.body.drain(*from..at).collect();
@@ -363,9 +542,56 @@ fn typed(paper: &mut ir::Paper, at: usize, lists: &mut Option<(usize, usize)>) {
     (*count, *from) = (*count + 1, *from + len + 1);
 }
 
+/// Takes the places out of a list that nothing points at any more.
+fn drop_anchors(paper: &mut ir::Paper, anchors: &[String]) {
+    let mut used: Vec<String> = Vec::new();
+    everywhere(paper, &mut |line| {
+        used.extend(line.iter().filter_map(|i| match i {
+            Inline::Jump { label, .. } => Some(label.clone()),
+            Inline::Ref(r) => Some(r.label.clone()),
+            _ => None,
+        }));
+    });
+    for block in &mut paper.body {
+        if let Block::References(list) = block {
+            for entry in list {
+                entry.body.retain(
+                    |i| !matches!(i, Inline::Anchor(a) if anchors.contains(a) && !used.contains(a)),
+                );
+            }
+        }
+    }
+}
+
+type Keys = Vec<(String, Option<Inlines>)>;
+
+/// The entries that a raised `1,2` at `at` cites. In `m²` it is a power.
+fn raised_keys(line: &Inlines, at: usize, labels: &HashMap<String, String>) -> Option<Keys> {
+    let Inline::Super(body) = line.get(at)? else {
+        return None;
+    };
+    let before = match line.get(at.checked_sub(1)?)? {
+        Inline::Text(t) => t.trim_end(),
+        Inline::Strong(_) | Inline::Emph(_) | Inline::Quoted(_) => "word",
+        _ => return None,
+    };
+    let word = before.chars().rev().take_while(|c| c.is_alphabetic());
+    let closes = before.ends_with(['.', ',', ';', ')', '”', '"', '»', '’', ':']);
+    if !closes && word.count() < 3 {
+        return None;
+    }
+    let text = text::plain(body);
+    let text = text.trim().trim_start_matches('[').trim_end_matches(']');
+    let found = keys(text, labels)?;
+    found
+        .iter()
+        .all(|(_, note)| note.is_none())
+        .then_some(found)
+}
+
 /// Splits text at `[1, 3–5]`; such a part comes with the keys it cites.
-fn groups(text: &str, labels: &HashMap<String, String>) -> Vec<(String, Option<Vec<String>>)> {
-    let mut out: Vec<(String, Option<Vec<String>>)> = Vec::new();
+fn groups(text: &str, labels: &HashMap<String, String>) -> Vec<(String, Option<Keys>)> {
+    let mut out: Vec<(String, Option<Keys>)> = Vec::new();
     let mut plain = String::new();
     let mut rest = text;
     while let Some(open) = rest.find('[') {
@@ -393,12 +619,85 @@ fn groups(text: &str, labels: &HashMap<String, String>) -> Vec<(String, Option<V
     out
 }
 
-fn keys(inside: &str, labels: &HashMap<String, String>) -> Option<Vec<String>> {
-    let mut out = Vec::new();
+/// Where in a work: `p. 12`, `Ch. 3`, `Theorem 2`.
+fn is_place(text: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "p",
+        "pp",
+        "s",
+        "page",
+        "pages",
+        "seite",
+        "ch",
+        "chap",
+        "chapter",
+        "kap",
+        "kapitel",
+        "sec",
+        "sect",
+        "section",
+        "abschn",
+        "abschnitt",
+        "§",
+        "§§",
+        "thm",
+        "theorem",
+        "satz",
+        "lemma",
+        "prop",
+        "proposition",
+        "cor",
+        "corollary",
+        "def",
+        "definition",
+        "eq",
+        "eqs",
+        "fig",
+        "table",
+        "tab",
+        "vol",
+        "bd",
+        "no",
+        "nr",
+        "art",
+        "f",
+        "fol",
+        "col",
+        "chap",
+        "cap",
+        "pág",
+        "págs",
+        "n",
+        "appendix",
+        "app",
+        "th",
+        "théorème",
+        "теорема",
+        "с",
+        "гл",
+        "remark",
+        "example",
+    ];
+    let word = text
+        .split(['.', ' ', '\u{a0}', '~'])
+        .next()
+        .unwrap_or_default();
+    let word = word.trim_end_matches(|c: char| c.is_ascii_digit());
+    WORDS.contains(&word.to_lowercase().as_str()) && text.chars().any(|c| c.is_ascii_digit())
+}
+
+fn keys(inside: &str, labels: &HashMap<String, String>) -> Option<Keys> {
+    let mut out: Keys = Vec::new();
     for part in inside.split([',', ';']) {
         let part = part.trim();
         if let Some(key) = labels.get(part) {
-            out.push(key.clone());
+            out.push((key.clone(), None));
+            continue;
+        }
+        if let (Some((_, note)), true) = (out.last_mut(), is_place(part)) {
+            let line = note.get_or_insert_with(Vec::new);
+            let gap = if line.is_empty() { "" } else { ", " };
+            line.push(Inline::Text(format!("{gap}{part}")));
             continue;
         }
         let (from, to) = part.split_once(['–', '-', '—'])?;
@@ -410,7 +709,7 @@ fn keys(inside: &str, labels: &HashMap<String, String>) -> Option<Vec<String>> {
             return None;
         }
         for n in from..=to {
-            out.push(labels.get(&n.to_string())?.clone());
+            out.push((labels.get(&n.to_string())?.clone(), None));
         }
     }
     Some(out)

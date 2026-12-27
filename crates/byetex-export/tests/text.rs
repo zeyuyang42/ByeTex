@@ -1098,3 +1098,51 @@ fn accents_and_chinese_in_jmlr_names() {
     let tex = run("jmlr", body).tex;
     has(&tex, &["Pat {{Ó}} Conaill", "\\CJK{UTF8}{gbsn}"]);
 }
+
+#[test]
+fn headings_that_a_rule_counts() {
+    let tex = text(
+        "elsevier",
+        "#let sec = counter(\"sec\")\n\
+         #show heading.where(level: 1): it => { sec.step(); block[§#context sec.display() #h(.5em) #smallcaps(it.body)] }\n\
+         = First\nText.\n= Second\nEnd.",
+    );
+    has(&tex, &["\\section{First}", "\\section{Second}"]);
+}
+
+#[test]
+fn a_number_printed_twice_is_not_counted() {
+    let tex = text(
+        "elsevier",
+        "#set heading(numbering: \"1.\")\n\
+         #show heading: it => block[#counter(heading).display() #it.body]\n\
+         = Intro\n= Results\n#heading(numbering: none)[Thanks]\nEnd.",
+    );
+    has(
+        &tex,
+        &[
+            "\\section{Intro}",
+            "\\section{Results}",
+            "\\section*{Thanks}",
+        ],
+    );
+}
+
+#[test]
+fn a_year_far_from_its_work_has_a_number() {
+    let tex = cites(
+        "ieee",
+        "Knuth wrote in #cite(<knuth>, form: \"year\") about programs that people read, and it stayed so @knuth.",
+    );
+    has(&tex, &["1984~\\cite{knuth}", "so~\\cite{knuth}"]);
+}
+
+#[test]
+fn a_picture_made_of_placed_things_is_one_picture() {
+    let tex = text(
+        "arxiv",
+        "$ #box(width: 4cm, height: 2cm, { place(dx: 1cm)[$A$]; place(line(length: 2cm)); place(dx: 3cm)[$B$] }) $",
+    );
+    assert_eq!(tex.matches("\\includegraphics").count(), 1, "{tex}");
+    assert!(!tex.contains("A"), "{tex}");
+}

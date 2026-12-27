@@ -126,11 +126,28 @@ const REFERENCE_WORDS: &[&str] = &[
 ];
 
 /// Whether a visible citation of `key` is among these.
+/// Whether a citation that prints the authors gives a title too, as styles
+/// with notes do.
+fn has_title(shown: &[Inline]) -> bool {
+    shown.iter().any(|i| match i {
+        Inline::Emph(b) => !crate::lower::front::text::plain(b).contains("al."),
+        Inline::Quoted(_) => true,
+        Inline::Text(t) => t.contains(['“', '„', '«']),
+        _ => false,
+    })
+}
+
 fn cites(body: &[Inline], key: &str) -> bool {
     body.iter().any(|inline| {
         matches!(inline, Inline::Cite(cite)
             if cite.form != CiteForm::Hidden && cite.items.iter().any(|item| item.key == key))
     })
+}
+
+/// The rest of a phrase: up to the first longer piece of text.
+fn nearby(body: &[Inline]) -> &[Inline] {
+    let far = |i: &Inline| matches!(i, Inline::Text(t) if t.chars().count() > 12);
+    &body[..body.iter().position(far).unwrap_or(body.len())]
 }
 
 impl Writer<'_> {
@@ -147,7 +164,7 @@ impl Writer<'_> {
                 self.cited_later = cite
                     .items
                     .iter()
-                    .all(|item| cites(&body[i + 1..], &item.key));
+                    .all(|item| cites(nearby(&body[i + 1..]), &item.key));
             }
             match inline {
                 Inline::Text(text) if std::mem::take(&mut skip) => {
@@ -707,7 +724,9 @@ impl Writer<'_> {
                 out.push_str(&format!("{gap}\\{command}{{{}}}", keys(&cite.items)));
                 return;
             }
-            CiteForm::Prose if !named => {
+            CiteForm::Prose
+                if !named || !author_year && cite.items.iter().any(|i| has_title(&i.shown)) =>
+            {
                 for (i, item) in cite.items.iter().enumerate() {
                     out.push_str(if i > 0 { ", " } else { "" });
                     let names = shown(self, item);

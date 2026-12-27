@@ -620,3 +620,40 @@ fn a_drawn_end_mark_is_the_mark_of_the_proof() {
         lacks(&out, &["includegraphics", "square"]);
     }
 }
+
+#[test]
+fn a_number_before_the_word_belongs_to_the_heading() {
+    let out = run(
+        "#set heading(numbering: \"1.\")\n= One\n*1.1. Definition.* A set is small.\n\n\
+         *1.2. Theorem* (Main)*.* _Sets are big._\n\n(1.3) *Corollary.* _Four._\n\n\
+         *Theorem 1.2* says something, and this is no statement.",
+    );
+    has(
+        &out,
+        &[
+            "\\begin{definition}\nA set is small.",
+            "\\begin{theorem}[Main]\nSets are big.",
+            "\\begin{corollary}\nFour.",
+            "\\textbf{Theorem 1.2} says something",
+        ],
+    );
+}
+
+#[test]
+fn a_name_that_only_the_rule_knows() {
+    let out = run(
+        "#let thm(k, name, b) = figure(kind: \"thm\", supplement: k, numbering: \"1\", [#metadata(name)#b])\n\
+         #show figure.where(kind: \"thm\"): it => block(width: 100%, align(left)[*#it.supplement \
+         #context it.counter.display(\"1\")* (#it.body.children.first().value)*.* #it.body])\n\
+         = One\n#thm(\"Lemma\", \"Lindström\")[Sets are big.] <a>\nSee @a.",
+    );
+    has(&out, &["\\begin{lemma}[Lindström]\\label{a}"]);
+}
+
+#[test]
+fn a_statement_may_begin_with_another() {
+    let out = run(&format!(
+        "{SHARED}= One\n#theorem[Sets.] <a>\n#definition[Theorem 1 says that sets are big.]"
+    ));
+    has(&out, &["Theorem 1 says that sets are big."]);
+}

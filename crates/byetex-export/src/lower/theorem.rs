@@ -272,6 +272,11 @@ pub fn take_head(blocks: &mut Vec<Block>, known: Option<&str>) -> Option<Head> {
     let first = first_par(blocks)?;
     let chars = plain(first, false);
     let mut at = skip(&chars, 0, |c| c.is_whitespace() || "▶▷►▪■●◆•§".contains(c));
+    // "2.1. Definition." and "(2.1) Definition."
+    let in_front = number_in_front(&chars, at);
+    if let Some((_, end)) = &in_front {
+        at = *end;
+    }
 
     let rest: String = chars[at..].iter().map(|(c, _)| *c).collect();
     let lower = rest.to_lowercase();
@@ -309,7 +314,10 @@ pub fn take_head(blocks: &mut Vec<Block>, known: Option<&str>) -> Option<Head> {
 
     let after_word = at;
     at = skip(&chars, at, char::is_whitespace);
-    let (number, end) = number(&chars, at);
+    let (number, end) = match in_front {
+        Some((number, _)) => (Some(number), after_word),
+        None => number(&chars, at),
+    };
     at = if number.is_some() { end } else { after_word };
     let numbered = number.is_some();
     let mut separated = false;
@@ -354,6 +362,12 @@ pub fn take_head(blocks: &mut Vec<Block>, known: Option<&str>) -> Option<Head> {
         return None;
     }
     if known.is_none() && !numbered && !separated {
+        return None;
+    }
+    // "Theorem 1 says that …" begins the text of a remark.
+    let next = chars.get(skip(&chars, at, char::is_whitespace));
+    let goes_on = next.is_some_and(|(c, own)| c.is_lowercase() && !own);
+    if goes_on && !separated && name.is_none() && (!styled || known.is_none()) {
         return None;
     }
     let body = rest_of(first, at);
@@ -896,6 +910,21 @@ fn bracketed(chars: &[(char, bool)], at: usize) -> Option<((usize, usize), usize
         }
     }
     None
+}
+
+/// The number of "2.1. Definition" or "(2.1) Definition", and where the word
+/// starts.
+fn number_in_front(chars: &[(char, bool)], at: usize) -> Option<(String, usize)> {
+    let open = chars.get(at)?.0 == '(';
+    let (text, end) = number(chars, at + usize::from(open));
+    let text = text.filter(|t| t.starts_with(|c: char| c.is_ascii_digit()) || t.contains('.'))?;
+    let end = skip(chars, end, |c| c == '.' || open && c == ')');
+    let start = skip(chars, end, char::is_whitespace);
+    // The word has to be a heading of its own.
+    let word = chars[start..].iter().take_while(|(c, _)| c.is_alphabetic());
+    let word: String = word.map(|(c, _)| *c).collect();
+    let fits = chars.get(start)?.1 && family(&word).is_some_and(|f| f != "proof");
+    (start > end && fits && word.starts_with(char::is_uppercase)).then_some((text, start))
 }
 
 /// `3`, `2.1`, `A.4`, `IV`, `3'`, `A`. Letters only count next to an end, so

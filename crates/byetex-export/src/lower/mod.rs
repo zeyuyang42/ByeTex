@@ -84,8 +84,10 @@ pub struct Ctx<'a, 'e> {
     pub math_parts: Vec<ir::Inlines>,
     /// Notes for reading the title page.
     pub watch: front::Watch,
-    /// The heading being lowered has a number that the paper does not print.
-    pub bare: bool,
+    /// What the author's rule does to the number of the heading that is next.
+    pub shown: block::Shown,
+    /// The number of the last numbered heading.
+    pub printed: Vec<u64>,
     /// Headings of the appendix; filled on first use.
     pub appendix: Option<std::collections::HashSet<Location>>,
     /// Labels that links and references point at; filled on first use.
@@ -196,7 +198,8 @@ pub fn document(
         place: None,
         math_parts: Vec::new(),
         watch: front::Watch::default(),
-        bare: false,
+        shown: block::Shown::Usual,
+        printed: Vec::new(),
         appendix: None,
         jumps: None,
     };

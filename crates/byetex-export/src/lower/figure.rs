@@ -4,9 +4,10 @@
 use typst::diag::SourceResult;
 use typst::engine::Engine;
 use typst::foundations::{Content, NativeElement, Packed, Smart, StyleChain, Value};
-use typst::introspection::SplitLocator;
+use typst::introspection::{Locator, SplitLocator};
 use typst::layout::{AlignElem, Alignment, PlacementScope};
 use typst::model::{FigureElem, FigureKind, Refable, TableElem};
+use typst::routines::Pair;
 use typst::text::RawElem;
 use typst::visualize::ImageElem;
 
@@ -166,6 +167,34 @@ fn is_text(
     };
     let plain = seen.shapes + seen.places + seen.images + seen.frames == 0;
     Ok((plain && body.iter().all(text)).then(|| words(&body)))
+}
+
+/// The name that a show rule prints in the heading of a theorem. `shown` is
+/// what the rule made of the figure.
+pub fn shown_name(
+    ctx: &mut Ctx,
+    elem: &Packed<FigureElem>,
+    shown: &[Pair],
+) -> SourceResult<Option<Inlines>> {
+    let own = |c: &Content| c.is::<typst::introspection::TagElem>() || c.is::<FigureElem>();
+    let Some(at) = elem
+        .location()
+        .filter(|_| !shown.iter().all(|(c, _)| own(c)))
+    else {
+        return Ok(None);
+    };
+    let outer = std::mem::replace(&mut ctx.words_only, true);
+    let blocks = aside(ctx, |ctx| {
+        super::block::blocks(ctx, shown, &mut Locator::synthesize(at).split())
+    });
+    ctx.words_only = outer;
+    let mut blocks = blocks?;
+    blocks.retain(|b| !is_blank(b));
+    if let Some(Block::Theorem(t)) = blocks.first() {
+        return Ok(t.name.clone());
+    }
+    let word = supplement_word(elem);
+    Ok(theorem::take_head(&mut blocks, Some(&word)).and_then(|h| h.name))
 }
 
 pub fn figure(

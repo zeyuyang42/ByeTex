@@ -257,6 +257,49 @@ fn typed_lists_with_labels_are_live() {
 }
 
 #[test]
+fn typed_lists_in_other_forms() {
+    let lists = [
+        "#table(columns: 2, stroke: none, [[1]], [A. Author, 2001.], [[2]], [B. Author, 2002.], [[3]], [C. Author, 2003.])",
+        "[1] A. Author, 2001.\\\n[2] B. Author, 2002.\\\n[3] C. Author,\\\n2003.",
+        "#let e(k, b) = [#figure(kind: \"reference\", supplement: none, numbering: \"[1]\", b) #label(k)]\n#e(\"a\")[A. Author, 2001.]\n#e(\"b\")[B. Author, 2002.]\n#e(\"c\")[C. Author, 2003.]",
+        "/ [1]: A. Author, 2001.\n/ [2]: B. Author, 2002.\n/ [3]: C. Author, 2003.",
+    ];
+    for list in lists {
+        let p = paper(&[(
+            "p.typ",
+            &format!("= A\nSee [1].\n\n*References*\n\n{list}\n\n= Appendix\nEnd."),
+        )]);
+        let list_ = references(&p);
+        assert_eq!(list_.len(), 3, "{list}");
+    }
+}
+
+#[test]
+fn raised_numbers_cite_a_typed_list() {
+    let read = |body: &str| {
+        let p = paper(&[(
+            "p.typ",
+            &format!("= A\n{body}\n= References\n+ A. Author, 2001.\n+ B. Author, 2002."),
+        )]);
+        (cites(&p), references(&p).len())
+    };
+    let (keys, entries) = read("As shown#super[1,2] and again.#super[2]");
+    assert_eq!(keys, ["ref1", "ref2", "ref2"]);
+    assert_eq!(entries, 2);
+    // Powers.
+    assert_eq!(read("An area of 5 m#super[2] is small."), (vec![], 0));
+}
+
+#[test]
+fn a_page_in_a_typed_citation() {
+    let p = paper(&[(
+        "p.typ",
+        "= A\nSee [1, p. 12] and [2, Theorem 3].\n= References\n[1] A. Author, 2001.\n\n[2] B. Author, 2002.",
+    )]);
+    assert_eq!(cites(&p), ["ref1", "ref2"]);
+}
+
+#[test]
 fn typed_lists_without_labels_stay_text() {
     let p = paper(&[(
         "p.typ",

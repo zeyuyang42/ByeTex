@@ -166,13 +166,8 @@ pub fn blocks(
                         }
                         Some(end) => {
                             if let Some(heading) = elem.to_packed::<HeadingElem>() {
-                                ctx.bare = hides_number(
-                                    ctx,
-                                    heading,
-                                    &pairs[i + 1..end],
-                                    styles,
-                                    locator,
-                                )?;
+                                let inside = &pairs[i + 1..end];
+                                ctx.shown = shown_number(ctx, heading, inside, styles, locator)?;
                             }
                             // Lower the element itself; keep the tags inside.
                             let from = ctx.nodes.len();
@@ -182,6 +177,13 @@ pub fn blocks(
                                 ctx.place = shown.map(|(_, s)| s.get(AlignElem::alignment));
                             }
                             block(ctx, elem, styles, locator, &mut out)?;
+                            if let (Some(elem), Some(Block::Theorem(t))) =
+                                (elem.to_packed::<FigureElem>(), out.last_mut())
+                            {
+                                if t.name.is_none() && t.kind != "proof" {
+                                    t.name = figure::shown_name(ctx, elem, &pairs[i + 1..end])?;
+                                }
+                            }
                             if let (
                                 Some(raw),
                                 Some(Block::Code {
@@ -251,8 +253,10 @@ pub fn block(
     } else if let Some(elem) = child.to_packed::<HeadingElem>() {
         let level = elem.resolve_level(styles).get();
         ctx.seen.text += 1;
-        let bare = std::mem::take(&mut ctx.bare);
-        let numbering = elem.numbering.get_ref(styles).as_ref().filter(|_| !bare);
+        let shown = std::mem::take(&mut ctx.shown);
+        let own = elem.numbering.get_ref(styles).as_ref();
+        let numbering = own.filter(|_| shown == Shown::Usual);
+        let numbered = numbering.is_some() || matches!(shown, Shown::Extra { .. });
         let body = ctx.plain_inlines(&elem.body, locator, heading_styles(styles))?;
         let mut count = match (elem.location(), numbering.is_some()) {
             (Some(at), true) => {
@@ -268,8 +272,25 @@ pub fn block(
                 .first()
                 .is_some_and(|(before, _)| before.contains('§'));
         }
-        if level == 1 && numbering.is_some() && !ctx.in_appendix {
-            if !is_lettered(ctx, elem, styles) {
+        let mut lettered = numbering.is_some() && level == 1 && is_lettered(ctx, elem, styles);
+        if let Shown::Extra {
+            count: own,
+            letter,
+            sign,
+        } = shown
+        {
+            // Short of the numbers above it, the class has to go by its own.
+            if own.len() == level {
+                count = own;
+            }
+            lettered = letter;
+            ctx.section_sign |= sign;
+        }
+        if numbered {
+            ctx.printed.clone_from(&count);
+        }
+        if level == 1 && numbered && !ctx.in_appendix {
+            if !lettered {
                 ctx.sections += 1;
             } else if ctx.sections > 0
                 || calls_itself_appendix(elem, styles)
@@ -290,7 +311,7 @@ pub fn block(
             level,
             body,
             label: elem.label().map(label_name),
-            numbered: numbering.is_some(),
+            numbered,
             count,
         });
     } else if let Some(elem) = child.to_packed::<TitleElem>() {
@@ -756,6 +777,7 @@ fn line_numbers(
 
 /// Counters that a show rule for headings sets inside a block of its own.
 fn resets(ctx: &mut Ctx, elem: &Content, shown: &[Pair]) -> SourceResult<()> {
+    use typst::foundations::ContextElem;
     use typst::introspection::{CounterUpdateElem, StateUpdateElem, Tag};
     let nested: Vec<Pair> = shown
         .iter()
@@ -776,7 +798,12 @@ fn resets(ctx: &mut Ctx, elem: &Content, shown: &[Pair]) -> SourceResult<()> {
             continue;
         };
         let keep = match tag {
-            Tag::Start(c, _) if c.is::<CounterUpdateElem>() || c.is::<StateUpdateElem>() => {
+            // What looks at a counter has to know its place.
+            Tag::Start(c, _)
+                if c.is::<CounterUpdateElem>()
+                    || c.is::<StateUpdateElem>()
+                    || c.is::<ContextElem>() =>
+            {
                 inside.extend(c.location());
                 true
             }
@@ -1157,24 +1184,44 @@ pub fn is_lettered(
     }
 }
 
-/// Whether a show rule prints a numbered heading without its number, as many
-/// templates do for acknowledgements. A reference to it still needs one.
-fn hides_number(
+/// What a show rule does to the number of a heading.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum Shown {
+    #[default]
+    Usual,
+    /// Many templates leave it out for acknowledgements.
+    Hidden,
+    /// From a counter of the author's own.
+    Extra {
+        count: Vec<u64>,
+        letter: bool,
+        /// Behind a section sign.
+        sign: bool,
+    },
+}
+
+/// Compares what a show rule prints for a heading with its title.
+fn shown_number(
     ctx: &mut Ctx,
     elem: &typst::foundations::Packed<HeadingElem>,
     inside: &[Pair],
     styles: StyleChain,
     locator: &mut SplitLocator,
-) -> SourceResult<bool> {
-    if elem.numbering.get_ref(styles).is_none()
-        || elem
+) -> SourceResult<Shown> {
+    let numbered = elem.numbering.get_ref(styles).is_some();
+    // A reference to it still needs a number.
+    if numbered
+        && elem
             .label()
             .is_some_and(|label| super::refs::is_jump_target(ctx, label))
     {
-        return Ok(false);
+        return Ok(Shown::Usual);
     }
     let text = |blocks: &[Block]| -> String {
-        let text: String = blocks.iter().map(super::front::text::block_text).collect();
+        let text: Vec<String> = blocks.iter().map(super::front::text::block_text).collect();
+        text.join(" ")
+    };
+    let bare = |text: &str| -> String {
         let letters = text.chars().filter(|c| c.is_alphanumeric());
         letters.flat_map(char::to_lowercase).collect()
     };
@@ -1182,12 +1229,37 @@ fn hides_number(
     let (nodes, watch) = (ctx.nodes.len(), std::mem::take(&mut ctx.watch));
     let (seen, open) = (ctx.seen, std::mem::take(&mut ctx.open));
     let (sections, in_appendix) = (ctx.sections, ctx.in_appendix);
-    let printed = blocks(ctx, inside, locator);
+    let (last, sign) = (ctx.printed.clone(), ctx.section_sign);
+    // The same places as in `resets`.
+    let printed = match elem.location() {
+        Some(at) => {
+            let is_nested =
+                |c: &Content| c.is::<BlockElem>() || c.is::<AlignElem>() || c.is::<PadElem>();
+            let mut own = Locator::synthesize(at).split();
+            let mut out = Vec::new();
+            let mut done = Ok(());
+            for pair in inside {
+                let from = std::slice::from_ref(pair);
+                let some = if is_nested(pair.0) {
+                    blocks(ctx, from, &mut own)
+                } else {
+                    blocks(ctx, from, locator)
+                };
+                match some {
+                    Ok(some) => out.extend(some),
+                    Err(e) => done = Err(e),
+                }
+            }
+            done.map(|()| out)
+        }
+        None => blocks(ctx, inside, locator),
+    };
     let title = ctx.plain_inlines(&elem.body, locator, heading_styles(styles));
     ctx.nodes.truncate(nodes);
     ctx.watch = watch;
     (ctx.seen, ctx.open) = (seen, open);
     (ctx.sections, ctx.in_appendix) = (sections, in_appendix);
+    (ctx.printed, ctx.section_sign) = (last, sign);
     // The rule may also show the heading as it is, with something around it.
     fn is_heading(block: &Block) -> bool {
         match block {
@@ -1198,7 +1270,97 @@ fn hides_number(
     }
     let title = text(&[Block::Par(title?)]);
     let printed = printed?;
-    Ok(!title.is_empty() && !printed.iter().any(is_heading) && text(&printed) == title)
+    if bare(&title).is_empty() || printed.iter().any(is_heading) {
+        return Ok(Shown::Usual);
+    }
+    let printed = text(&printed);
+    if numbered {
+        let hidden = bare(&printed) == bare(&title);
+        return Ok(if hidden { Shown::Hidden } else { Shown::Usual });
+    }
+    // The rule may set the title in capitals.
+    let (printed, title) = (printed.trim(), title.trim().to_lowercase());
+    if !printed.to_lowercase().ends_with(&title) {
+        return Ok(Shown::Usual);
+    }
+    let size = printed
+        .chars()
+        .count()
+        .saturating_sub(title.chars().count());
+    let front: String = printed.chars().take(size).collect();
+    let count = count_of(&front);
+    // One that did not go on belongs to the heading before.
+    let fits = !count.is_empty() && !count.contains(&0) && count != ctx.printed;
+    Ok(if fits {
+        Shown::Extra {
+            letter: front.trim_end_matches(['.', ':', ' ']).ends_with('A') && count.len() == 1,
+            sign: front.contains('§'),
+            count,
+        }
+    } else {
+        Shown::Usual
+    })
+}
+
+/// The numbers in `§2.1`, `IV.` or `Appendix B:`, or nothing if that is not
+/// all there is.
+fn count_of(text: &str) -> Vec<u64> {
+    const BEFORE: &[&str] = &[
+        "section",
+        "chapter",
+        "part",
+        "abschnitt",
+        "kapitel",
+        "teil",
+        "chapitre",
+        "partie",
+        "capítulo",
+        "sección",
+        "parte",
+        "capitolo",
+        "sezione",
+        "глава",
+        "appendix",
+        "anhang",
+        "annexe",
+        "apéndice",
+        "appendice",
+        "приложение",
+    ];
+    let text = text.trim_start_matches(['§', ' ', '\u{a0}']);
+    let mut words: Vec<&str> = text.split_whitespace().collect();
+    if words
+        .first()
+        .is_some_and(|w| BEFORE.contains(&w.to_lowercase().as_str()))
+    {
+        words.remove(0);
+    }
+    let [number] = words.as_slice() else {
+        return Vec::new();
+    };
+    let number = number.trim_matches(['(', ')', '[', ']', '.', ':', '—', '–', '|', '/']);
+    let read = |part: &str| -> Option<u64> {
+        if let Ok(n) = part.parse() {
+            return Some(n);
+        }
+        let value = |c| "IVXLC".find(c).map(|i| [1, 5, 10, 50, 100][i]);
+        let roman: Option<Vec<u64>> = part.chars().map(value).collect();
+        if let (Some(all), true) = (&roman, part != "C" && part != "L") {
+            let next = all.iter().skip(1).chain([&0]);
+            let signed = all.iter().zip(next);
+            let sum: i64 = signed
+                .map(|(a, b)| if a < b { -(*a as i64) } else { *a as i64 })
+                .sum();
+            return u64::try_from(sum).ok().filter(|n| *n > 0);
+        }
+        let mut chars = part.chars();
+        match (chars.next(), chars.next()) {
+            (Some(c @ 'A'..='Z'), None) => Some(c as u64 - 'A' as u64 + 1),
+            _ => None,
+        }
+    };
+    let parts: Option<Vec<u64>> = number.split('.').map(read).collect();
+    parts.unwrap_or_default()
 }
 
 fn pattern_text(pattern: &typst::model::NumberingPattern) -> String {

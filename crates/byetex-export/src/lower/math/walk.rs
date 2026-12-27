@@ -2167,6 +2167,19 @@ fn boxed(
         }
         return Ok(());
     };
+    // Things put at a position make one picture, such as a diagram.
+    let is_placed = |c: &Content| {
+        c.is::<typst::layout::PlaceElem>()
+            || c.is::<typst::visualize::LineElem>()
+            || c.is::<typst::visualize::CurveElem>()
+    };
+    let placed = body.traverse(&mut |c: Content| match is_placed(&c) {
+        true => std::ops::ControlFlow::Break(()),
+        false => std::ops::ControlFlow::Continue(()),
+    });
+    if placed.is_break() {
+        return draw(ctx, elem.pack_ref(), locator, styles, out);
+    }
     let stroke = elem.stroke.get_cloned(styles);
     let framed = [&stroke.left, &stroke.top, &stroke.right, &stroke.bottom]
         .iter()
