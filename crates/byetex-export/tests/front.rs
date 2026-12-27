@@ -2451,3 +2451,33 @@ fn a_line_of_the_old_layout_is_told_as_it_stood() {
     assert!(tex(line, "acm").contains(&told(line)));
     assert!(tex(line, "acm").contains("\\received{11 de marzo de 2024}"));
 }
+
+#[test]
+fn the_issue_of_a_journal_is_no_mark() {
+    let p = one(
+        "#text(8pt)[Rev. Paraguas 14(2), 2025, pp. 101--118]\n\n#text(15pt)[*A Fine Title*]\n\n\
+         Ann Bee (1), Cid Dee (2)\n\n(1) North College, Oslo, Norway \\\n(2) South College, Bergen, Norway\n\n\
+         *Abstract.* We show something short here.\n\n= One\nText.",
+    );
+    let tex = byetex_export::write::write(&p, find("lncs").unwrap()).tex;
+    assert!(tex.contains("Rev. Paraguas 14(2), 2025"), "{tex}");
+    assert_eq!(p.front.affiliations.len(), 2, "{tex}");
+}
+
+#[test]
+fn proceedings_name_the_conference() {
+    let p = one(&format!(
+        "{TOP}Ann Bee \\\nNorth College, Oslo, Norway\n\n\
+         Proceedings of the Workshop Series on Naps, 2025. Copyright 2025 by the author(s).{BELOW}"
+    ));
+    let tex = |journal: &str| byetex_export::write::write(&p, find(journal).unwrap()).tex;
+    let line = "% From the original title page: Proceedings of the Workshop Series on Naps, 2025. \
+                Copyright 2025 by the author(s).\n";
+    for journal in ["ieee", "acm", "acm-sigconf"] {
+        assert!(tex(journal).contains(line), "{journal}: {}", tex(journal));
+    }
+    let own = tex("acm-sigconf");
+    assert!(own.contains("{the Workshop Series on Naps}"), "{own}");
+    assert!(own.contains("\\acmYear{2025}"), "{own}");
+    assert!(!tex("acm").contains("\\acmConference"));
+}

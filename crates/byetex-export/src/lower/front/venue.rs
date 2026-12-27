@@ -117,6 +117,9 @@ fn note(event: &mut Event, text: &str) -> bool {
         }
         return false;
     }
+    if text.starts_with("Proceedings of ") {
+        return proceedings(event, text);
+    }
     // `EX '25, October 6–8, 2025, Trondheim, Norway`
     let Some((short, rest)) = text.split_once(", ").filter(|(s, _)| is_short(s)) else {
         return false;
@@ -134,6 +137,28 @@ fn note(event: &mut Event, text: &str) -> bool {
     set(&mut event.place, &parts[at + 1..].join(", "));
     let last = parts[at].split(' ').next_back().unwrap_or_default();
     set(&mut event.year, last);
+    true
+}
+
+/// `Proceedings of the 4th Example Conference, Oslo, Norway. PMLR 9, 2025.`
+fn proceedings(event: &mut Event, text: &str) -> bool {
+    let (first, rest) = text.split_once(". ").unwrap_or((text, ""));
+    let year = |p: &&str| p.len() == 4 && p.starts_with("20") && p.parse::<u16>().is_ok();
+    let mut parts = first.split(", ");
+    let name = parts.next().unwrap_or_default();
+    let place: Vec<&str> = parts.filter(|p| !year(p)).collect();
+    let told = first.split(", ").skip(1).find(year);
+    let told = told.or_else(|| rest.split([' ', ',', '.']).find(year));
+    let place = place.join(", ");
+    let known = event.name.is_empty() && event.short.is_empty();
+    if !known || !(place.is_empty() || words::is_place(&place)) {
+        return false;
+    }
+    event.name = name.to_string();
+    event.place = place;
+    if let (Some(year), true) = (told, event.year.is_empty()) {
+        event.year = year.to_string();
+    }
     true
 }
 

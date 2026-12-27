@@ -514,7 +514,7 @@ fn pieces(items: &[Item], lines: &[usize], how: Cut, hints: &Hints) -> Option<Ve
                 Kind::Post
             } else if how == Cut::Brackets && any && n % 2 == 1 {
                 Kind::Place
-            } else if how == Cut::Brackets && split && who.iter().any(|p| full(p)) {
+            } else if how == Cut::Brackets && split && who.iter().any(full) {
                 Kind::Name
             } else {
                 Kind::Open

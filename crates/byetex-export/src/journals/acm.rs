@@ -298,8 +298,10 @@ fn rights(w: &mut Writer, event: &Event) -> String {
             (name, event.place) = (rest.to_string(), place.to_string());
         }
     }
+    // A journal needs no conference, so it gets no sample of one either.
     let known = !name.is_empty() || !event.short.is_empty();
-    if known || !journal {
+    let whole = known && !event.date.is_empty() && !event.place.is_empty();
+    if whole || !journal {
         let mut date = event.date.clone();
         if !date.is_empty() && !date.contains(&event.year) {
             date = format!("{date}, {}", event.year);
@@ -444,14 +446,10 @@ fn affiliation(w: &mut Writer, a: &crate::ir::Affiliation) -> String {
             institution = house;
         }
     }
-    // `000025 Town, High Street, 8`
-    let mut address = a.address.clone();
-    if let Some((town, street)) = city.and_then(|c| c.split_once(", ")) {
+    // `000025 Town, High Street, 8`; the class has given up `\streetaddress`,
+    // so the street is told at the top.
+    if let Some((town, _)) = city.and_then(|c| c.split_once(", ")) {
         city = Some(town);
-        address = Some(match address {
-            Some(before) => format!("{before}, {street}"),
-            None => street.to_string(),
-        });
     }
     // `0371 Oslo`, `Cambridge CB2 1TN`, `MA 02139`
     let mut postcode = a.postcode.clone();

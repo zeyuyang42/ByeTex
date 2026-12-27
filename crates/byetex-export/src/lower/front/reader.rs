@@ -458,7 +458,9 @@ fn brackets(text: &str) -> Vec<(usize, usize, Vec<String>)> {
             m.len() <= 2 && m.chars().all(|c| c.is_ascii_digit())
                 || m.len() == 1 && m.chars().all(|c| c.is_ascii_lowercase())
         };
-        if !marks.is_empty() && marks.iter().all(mark) {
+        // `Vol. 14(2), 2025`
+        let issue = text[..at].ends_with(|c: char| c.is_ascii_digit());
+        if !issue && !marks.is_empty() && marks.iter().all(mark) {
             out.push((at, len + 1, marks));
         }
     }
