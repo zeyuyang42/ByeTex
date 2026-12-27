@@ -173,19 +173,43 @@ impl Row {
 
 /// Splits pieces at line breaks and alignment points.
 pub fn split(raw: Vec<Raw>, around: Env) -> Vec<Row> {
+    split_cells(raw, around, false)
+}
+
+/// `apart`: columns have room between them, so that no space is needed there.
+pub fn split_cells(raw: Vec<Raw>, around: Env, apart: bool) -> Vec<Row> {
     let mut rows = Vec::new();
     let mut row = Row::default();
     let mut cell = Vec::new();
+    let mut spaced = false;
     for piece in raw {
         match piece {
             Raw::Break => {
                 row.cells.push(finish(std::mem::take(&mut cell), around));
                 rows.push(std::mem::take(&mut row));
             }
-            Raw::Align => row.cells.push(finish(std::mem::take(&mut cell), around)),
+            Raw::Align => {
+                spaced = !apart && matches!(cell.last(), Some(Raw::Space));
+                row.cells.push(finish(std::mem::take(&mut cell), around));
+            }
             Raw::Label(label) => row.label = Some(label),
             Raw::Marker => row.marked = true,
-            other => cell.push(other),
+            mut other => {
+                // `x &"if" y` keeps its space.
+                if let (true, true, Raw::Item(item)) = (spaced, cell.is_empty(), &mut other) {
+                    if let Body::Text { before, .. } = &mut item.body {
+                        // Pairs of columns stand apart anyway.
+                        *before = row.cells.len() % 2 == 1
+                            && row.cells.last().is_some_and(|c| c.len > 0 && !c.open);
+                    }
+                }
+                if !matches!(other, Raw::Space) {
+                    spaced = false;
+                }
+                if !(cell.is_empty() && matches!(other, Raw::Space)) {
+                    cell.push(other);
+                }
+            }
         }
     }
     row.cells.push(finish(cell, around));
@@ -1809,24 +1833,18 @@ fn flat(open: Option<Raw>, mut raw: Vec<Raw>, shut: Option<Raw>, out: &mut Out) 
     let paired = symbol(&open).is_some();
     out.extend(side(open, true));
 
-    // One bar with room on both sides separates: `{x | x > 0}`, `P(A | B)`.
-    let bars: Vec<usize> = (0..raw.len())
-        .filter(|&i| {
-            raw[i]
-                .item()
-                .is_some_and(|b| b.symbol == Some('|') && b.scripts == (false, false))
-        })
-        .collect();
-    for &i in &bars {
-        let spaced =
-            i > 0 && matches!(raw[i - 1], Raw::Space) && matches!(raw.get(i + 1), Some(Raw::Space));
-        if let Raw::Item(item) = &mut raw[i] {
-            if item.middle || (paired && bars.len() == 1 && spaced) {
+    for piece in &mut raw {
+        if let Raw::Item(item) = piece {
+            if item.middle {
                 item.body = Body::Tex("\\mid".into());
                 item.class = MathClass::Relation;
                 item.rclass = MathClass::Relation;
+                item.symbol = None;
             }
         }
+    }
+    if paired {
+        separators(&mut raw);
     }
     out.append(&mut raw);
     out.extend(side(shut, false));

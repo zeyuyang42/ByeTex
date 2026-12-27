@@ -651,6 +651,7 @@ const SYMBOLS: &[(char, &str)] = &[
     ('·', "\\cdot"),
     ('⋅', "\\cdot"),
     ('∘', "\\circ"),
+    ('⚬', "\\circ"),
     ('•', "\\bullet"),
     ('∙', "\\bullet"),
     ('⋆', "\\star"),

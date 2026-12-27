@@ -94,6 +94,8 @@ fn brackets_grow_only_where_typst_stretches_them() {
             ("(x_i^2)", "(x_i^2)"),
             ("[0, 1)", "[0, 1)"),
             ("{x | x > 0}", "\\{x \\mid x > 0\\}"),
+            ("\"KL\"(p || q)", "\\mathrm{KL}(p \\parallel q)"),
+            ("P(x|y)", "P(x|y)"),
             ("abs(x)", "|x|"),
             ("norm(x)_2", "\\|x\\|_2"),
             ("floor(x)", "\\lfloor x \\rfloor"),
@@ -162,6 +164,9 @@ fn operators_and_relations() {
             ("a quad b", "a \\quad b"),
             ("a thin b", "a \\,b"),
             ("integral f dif x", "\\int f \\,\\mathrm{d}x"),
+            ("integral f thin dif x", "\\int f \\,\\mathrm{d}x"),
+            ("nabla^2 + V", "\\nabla^2 + V"),
+            ("E^circle.small", "E^\\circ"),
         ],
     );
 }

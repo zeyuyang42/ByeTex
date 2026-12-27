@@ -9,7 +9,7 @@ use unicode_math_class::MathClass;
 
 use super::item::*;
 use super::symbols;
-use super::walk::{split, walk};
+use super::walk::{split_cells, walk};
 use crate::lower::{Ctx, Look};
 
 /// Lowers every cell; a cell splits further at its own alignment points.
@@ -31,7 +31,7 @@ fn cells(
             walk(ctx, cell, locator, styles, &mut raw)?;
             // Typst ignores line breaks here.
             raw.retain(|r| !matches!(r, Raw::Break));
-            let cell = split(raw, env)
+            let cell = split_cells(raw, env, true)
                 .into_iter()
                 .next()
                 .map(|r| r.cells)

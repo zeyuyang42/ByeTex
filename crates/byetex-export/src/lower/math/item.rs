@@ -338,9 +338,51 @@ pub struct Env {
     pub color: Option<Color>,
 }
 
+/// One bar with room on both sides separates: `{x | x > 0}`, `KL(p || q)`.
+pub fn separators(raw: &mut [Raw]) {
+    let mut depth = 0i32;
+    let mut bars = Vec::new();
+    for (i, piece) in raw.iter().enumerate() {
+        let Some(item) = piece.item() else { continue };
+        match item.class {
+            MathClass::Opening if item.rclass == MathClass::Opening => depth += 1,
+            MathClass::Closing => depth -= 1,
+            _ if depth == 0
+                && matches!(item.symbol, Some('|' | '‖'))
+                && item.scripts == (false, false) =>
+            {
+                bars.push(i);
+            }
+            _ => {}
+        }
+    }
+    let [bar] = bars[..] else { return };
+    let room = |i: Option<usize>| {
+        i.and_then(|i| raw.get(i))
+            .is_some_and(|r| matches!(r, Raw::Space))
+    };
+    if !room(bar.checked_sub(1)) || !room(Some(bar + 1)) {
+        return;
+    }
+    if let Raw::Item(item) = &mut raw[bar] {
+        let tex = if item.symbol == Some('|') {
+            "\\mid"
+        } else {
+            "\\parallel"
+        };
+        item.body = Body::Tex(tex.into());
+        item.class = MathClass::Relation;
+        item.rclass = MathClass::Relation;
+        item.symbol = None;
+    }
+}
+
 /// Joins pieces: spaces words apart, merges letters, switches size and colour
 /// where a piece departs from its surroundings.
-pub fn finish(raw: Vec<Raw>, env: Env) -> Group {
+pub fn finish(mut raw: Vec<Raw>, env: Env) -> Group {
+    if env.size >= MathSize::Text {
+        separators(&mut raw);
+    }
     let mut tokens = tokens(raw);
     colons(&mut tokens);
     let compact = env.size <= MathSize::Script;
@@ -509,7 +551,9 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                         continue;
                     }
                     // `\quad \,` is just a wide space.
-                    let wide = |t: &Token| matches!(t.raw, Raw::Skip { em, .. } if em > 0.9);
+                    // So is the author's own `\,` before a differential.
+                    let room = em.min(0.9);
+                    let wide = |t: &Token| matches!(t.raw, Raw::Skip { em, .. } if em >= room);
                     if out.last().is_some_and(wide) {
                         continue;
                     }
@@ -532,15 +576,22 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                 }
                 let prev = last.and_then(|i| out[i].raw.item());
                 // `+` and `-` are infix when something precedes them.
-                let after_operand = prev.is_some_and(|p| {
-                    matches!(
+                let before = out[..last.map_or(0, |i| i + 1)]
+                    .iter()
+                    .rev()
+                    .find_map(|t| t.raw.item());
+                let after_operand = match before {
+                    Some(p) => matches!(
                         p.rclass,
                         MathClass::Normal
                             | MathClass::Alphabetic
                             | MathClass::Closing
                             | MathClass::Fence
-                    )
-                });
+                            | MathClass::Unary
+                    ),
+                    // `& quad + c`
+                    None => last.is_some(),
+                };
                 if item.class == MathClass::Vary {
                     let class = if after_operand {
                         MathClass::Binary
