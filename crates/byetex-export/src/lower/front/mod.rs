@@ -1118,7 +1118,7 @@ fn leftovers(
             {
                 front.thanks.push(text::one_line(body));
             }
-            _ => aside(front, &squeeze(&plain(&body))),
+            _ => aside(front, &squeeze(&plain(&named_cites(body)))),
         }
     }
     out
@@ -1138,6 +1138,17 @@ fn is_versions(block: &Block) -> bool {
         && words
             .iter()
             .any(|w| w.len() == 4 && (w.starts_with("19") || w.starts_with("20")))
+}
+
+/// A comment has no references: `[bee2020]` says what stood there.
+fn named_cites(mut body: Inlines) -> Inlines {
+    for inline in &mut body {
+        if let Inline::Cite(cite) = inline {
+            let keys: Vec<&str> = cite.items.iter().map(|i| i.key.as_str()).collect();
+            *inline = Inline::Text(format!("[{}]", keys.join(", ")));
+        }
+    }
+    body
 }
 
 /// A header or footer without its page number; empty if nothing else is there.
@@ -1472,7 +1483,7 @@ fn restore(items: &[Item]) -> Vec<Block> {
 /// Takes what only the old journal or layout wants to have printed: `Received
 /// 3 June 2025`, `Submission #142`, `Doctoral thesis, extended chapter`.
 fn old_text(front: &mut ir::Front, line: &Inlines) -> bool {
-    let line = squeeze(&plain(line).replace(text::GAP, " "));
+    let line = squeeze(&plain(&named_cites(line.clone())).replace(text::GAP, " "));
     if let Some((before, found)) = words::history(&line) {
         let said = !matches!(
             before.to_lowercase().as_str(),

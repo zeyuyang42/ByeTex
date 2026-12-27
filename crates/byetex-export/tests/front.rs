@@ -1822,3 +1822,16 @@ fn an_english_title_without_a_telling_word() {
     assert!(p.front.subtitle.is_empty(), "{:?}", p.front.subtitle);
     assert!(said(&p.front.abstract_).contains("Silence in Suburban Trains"));
 }
+
+#[test]
+fn a_citation_in_a_line_that_becomes_a_comment() {
+    let p = paper(&[
+        ("paper.typ", "#align(center)[#text(16pt)[*A Fine Title*]\n\nAnn Bee]\n\n#text(8pt)[Preprint. A shorter version has appeared as @bee2020.]\n\n*Abstract.* We looked at thirty bridges.\n\n= One\nText.\n#bibliography(\"r.bib\")"),
+        ("r.bib", "@article{bee2020, title={Short}, author={Bee, Ann}, journal={J}, year={2020}}"),
+    ]);
+    assert!(
+        p.front.asides.iter().any(|a| a.contains("[bee2020]")),
+        "{:?}",
+        p.front.asides
+    );
+}
