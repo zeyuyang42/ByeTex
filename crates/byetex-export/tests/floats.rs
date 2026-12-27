@@ -460,3 +460,9 @@ fn code_with_the_end_of_its_own_environment() {
     let out = run("#raw(block: true, \"\\\\end{Verbatim}\\nmore\")");
     has(&out, &["\\begin{VerbatimX}", "more\n\\end{VerbatimX}"]);
 }
+
+#[test]
+fn a_figure_placed_across_the_page_is_wide() {
+    let out = run("#set page(columns: 2)\n= One\nWords.\n#place(top, scope: \"parent\", float: true)[#figure(image(\"a.png\"), caption: [Teaser.])]");
+    has(&out, &["\\begin{figure*}"]);
+}
