@@ -418,3 +418,10 @@ fn running_heads_of_ams_classes_fit() {
         &["\\renewcommand{\\shortauthors}{R. Minkova et al.}"],
     );
 }
+
+#[test]
+fn apa_counts_an_author_without_an_address() {
+    let mut paper = paper();
+    paper.front.authors[1].affiliations.clear();
+    has(&print("apa", &paper), &["\\authorsnames[{1,2},~]"]);
+}

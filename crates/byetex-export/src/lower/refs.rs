@@ -2,13 +2,15 @@
 
 use typst::diag::SourceResult;
 use typst::foundations::Packed;
-use typst::foundations::{Content, NativeElement, Selector, Smart, StyleChain, Value};
-use typst::introspection::{QueryIntrospection, SplitLocator};
+use typst::foundations::{Content, ContextElem, NativeElement, Selector, Smart, StyleChain, Value};
+use typst::introspection::{QueryIntrospection, SplitLocator, TagElem};
 use typst::math::EquationElem;
 use typst::model::{
     BibliographyElem, CitationForm, CiteElem, CiteGroup, Destination, FigureElem, FigureKind,
     FootnoteElem, HeadingElem, LinkElem, LinkTarget, RefElem, RefForm, Supplement,
 };
+
+use typst::routines::Pair;
 
 use super::{label_name, Ctx};
 use crate::ir::{self, Inline, Inlines, RefTarget};
@@ -154,7 +156,7 @@ pub fn numbers_a_row(figure: &Packed<FigureElem>) -> bool {
 }
 
 /// What kind of thing a label sits on.
-fn classify(_: &Ctx, target: &Content) -> RefTarget {
+fn classify(ctx: &mut Ctx, target: &Content) -> RefTarget {
     if let Some(heading) = target.to_packed::<HeadingElem>() {
         let level = heading.resolve_level(StyleChain::default()).get();
         // Appendix headings are recognised when they are lowered; the numbering
@@ -164,7 +166,10 @@ fn classify(_: &Ctx, target: &Content) -> RefTarget {
             Some(typst::model::Numbering::Pattern(p))
                 if p.pieces.first().is_some_and(|(_, k)|
                     k.shorthand() == Some("A"))
-        );
+        ) || matches!(
+            heading.numbering.get_ref(StyleChain::default()),
+            Some(typst::model::Numbering::Func(_))
+        ) && in_appendix(ctx, target);
         if appendix {
             RefTarget::Appendix { level }
         } else {
@@ -188,6 +193,90 @@ fn classify(_: &Ctx, target: &Content) -> RefTarget {
     } else {
         RefTarget::Other
     }
+}
+
+/// Whether a heading stands behind the one that is numbered `A`, with other
+/// numbered sections before that.
+fn in_appendix(ctx: &mut Ctx, heading: &Content) -> bool {
+    if ctx.appendix.is_none() {
+        let span = typst::syntax::Span::detached();
+        let all = ctx.engine.introspect(QueryIntrospection(
+            Selector::Elem(HeadingElem::ELEM, None),
+            span,
+        ));
+        let mut found = std::collections::HashSet::new();
+        let mut sections = 0;
+        for item in &all {
+            let Some(heading) = item.to_packed::<HeadingElem>() else {
+                continue;
+            };
+            let styles = StyleChain::default();
+            let numbered = heading.numbering.get_ref(styles).is_some();
+            if found.is_empty() && numbered && heading.resolve_level(styles).get() == 1 {
+                if sections == 0 || !super::block::is_lettered(ctx, heading, styles) {
+                    sections += 1;
+                    continue;
+                }
+                found.extend(item.location());
+            } else if !found.is_empty() {
+                found.extend(item.location());
+            }
+        }
+        ctx.appendix = Some(found);
+    }
+    heading.location().is_some_and(|l| {
+        ctx.appendix
+            .as_ref()
+            .is_some_and(|found| found.contains(&l))
+    })
+}
+
+/// `context counter(page).at(<x>).first()` prints the page of something: a
+/// live number in LaTeX. Returns it with the index of the end tag.
+pub fn page_number(
+    ctx: &mut Ctx,
+    elem: &Content,
+    pairs: &[Pair],
+    at: usize,
+) -> Option<(ir::Ref, usize)> {
+    use typst::World;
+    elem.to_packed::<ContextElem>()?;
+    let end = super::end_of(pairs, at + 1, elem.location()?)?;
+    let mut shown = String::new();
+    for (inner, _) in &pairs[at + 1..end] {
+        if !inner.is::<TagElem>() {
+            shown.push_str(&inner.plain_text());
+        }
+    }
+    if shown.is_empty() || !shown.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let source = ctx.engine.world.source(elem.span().id()?).ok()?;
+    let code = source.text().get(source.find(elem.span())?.range())?;
+    let page = code.contains("counter(page)") && code.contains(".at(") || code.contains(".page()");
+    let mut labels = code.split('<').skip(1).filter_map(|rest| {
+        let (name, _) = rest.split_once('>')?;
+        let ok = |c: char| c.is_alphanumeric() || "-_:.".contains(c);
+        (!name.is_empty() && name.chars().all(ok)).then_some(name)
+    });
+    let (Some(name), None, true) = (labels.next(), labels.next(), page) else {
+        return None;
+    };
+    let label = typst::foundations::Label::new(typst::utils::PicoStr::intern(name))?;
+    let found = ctx
+        .engine
+        .introspect(QueryIntrospection(Selector::Label(label), elem.span()));
+    let target = classify(ctx, found.first()?);
+    (!matches!(target, RefTarget::Other | RefTarget::Footnote)).then(|| {
+        let page = ir::Ref {
+            label: name.to_string(),
+            target,
+            supplement: Vec::new(),
+            custom: true,
+            page: true,
+        };
+        (page, end)
+    })
 }
 
 /// The word Typst puts before the number: `Section`, `Fig.`, …

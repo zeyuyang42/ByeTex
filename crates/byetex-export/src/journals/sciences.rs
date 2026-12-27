@@ -156,7 +156,7 @@ pub static JOURNALS: &[Journal] = &[
         citations: Citations::Natbib { author_year: false },
         natbib: "numbers,sort&compress",
         // It loads hyperref too, but so late that other packages complain.
-        provides: &["caption", "etoolbox", "geometry", "xcolor"],
+        provides: &["caption", "etoolbox", "geometry"],
         words: FIG_ALWAYS,
         front: quantum,
         ..BASE
@@ -239,9 +239,14 @@ fn aas(w: &mut Writer) -> String {
 fn mnras(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
-    let short = parts::short_title(w, 45).map_or(String::new(), |s| format!("[{s}]"));
     let title = parts::title(w);
     let funding = parts::funding_thanks(w);
+    // Without a short title the running head repeats the notes too.
+    let short = parts::short_title(w, 45).or_else(|| {
+        let clear = !funding.is_empty() && !title.contains([']', '\\']);
+        clear.then(|| title.clone())
+    });
+    let short = short.map_or(String::new(), |s| format!("[{s}]"));
     let mut out = format!("\\title{short}{{{title}{funding}}}\n");
     let count = front.authors.len();
     let mut names = Vec::new();

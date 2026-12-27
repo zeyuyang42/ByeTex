@@ -113,7 +113,7 @@ fn inline_width(inline: &Inline) -> f64 {
         | Inline::Overline(b)
         | Inline::Strike(b)
         | Inline::Colored(_, b)
-        | Inline::Highlight(b)
+        | Inline::Highlight(_, b)
         | Inline::Quoted(b)
         | Inline::Link { body: b, .. }
         | Inline::Jump { body: b, .. } => inlines(b),

@@ -34,7 +34,7 @@ fn push_plain(body: &[Inline], out: &mut String, marks: bool) {
             | Inline::Strike(b)
             | Inline::Sub(b)
             | Inline::Colored(_, b)
-            | Inline::Highlight(b)
+            | Inline::Highlight(_, b)
             | Inline::Quoted(b)
             | Inline::Link { body: b, .. }
             | Inline::Jump { body: b, .. } => push_plain(b, out, marks),
@@ -132,7 +132,7 @@ pub fn is_blank(body: &[Inline]) -> bool {
         | Inline::Sub(b)
         | Inline::Super(b)
         | Inline::Colored(_, b)
-        | Inline::Highlight(b)
+        | Inline::Highlight(_, b)
         | Inline::Link { body: b, .. } => is_blank(b),
         _ => false,
     })
@@ -287,7 +287,7 @@ pub fn uncolored(body: Inlines) -> Inlines {
     let mut out = Inlines::new();
     for inline in body {
         match inline {
-            Inline::Colored(_, b) | Inline::Highlight(b) => out.extend(uncolored(b)),
+            Inline::Colored(_, b) | Inline::Highlight(_, b) => out.extend(uncolored(b)),
             Inline::Strong(b) => out.push(Inline::Strong(uncolored(b))),
             Inline::Emph(b) => out.push(Inline::Emph(uncolored(b))),
             Inline::SmallCaps(b) => out.push(Inline::SmallCaps(uncolored(b))),
@@ -419,7 +419,7 @@ pub fn visit_inlines(body: &mut Inlines, f: &mut dyn FnMut(&mut Inlines)) {
             | Inline::Sub(b)
             | Inline::Super(b)
             | Inline::Colored(_, b)
-            | Inline::Highlight(b)
+            | Inline::Highlight(_, b)
             | Inline::Quoted(b)
             | Inline::Link { body: b, .. }
             | Inline::Jump { body: b, .. } => visit_inlines(b, f),

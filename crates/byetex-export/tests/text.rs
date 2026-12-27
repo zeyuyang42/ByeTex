@@ -474,7 +474,212 @@ fn no_joint_numbers_where_lncs_counts_lemmas_alone() {
 }
 
 #[test]
+fn lncs_proofs_say_their_word_once() {
+    let body = "#let p(name, body) = block[_#name._ #body #h(1fr) $square$]\n\
+                #p([Proof (sketch)])[Clear.]\n#p([Proof of Theorem 1])[Clear too.]";
+    has(
+        &text("lncs", body),
+        &["\\begin{proof}[sketch]", "\\begin{proof}[of Theorem"],
+    );
+}
+
+#[test]
+fn captions_use_the_word_of_the_text() {
+    let body = "#set text(lang: \"es\")\nVéase @t.\n#figure(table([a]), caption: [Uno.]) <t>\n#figure(rect(), caption: [Dos.])";
+    let tex = run("elsevier", body).tex;
+    has(
+        &tex,
+        &[
+            "Tabla~\\ref{t}",
+            "\\setlocalecaption{spanish}{table}{Tabla}",
+        ],
+    );
+    assert!(!tex.contains("{spanish}{figure}"), "{tex}");
+}
+
+#[test]
 fn a_line_over_text_stays() {
     let out = run("ieee", "The mean #overline[AB] of both.");
     has(&out.tex, &["$\\overline{\\mbox{AB}}$"]);
+}
+
+#[test]
+fn apa_in_spanish_has_what_its_bibliography_words_need() {
+    let tex = run("apa", "#set text(lang: \"es\")\nHola.").tex;
+    has(
+        &tex,
+        &["\\providecommand{\\sptext}[1]{\\textsuperscript{#1}}"],
+    );
+}
+
+#[test]
+fn titles_and_headings_leave_colours_to_the_class() {
+    let body = "#align(center, text(20pt, weight: \"bold\", fill: navy)[A Title: The Rest])\n\
+                *Abstract.* Short.\n#show heading: set text(fill: navy)\n= Start #text(fill: red)[here]\nText.";
+    let tex = run("ams", body).tex;
+    has(&tex, &["{A Title: The Rest}", "\\section*{Start here}"]);
+}
+
+const PLAIN_FLOATS: &str = "#set heading(numbering: \"1\")\n= Intro <s>\n\
+     #figure(rect[a], caption: [F.]) <f>\n#figure(table[a], caption: [T.]) <t>\n";
+
+#[test]
+fn a_word_of_the_sentence_before_is_not_the_references() {
+    let tex = text(
+        "elsevier",
+        &format!(
+            "{PLAIN_FLOATS}See the figure. @f shows. Is it a table? @t is, in Fig. @f, in the \
+             following table @t.\n\nThis is about a figure\n\n@f shows."
+        ),
+    );
+    has(
+        &tex,
+        &[
+            "See the figure. Fig.~\\ref{f} shows. Is it a table? Table~\\ref{t} is, in \
+             Fig.~\\ref{f}, in the following table~\\ref{t}.",
+            "Fig.~\\ref{f} shows.\n",
+        ],
+    );
+}
+
+#[test]
+fn glossary_entries_are_text() {
+    // The way packages carry their labels.
+    let entry = |key: &str, text: &str| {
+        format!(
+            "#figure(kind: \"glossary_entry\", supplement: \"\", numbering: none, \
+             par(hanging-indent: 1em)[{text}])#label(\"{key}\")\n"
+        )
+    };
+    let tex = text(
+        "ieee",
+        &format!(
+            "#show figure.where(kind: \"glossary_entry\"): it => it.body\n= Intro\n\
+             A #link(<dag>)[DAG].\n= Abbreviations\n{}{}#figure(kind: \"glossary_entry\", \
+             supplement: \"\", numbering: none, caption: [*GPU* -- a chip])[]\n\nEnd.",
+            entry("dag", "*DAG* -- a graph"),
+            entry("cpu", "*CPU* -- a unit"),
+        ),
+    );
+    has(
+        &tex,
+        &[
+            "\\hyperref[dag]{DAG}",
+            "\\label{dag}\\textbf{DAG} -- a graph\n\n\\textbf{CPU} -- a unit\n\n\\textbf{GPU} -- a chip\n",
+        ],
+    );
+    assert!(!tex.contains("\\centering"), "{tex}");
+}
+
+#[test]
+fn an_appendix_numbered_by_a_function() {
+    for word in ["APPENDIX ", "Appendix ", "Anhang ", ""] {
+        let source = format!(
+                "#set heading(numbering: \"1.1\")\n= Intro\nSee @a, @b and @c.\n\
+                 #counter(heading).update(0)\n\
+                 #set heading(numbering: (..n) => {{ let v = n.pos(); \
+                 if v.len() == 1 {{ \"{word}\" + numbering(\"A.\", ..v) }} else {{ numbering(\"A.1\", ..v) }} }})\n\
+                 = Proof <a>\n== Part <b>\n= Second <c>\n"
+        );
+        let tex = text("elsevier", &source);
+        has(&tex, &["\\appendix\n\n\\section{Proof}"]);
+        assert_eq!(tex.matches("\\appendix").count(), 1, "{tex}");
+        has(&tex, &["See \\ref{a}, \\ref{b} and \\ref{c}."]);
+        let tex = text("lncs", &source);
+        has(&tex, &["See Sect.~\\ref{a}, Sect.~\\ref{b} and"]);
+    }
+}
+
+#[test]
+fn a_heading_shown_without_its_number() {
+    let tex = text(
+        "elsevier",
+        "#set heading(numbering: \"1.\")\n\
+         #show heading: it => if it.body == [Acknowledgment] { align(center, smallcaps(it.body)) } else { align(center, it) }\n\
+         #show heading.where(level: 3): it => [#counter(heading).display() #it.body]\n\
+         = Intro\n= Results\n=== Deep\n= Acknowledgment\nThanks.",
+    );
+    has(
+        &tex,
+        &[
+            "\\section{Intro}",
+            "\\section{Results}",
+            "\\section*{Acknowledgment}",
+            "section{Deep}",
+        ],
+    );
+}
+
+#[test]
+fn page_numbers_are_live() {
+    let tex = text(
+        "arxiv",
+        &format!(
+            "{PLAIN_FLOATS}See page #context counter(page).at(<t>).first(), \
+             #context locate(<f>).page() and #context calc.pow(2, 3)."
+        ),
+    );
+    has(&tex, &["See page \\pageref{t}, \\pageref{f} and 8."]);
+}
+
+#[test]
+fn highlights_and_typewriter_text() {
+    let out = run(
+        "ieee",
+        "Some #highlight(fill: rgb(\"#aaffaa\"))[marked words] and \
+         #text(font: \"DejaVu Sans Mono\")[HOLD_ON] here.\n\n\
+         #text(font: \"DejaVu Sans Mono\")[A paragraph all in one font.]\n\n\
+         #highlight[A long passage that is marked from its first word to its very last word, as reviewers do]",
+    );
+    has(
+        &out.tex,
+        &[
+            "\\highlight{AAFFAA}{marked words}",
+            "\\texttt{HOLD\\_ON}",
+            "\nA paragraph all in one font.",
+            "\nA long passage",
+        ],
+    );
+    assert!(out.warnings.iter().any(|w| w.contains("Highlighting")));
+}
+
+#[test]
+fn hyphens_without_a_break_let_words_be_divided() {
+    let out = run("ieee", "The drop\u{2011}out rate.");
+    has(
+        &out.tex,
+        &[
+            "drop\u{2011}out",
+            "\\DeclareUnicodeCharacter{2011}{\\nobreak",
+        ],
+    );
+}
+
+#[test]
+fn very_long_words_can_break() {
+    let tex = text(
+        "ieee",
+        "Cells of glass/ITO/SnO/perovskite/Au, and/or a cluster\u{2011}randomised trial, non\u{2011}zero.",
+    );
+    has(
+        &tex,
+        &[
+            "glass/\\allowbreak ITO/\\allowbreak SnO/\\allowbreak perovskite/\\allowbreak Au, and/or",
+            "cluster\u{2011}\\nobreak\\hspace{0pt}randomised trial, non\u{2011}zero",
+        ],
+    );
+}
+
+#[test]
+fn mnras_keeps_notes_out_of_the_running_head() {
+    let source = "#align(center)[#text(17pt)[*A Short Title*#footnote[Supported by grant 7.]]\n\nAnn Bee]\n\n*Abstract.* We show it.\n\n= One\nText.";
+    let dir = tempfile::tempdir().unwrap();
+    let paper = dir.path().join("paper.typ");
+    std::fs::write(&paper, source).unwrap();
+    let options = Options {
+        journal: "mnras".into(),
+        ..Options::default()
+    };
+    let tex = export(&paper, &options).unwrap().tex;
+    has(&tex, &["\\title[A Short Title]{A Short Title"]);
 }

@@ -194,6 +194,7 @@ impl Writer<'_> {
     /// A section title: no line breaks, and maths with a plain twin for the
     /// PDF bookmarks. Footnotes are kept out of the running head.
     pub fn heading(&mut self, body: &[Inline]) -> (String, String) {
+        let body = &crate::journals::parts::uncolored(body);
         let mut text = String::new();
         let mut short = String::new();
         let mut notes = false;
@@ -309,12 +310,29 @@ impl Writer<'_> {
             Inline::Super(b) => self.wrap("textsuperscript", b, before, out),
             Inline::Colored(c, b) => {
                 let body = self.nested(b, before, out);
+                if !self.on_fill && is_light(*c) {
+                    out.push_str(&body);
+                    return;
+                }
                 let color = self.color(*c);
                 out.push_str(&format!("\\textcolor{{{color}}}{{{body}}}"));
             }
-            Inline::Highlight(b) => {
+            Inline::Highlight(c, b) => {
                 let body = self.nested(b, before, out);
-                out.push_str(&body);
+                // A coloured box does not break over lines.
+                if crate::write::measure::math(&body) > 15.0 {
+                    self.warn("Highlighting of longer passages is left out.");
+                    out.push_str(&body);
+                    return;
+                }
+                self.need("xcolor");
+                self.define(
+                    "\\newcommand{\\highlight}[2]{{\\setlength{\\fboxsep}{1pt}\\colorbox[HTML]{#1}{#2}}}",
+                );
+                out.push_str(&format!(
+                    "\\highlight{{{:02X}{:02X}{:02X}}}{{{body}}}",
+                    c.r, c.g, c.b
+                ));
             }
             Inline::Code(code) => {
                 let code = tex::code(code);
@@ -690,6 +708,12 @@ impl Writer<'_> {
             RefTarget::Figure(FigureKind::Image) => words.figure,
             RefTarget::Figure(FigureKind::Table) => words.table,
             RefTarget::Heading { .. } => words.section,
+            // Called a section by the paper.
+            RefTarget::Appendix { .. }
+                if supplement.eq_ignore_ascii_case("section") && !self.journal.appendix_word =>
+            {
+                words.section
+            }
             RefTarget::Equation => words.equation,
             _ => None,
         };
@@ -849,6 +873,10 @@ fn typed_word(context: &str, supplement: &str) -> bool {
     if !context.ends_with([' ', '\n', '~', '§']) && !context.ends_with("\\,") {
         return false;
     }
+    // `We print a table. @t shows`: the word belongs to another sentence.
+    if at_start(context) || context.trim_end_matches(' ').ends_with("\n\n") {
+        return false;
+    }
     let word = last_word(context.trim_end_matches("\\,"));
     let word = word.trim_end_matches('.');
     // `l'équation`
@@ -912,4 +940,10 @@ fn looks_like_url(text: &str) -> bool {
 fn is_long_formula(out: &str) -> bool {
     let word = out.rsplit([' ', '\n']).next().unwrap_or_default();
     word.len() > 40 && word.ends_with('}') && word.matches("\\textsubscript").count() > 1
+}
+
+/// White and its neighbours, which were meant for a dark background.
+fn is_light(c: Color) -> bool {
+    let sum = 299 * u32::from(c.r) + 587 * u32::from(c.g) + 114 * u32::from(c.b);
+    sum > 225_000
 }

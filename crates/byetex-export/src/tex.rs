@@ -18,6 +18,9 @@ const KNOWN: &str = "\u{a0}¡¢£¤¥¦§¨©ª«¬\u{ad}®¯°±²³´µ¶·¸�
 ḂḃḍḞḟḠḡḥḰḱḷṃṅṇṛṣṭẎẏẐẑẞỲỳ\u{200c}\u{2010}\u{2011}\u{2012}–—―‖‘’‚“”„†‡•‰‱‹›※‽⁄⁎⁒₡₤₦₩₫€₱℃№℗℞℠™℧℮←↑→↓␢␣◦◯♪⟨⟩\
 ﬀﬁﬂﬃﬄﬅﬆ";
 
+/// The hyphen at which no line ends.
+const HYPHEN: char = '\u{2011}';
+
 /// Symbols and the maths that prints them.
 const SYMBOLS: &[(char, &str)] = &[
     ('−', "-"),
@@ -936,7 +939,7 @@ pub fn extras(
     let used: BTreeSet<char> = texts
         .iter()
         .flat_map(|t| t.chars())
-        .filter(|c| !c.is_ascii() && !KNOWN.contains(*c))
+        .filter(|c| !c.is_ascii() && (*c == HYPHEN || !KNOWN.contains(*c)))
         .collect();
     let strays = strays(texts);
     if strays.iter().any(|c| is_greek(*c)) {
@@ -968,7 +971,10 @@ pub fn extras(
             continue;
         }
         let page = pictures.iter().position(|p| *p == c);
-        let what = if let Some(command) = lookup(COMMANDS, c) {
+        let what = if c == HYPHEN {
+            // LaTeX's own box keeps the word around it from being divided.
+            "\\nobreak\\mbox{-}\\nobreak\\hspace{0pt}".to_string()
+        } else if let Some(command) = lookup(COMMANDS, c) {
             command.to_string()
         } else if let Some(symbol) = lookup(SYMBOLS, c) {
             format!("\\ensuremath{{{symbol}}}")

@@ -136,7 +136,12 @@ impl Writer<'_> {
         } else {
             (body, caption)
         };
-        if self.in_box {
+        if self.in_table {
+            // Some classes make captions as wide as the column of the page.
+            out.push_str(&format!(
+                "\\begin{{minipage}}{{\\linewidth}}\n\\centering\n{first}{second}\\end{{minipage}}\n\n"
+            ));
+        } else if self.in_box {
             out.push_str(&format!(
                 "\\begin{{center}}\n{first}{second}\\end{{center}}\n\n"
             ));

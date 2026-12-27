@@ -65,6 +65,8 @@ pub struct Ctx<'a, 'e> {
     pub seen: figure::Seen,
     /// How many figures we are inside of.
     pub figures: usize,
+    /// Where the figure that comes next puts its content.
+    pub place: Option<typst::layout::Alignment>,
     /// Lowering a paragraph, which can be split at a block inside it.
     pub hold: bool,
     /// Inside pseudocode, where indents carry meaning.
@@ -77,6 +79,10 @@ pub struct Ctx<'a, 'e> {
     pub math_parts: Vec<ir::Inlines>,
     /// Notes for reading the title page.
     pub watch: front::Watch,
+    /// The heading being lowered has a number that the paper does not print.
+    pub bare: bool,
+    /// Headings of the appendix; filled on first use.
+    pub appendix: Option<std::collections::HashSet<Location>>,
     /// Labels that links and references point at; filled on first use.
     pub jumps: Option<std::collections::HashSet<String>>,
 }
@@ -86,7 +92,36 @@ pub struct Ctx<'a, 'e> {
 pub struct Look {
     pub bold: bool,
     pub italic: bool,
+    /// Set in a typewriter font.
+    pub mono: bool,
     pub color: Option<ir::Color>,
+}
+
+pub fn rgb(color: &typst::visualize::Color) -> ir::Color {
+    let c = color.to_rgb();
+    // Over white, as colours can be translucent.
+    let byte = |v: f32| ((v * c.alpha + 1.0 - c.alpha) * 255.0).round() as u8;
+    ir::Color {
+        r: byte(c.red),
+        g: byte(c.green),
+        b: byte(c.blue),
+    }
+}
+
+fn is_mono(font: &str) -> bool {
+    let font = font.to_lowercase();
+    !font.contains("monotype")
+        && [
+            "mono",
+            "courier",
+            "consolas",
+            "menlo",
+            "typewriter",
+            "inconsolata",
+            " code",
+        ]
+        .iter()
+        .any(|w| font.contains(w))
 }
 
 impl Look {
@@ -107,6 +142,11 @@ impl Look {
         Self {
             bold: styles.get(TextElem::weight).to_number() >= 600,
             italic: styles.get(TextElem::style) != FontStyle::Normal,
+            mono: styles
+                .get_ref(TextElem::font)
+                .into_iter()
+                .next()
+                .is_some_and(|f| is_mono(f.as_str())),
             color,
         }
     }
@@ -146,8 +186,11 @@ pub fn document(
         pseudocode: false,
         sections: 0,
         share: 1.0,
+        place: None,
         math_parts: Vec::new(),
         watch: front::Watch::default(),
+        bare: false,
+        appendix: None,
         jumps: None,
     };
     let mut info = DocumentInfo::default();
@@ -238,6 +281,7 @@ impl Ctx<'_, '_> {
     ) -> SourceResult<Vec<ir::Block>> {
         let locator = locator.next(&content.span());
         let hold = std::mem::replace(&mut self.hold, false);
+        let mono = std::mem::replace(&mut self.base.mono, Look::of(styles).mono);
         let out = self.realize(
             Kind::Flow,
             content,
@@ -254,6 +298,7 @@ impl Ctx<'_, '_> {
             },
         );
         self.hold = hold;
+        self.base.mono = mono;
         out
     }
 
@@ -299,6 +344,43 @@ impl Ctx<'_, '_> {
     pub fn mark(&self, out: &mut Vec<ir::Block>, name: &str) {
         if self.figures == 0 && !self.pseudocode {
             self.watch.mark(out, name);
+        }
+    }
+
+    /// Records the tags among `pairs`, except for elements that were recorded
+    /// since `from` already: a counter must not step twice.
+    pub fn tags_once(&mut self, from: usize, pairs: &[Pair]) {
+        let mut known: Vec<Content> = self.nodes[from.min(self.nodes.len())..]
+            .iter()
+            .filter_map(|node| match node {
+                HtmlNode::Tag(Tag::Start(elem, _)) => Some(elem.clone()),
+                _ => None,
+            })
+            .collect();
+        let mut skipped = Vec::new();
+        for (inner, _) in pairs {
+            let Some(tag) = inner.to_packed::<TagElem>() else {
+                continue;
+            };
+            match &tag.tag {
+                Tag::Start(elem, _) => {
+                    // An update that looked at its place is not quite equal.
+                    let same = |k: &Content| {
+                        k == elem
+                            || k.func() == elem.func()
+                                && k.span() == elem.span()
+                                && !k.span().is_detached()
+                    };
+                    if let Some(at) = known.iter().position(same) {
+                        known.swap_remove(at);
+                        skipped.extend(elem.location());
+                        continue;
+                    }
+                }
+                Tag::End(location, ..) if skipped.contains(location) => continue,
+                Tag::End(..) => {}
+            }
+            self.tag(&tag.tag);
         }
     }
 

@@ -526,3 +526,63 @@ fn parts_keep_their_labels_in_tufte_floats() {
     let line = line.split("endcsname}").next().unwrap();
     assert_eq!(line.matches('{').count(), line.matches('}').count() + 1);
 }
+
+#[test]
+fn pseudocode_in_a_table_with_line_numbers() {
+    let source = "#figure(kind: \"algorithm\", supplement: [Algorithm], caption: [Search],\n\
+        table(columns: (auto, 1fr), stroke: none, align: (right, left),\n\
+        [1:], [*while* $a$ *do*], [2:], pad(left: 1em)[$b$ #h(1fr) $triangle.r$ side],\n\
+        [3:], pad(left: 2em)[c], [4:], [*return* $m$]))";
+    let out = run(source);
+    has(
+        &out,
+        &[
+            "\\begin{algorithmic}[1]",
+            "\\State \\textbf{while} $a$ \\textbf{do}",
+            "\\State \\hspace{1.5em}$b$ \\hfill $\\triangleright$ side",
+            "\\State \\hspace{3em}c",
+            "\\State \\textbf{return} $m$",
+        ],
+    );
+    lacks(&out, &["tabular", "1:"]);
+}
+
+#[test]
+fn text_goes_on_around_a_figure() {
+    // What a package does that lets text flow around a figure.
+    let source = "= One\n#layout(size => {\n\
+        grid(columns: 2, [The words beside it break off in the], figure(image(\"a.png\"), caption: [A.]))\n\
+        [middle of a sentence. More.]\n})\n\nNext.\n\n\
+        #grid(columns: 2, [A sentence that ends.], figure(image(\"a.png\"), caption: [B.]))\n\nLast.";
+    let tex = run(source).tex;
+    let at = |s: &str| tex.find(s).unwrap_or_else(|| panic!("missing {s}\n{tex}"));
+    at("break off in the middle of a sentence. More.\n\nNext.");
+    assert!(at("\\caption{A.}") < at("The words"), "{tex}");
+    assert!(at("sentence that ends.\n") < at("\\caption{B.}"), "{tex}");
+    assert!(!tex.contains("goes-on"), "{tex}");
+}
+
+#[test]
+fn light_text_needs_a_dark_background() {
+    let out = run(
+        "#rect(fill: navy, text(white)[Note well.])\n#table(columns: 2, fill: (_, y) => if y == 0 { navy }, \
+         text(white)[Head], text(white)[Row], [1], [2])",
+    );
+    has(&out, &["Note well.", "\\textcolor{white}{Head}"]);
+    lacks(&out, &["\\textcolor{white}{Note"]);
+}
+
+#[test]
+fn numbers_beside_the_code() {
+    let numbered = "#show raw.where(block: true): it => block(grid(columns: 2, ..it.lines.map(l => (str(l.number), l.body)).flatten()))\n\
+         ```py\ndef f(x):\n    return x\n```";
+    has(&run(numbered), &["numbers=left"]);
+    let plain = "#show raw.where(block: true): it => block(fill: silver, it)\n```py\ndef f(x):\n    return x\n```";
+    lacks(&run(plain), &["numbers=left"]);
+}
+
+#[test]
+fn a_figure_in_a_cell_keeps_its_caption_in_the_cell() {
+    let out = run("#figure(table(columns: 2, [#figure(image(\"a.png\"), caption: [In.])], [b]), caption: [Out.])");
+    has(&out, &["\\begin{minipage}{\\linewidth}\n\\centering\n"]);
+}

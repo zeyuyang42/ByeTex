@@ -397,6 +397,7 @@ fn is_about(rest: &str) -> bool {
     let rest = rest.trim();
     let mut words = rest.split([' ', '\u{a0}']);
     let first = words.next().unwrap_or_default();
+    let first = first.trim_end_matches(is_separator);
     if ![
         "of", "von", "de", "du", "des", "der", "del", "di", "for", "sketch", "outline", "(sketch)",
     ]
@@ -418,10 +419,35 @@ pub fn from_block(mut blocks: Vec<Block>) -> Result<Theorem, Vec<Block>> {
         strip_qed(&mut blocks);
         return Ok(proof(name, blocks));
     }
+    // A box with a title bar: the bar holds the heading.
+    if has_title_bar(&blocks) {
+        let mut flat = unbox(blocks.clone());
+        if let Some(head) = take_head(&mut flat, None) {
+            return Ok(statement(head, flat));
+        }
+    }
+    let first = blocks.first().cloned();
     match take_head(&mut blocks, None) {
+        // Only the heading stands in this block: its text comes next.
+        Some(_) if blocks.is_empty() => Err(first.into_iter().collect()),
         Some(head) => Ok(statement(head, blocks)),
         None => Err(blocks),
     }
+}
+
+/// Whether a few words in a box of their own come first.
+pub fn has_title_bar(blocks: &[Block]) -> bool {
+    matches!(blocks, [Block::Boxed(title), _, ..]
+        if matches!(title.as_slice(), [Block::Par(p)] if super::figure::words_inline(p) <= 15))
+}
+
+/// The boxes among `blocks` opened.
+pub fn unbox(blocks: Vec<Block>) -> Vec<Block> {
+    let open = |block| match block {
+        Block::Boxed(inner) => inner,
+        other => vec![other],
+    };
+    blocks.into_iter().flat_map(open).collect()
 }
 
 fn proof(name: Option<Inlines>, body: Vec<Block>) -> Theorem {
@@ -482,6 +508,14 @@ pub fn in_flow(blocks: Vec<Block>) -> Vec<Block> {
         match take_head(&mut one, None) {
             // Without a number, "Remark." may be a run-in heading for pages.
             Some(head) if head.number.is_some() => {
+                // The heading stood in a block of its own.
+                let next = rest.iter().position(|b| !super::figure::is_blank(b));
+                if let (true, Some(at)) = (one.is_empty(), next) {
+                    if matches!(rest[at], Block::Par(_) | Block::List(_) | Block::Boxed(_)) {
+                        out.extend(rest.drain(..at));
+                        one = unbox(rest.pop_front().into_iter().collect());
+                    }
+                }
                 let italic = is_emph(&one);
                 while matches!(rest.front(), Some(Block::Equation(_))) {
                     one.extend(rest.pop_front());
@@ -696,7 +730,7 @@ fn plain(body: &[Inline], styled: bool) -> Vec<(char, bool)> {
             | Inline::Underline(b)
             | Inline::Overline(b)
             | Inline::Turned(_, b)
-            | Inline::Highlight(b)
+            | Inline::Highlight(_, b)
             | Inline::Colored(_, b) => out.extend(plain(b, true)),
             Inline::Math(tex) => {
                 let mut chars = tex.chars();
@@ -720,7 +754,7 @@ fn len(inline: &Inline) -> usize {
         | Inline::Underline(b)
         | Inline::Overline(b)
         | Inline::Turned(_, b)
-        | Inline::Highlight(b)
+        | Inline::Highlight(_, b)
         | Inline::Colored(_, b) => b.iter().map(len).sum(),
         _ => 1,
     }
@@ -751,7 +785,7 @@ pub fn slice(body: &[Inline], from: usize, to: usize) -> Inlines {
             Inline::Underline(x) => Inline::Underline(cut(x)),
             Inline::Overline(x) => Inline::Overline(cut(x)),
             Inline::Turned(angle, x) => Inline::Turned(*angle, cut(x)),
-            Inline::Highlight(x) => Inline::Highlight(cut(x)),
+            Inline::Highlight(c, x) => Inline::Highlight(*c, cut(x)),
             Inline::Colored(c, x) => Inline::Colored(*c, cut(x)),
             other => other.clone(),
         };
@@ -775,7 +809,9 @@ fn rest_of(body: &[Inline], from: usize) -> Inlines {
 /// A name in one style all through takes the class's style.
 fn plain_name(name: Inlines) -> Inlines {
     match name.as_slice() {
-        [Inline::Strong(_) | Inline::Emph(_) | Inline::SmallCaps(_)] => unstyled(name),
+        [Inline::Strong(_) | Inline::Emph(_) | Inline::SmallCaps(_) | Inline::Colored(..)] => {
+            unstyled(name)
+        }
         _ => name,
     }
 }
@@ -785,7 +821,9 @@ fn unstyled(body: Inlines) -> Inlines {
     let mut out = Vec::new();
     for inline in body {
         match inline {
-            Inline::Strong(b) | Inline::Emph(b) | Inline::SmallCaps(b) => out.extend(unstyled(b)),
+            Inline::Strong(b) | Inline::Emph(b) | Inline::SmallCaps(b) | Inline::Colored(_, b) => {
+                out.extend(unstyled(b))
+            }
             other => out.push(other),
         }
     }

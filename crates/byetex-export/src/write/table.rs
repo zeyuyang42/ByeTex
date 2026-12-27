@@ -74,7 +74,9 @@ impl Writer<'_> {
         let share = self.panel.unwrap_or(1.0);
         let mut places = Vec::new();
         if !widened {
-            places.push((self.line_width() * share, false));
+            // Items of a list are set in.
+            let indent = if may_widen { 0 } else { self.in_list.min(4) };
+            places.push((self.line_width() * share - 25.0 * indent as f64, false));
         }
         if widened || may_widen && self.journal.columns > 1 {
             places.push((self.text_width() * share, true));
@@ -345,6 +347,7 @@ impl Writer<'_> {
                 }
                 let wraps = span == 1 && fit.wraps.get(x).copied().flatten().is_some();
                 let head = y < table.header_rows.max(1) && span == 1 && !wraps;
+                let around = std::mem::replace(&mut self.on_fill, cell.fill.is_some());
                 let mut body = match (fit.heads.get(x), cell.body.as_slice()) {
                     (Some(&width), [Block::Par(text)]) if head => {
                         let text = break_at(text, width);
@@ -353,6 +356,7 @@ impl Writer<'_> {
                     }
                     _ => self.cell(cell, wraps),
                 };
+                self.on_fill = around;
                 if let Some(fill) = cell.fill.filter(|_| fill.is_none()) {
                     self.need("xcolor");
                     self.need("colortbl");

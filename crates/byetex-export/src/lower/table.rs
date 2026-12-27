@@ -5,7 +5,8 @@ use typst::foundations::{Content, Packed, Resolve, SequenceElem, Smart, StyleCha
 use typst::introspection::SplitLocator;
 use typst::layout::resolve::{Cell, CellGrid, Entry, LinePosition};
 use typst::layout::{
-    Dir, FixAlignment, FixedAlignment, GridCell, GridElem, HElem, PadElem, Sizing, Spacing,
+    AlignElem, Dir, FixAlignment, FixedAlignment, GridCell, GridElem, HElem, PadElem, Sizing,
+    Spacing,
 };
 use typst::model::{TableCell, TableElem};
 use typst::text::{SpaceElem, TextElem};
@@ -129,14 +130,26 @@ fn cells(
                         FixedAlignment::End => ir::Align::Right,
                     }),
                     Smart::Auto => None,
-                });
+                })
+                // Figures centre what does not say where it goes.
+                .or_else(
+                    || match styles.get(AlignElem::alignment).x()?.fix(Dir::LTR) {
+                        FixedAlignment::Start => None,
+                        FixedAlignment::Center => Some(ir::Align::Center),
+                        FixedAlignment::End => Some(ir::Align::Right),
+                    },
+                );
             let mut body = ctx.blocks(&cell_body(cell), locator, styles)?;
             let words = body.iter_mut().find_map(|b| match b {
                 // Not one of our own marks.
                 Block::Par(p) if !matches!(p.as_slice(), [Inline::Anchor(_)]) => Some(p),
                 _ => None,
             });
-            if let (Some(cell), Some(text)) = (cell.body.to_packed::<TableCell>(), words) {
+            let row_name = cell
+                .body
+                .to_packed::<TableCell>()
+                .filter(|_| !ctx.pseudocode);
+            if let (Some(cell), Some(text)) = (row_name, words) {
                 // Rows that belong to the one above are often set in.
                 let halves = (indent(&cell.body, styles) * 2.0).round().min(8.0) as usize;
                 if halves > 0 && !matches!(align, Some(ir::Align::Center | ir::Align::Right)) {
@@ -409,7 +422,10 @@ pub fn grid(
         > seen.shapes + seen.places + seen.images + seen.frames;
     // On the title page, unlined rows of short entries are the authors.
     let lined = table.rules.iter().any(|r| *r != ir::RowRule::None);
-    if !drawn && is_data(&table) && (lined || !ctx.watch.before_headings()) {
+    if !drawn
+        && is_data(&table, ctx.figures > 0)
+        && (lined || ctx.figures > 0 || !ctx.watch.before_headings())
+    {
         ctx.seen.text += 1;
         out.push(Block::Table(table));
         return Ok(());
@@ -420,12 +436,75 @@ pub fn grid(
         out.push(Block::Grid(side_by_side(table)));
         return Ok(());
     }
+    if let Some(blocks) = wrapped(&table) {
+        out.extend(blocks);
+        return Ok(());
+    }
     for cell in table.rows.into_iter().flat_map(|r| r.cells) {
         ctx.mark(out, super::front::CELL);
         out.extend(cell.body);
     }
     ctx.mark(out, super::front::CELLS_END);
     Ok(())
+}
+
+/// Marks text that goes on in the paragraph after it.
+const GOES_ON: &str = "byetex-goes-on";
+
+/// A figure with text around it: the words beside it break off in the middle
+/// of a sentence, and the rest follows the grid. The figure goes first.
+fn wrapped(table: &ir::Table) -> Option<Vec<Block>> {
+    let mut cells = table.rows.iter().flat_map(|r| &r.cells);
+    let (a, b) = (cells.next()?, cells.next()?);
+    if cells.any(|c| !c.body.is_empty()) {
+        return None;
+    }
+    let is_figure = |c: &ir::Cell| {
+        !c.body.is_empty()
+            && c.body.iter().all(|b| match b {
+                Block::Figure(_) => true,
+                Block::Align(_, inner) => matches!(inner.as_slice(), [Block::Figure(_)]),
+                _ => false,
+            })
+    };
+    let (figure, text) = match (is_figure(a), is_figure(b)) {
+        (true, false) => (a, b),
+        (false, true) => (b, a),
+        _ => return None,
+    };
+    let mut text = text.body.clone();
+    match text.last_mut()? {
+        Block::Par(p) if !ends_sentence(p) => p.push(Inline::Anchor(GOES_ON.into())),
+        _ => return None,
+    }
+    Some(figure.body.iter().cloned().chain(text).collect())
+}
+
+fn ends_sentence(body: &[Inline]) -> bool {
+    let text = super::front::text::plain(body);
+    let text = text.trim_end().trim_end_matches(['"', '”', '’', '»', ')']);
+    text.ends_with(['.', '!', '?', ':', '…', '。'])
+}
+
+/// Joins text that a grid cut in two.
+pub fn rejoin(blocks: &mut Vec<Block>) {
+    let mark = |i: &Inline| matches!(i, Inline::Anchor(name) if name == GOES_ON);
+    let mut at = 0;
+    while at < blocks.len() {
+        if let Block::Par(p) = &mut blocks[at] {
+            if p.last().is_some_and(mark) {
+                p.pop();
+                let mut text = std::mem::take(p);
+                if let Some(Block::Par(rest)) = blocks.get_mut(at + 1) {
+                    text.push(Inline::Text(" ".into()));
+                    text.append(rest);
+                    blocks.remove(at + 1);
+                }
+                blocks[at] = Block::Par(super::inline::tidy(text));
+            }
+        }
+        at += 1;
+    }
 }
 
 pub fn side_by_side(table: ir::Table) -> ir::Grid {
@@ -458,8 +537,18 @@ pub fn side_by_side(table: ir::Table) -> ir::Grid {
     ir::Grid { widths, cells }
 }
 
+/// A table that only lines things up: no lines between its columns or rows.
+pub fn is_plain(table: &ir::Table) -> bool {
+    let inner = table.rules.len().saturating_sub(1).max(1);
+    table.columns.len() <= 3
+        && !table.vrules.iter().any(|v| *v)
+        && table.rules[1.min(inner)..inner]
+            .iter()
+            .all(|r| *r == ir::RowRule::None)
+}
+
 /// Lines with their numbers in a column of their own.
-fn pseudocode_rows(table: ir::Table, out: &mut Vec<Block>) {
+pub fn pseudocode_rows(table: ir::Table, out: &mut Vec<Block>) {
     for row in table.rows {
         let mut line: Vec<Inline> = Vec::new();
         let mut more = Vec::new();
@@ -553,7 +642,7 @@ fn numbered_rows(table: &ir::Table) -> Option<ir::List> {
 }
 
 /// Whether a grid holds data: it has lines, or rows of short entries.
-fn is_data(table: &ir::Table) -> bool {
+fn is_data(table: &ir::Table, figure: bool) -> bool {
     if table.columns.len() < 2 || table.rows.len() < 2 {
         return false;
     }
@@ -577,5 +666,8 @@ fn is_data(table: &ir::Table) -> bool {
             }
             _ => false,
         });
-    short && filled * 2 > table.columns.len() * table.rows.len()
+    // In a figure, empty cells say who does nothing.
+    short
+        && (filled * 2 > table.columns.len() * table.rows.len()
+            || figure && filled >= table.rows.len().max(3))
 }

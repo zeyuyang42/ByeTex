@@ -455,7 +455,7 @@ pub enum Inline {
     Sub(Inlines),
     Super(Inlines),
     Colored(Color, Inlines),
-    Highlight(Inlines),
+    Highlight(Color, Inlines),
     /// Inline code.
     Code(String),
     /// Quoted text; the writer picks the marks.

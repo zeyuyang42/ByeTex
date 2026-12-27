@@ -5,7 +5,7 @@ use typst::diag::SourceResult;
 use typst::engine::Engine;
 use typst::foundations::{Content, NativeElement, Packed, Smart, StyleChain, Value};
 use typst::introspection::SplitLocator;
-use typst::layout::PlacementScope;
+use typst::layout::{AlignElem, Alignment, PlacementScope};
 use typst::model::{FigureElem, FigureKind, Refable, TableElem};
 use typst::text::RawElem;
 use typst::visualize::ImageElem;
@@ -142,14 +142,14 @@ fn printed_number(ctx: &mut Ctx, elem: &Packed<FigureElem>, styles: StyleChain) 
     (!text.is_empty()).then(|| text.to_string())
 }
 
-/// Numbered words of a kind of their own, without a caption: "Rule 3". As a
-/// float they would lose their number.
-fn is_statement(
+/// The number of words in a figure of a kind of its own that holds text and
+/// nothing else, such as "Rule 3". As a float it would lose its number.
+fn is_text(
     ctx: &mut Ctx,
     elem: &Packed<FigureElem>,
     styles: StyleChain,
     locator: &mut SplitLocator,
-) -> SourceResult<bool> {
+) -> SourceResult<Option<usize>> {
     let mark = Mark::set(ctx);
     let body = ctx.blocks(&elem.body, locator, styles)?;
     let seen = ctx.seen.since(mark.seen);
@@ -164,9 +164,8 @@ fn is_statement(
                 | Block::Align(..)
         )
     };
-    Ok(seen.shapes + seen.places + seen.images + seen.frames == 0
-        && body.iter().all(text)
-        && words(&body) > 0)
+    let plain = seen.shapes + seen.places + seen.images + seen.frames == 0;
+    Ok((plain && body.iter().all(text)).then(|| words(&body)))
 }
 
 pub fn figure(
@@ -176,6 +175,7 @@ pub fn figure(
     locator: &mut SplitLocator,
     out: &mut Vec<Block>,
 ) -> SourceResult<()> {
+    let place = ctx.place.take();
     if super::refs::numbers_a_row(elem) && elem.body.plain_text().is_empty() {
         return Ok(());
     }
@@ -188,10 +188,31 @@ pub fn figure(
     let caption = caption.filter(|c| !c.is_empty());
     let printed = supplement_word(elem);
     let mut role = role(elem);
+    // Glossary entries and the like: text in a figure that has nothing of one,
+    // only so that a label can be put on it.
+    if let (Role::Float(ir::FigureKind::Other(_)), false) = (&role, numbered) {
+        let text = is_text(ctx, elem, styles, locator)?;
+        let carrier = match (&caption, text) {
+            (None, Some(_)) => Some(ctx.blocks(&elem.body, locator, styles)?),
+            (Some(line), Some(0)) if printed.is_empty() => Some(vec![Block::Par(line.clone())]),
+            _ => None,
+        };
+        if let Some(mut body) = carrier {
+            if let Some(label) = label {
+                let anchor = Inline::Anchor(label);
+                match body.first_mut() {
+                    Some(Block::Par(line)) => line.insert(0, anchor),
+                    _ => body.insert(0, Block::Par(vec![anchor])),
+                }
+            }
+            out.extend(body);
+            return Ok(());
+        }
+    }
     if let (Role::Float(ir::FigureKind::Other(word)), None, true) = (&role, &caption, numbered) {
         // References can be numbered figures too.
         let entry = ["bib", "ref", "cit"].iter().any(|w| word.starts_with(w));
-        if !entry && is_statement(ctx, elem, styles, locator)? {
+        if !entry && is_text(ctx, elem, styles, locator)?.is_some_and(|n| n > 0) {
             role = Role::Theorem(theorem::slug(word));
         }
     }
@@ -243,10 +264,16 @@ pub fn figure(
         Role::Float(kind) => {
             let image = !matches!(kind, ir::FigureKind::Table | ir::FigureKind::Code);
             ctx.figures += 1;
+            // Typst centres what is in a figure, unless the author says not to.
+            let place = place
+                .or_else(|| Some(styles.get(AlignElem::alignment)))
+                .filter(|a| *a != Alignment::default())
+                .unwrap_or(Alignment::CENTER);
+            let content = elem.body.clone().set(AlignElem::alignment, place);
             let body = if image {
-                body_or_drawing(ctx, &elem.body, styles, locator)
+                body_or_drawing(ctx, &content, styles, locator)
             } else {
-                ctx.blocks(&elem.body, locator, styles)
+                ctx.blocks(&content, locator, styles)
             };
             ctx.figures -= 1;
             let mut body = body?;
@@ -267,7 +294,7 @@ pub fn figure(
                         name: head.name,
                         label,
                         numbered,
-                        number: printed_number(ctx, elem, styles).or(head.number),
+                        number: head.number.or(printed_number(ctx, elem, styles)),
                         body,
                     }));
                     return Ok(());
@@ -322,7 +349,7 @@ fn statement(
     let mut inside = body.iter().filter(|b| !is_blank(b));
     if let (Some(Block::Theorem(inner)), None) = (inside.next(), inside.next()) {
         return ir::Theorem {
-            number: number.or_else(|| inner.number.clone()),
+            number: inner.number.clone().or(number),
             ..inner.clone()
         };
     }
@@ -338,13 +365,14 @@ fn statement(
         name: head.name,
         label: None,
         numbered: true,
-        number: number.or(head.number),
+        // What the reader sees counts; packages keep counters of their own.
+        number: head.number.or(number),
         body,
     }
 }
 
 /// A paragraph that prints no word, picture or formula.
-fn is_blank(block: &Block) -> bool {
+pub fn is_blank(block: &Block) -> bool {
     matches!(block, Block::Par(p) if p.iter().all(|i| match i {
         Inline::Text(t) => !t.chars().any(char::is_alphanumeric),
         Inline::Break | Inline::NoBreakSpace => true,
@@ -424,6 +452,16 @@ impl Mark {
         ctx.in_appendix = self.appendix;
         ctx.open.clear();
     }
+}
+
+/// Lowers something only to look at it.
+pub fn aside<T>(ctx: &mut Ctx, lower: impl FnOnce(&mut Ctx) -> SourceResult<T>) -> SourceResult<T> {
+    let mark = Mark::set(ctx);
+    let open = std::mem::take(&mut ctx.open);
+    let out = lower(ctx);
+    mark.undo(ctx);
+    ctx.open = open;
+    out
 }
 
 /// Lowers a figure's body, or draws it as one picture when that is what it is.
@@ -520,7 +558,7 @@ pub fn words_inline(body: &[Inline]) -> usize {
             | Inline::Underline(b)
             | Inline::Overline(b)
             | Inline::Turned(_, b)
-            | Inline::Highlight(b)
+            | Inline::Highlight(_, b)
             | Inline::Quoted(b)
             | Inline::Colored(_, b)
             | Inline::Link { body: b, .. } => words_inline(b),

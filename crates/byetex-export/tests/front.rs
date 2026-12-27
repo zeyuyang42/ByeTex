@@ -748,3 +748,19 @@ Text."#);
     assert_eq!(said(&p.body), "Introduction\nText.\n");
     assert_eq!(p.body.len(), 2, "{:?}", p.body);
 }
+
+#[test]
+fn a_contact_line_below_the_text_names_the_author() {
+    let p = one("#align(center)[#text(16pt)[*A Fine Title*]\n\n\
+         Ann Bee#super[1,\\*] and Cid Dee#super[1]\n\n#super[1]North University, Oslo, Norway]\n\n\
+         *Abstract.* We show something short.\n\nThe text of the paper stands here.\n\n$ a = b $\n\n\
+         #super[\\*]Contact author: #link(\"mailto:ann@example.org\")\n\nThe end.");
+    assert_eq!(p.front.authors[0].email.as_deref(), Some("ann@example.org"));
+    assert!(p.front.authors[0].corresponding);
+    assert!(
+        !said(&p.body).contains("Contact author"),
+        "{}",
+        said(&p.body)
+    );
+    assert!(matches!(p.body[1], Block::Equation(_)), "{:?}", p.body);
+}

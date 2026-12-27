@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use super::Writer;
-use crate::ir::Block;
+use crate::ir::{Block, FigureKind};
 use crate::tex::Script;
 
 /// babel's name for a language, for the ones pdfLaTeX has letters for.
@@ -43,6 +43,37 @@ fn babel_name(lang: &str) -> Option<&'static str> {
     })
 }
 
+/// What babel calls a figure and a table.
+fn babel_floats(lang: &str) -> [&'static str; 2] {
+    match lang {
+        "de" => ["Abbildung", "Tabelle"],
+        "fr" => ["Figure", "Table"],
+        "es" => ["Figura", "Cuadro"],
+        "it" => ["Figura", "Tabella"],
+        "pt" | "ro" => ["Figura", "Tabela"],
+        "nl" => ["Figuur", "Tabel"],
+        "ca" => ["Figura", "Taula"],
+        "pl" => ["Rysunek", "Tablica"],
+        "cs" => ["Obrázek", "Tabulka"],
+        "sk" => ["Obr.", "Tabuľka"],
+        "sl" => ["Slika", "Tabela"],
+        "hr" => ["Slika", "Tablica"],
+        "hu" => ["ábra", "táblázat"],
+        "sv" | "nb" | "no" | "nn" => ["Figur", "Tabell"],
+        "da" => ["Figur", "Tabel"],
+        "fi" => ["Kuva", "Taulukko"],
+        "et" => ["Joonis", "Tabel"],
+        "tr" => ["Şekil", "Tablo"],
+        "ru" => ["Рис.", "Таблица"],
+        "uk" => ["Рис.", "Табл."],
+        "be" => ["Рыс.", "Табліца"],
+        "bg" => ["Фигура", "Таблица"],
+        "sr" | "mk" => ["Слика", "Табела"],
+        "el" => ["Σχήμα", "Πίνακας"],
+        _ => [""; 2],
+    }
+}
+
 /// The class's fixed words in languages that babel does not cover.
 fn own_words(lang: &str) -> &'static [(&'static str, &'static str)] {
     match lang {
@@ -59,6 +90,30 @@ fn own_words(lang: &str) -> &'static [(&'static str, &'static str)] {
             ("refname", "参考文献"),
         ],
         _ => &[],
+    }
+}
+
+fn same_word(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+/// The word before the numbers of figures or tables, if it is always the same.
+fn float_word(blocks: &[Block], kind: &str) -> Option<String> {
+    let mut words: Vec<&str> = blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Figure(f) if f.numbered && !f.word.trim().is_empty() => match f.kind {
+                FigureKind::Image if kind == "figure" => Some(f.word.trim()),
+                FigureKind::Table if kind == "table" => Some(f.word.trim()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    words.dedup();
+    match words.as_slice() {
+        [word] => Some(word.to_string()),
+        _ => None,
     }
 }
 
@@ -441,6 +496,39 @@ impl Writer<'_> {
                 "\\AddToHook{begindocument/end}{\\sfcode`\\.=1001 } % for the cite package".into(),
             ),
             _ => {}
+        }
+        // apacite's words use commands of babel's older language files.
+        let missing = match lang.as_str() {
+            "es" => Some(("sptext", "[1]{\\textsuperscript{#1}}")),
+            "fr" => Some(("ieme", "{\\textsuperscript{e}}")),
+            _ => None,
+        };
+        if let Some((name, meaning)) = missing.filter(|_| self.journal.class == "apa7") {
+            lines.push(format!(
+                "\\providecommand{{\\{name}}}{meaning} % for apacite"
+            ));
+        }
+        let floats = babel_floats(&lang);
+        for (kind, theirs) in ["figure", "table"].into_iter().zip(floats) {
+            let Some(own) = float_word(&self.paper.body, kind) else {
+                continue;
+            };
+            // An abbreviation stands for the same word.
+            if self.paper.cjk.is_some() || own.ends_with('.') || same_word(&own, theirs) {
+                continue;
+            }
+            let own = crate::tex::escape(&own);
+            // These set the word again when the language is switched on.
+            let own_switch = self.journal.class == "smfart"
+                || self.journal.class == "llncs" && (lang == "fr" || lang == "de");
+            lines.push(match babel_name(&lang) {
+                Some(name) if self.journal.babel && !own_switch => {
+                    format!("\\setlocalecaption{{{name}}}{{{kind}}}{{{own}}} % as in the text")
+                }
+                _ => format!(
+                    "\\AddToHook{{begindocument/end}}{{\\def\\{kind}name{{{own}}}}} % as in the text"
+                ),
+            });
         }
         self.setup.extend(lines);
     }
