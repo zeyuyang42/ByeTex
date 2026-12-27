@@ -1190,17 +1190,22 @@ fn untold(printed: &str, page: &[String]) -> Vec<String> {
     let mut flat = letters(&text::fold(&joined));
     let mut out = Vec::new();
     for line in page {
-        let line = &names::unmarked(line);
+        // `Bee¹`, `Beeⓘ`: marks and icons are no letters.
+        let mark = |c: char| matches!(c, '²' | '³' | '¹' | '\u{2070}'..='\u{209c}' | '\u{2460}'..='\u{24ff}');
+        let line = &names::unmarked(line).replace(mark, " ");
+        let line = &text::squeeze(line);
         let has = |word: &String| {
-            let bare = word.trim_start_matches(|c: char| c.is_ascii_digit());
+            let bare = word.trim_matches(|c: char| c.is_ascii_digit());
             there.contains(word)
                 || names::LABELS.contains(&word.as_str())
-                || word.chars().count() == 1 && !word.chars().any(|c| c.is_ascii_digit())
+                || word.chars().count() == 1
                 || bare.chars().count() > 3 && flat.contains(bare)
                 || word.chars().count() > 3 && flat.contains(word.as_str())
         };
         let words = text::tokens(&text::fold(line));
-        if words.iter().all(has) {
+        // `The authors are with …` says it in other words.
+        let whole = |w: &String| has(w) || words.len() >= 8 && w == "authors";
+        if words.iter().all(whole) {
             continue;
         }
         // Of `Authors' addresses: …` only the label may be left.

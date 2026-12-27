@@ -192,6 +192,8 @@ pub fn resolve(
         });
     }
     parts_of_abstract(&mut body);
+    dates_as_lists(&mut before);
+    dates_as_lists(&mut body);
     let end = front_end(&body);
     let first = !by_template
         && match (&info.title, body.get(end)) {
@@ -626,6 +628,31 @@ fn parts_of_abstract(blocks: &mut [Block]) {
     in_bold(&mut blocks[first..end]);
 }
 
+/// `[12. März 2026]` is the twelfth item of a list to Typst.
+fn dates_as_lists(blocks: &mut [Block]) {
+    for block in blocks {
+        match block {
+            Block::Align(_, inner) | Block::Boxed(inner) => dates_as_lists(inner),
+            Block::Table(_) => {}
+            Block::List(list) if list.ordered && list.items.len() == 1 => {
+                let number = list.items[0].number.unwrap_or(list.start);
+                let [Block::Par(line)] = list.items[0].body.as_mut_slice() else {
+                    continue;
+                };
+                let text = format!("{number}. {}", plain(line));
+                let dated = tokens(&text).len() <= 4 && words::date(&text).is_some();
+                let day = (1..=31).contains(&number) && line.first().is_some();
+                if dated && day && !plain(line).starts_with(|c: char| c.is_ascii_digit()) {
+                    let mut line = std::mem::take(line);
+                    line.insert(0, Inline::Text(format!("{number}. ")));
+                    *block = Block::Par(line);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Headings as words in bold before their text.
 fn in_bold(blocks: &mut [Block]) {
     for at in 0..blocks.len() {
@@ -982,7 +1009,18 @@ fn page_lines(
             let all = tokens(&line);
             let summary = all.len() > 30
                 && all.iter().filter(|w| abstract_.contains(*w)).count() * 10 >= all.len() * 9;
-            let known = summary || words::lead(&line).is_some() || there.contains(&words);
+            // The classes say who it is.
+            let writes = front.authors.iter().any(|a| a.corresponding)
+                && words::says_corresponding(&line)
+                && {
+                    let (mails, rest) = words::emails(&line);
+                    let own = |m: &String| {
+                        let mut all = front.authors.iter().filter_map(|a| a.email.as_ref());
+                        all.any(|e| e == m)
+                    };
+                    tokens(&rest).len() <= 8 && !rest.contains(':') && mails.iter().all(own)
+                };
+            let known = summary || writes || words::lead(&line).is_some() || there.contains(&words);
             if !words.is_empty() && !label && !known && !out.contains(&line) {
                 out.push(line);
             }

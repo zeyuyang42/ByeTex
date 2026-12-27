@@ -1524,15 +1524,26 @@ pub fn read_note(person: &mut Person, people_affiliations: &mut Vec<(Affiliation
     let (_, bare) = words::emails(&line);
     let places = words::sentences(&bare).into_iter();
     let one = places.filter(|s| words::is_place(s)).count() == 1;
-    let named = bare
-        .find(" is ")
+    // `Ann Bee teaches music at North School`
+    let mut verbs = bare.match_indices(' ').map(|(at, _)| at).filter(|&at| {
+        let verb = bare[at + 1..].split(' ').next().unwrap_or_default();
+        words::WORKS.contains(&verb)
+    });
+    let named = verbs
+        .next()
         .filter(|&at| one && at < 60 && refers(&bare[..at], &person.author.name));
     if let Some(place) = named.and_then(|at| words::works_at(&bare[at + 1..])) {
         people_affiliations.push((words::affiliation(&place), String::new()));
         let mail = words::emails(&line).0.into_iter().next();
         person.author.email = person.author.email.take().or(mail);
         let bare = super::page::without_empty(&bare);
-        let bare = bare.trim_end_matches([';', ',', '.', ' ']);
+        let mut bare = bare.trim_end_matches([';', ',', '.', ':', ' ']);
+        // `… Leeds, UK. Email:` without what it held.
+        if let Some((before, word)) = bare.rsplit_once(['.', ';', ',']) {
+            if words::head(word.trim()).is_some() {
+                bare = before.trim_end_matches([';', ',', '.', ' ']);
+            }
+        }
         person.author.note = Some(vec![Inline::Text(bare.to_string())]);
         return;
     }

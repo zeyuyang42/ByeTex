@@ -1004,7 +1004,7 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
             return if tag == Label { 0.0 } else { -6.0 };
         }
     }
-    if look.anonymous {
+    if look.anonymous && !look.old {
         return if tag == Names { 9.0 } else { -4.0 };
     }
     if look.section {

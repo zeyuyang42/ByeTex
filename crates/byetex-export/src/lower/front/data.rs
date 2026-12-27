@@ -349,6 +349,8 @@ fn event(front: &mut ir::Front, field: &str, data: Data) {
         ("doi", data) => slot.doi = data.plain(),
         ("isbn", data) => slot.isbn = data.plain(),
         ("year", data) if slot.year.is_empty() => slot.year = data.plain(),
+        // `event: [Draft version, 2 May 2025]`
+        ("name", data) if words::is_kind_of_text(&data.plain()) => {}
         ("name", data) => super::venue::named(slot, &data.plain()),
         _ => {}
     }

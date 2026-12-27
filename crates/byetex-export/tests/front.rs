@@ -2784,3 +2784,51 @@ fn an_abstract_in_parts_without_its_word() {
     );
     assert!(said(&p.body).contains("Dinner was cold"));
 }
+
+#[test]
+fn a_draft_is_no_conference() {
+    for (event, meant) in [
+        ("Draft version, 2 May 2025", false),
+        ("Preprint", false),
+        ("SNAILS '25, May 2--4, 2025, Oslo, Norway", true),
+    ] {
+        let p = with_template(
+            "#let paper(title: none, event: none, body) = {\n  text(17pt, title)\n  parbreak()\n  [Ann Bee \\ North College, Oslo]\n  parbreak()\n  event\n  body\n}\n",
+            &format!("#import \"template.typ\": *\n#show: paper.with(title: [Slow Snails], event: [{event}])\n\n*Abstract.* Snails are slow.\n\n= One\nText."),
+        );
+        let tex = tex_of(&p, "acm-sigconf");
+        assert_eq!(
+            tex.contains("[Draft") || tex.contains("[Preprint"),
+            false,
+            "{tex}"
+        );
+        assert_eq!(
+            p.front.event.is_some(),
+            meant,
+            "{event}: {:?}",
+            p.front.event
+        );
+        assert!(tex.contains(event.split(' ').next().unwrap()), "{tex}");
+    }
+}
+
+#[test]
+fn covers_of_theses_and_reports() {
+    let body =
+        "\n\n= One\nSnails are slow, and this text says so at some length for a whole paragraph.";
+    let tex = |cover: &str| tex_of(&paper(&[("main.typ", &format!("{cover}{body}"))]), "ieee");
+    let german = tex("#align(center)[\n  #text(20pt)[*Schnecken im Winter*]\n  #v(1cm)\n  Masterarbeit \\ zur Erlangung des akademischen Grades \\ Master of Science\n  #v(1cm)\n  eingereicht von \\ *Jana Ohlsen* \\ geboren am 3. Mai 1998 in Husum\n  #v(1cm)\n  #grid(columns: 2, [Erstprüfer:], [Prof. Dr. Uwe Brandt], [Abgabedatum:], [12. März 2026])\n]\n#pagebreak()\n*Kurzfassung.* Schnecken ruhen im Winter, und wir haben sie dabei gezählt.");
+    assert!(german.contains("\\author{Jana Ohlsen}"), "{german}");
+    assert!(german.contains("Abgabedatum: 12. März 2026"), "{german}");
+    assert!(!german.contains("begin{enumerate}"), "{german}");
+    let french = tex("#align(center)[\n *THÈSE* \\ présentée par\n #text(14pt)[*Claire Dubreuil*]\n #v(1em)\n #text(18pt)[*Les marées lentes*]\n #v(1em)\n Soutenue le 4 juin 2025 devant le jury composé de : \\\n M. Jean Lefort, rapporteur \\ Mme Anne Roux, présidente\n]\n*Résumé* --- Les marées sont lentes dans les ports, et nous montrons pourquoi elles le sont.");
+    assert!(french.contains("\\author{Claire Dubreuil"), "{french}");
+    assert!(french.contains("Jean Lefort, rapporteur"), "{french}");
+    let report = tex("#align(center)[\n  #text(18pt, weight: \"bold\")[Slow Water in Fast Pipes]\n  #v(.5em)\n  Technical Report TR-2026-014\n  #v(.5em)\n  #table(columns: 2, [Author], [Mina Okafor], [Reviewer], [Jon Bakke], [Approved], [Dr. S. Lind])\n  Hydro Lab, Bergen College, Norway\n]\n*Summary.* Water in pipes is slow at the wall, and we measured how slow it is.");
+    assert!(report.contains("\\author{Mina Okafor%"), "{report}");
+    assert!(
+        report.contains("% From the original title page: Technical Report TR-2026-014"),
+        "{report}"
+    );
+    assert!(report.contains("Approved: Dr. S. Lind"), "{report}");
+}

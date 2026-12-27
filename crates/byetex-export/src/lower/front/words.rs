@@ -1045,6 +1045,7 @@ pub fn lead_prefix(line: &str) -> Option<(Lead, usize)> {
 /// Labels that every class sets in its own words, without accents.
 pub const LABELS: &[&str] = &[
     "from",
+    "to",
     "the",
     "at",
     "in",
@@ -1447,6 +1448,21 @@ const ABOUT: &[&str] = &[
     "reviewers",
     "reviewed by",
     "checked by",
+    "approved",
+    "checked",
+    "released",
+    "status",
+    "classification",
+    "jury",
+    "committee",
+    "examiner",
+    "prüfer",
+    "prüferin",
+    "erstprüfer",
+    "erstprüferin",
+    "zweitprüfer",
+    "zweitprüferin",
+    "abgabedatum",
     "approved by",
     "verified by",
     "authorised by",
@@ -1772,7 +1788,89 @@ pub fn is_kind_of_text(line: &str) -> bool {
             | "version history"
             | "änderungsverzeichnis"
     );
-    if history || is_course(line) || is_registration(line) || is_chapter(line) {
+    // `M. Jean Lefort, rapporteur`, `Mitglied der Jury: …`
+    const JURY: &[&str] = &[
+        "rapporteur",
+        "rapporteure",
+        "rapporteuse",
+        "président",
+        "présidente",
+        "président du jury",
+        "présidente du jury",
+        "examinateur",
+        "examinatrice",
+        "directeur de thèse",
+        "directrice de thèse",
+        "co directeur",
+        "co directrice",
+        "membre du jury",
+        "invité",
+        "invitée",
+        "examiner",
+        "external examiner",
+        "internal examiner",
+        "opponent",
+        "committee chair",
+        "committee member",
+        "thesis advisor",
+        "supervisor",
+        "co supervisor",
+        "advisor",
+        "betreuer",
+        "betreuerin",
+        "gutachter",
+        "gutachterin",
+        "vocal",
+        "presidente del tribunal",
+        "secretario",
+        "orientador",
+        "orientadora",
+        "relatore",
+        "correlatore",
+        "controrelatore",
+    ];
+    let words = tokens(line);
+    let last = line.rsplit([',', '(', '–', '—']).next().unwrap_or_default();
+    let jury = words.len() <= 14
+        && last.len() < line.len()
+        && JURY.contains(&tokens(last).join(" ").as_str());
+    // `Technical Report TR-2026-014`
+    let report = words.len() <= 8
+        && words.windows(2).any(|w| {
+            w[1] == "report"
+                && [
+                    "technical",
+                    "research",
+                    "internal",
+                    "annual",
+                    "lab",
+                    "progress",
+                    "final",
+                ]
+                .contains(&w[0].as_str())
+        });
+    let degree = [
+        "zur erlangung ",
+        "geboren am ",
+        "born on ",
+        "en vue de l’obtention ",
+        "né le ",
+        "née le ",
+        "in partial fulfil",
+        "submitted in partial fulfil",
+        "para optar al ",
+        "per il conseguimento ",
+    ];
+    let lower = line.trim().to_lowercase().replace('\'', "’");
+    let degree = words.len() <= 30 && degree.iter().any(|d| lower.starts_with(d));
+    if history
+        || jury
+        || report
+        || degree
+        || is_course(line)
+        || is_registration(line)
+        || is_chapter(line)
+    {
         return true;
     }
     const KINDS: &[&str] = &[
@@ -2139,6 +2237,16 @@ const HEADS: &[(Head, &[&str])] = &[
             "submitted by",
             "presented by",
             "présenté par",
+            "présentée par",
+            "soutenue par",
+            "présentée et soutenue par",
+            "rédigé par",
+            "réalisé par",
+            "presentada por",
+            "elaborado por",
+            "apresentada por",
+            "erstellt von",
+            "verfasst von",
             "presentado por",
             "presentata da",
             "apresentado por",
@@ -3550,25 +3658,27 @@ pub fn post_at(text: &str) -> Option<(&str, &str)> {
         .or_else(comma)
 }
 
+/// What somebody does at a place.
+pub const WORKS: &[&str] = &[
+    "is",
+    "was",
+    "are",
+    "teaches",
+    "works",
+    "studies",
+    "leads",
+    "directs",
+    "holds",
+    "runs",
+    "researches",
+    "writes",
+];
+
 /// `is a botanist at the Wetland Trust and gardens badly`: the place in a
 /// sentence about somebody.
 pub fn works_at(text: &str) -> Option<String> {
     let verb = text.split_whitespace().next()?;
-    const VERBS: &[&str] = &[
-        "is",
-        "was",
-        "are",
-        "teaches",
-        "works",
-        "studies",
-        "leads",
-        "directs",
-        "holds",
-        "runs",
-        "researches",
-        "writes",
-    ];
-    if !VERBS.contains(&verb) {
+    if !WORKS.contains(&verb) {
         return None;
     }
     let (_, place) = [" at the ", " at ", " in the ", " of the "]
