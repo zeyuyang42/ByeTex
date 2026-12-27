@@ -1059,6 +1059,12 @@ fn one_drawn_number_for_several_rows() {
     assert!(tex.contains("e &= f"), "{tex}");
     assert!(!tex.contains("tabular"), "{tex}");
     assert!(tex.contains("By \\eqref{eq:1}."), "{tex}");
+    let tex = body(
+        "all-drawn",
+        "#grid(columns: (1fr, auto), $ e &= f \\ &= g $, stack(spacing: 1em, [(1)], [(2)]))\nBy (2).",
+    );
+    assert!(tex.contains("&= g \\label{eq:2}"), "{tex}");
+    assert!(tex.contains("By \\eqref{eq:2}."), "{tex}");
 }
 
 #[test]

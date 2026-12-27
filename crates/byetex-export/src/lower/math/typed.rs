@@ -490,19 +490,35 @@ pub fn rows_of(table: &ir::Table) -> Option<Equation> {
         return None;
     }
     if let [row] = table.rows.as_slice() {
-        // A number for several lines.
-        let mut cells = row.cells.iter().filter_map(|c| match c.body.as_slice() {
-            [Block::Align(_, inner)] => inner.first(),
-            body => body.first(),
-        });
-        if let (Some(Block::Equation(eq)), Some(last), None) =
-            (cells.next(), cells.next(), cells.next())
-        {
-            let number = lone_number(last).filter(|_| !eq.numbered && eq.rows.len() > 1);
-            if let Some(number) = number {
-                let mut eq = eq.clone();
-                give(&mut eq, &number);
-                return Some(eq);
+        // One cell with several lines, one with their number or numbers.
+        let cells: Vec<&[Block]> = row
+            .cells
+            .iter()
+            .map(|c| match c.body.as_slice() {
+                [Block::Align(_, inner)] => inner,
+                body => body,
+            })
+            .filter(|body| !body.is_empty())
+            .collect();
+        if let [[Block::Equation(eq)], last] = cells.as_slice() {
+            let found: Option<Vec<String>> = last.iter().map(lone_number).collect();
+            let found = found.filter(|_| !eq.numbered && eq.rows.len() > 1);
+            let mut eq = eq.clone();
+            match found.as_deref() {
+                Some([one]) => {
+                    give(&mut eq, one);
+                    return Some(eq);
+                }
+                Some(all) if all.len() == eq.rows.len() => {
+                    eq.numbered = true;
+                    eq.per_row = true;
+                    for (row, number) in eq.rows.iter_mut().zip(all) {
+                        row.numbered = true;
+                        row.number = Some(tagged(number));
+                    }
+                    return Some(eq);
+                }
+                _ => {}
             }
         }
     }
