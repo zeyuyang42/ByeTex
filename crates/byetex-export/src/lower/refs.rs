@@ -6,7 +6,7 @@ use typst::foundations::{Content, NativeElement, Selector, Smart, StyleChain, Va
 use typst::introspection::{QueryIntrospection, SplitLocator};
 use typst::math::EquationElem;
 use typst::model::{
-    BibliographyElem, CitationForm, CiteElem, CiteGroup, Destination, FigureElem, FootnoteElem,
+    BibliographyElem, CitationForm, CiteElem, CiteGroup, Destination, FigureElem, FigureKind, FootnoteElem,
     HeadingElem, LinkElem, LinkTarget, RefElem, RefForm, Supplement,
 };
 

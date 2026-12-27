@@ -58,6 +58,7 @@ pub fn bibliography(
             items: vec![ir::CiteItem {
                 key: "*".into(),
                 supplement: None,
+                shown: Vec::new(),
             }],
             form: ir::CiteForm::Hidden,
         })]));
