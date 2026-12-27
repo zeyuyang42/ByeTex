@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
+mod paper;
+
 // `materialize_project` lives in byetex-core now; no local module needed.
 
 #[derive(Parser, Debug)]
@@ -74,6 +76,16 @@ enum Command {
         #[arg(long)]
         compile: bool,
     },
+
+    /// List what is in a LaTeX paper and what will need care: outline with line
+    /// numbers, the macros it really uses, missing files, pictures drawn in LaTeX.
+    /// Reads only; run it before converting.
+    Scan(paper::ScanArgs),
+
+    /// Verify a Typst version against the LaTeX: every equation, heading, citation,
+    /// figure, table number and paragraph. Works on any Typst, whoever wrote it.
+    /// Exits 1 if something is wrong. Needs `typst`; changes nothing.
+    Check(paper::CheckArgs),
 
     /// List or read the bundled skills that document how to act on warnings.
     Skills {
@@ -312,6 +324,8 @@ fn main() -> Result<()> {
                 );
             }
         }
+        Command::Scan(args) => paper::scan(args),
+        Command::Check(args) => paper::check(args),
         Command::Skills { action } => run_skills(action),
         Command::Corpus { action } => run_corpus(action),
         Command::AgentBrief {

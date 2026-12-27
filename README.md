@@ -208,6 +208,13 @@ byetex convert paper.tex --output /tmp/out.typ
 byetex convert paper.tex --no-brief
 byetex convert paper.tex --compile          # also runs typst; equivalent to `agent-brief`
 
+# Before converting: outline, macros in use, and what will need care. Reads only.
+byetex scan ./paper-source
+
+# After: does this Typst still say what the LaTeX says? Any Typst, whoever wrote it.
+# Exits 1 and names file, line and difference if not. See docs/scan-and-check.md.
+byetex check ./paper-source main.typ
+
 # Compile-repair loop: map each typst error back to its LaTeX fragment + repair skill.
 byetex diagnose paper.tex                    # add --project (or pass a dir) for multi-file papers
 #   → paper.typ + paper.diagnostics.json

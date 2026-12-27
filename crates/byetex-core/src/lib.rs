@@ -10,11 +10,13 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 pub mod bib;
+pub mod check;
 pub mod compile;
 pub mod diagnose;
 pub(crate) mod ir;
 pub mod parser;
 pub mod project;
+pub mod scan;
 pub mod skills;
 pub mod snippet;
 pub mod validate;
@@ -57,7 +59,9 @@ pub mod __test_support {
 mod skill_map;
 pub use skill_map::default_skill_for;
 
+mod maths;
 mod source_map;
+mod tex;
 pub use source_map::{resolve_error_at_col, resolve_error_line, NodeOutput};
 
 pub use warnings::{Category, Range, Severity, Warning};
