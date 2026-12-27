@@ -2223,9 +2223,13 @@ fn boxed(
     }
     let mut raw = Vec::new();
     contents(ctx, body, locator, styles, &mut raw)?;
+    let lone = raw.len() == 1;
     let body = close(raw, env(styles));
-    let tex = if styles.get(EquationElem::size) == MathSize::Display && !same_in_display(&body.tex)
-    {
+    let small = body.tex.strip_prefix("{\\textstyle ");
+    let small = small.and_then(|t| t.strip_suffix('}')).filter(|_| lone);
+    let tex = if let Some(small) = small {
+        small.to_string()
+    } else if styles.get(EquationElem::size) == MathSize::Display && !same_in_display(&body.tex) {
         format!("\\displaystyle {}", body.tex)
     } else {
         body.tex.clone()

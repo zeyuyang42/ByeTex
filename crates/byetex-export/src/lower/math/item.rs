@@ -1080,6 +1080,13 @@ fn degree(out: &mut [Token], item: &Item) -> bool {
         prev.primes += item.primes;
         return true;
     }
+    // `z prime.double prime`
+    if let (Body::Tex(tex), 1..) = (&mut prev.body, item.primes) {
+        if tex.ends_with('\'') {
+            tex.push_str(&"'".repeat(item.primes));
+            return true;
+        }
+    }
     if (if low { prev.scripts.1 } else { prev.scripts.0 })
         || matches!(
             prev.rclass,

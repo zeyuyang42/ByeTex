@@ -1106,6 +1106,7 @@ fn primes_that_stand_alone() {
             ("y^(prime prime)", "y''"),
             ("x^2 prime", "x^2 {}'"),
             ("a, prime", "a, {}'"),
+            ("z prime.double prime", "z'''"),
         ],
     );
 }
@@ -1134,6 +1135,8 @@ fn numbers_in_circles() {
 fn a_shaded_part_of_a_formula() {
     let tex = body("shaded", "$ a + #box(fill: yellow, outset: 2pt, $x^2$) $");
     assert!(tex.contains("\\highlight{FFDC00}{$x^2$}"), "{tex}");
+    let tex = body("shaded-sum", "$ #box(fill: yellow, $sum_i y$) $");
+    assert!(tex.contains("{$\\sum_i y$}"), "{tex}");
 }
 
 #[test]
