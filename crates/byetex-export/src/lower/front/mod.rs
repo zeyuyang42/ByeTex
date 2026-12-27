@@ -10,6 +10,7 @@ pub mod call;
 mod data;
 mod page;
 mod people;
+pub mod shown;
 pub mod text;
 mod wording;
 mod words;
@@ -21,6 +22,7 @@ use typst::model::DocumentInfo;
 
 use self::call::Call;
 use self::page::{Item, Known, Lines, What};
+use self::shown::Shown;
 use self::text::{plain, squeeze, tokens};
 use super::block::Parts;
 use super::{Captured, Ctx};
@@ -85,7 +87,7 @@ impl Watch {
 /// Works out the title page and returns it with the paper's own text.
 pub fn resolve(
     ctx: &mut Ctx,
-    captured: &Captured,
+    captured: &Captured<'_>,
     info: &DocumentInfo,
     parts: Parts,
     locator: &mut SplitLocator,
@@ -97,6 +99,7 @@ pub fn resolve(
 
     let mut thanks = Vec::new();
     let mut told = Vec::new();
+    let mut said = Vec::new();
     for call in &captured.calls {
         // The best call decides; others only fill what it left open.
         let before = (front.title.is_empty(), front.authors.is_empty());
@@ -104,7 +107,10 @@ pub fn resolve(
         let more = data::fill(ctx, call, locator, styles, &mut next)?;
         if before == (true, true) || before.0 && !next.title.is_empty() {
             thanks = more;
-            told = arguments(call);
+            let texts = arguments(call);
+            told = texts.iter().map(|t| tokens(t)).collect();
+            told.retain(|words: &Vec<String>| !words.is_empty());
+            said = texts;
             let old = std::mem::replace(&mut front, next);
             if front.authors.is_empty() {
                 front.authors = old.authors;
@@ -113,6 +119,10 @@ pub fn resolve(
         }
     }
     let by_template = !front.title.is_empty();
+    let trusted = captured
+        .calls
+        .iter()
+        .any(|c| c.args.iter().any(|(name, _)| name == shown::ALL_SHOWN));
 
     let Parts {
         before,
@@ -133,9 +143,28 @@ pub fn resolve(
         printed.extend(wording::lines(&body[..end]));
     }
 
+    if trusted {
+        // Nothing is printed here, but these are the paper's own words.
+        said.retain(|t| words::says_equal(t) && t.split_whitespace().count() <= 40);
+        printed.append(&mut said);
+    }
+
+    let shown = Shown::new(
+        &[&before, &body[..end], &after],
+        &body[end..],
+        &captured.pages,
+    );
+    let mut hidden = shown::Hidden::default();
+    let mut authors = split_names(&info.author);
+    if !trusted {
+        shown::keep_back(&mut front, &shown, &mut hidden);
+        authors = shown::names(authors, &shown, &mut hidden);
+    }
+
     let known = Known {
         title: info.title.as_deref().unwrap_or_default().to_string(),
-        authors: split_names(&info.author),
+        authors,
+        anonymous: shown.anonymous && front.authors.is_empty(),
         closed: end < body.len(),
         heading_title: lone,
         template: by_template,
@@ -149,8 +178,17 @@ pub fn resolve(
     }
     let mut items = lines.items;
     let start = page::read(&mut front, &mut items, &known);
+    contacts(&mut front, &mut items[..start]);
     let titled = !front.title.is_empty();
     fall_back(&mut front, info, &known);
+    if front.authors.is_empty() && (hidden.any_author() || known.anonymous) {
+        front.authors.push(shown::nobody(None));
+        front.anonymous = true;
+    }
+    front.anonymous |= front.authors.iter().any(|a| shown::says_anonymous(&a.name));
+    if let Some(warning) = hidden.warning(front.anonymous) {
+        ctx.warn(warning);
+    }
     if let (true, Some(about)) = (front.abstract_.is_empty(), &info.description) {
         // A full abstract, not a line for search engines or a copy of the text.
         let words = tokens(about);
@@ -175,6 +213,12 @@ pub fn resolve(
     }
 
     let kept = leftovers(ctx, &mut front, &mut items, start, &told, by_template);
+    // `Doctoral thesis, extended chapter`: a note on the title.
+    let (kinds, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut front.unplaced)
+        .into_iter()
+        .partition(|l| words::is_kind_of_text(&plain(l)));
+    front.unplaced = rest;
+    front.thanks.extend(kinds);
     let mut text = kept;
     if !whole {
         take_out(&mut body, &items, start);
@@ -202,6 +246,17 @@ pub fn resolve(
     } else {
         text.append(&mut body);
         body = text;
+    }
+    // The line below the title page is part of its look.
+    if let (true, Some(at)) = (
+        titled,
+        body.iter().position(
+            |b| !matches!(b, Block::Par(p) if matches!(p.as_slice(), [Inline::Anchor(_)])),
+        ),
+    ) {
+        if matches!(body[at], Block::Rule) {
+            body.remove(at);
+        }
     }
     if lone && titled {
         raise_headings(&mut body);
@@ -308,6 +363,43 @@ fn split_names(names: &[ecow::EcoString]) -> Vec<String> {
         .collect()
 }
 
+/// `Contact: ann@x.org` on a line of its own belongs to one of the authors.
+fn contacts(front: &mut ir::Front, items: &mut [Item]) {
+    for item in items.iter_mut().filter(|i| !i.used) {
+        item.used = item
+            .line()
+            .and_then(|line| page::contact(&line.body))
+            .is_some_and(|mails| contact(front, mails));
+    }
+    let lines = std::mem::take(&mut front.unplaced);
+    for line in lines {
+        let known = page::contact(&line).is_some_and(|mails| contact(front, mails));
+        if !known {
+            front.unplaced.push(line);
+        }
+    }
+}
+
+/// Whether all of these addresses found their authors.
+fn contact(front: &mut ir::Front, mut mails: Vec<String>) -> bool {
+    mails.retain(|m| !front.authors.iter().any(|a| a.email.as_ref() == Some(m)));
+    let mut crowd = people::People::default();
+    for author in std::mem::take(&mut front.authors) {
+        crowd.persons.push(people::Person {
+            author,
+            marks: Vec::new(),
+        });
+    }
+    let one = mails.first().filter(|_| mails.len() == 1).cloned();
+    let open = crowd.mails(mails, None);
+    for person in &mut crowd.persons {
+        // Whoever is to be contacted, if that needs saying.
+        person.author.corresponding |= one.is_some() && person.author.email == one;
+    }
+    front.authors = crowd.persons.into_iter().map(|p| p.author).collect();
+    open.is_empty()
+}
+
 /// Metadata of the PDF, for what is still missing.
 fn fall_back(front: &mut ir::Front, info: &DocumentInfo, known: &Known) {
     if front.title.is_empty() && !known.title.is_empty() {
@@ -341,6 +433,14 @@ fn settle(front: &mut ir::Front) {
             }
         }
     }
+    // `(Received 3 June; accepted 14 August)` is no date of the paper.
+    let line = squeeze(&plain(&front.date));
+    let line = line.trim_matches(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '.'));
+    if words::is_history(line) {
+        front.date.clear();
+        let line = data::capital(line).replace(") (", "; ");
+        front.thanks.push(vec![Inline::Text(format!("{line}."))]);
+    }
     // `[500]Computer systems~Widgets`, ACM's classes, printed after the keywords.
     let mut classes = Vec::new();
     for keyword in &mut front.keywords {
@@ -359,11 +459,19 @@ fn settle(front: &mut ir::Front) {
     front.keywords.retain(|k| !text::is_blank(k));
     let title = std::mem::take(&mut front.title);
     let mut kept = Vec::new();
-    for inline in text::unstyled(text::trim(title, &[])) {
+    for inline in text::unstyled(uncolored(text::trim(title, &[]))) {
         take_notes(inline, &mut kept, &mut front.thanks);
     }
     front.title = text::one_line(kept);
-    front.subtitle = text::one_line(text::unstyled(std::mem::take(&mut front.subtitle)));
+    front.subtitle = {
+        let subtitle = std::mem::take(&mut front.subtitle);
+        text::one_line(text::unstyled(uncolored(subtitle)))
+    };
+}
+
+/// Colours are up to the class; without them, the words join again.
+fn uncolored(body: Inlines) -> Inlines {
+    crate::lower::inline::tidy(crate::journals::parts::uncolored(&body))
 }
 
 fn take_notes(inline: Inline, kept: &mut Inlines, notes: &mut Vec<Inlines>) {
@@ -390,8 +498,8 @@ fn take_notes(inline: Inline, kept: &mut Inlines, notes: &mut Vec<Inlines>) {
 }
 
 /// Every text among the arguments of a call.
-fn arguments(call: &Call) -> Vec<Vec<String>> {
-    fn walk(value: &Value, out: &mut Vec<Vec<String>>) {
+fn arguments(call: &Call) -> Vec<String> {
+    fn walk(value: &Value, out: &mut Vec<String>) {
         let text = match value {
             Value::Str(s) => s.to_string(),
             Value::Content(c) => c.plain_text().to_string(),
@@ -406,10 +514,7 @@ fn arguments(call: &Call) -> Vec<Vec<String>> {
             }
             _ => return,
         };
-        let words = tokens(&text);
-        if !words.is_empty() {
-            out.push(words);
-        }
+        out.push(text);
     }
     let mut out = Vec::new();
     for (_, value) in &call.args {

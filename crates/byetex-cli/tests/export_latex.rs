@@ -328,7 +328,10 @@ Text.
         ],
     );
     let (tex, _) = moved(source, "acm");
-    has(&tex, &["[acmsmall,nonacm]{acmart}", "\\ccsdesc[500]"]);
+    has(
+        &tex,
+        &["[acmsmall,anonymous,nonacm]{acmart}", "\\ccsdesc[500]"],
+    );
     assert!(!tex.contains("\\acmConference"), "{tex}");
     let (tex, _) = moved(source, "ieee");
     assert!(!tex.contains("ccsdesc"), "{tex}");
@@ -349,7 +352,14 @@ See \eqref{q}, \eqref{p} and \eqref{s}.
 ",
         "prb",
     );
-    has(&tex, &[r"\tag{2.6'}", r"c &= d \tag{P} \label{p}", r"e &= f \label{s}"]);
+    has(
+        &tex,
+        &[
+            r"\tag{2.6'}",
+            r"c &= d \tag{P} \label{p}",
+            r"e &= f \label{s}",
+        ],
+    );
 }
 
 #[test]
@@ -370,10 +380,105 @@ fn an_eps_picture_is_passed_on() {
 
 #[test]
 fn a_whole_bibliography_stays_whole() {
-    let source = PAPER.replace("~\\cite{knuth84}", "").replace(
-        "\\bibliographystyle",
-        "\\nocite{*}\n\\bibliographystyle",
-    );
+    let source = PAPER
+        .replace("~\\cite{knuth84}", "")
+        .replace("\\bibliographystyle", "\\nocite{*}\n\\bibliographystyle");
     let (tex, _) = moved(&source, "lncs");
     has(&tex, &[r"\nocite{*}"]);
+}
+
+#[test]
+fn a_blind_paper_stays_blind() {
+    let body = r"\begin{document}
+\title{Kiosks}
+\author{Aino Salmela}
+\affiliation{\institution{Lakeside University}\city{Tampere}\country{Finland}}
+\email{aino@lakeside.example.org}
+\begin{abstract}
+People whisper.
+\end{abstract}
+\maketitle
+\section{Introduction}
+We work at \anon[a large university]{Lakeside University}, near \anon{Tampere}.
+\begin{acks}
+Thanks to Lakeside University.
+\end{acks}
+\end{document}
+";
+    let source = format!("\\documentclass[sigconf, anonymous=true, review]{{acmart}}\n{body}");
+    for journal in ["acm-sigconf", "ieee", "prb", "elsevier", "lncs"] {
+        let (tex, said) = moved(&source, journal);
+        has(
+            &tex,
+            &["Anonymous Author(s)", "a large university", "ANONYMIZED"],
+        );
+        for name in ["Aino", "Salmela", "Lakeside", "Tampere", "Thanks to"] {
+            assert!(!tex.contains(name), "{journal}: {tex}");
+        }
+        assert!(said.contains("without its authors"), "{said}");
+    }
+
+    let source = r"\documentclass[preprint,doubleblind]{elsarticle}
+\begin{document}
+\begin{frontmatter}
+\title{Kiosks}
+\author[a]{Aino Salmela}
+\ead{aino@lakeside.example.org}
+\address[a]{Lakeside University, Tampere}
+\begin{abstract}
+People whisper.
+\end{abstract}
+\end{frontmatter}
+\section{Introduction}
+Text.
+\end{document}
+";
+    for blind in [true, false] {
+        let source = match blind {
+            true => source.to_string(),
+            false => source.replace(",doubleblind", ""),
+        };
+        let (tex, _) = moved(&source, "ieee");
+        for name in ["Salmela", "Lakeside"] {
+            assert_eq!(!tex.contains(name), blind, "{tex}");
+        }
+    }
+}
+
+#[test]
+fn acm_authors_share_the_next_affiliation() {
+    let source = r"\documentclass[acmsmall]{acmart}
+\acmJournal{TOPLAS}
+\begin{document}
+\title{Kiosks}
+\author{Aino Salmela}
+\authornote{Both authors contributed equally to this research.}
+\author{Ben Oduya}
+\authornotemark[1]
+\affiliation{\institution{Lakeside University}\city{Tampere}\country{Finland}}
+\author{Cleo Park}
+\affiliation{\institution{Lakeside University}\city{Tampere}\country{Finland}}
+\affiliation{\institution{Hilltop College}\city{Turku}\country{Finland}}
+\begin{abstract}
+People whisper.
+\end{abstract}
+\maketitle
+\section{Introduction}
+Text.
+\end{document}
+";
+    let (tex, said) = moved(source, "acm");
+    has(
+        &tex,
+        &[
+            "\\documentclass[acmsmall]{acmart}",
+            "\\acmJournal{TOPLAS}",
+            "\\authornote{Both authors contributed equally to this research.}",
+        ],
+    );
+    assert_eq!(tex.matches("contributed equally").count(), 1, "{tex}");
+    assert_eq!(tex.matches("Lakeside University").count(), 3, "{tex}");
+    assert_eq!(tex.matches("Hilltop College").count(), 1, "{tex}");
+    assert!(!tex.contains("nocountry"), "{tex}");
+    assert_eq!(said, "");
 }

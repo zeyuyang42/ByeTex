@@ -145,6 +145,9 @@ fn front(w: &mut Writer) -> String {
         // The class adds the full stop.
         out.push_str(&format!("\\thanks{{{}}}\n", note.trim_end_matches('.')));
     }
+    if front.anonymous {
+        w.option("anonymous");
+    }
     let (concepts, mut rest) = concepts(&front.unplaced);
     // The journals' own formats print no conference.
     let conference = ["sigconf", "sigplan", "manuscript"];
@@ -155,7 +158,8 @@ fn front(w: &mut Writer) -> String {
     let brings = |command: &str| {
         own.is_some_and(|own| own.lines(w.journal).any(|line| line.contains(command)))
     };
-    let (has_event, has_concepts) = (brings("\\acmConference"), brings("\\ccsdesc"));
+    let has_event = brings("\\acmConference") || brings("\\acmJournal");
+    let has_concepts = brings("\\ccsdesc");
     match event.filter(|e| conference && !e.name.is_empty()) {
         Some(event) => {
             out.push_str(&rights(w, event));

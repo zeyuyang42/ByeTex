@@ -662,6 +662,52 @@ pub fn says_corresponding(text: &str) -> bool {
         .any(|w| text.contains(w))
 }
 
+/// `Received 3 June 2025; accepted 14 August 2025`.
+pub fn is_history(line: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "received",
+        "accepted",
+        "revised",
+        "submitted",
+        "eingegangen",
+        "eingereicht",
+        "angenommen",
+        "reçu",
+        "accepté",
+        "soumis",
+        "recibido",
+        "aceptado",
+    ];
+    let words = tokens(line);
+    words.len() <= 24
+        && words.first().is_some_and(|w| WORDS.contains(&w.as_str()))
+        && words.iter().any(|w| w.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// Whether a line only says what kind of text this is.
+pub fn is_kind_of_text(line: &str) -> bool {
+    const KINDS: &[&str] = &[
+        "thesis",
+        "dissertation",
+        "preprint",
+        "working",
+        "manuscript",
+        "masterarbeit",
+        "bachelorarbeit",
+        "doktorarbeit",
+        "habilitationsschrift",
+        "thèse",
+        "mémoire",
+        "prépublication",
+        "tesis",
+        "tesina",
+    ];
+    let words = tokens(line);
+    words.len() <= 14
+        && (words.iter().any(|w| KINDS.contains(&w.as_str())) || is_history(line))
+        && !line.contains(['@', ';'])
+}
+
 /// Whether a note is about equal contributions.
 pub fn says_equal(text: &str) -> bool {
     let text = text.to_lowercase();

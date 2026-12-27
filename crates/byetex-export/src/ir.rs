@@ -52,6 +52,8 @@ pub struct Front {
     pub title: Inlines,
     pub subtitle: Inlines,
     pub authors: Vec<Author>,
+    /// The page names nobody; the one author says so.
+    pub anonymous: bool,
     pub affiliations: Vec<Affiliation>,
     pub abstract_: Vec<Block>,
     pub keywords: Vec<Inlines>,

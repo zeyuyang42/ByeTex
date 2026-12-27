@@ -15,6 +15,8 @@ use crate::front::{command, group, optional, skip_space, without_comments};
 pub(crate) struct Names {
     /// `\newproof{pf}{Proof}`.
     proofs: Vec<String>,
+    /// The class hides the authors, and what else acmart would hide.
+    pub(crate) anonymous: bool,
 }
 
 pub(crate) fn respell(source: &str, names: &mut Names) -> String {
@@ -65,6 +67,11 @@ fn plain(text: &str, name: &str, at: &mut usize, names: &mut Names) -> Option<St
     match name {
         "begin" | "end" => {
             let env = arg(at)?;
+            if names.anonymous && name == "begin" && matches!(env.as_str(), "acks" | "anonsuppress") {
+                let close = format!("\\end{{{env}}}");
+                *at = text[*at..].find(&close).map_or(text.len(), |p| *at + p + close.len());
+                return Some(String::new());
+            }
             let new = environment(text, &env, name == "begin", at, names);
             if new.is_none() && name == "begin" && is_verbatim(&env) {
                 let close = format!("\\end{{{env}}}");
@@ -82,6 +89,11 @@ fn plain(text: &str, name: &str, at: &mut usize, names: &mut Names) -> Option<St
         }
         "lowercase" | "uppercase" | "MakeLowercase" | "MakeUppercase" => {
             return Some(String::new());
+        }
+        "anon" if names.anonymous => {
+            let instead = optional(text, at).map(|r| text[r].to_string());
+            let _ = arg(at)?;
+            return Some(instead.unwrap_or_else(|| "ANONYMIZED".into()));
         }
         "colrule" => return Some("\\midrule".into()),
         "botrule" => return Some("\\bottomrule".into()),

@@ -336,6 +336,7 @@ fn compile(world: &dyn World) -> SourceResult<ir::Paper> {
     let base = StyleChain::new(&library.styles);
     let target = TargetElem::target.set(TARGET).wrap();
     let styles = base.chain(&target);
+    let whole = world;
     let world = world.track();
 
     let main = world.source(world.main()).expect("main was loaded before");
@@ -352,6 +353,7 @@ fn compile(world: &dyn World) -> SourceResult<ir::Paper> {
     .content();
     let captured = Captured {
         calls: lower::front::call::found(sink.values()),
+        pages: lower::front::shown::Pages::new(whole),
     };
 
     let empty = EmptyIntrospector;

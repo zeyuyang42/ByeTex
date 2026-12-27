@@ -49,6 +49,8 @@ impl People {
     pub fn link(&mut self) -> Vec<String> {
         let mut open = Vec::new();
         for i in 0..self.persons.len() {
+            // Only a letter, the one that the page puts before the place.
+            let loose = self.persons[i].author.affiliations.is_empty();
             for mark in std::mem::take(&mut self.persons[i].marks) {
                 match self.find(&mark) {
                     Some(a) => {
@@ -57,11 +59,36 @@ impl People {
                             list.push(a);
                         }
                     }
+                    None if loose && self.nth(&mark).is_some() => {
+                        let nth = self.nth(&mark);
+                        self.persons[i].author.affiliations.extend(nth);
+                    }
+                    // `¹²` without a comma.
+                    None if mark.len() > 1 && mark.chars().all(|c| c.is_ascii_digit()) => {
+                        for c in mark.chars() {
+                            let found = self.find(&c.to_string());
+                            self.persons[i].author.affiliations.extend(found);
+                        }
+                    }
                     None => open.push(mark),
                 }
             }
         }
         open
+    }
+
+    /// `b` or `2` for the second affiliation, if none has a mark of its own.
+    fn nth(&self, mark: &str) -> Option<usize> {
+        if self.ids.iter().any(|ids| !ids.is_empty()) {
+            return None;
+        }
+        let first = mark.chars().next().filter(|_| mark.len() == 1)?;
+        let at = match first {
+            'a'..='z' => first as usize - 'a' as usize,
+            '1'..='9' => first as usize - '1' as usize,
+            _ => return None,
+        };
+        (at < self.affiliations.len()).then_some(at)
     }
 
     /// Matches just one affiliation with the authors who carry its mark.
@@ -279,7 +306,7 @@ pub fn marks_of(text: &str) -> Vec<String> {
 }
 
 /// The plain digit or letter of a Unicode superscript.
-fn unscript(c: char) -> Option<char> {
+pub fn unscript(c: char) -> Option<char> {
     const SCRIPTS: &str = "⁰0¹1²2³3⁴4⁵5⁶6⁷7⁸8⁹9ᵃaᵇbᶜcᵈdᵉeᶠfᵍg";
     let mut chars = SCRIPTS.chars();
     while let (Some(from), Some(to)) = (chars.next(), chars.next()) {
@@ -288,6 +315,14 @@ fn unscript(c: char) -> Option<char> {
         }
     }
     None
+}
+
+/// The word between the last two names.
+fn is_and(text: &str) -> bool {
+    matches!(
+        text.to_lowercase().as_str(),
+        "and" | "und" | "sowie" | "et" | "y" | "e" | "og" | "och" | "en" | "with" | "&"
+    )
 }
 
 /// Letters behind a name that belong to it.
@@ -335,7 +370,12 @@ pub fn persons(body: &[Inline]) -> Vec<Person> {
     let mut flush = |name: &mut String, current: &mut Person| {
         let text = squeeze(name);
         let text = text.trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '|'));
-        if is_suffix(text) {
+        if is_and(text) {
+            // `#h(1em) and #h(1em)` between two names.
+            if let Some(last) = out.last_mut() {
+                last.marks.append(&mut current.marks);
+            }
+        } else if is_suffix(text) {
             if let Some(last) = out.last_mut() {
                 last.author.name.push_str(&format!(", {text}"));
                 last.marks.append(&mut current.marks);
@@ -356,6 +396,17 @@ pub fn persons(body: &[Inline]) -> Vec<Person> {
         name.clear();
         *current = Person::default();
     };
+    let start = pieces
+        .iter()
+        .find(|p| !matches!(p, Piece::Text(t) if t.trim().is_empty()));
+    // `Jane Doe,¹ Ravi Menon,²`: the mark follows the comma.
+    if !matches!(start, Some(Piece::Mark(_))) {
+        for at in 1..pieces.len() {
+            if matches!(pieces[at], Piece::Mark(_)) && matches!(pieces[at - 1], Piece::End) {
+                pieces.swap(at - 1, at);
+            }
+        }
+    }
     for piece in pieces {
         match piece {
             Piece::Text(t) => {
