@@ -3,11 +3,32 @@
 use crate::ir::{Affiliation, Author, Inline, Inlines};
 use crate::write::Writer;
 
+/// Without bold type around everything: how titles look is up to the class.
+pub fn plain(body: &Inlines) -> Inlines {
+    let blank = |i: &Inline| match i {
+        Inline::Text(t) => t.trim().is_empty(),
+        Inline::Break | Inline::NoBreakSpace => true,
+        _ => false,
+    };
+    let bold = |i: &Inline| matches!(i, Inline::Strong(_));
+    if !body.iter().any(bold) || !body.iter().all(|i| bold(i) || blank(i)) {
+        return body.clone();
+    }
+    let mut out = Vec::new();
+    for inline in body {
+        match inline {
+            Inline::Strong(inner) => out.extend(inner.iter().cloned()),
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
 /// Title with the subtitle after a colon.
 pub fn title(w: &mut Writer) -> String {
     let front = &w.paper.front;
-    let title = w.inlines(&front.title);
-    let subtitle = w.inlines(&front.subtitle);
+    let title = w.inlines(&plain(&front.title));
+    let subtitle = w.inlines(&plain(&front.subtitle));
     let title = match (title.is_empty(), subtitle.is_empty()) {
         (_, true) => title,
         (true, false) => subtitle,
@@ -277,7 +298,7 @@ pub fn funding(w: &mut Writer) -> Vec<String> {
         .front
         .thanks
         .iter()
-        .map(|t| w.inlines(t))
+        .map(|t| w.inlines(&plain(t)))
         .filter(|t| !t.is_empty())
         .collect()
 }
@@ -292,8 +313,9 @@ pub fn funding_thanks(w: &mut Writer) -> String {
 
 /// Keywords as a paragraph, for classes that print none.
 pub fn keywords_line(w: &mut Writer) -> String {
+    let word = w.keywords_word();
     keywords(w, ", ").map_or(String::new(), |k| {
-        format!("\\noindent\\textbf{{Keywords:}} {k}\n\n")
+        format!("\\noindent\\textbf{{{word}:}} {k}\n\n")
     })
 }
 
@@ -338,7 +360,8 @@ pub fn notes(w: &mut Writer) -> Vec<String> {
     let date = date(w);
     if !date.is_empty() {
         out.push(match w.lang() {
-            "en" => format!("Manuscript dated {}", stop(&date)),
+            // `This version: June 2026` says what it is.
+            "en" if !date.contains(':') => format!("Manuscript dated {}", stop(&date)),
             _ => stop(&date),
         });
     }

@@ -200,7 +200,7 @@ fn numeric_citations() {
     has(
         &tex,
         &[
-            "As shown~\\cite{knuth,lamport} and~\\cite[p.~5]{lamport}. D. E. Knuth~\\cite{knuth} says so in 1984\\nocite{knuth}, as D. E. Knuth",
+            "As shown~\\cite{knuth,lamport} and~\\cite[p.~5]{lamport}. D. E. Knuth~\\cite{knuth} says so in 1984\\nocite{knuth}, as D. E. Knuth~\\cite{knuth}",
         ],
     );
 }
@@ -317,4 +317,30 @@ fn chinese_and_japanese_words_use_the_font_that_has_them() {
     );
     has(&run("arxiv", "In 臺灣 and 香港.").tex, &["{UTF8}{bsmi}"]);
     has(&run("arxiv", "The word 日本語の.").tex, &["{UTF8}{min}"]);
+}
+
+#[test]
+fn class_words_follow_the_language() {
+    let paper = "#set page(numbering: \"1\")\n#set text(lang: \"fr\")\n\
+        #align(center)[#text(17pt)[*Un titre assez long*]\n\nAnne Dupont]\n\n\
+        *Résumé.* Un texte court.\n\n*Mots clés:* analyse, mesure\n\n= Un\nTexte.\n";
+    has(
+        &run("ieee", paper).tex,
+        &[
+            "\\def\\IEEEkeywordsname{Mots clés}",
+            "\\title{Un titre assez long}",
+        ],
+    );
+    has(
+        &run("lncs", paper).tex,
+        &["\\addto\\extrasfrench{\\switcht@francais}"],
+    );
+    has(&run("elsevier", paper).tex, &["\\keywordtitle{Mots clés}"]);
+}
+
+#[test]
+fn deep_headings_have_a_number_when_the_text_refers_to_one() {
+    let paper = "#set heading(numbering: \"1.1\")\n= Z\nOne.\n= A\n== B\n=== C <c>\nSee @c.\n";
+    has(&run("lncs", paper).tex, &["\\setcounter{secnumdepth}{3}"]);
+    assert!(!run("elsevier", paper).tex.contains("secnumdepth"));
 }

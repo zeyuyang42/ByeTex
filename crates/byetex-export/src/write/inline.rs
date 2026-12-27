@@ -125,11 +125,25 @@ const REFERENCE_WORDS: &[&str] = &[
     "cases",
 ];
 
+/// Whether a visible citation of `key` is among these.
+fn cites(body: &[Inline], key: &str) -> bool {
+    body.iter().any(|inline| {
+        matches!(inline, Inline::Cite(cite)
+            if cite.form != CiteForm::Hidden && cite.items.iter().any(|item| item.key == key))
+    })
+}
+
 impl Writer<'_> {
     pub fn inlines(&mut self, body: &[Inline]) -> String {
         let before = self.before.take().unwrap_or_default();
         let mut out = String::new();
-        for inline in body {
+        for (i, inline) in body.iter().enumerate() {
+            if let Inline::Cite(cite) = inline {
+                self.cited_later = cite
+                    .items
+                    .iter()
+                    .all(|item| cites(&body[i + 1..], &item.key));
+            }
             self.inline(inline, &before, &mut out);
         }
         // A bracket after `\\`, `\item` and the like would be read as an option.
@@ -427,7 +441,14 @@ impl Writer<'_> {
                     texts.push(shown(self, item));
                 }
                 out.push_str(&texts.join(", "));
-                out.push_str(&format!("\\nocite{{{}}}", keys(&cite.items)));
+                // The number leads to the entry. `Knuth (1984)` in two halves
+                // needs it once.
+                let (gap, command) = if self.cited_later {
+                    ("", "nocite")
+                } else {
+                    ("~", "cite")
+                };
+                out.push_str(&format!("{gap}\\{command}{{{}}}", keys(&cite.items)));
                 return;
             }
             CiteForm::Prose if !named => {
@@ -560,6 +581,9 @@ impl Writer<'_> {
             RefTarget::Heading { .. } | RefTarget::Appendix { .. }
         ) {
             self.refers_to_sections = true;
+            if let RefTarget::Heading { level } | RefTarget::Appendix { level } = r.target {
+                self.deepest_section = self.deepest_section.max(level);
+            }
         }
         // Some classes print the word themselves.
         let by_class =

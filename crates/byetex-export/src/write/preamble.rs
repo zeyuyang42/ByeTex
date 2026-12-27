@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use super::Writer;
+use crate::ir::Block;
 use crate::tex::Script;
 
 /// babel's name for a language, for the ones pdfLaTeX has letters for.
@@ -138,6 +139,19 @@ impl Writer<'_> {
             self.setup
                 .push(format!("{line} % the text refers to sections by number"));
         }
+        // Without a number of its own, a heading would show its parent's.
+        let numbered = match journal.class {
+            "llncs" => 2,
+            "IEEEtran" | "mnras" => 4,
+            _ => 3,
+        };
+        let deepest = self.deepest_section.min(5);
+        if deepest > numbered {
+            self.setup.push(format!(
+                "\\setcounter{{secnumdepth}}{{{deepest}}} % the text refers to these by number"
+            ));
+        }
+        self.class_words();
 
         // Characters that need a definition, wherever they ended up.
         let mut texts = vec![text, block.as_str()];
@@ -209,6 +223,50 @@ impl Writer<'_> {
             out.push_str(&format!("\n{block}"));
         }
         out
+    }
+
+    /// Fixed words of the class that babel leaves in English.
+    fn class_words(&mut self) {
+        let lang = self.lang();
+        if lang == "en" {
+            return;
+        }
+        let word = self.keywords_word();
+        let word = self.keep_case(word.to_string());
+        let mut lines = Vec::new();
+        match self.journal.class {
+            "IEEEtran" => lines.push(format!("\\def\\IEEEkeywordsname{{{word}}}")),
+            "acmart" => lines.push(format!("\\def\\keywordsname{{{word}}}")),
+            "revtex4-2" => lines.push(format!(
+                "\\makeatletter\\def\\@keys@name{{{word}: }}\\makeatother"
+            )),
+            "elsarticle" => {
+                lines.push(format!("\\keywordtitle{{{word}}}"));
+                if self.paper.cjk.is_some() || babel_name(self.lang()).is_some() {
+                    lines.push("\\abstracttitle{\\abstractname}".into());
+                }
+            }
+            // The class has its words in French, but for an older babel.
+            "llncs" if lang == "fr" => lines.push(
+                "\\makeatletter\\addto\\extrasfrench{\\switcht@francais}\\makeatother".into(),
+            ),
+            "llncs" if lang != "de" => {
+                lines.push(format!("\\def\\keywordname{{\\textbf{{{word}:}}}}"));
+                let mut seen = HashSet::new();
+                for block in &self.paper.body {
+                    let Block::Theorem(theorem) = block else {
+                        continue;
+                    };
+                    let kind = theorem.kind.as_str();
+                    if self.journal.theorems.contains(&kind) && seen.insert(kind) {
+                        let word = crate::tex::escape(&theorem.word);
+                        lines.push(format!("\\def\\{kind}name{{{word}}}"));
+                    }
+                }
+            }
+            _ => {}
+        }
+        self.setup.extend(lines);
     }
 
     /// babel and fontenc: the paper's own language comes last in both.

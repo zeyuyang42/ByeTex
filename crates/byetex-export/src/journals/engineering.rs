@@ -89,7 +89,8 @@ fn aiaa(w: &mut Writer) -> String {
     out.push_str("\\maketitle\n\n");
     out.push_str(&parts::abstract_env(w));
     if let Some(keywords) = parts::keywords(w, ", ") {
-        out.push_str(&format!("\\noindent\\textbf{{Keywords:}} {keywords}\n\n"));
+        let word = w.keywords_word();
+        out.push_str(&format!("\\noindent\\textbf{{{word}:}} {keywords}\n\n"));
     }
     out.push_str(&parts::unplaced(w));
     out

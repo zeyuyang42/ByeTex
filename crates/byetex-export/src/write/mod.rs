@@ -38,11 +38,15 @@ pub struct Writer<'a> {
     in_table: bool,
     /// Some reference prints a section number.
     refers_to_sections: bool,
+    /// The lowest level of heading among them.
+    deepest_section: usize,
     /// Labels that running text points at.
     targets: HashSet<String>,
     /// What stands before the text being printed, when that is a part of a
     /// sentence, e.g. the inside of `\emph`.
     before: Option<String>,
+    /// The work now cited is cited again in the same paragraph.
+    cited_later: bool,
     known: Known,
     equation_numbers: math::Numbering,
     /// Languages of foreign words, by babel's names.
@@ -113,8 +117,10 @@ impl<'a> Writer<'a> {
             in_float: false,
             in_table: false,
             refers_to_sections: false,
+            deepest_section: 0,
             targets: HashSet::new(),
             before: None,
+            cited_later: false,
             known,
             equation_numbers: Default::default(),
             languages: BTreeSet::new(),
@@ -214,6 +220,30 @@ impl Writer<'_> {
         match self.paper.lang.split(['-', '_']).next() {
             Some(lang) if !lang.is_empty() => lang,
             _ => "en",
+        }
+    }
+
+    /// The word `Keywords` in the paper's language.
+    pub(crate) fn keywords_word(&self) -> &'static str {
+        match self.lang() {
+            "de" => "Schlagwörter",
+            "fr" => "Mots clés",
+            "es" => "Palabras clave",
+            "it" => "Parole chiave",
+            "pt" => "Palavras-chave",
+            "ca" => "Paraules clau",
+            "nl" => "Trefwoorden",
+            "pl" => "Słowa kluczowe",
+            "cs" => "Klíčová slova",
+            "sv" => "Nyckelord",
+            "da" => "Nøgleord",
+            "tr" => "Anahtar kelimeler",
+            "ru" => "Ключевые слова",
+            "uk" => "Ключові слова",
+            "el" => "Λέξεις-κλειδιά",
+            "zh" => "关键词",
+            "ja" => "キーワード",
+            _ => "Keywords",
         }
     }
 

@@ -92,10 +92,10 @@ fn front(w: &mut Writer) -> String {
     let front = &paper.front;
     let mut out = String::new();
     let short = parts::short_title(w, 60).map_or(String::new(), |s| format!("[{s}]"));
-    let title = w.inlines(&front.title);
+    let title = w.inlines(&parts::plain(&front.title));
     let title = w.keep_case(title);
     out.push_str(&format!("\\title{short}{{{title}}}\n"));
-    let subtitle = w.inlines(&front.subtitle);
+    let subtitle = w.inlines(&parts::plain(&front.subtitle));
     if !subtitle.is_empty() {
         out.push_str(&format!("\\subtitle{{{subtitle}}}\n"));
     }
