@@ -97,7 +97,21 @@ fn group(
 ) -> SourceResult<Group> {
     let mut raw = Vec::new();
     walk(ctx, content, locator, styles, &mut raw)?;
+    if let [Raw::Item(item)] = raw.as_mut_slice() {
+        name(item);
+    }
     Ok(close(raw, around))
+}
+
+/// The word in `sqrt("area")` is a quantity: a bold caption leaves it alone.
+fn name(item: &mut Item) {
+    let Body::Text { look, plain, .. } = &item.body else {
+        return;
+    };
+    let word = !plain.is_empty() && plain.chars().all(|c| c.is_ascii_alphabetic());
+    if word && *look == TextLook::default() {
+        item.body = Body::Tex(format!("\\mathrm{{{plain}}}"));
+    }
 }
 
 /// Finishes pieces that may hold line breaks.

@@ -675,3 +675,18 @@ fn wide_braces_shrink() {
     );
     assert!(latex.contains("max width=0.92\\columnwidth"), "{latex}");
 }
+
+/// `\text` would turn bold in a bold caption.
+#[test]
+fn a_word_alone_is_a_quantity() {
+    check(
+        "word",
+        &[
+            ("sqrt(\"area\")", "\\sqrt{\\mathrm{area}}"),
+            (
+                "\"mass\" / (\"two words\")",
+                "\\frac{\\mathrm{mass}}{\\text{two words}}",
+            ),
+        ],
+    );
+}
