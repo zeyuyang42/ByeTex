@@ -66,7 +66,12 @@ fn aiaa(w: &mut Writer) -> String {
     for group in parts::groups(&front.authors) {
         let names: Vec<String> = group
             .iter()
-            .map(|a| w.text(&a.name) + &parts::thanks(w, a, parts::Say::ALL))
+            .map(|a| {
+                let thanks = parts::thanks(w, a, parts::Say::ALL);
+                // The command would swallow the space after it.
+                let end = if thanks.is_empty() { "" } else { "{}" };
+                format!("{}{thanks}{end}", w.name(&a.name))
+            })
             .collect();
         let mut block = parts::enumerate(w, &names);
         let places: Vec<String> = group[0]
@@ -74,11 +79,8 @@ fn aiaa(w: &mut Writer) -> String {
             .iter()
             .map(|&i| w.affiliation(i))
             .collect();
-        if !places.is_empty() {
-            block.push_str(&format!(
-                "\\\\\n  {{\\normalsize\\itshape {}}}",
-                places.join("; ")
-            ));
+        for place in places {
+            block.push_str(&format!("\\\\\n  {{\\normalsize\\itshape {place}}}"));
         }
         blocks.push(block);
     }
@@ -89,7 +91,8 @@ fn aiaa(w: &mut Writer) -> String {
     out.push_str("\\maketitle\n\n");
     out.push_str(&parts::abstract_env(w));
     if let Some(keywords) = parts::keywords(w, ", ") {
-        out.push_str(&format!("\\noindent\\textbf{{Keywords:}} {keywords}\n\n"));
+        let word = w.keywords_word();
+        out.push_str(&format!("\\noindent\\textbf{{{word}:}} {keywords}\n\n"));
     }
     out.push_str(&parts::unplaced(w));
     out
@@ -104,7 +107,11 @@ fn asce(w: &mut Writer) -> String {
     let title = parts::title(w);
     out.push_str(&format!("\\title{{{title}}}\n"));
     let mut names = Vec::new();
-    let funding = parts::notes_thanks(w);
+    let notes = parts::notes(w);
+    let funding: String = notes
+        .iter()
+        .map(|n| format!("\\textsuperscript{{,}}\\thanks{{{n}}}"))
+        .collect();
     for author in &front.authors {
         let mut say: Vec<String> = author
             .affiliations
@@ -117,7 +124,7 @@ fn asce(w: &mut Writer) -> String {
         } else {
             format!("\\thanks{{{}}}", say.join(" "))
         };
-        names.push(format!("{}{note}", w.text(&author.name)));
+        names.push(format!("{}{note}", w.name(&author.name)));
     }
     out.push_str(&format!(
         "\\author{{{}{funding}}}\n\\maketitle\n\n",
@@ -135,7 +142,14 @@ fn spie(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
     let mut out = String::new();
-    out.push_str(&format!("\\title{{{}}}\n", parts::title(w)));
+    let title = parts::title(w);
+    // The class's own title font has no accented letters.
+    let title = if title.is_ascii() {
+        title
+    } else {
+        format!("\\fontsize{{16pt}}{{19.2pt}}\\normalfont\\bfseries {title}")
+    };
+    out.push_str(&format!("\\title{{{title}}}\n"));
     let names: Vec<String> = front
         .authors
         .iter()
@@ -146,7 +160,7 @@ fn spie(w: &mut Writer) -> String {
             } else {
                 format!("\\supit{{{marks}}}")
             };
-            format!("{}{mark}", w.text(&a.name))
+            format!("{}{mark}", w.name(&a.name))
         })
         .collect();
     let mut block = parts::enumerate(w, &names);

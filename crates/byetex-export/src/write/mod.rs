@@ -27,7 +27,7 @@ pub struct Writer<'a> {
     /// Class options on top of the journal's own.
     options: Vec<String>,
     /// Lines right after the packages.
-    setup: Vec<String>,
+    pub setup: Vec<String>,
     /// Extra preamble lines, in order, each once.
     preamble: Vec<String>,
     theorem_plan: theorem::Plan,
@@ -56,12 +56,18 @@ pub struct Writer<'a> {
     equation_numbers: math::Numbering,
     /// Some reference prints a section number.
     refers_to_sections: bool,
+    /// The lowest level of heading among them.
+    deepest_section: usize,
     /// Labels that running text points at.
     targets: HashSet<String>,
     /// What stands before the text being printed, when that is a part of a
     /// sentence, e.g. the inside of `\emph`.
     before: Option<String>,
+    /// The work now cited is cited again in the same paragraph.
+    cited_later: bool,
     known: Known,
+    /// Languages of foreign words, by babel's names.
+    languages: BTreeSet<&'static str>,
 }
 
 /// What a first pass over the paper found out, for decisions that depend on
@@ -102,13 +108,31 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
         .collect();
     assets.extend(paper.bib.iter().map(|b| Asset {
         path: b.name.clone(),
-        data: b.text.clone().into_bytes(),
+        data: match journal.class {
+            "ascelike" => with_addresses(&b.text).into_bytes(),
+            _ => b.text.clone().into_bytes(),
+        },
     }));
     Export {
         tex,
         assets,
         warnings: w.warnings,
     }
+}
+
+/// ascelike.bst stops at a thesis without an address, but takes an empty one.
+fn with_addresses(bib: &str) -> String {
+    let entry = |entry: &str| {
+        let thesis = entry.starts_with("phdthesis{") || entry.starts_with("mastersthesis{");
+        match entry.split_once(",\n") {
+            Some((key, fields)) if thesis && !fields.contains("\n  address = ") => {
+                format!("{key},\n  address = {{}},\n{fields}")
+            }
+            _ => entry.to_string(),
+        }
+    };
+    let entries: Vec<String> = bib.split("\n@").map(entry).collect();
+    entries.join("\n@")
 }
 
 impl<'a> Writer<'a> {
@@ -136,9 +160,12 @@ impl<'a> Writer<'a> {
             held_notes: Vec::new(),
             equation_numbers: Default::default(),
             refers_to_sections: false,
+            deepest_section: 0,
             targets: HashSet::new(),
             before: None,
+            cited_later: false,
             known,
+            languages: BTreeSet::new(),
         }
     }
 
@@ -162,7 +189,19 @@ impl<'a> Writer<'a> {
             // bibliography breakable.
             self.need("hyperref");
         }
-        let text = format!("{front}{body}{tail}");
+        let mut text = format!("{front}{body}{tail}");
+        if let Some(family) = paper.cjk.filter(|_| self.need("CJKutf8")) {
+            if self.journal.class == "achemso" {
+                // The class prints the title page before the text starts.
+                self.setup.push(format!(
+                    "\\AddToHook{{begindocument/before}}{{\\CJK{{UTF8}}{{{family}}}}}"
+                ));
+            } else {
+                text = format!(
+                "\\CJK{{UTF8}}{{{family}}} % sets the Chinese and Japanese characters\n\n{text}"
+            );
+            }
+        }
         let preamble = self.finish_preamble(&text);
         format!("{preamble}\n\\begin{{document}}\n\n{text}\\end{{document}}\n")
     }
@@ -226,6 +265,64 @@ impl Writer<'_> {
         }
     }
 
+    /// The word `Keywords` in the paper's language.
+    pub(crate) fn keywords_word(&self) -> &'static str {
+        match self.lang() {
+            "de" => "Schlagwörter",
+            "fr" => "Mots clés",
+            "es" => "Palabras clave",
+            "it" => "Parole chiave",
+            "pt" => "Palavras-chave",
+            "ca" => "Paraules clau",
+            "nl" => "Trefwoorden",
+            "pl" => "Słowa kluczowe",
+            "cs" => "Klíčová slova",
+            "sv" => "Nyckelord",
+            "da" => "Nøgleord",
+            "tr" => "Anahtar kelimeler",
+            "ru" => "Ключевые слова",
+            "uk" => "Ключові слова",
+            "el" => "Λέξεις-κλειδιά",
+            "zh" => "关键词",
+            "ja" => "キーワード",
+            _ => "Keywords",
+        }
+    }
+
+    /// Whether the class sets some section titles in capitals.
+    pub(crate) fn shouts(&self) -> bool {
+        matches!(
+            self.journal.class,
+            "acmart"
+                | "amsart"
+                | "apa7"
+                | "ijmart"
+                | "philosophersimprint"
+                | "revtex4-2"
+                | "tufte-handout"
+                | "worlddev"
+        )
+    }
+
+    /// The name of an author.
+    pub fn name(&mut self, name: &str) -> String {
+        let name = self.text(name);
+        self.keep_case(name)
+    }
+
+    /// Text that the class may turn into capitals.
+    pub(crate) fn keep_case(&self, text: String) -> String {
+        match self.paper.cjk.filter(|_| self.shouts()) {
+            Some(family) => tex::keep_case(&text, family),
+            None => text,
+        }
+    }
+
+    /// The script of the paper's language, unless it is Latin.
+    pub(crate) fn script(&self) -> Option<tex::Script> {
+        tex::Script::of_language(self.lang())
+    }
+
     pub fn warn(&mut self, message: impl Into<String>) {
         let message = message.into();
         if !self.warnings.contains(&message) {
@@ -235,12 +332,25 @@ impl Writer<'_> {
 
     /// Escapes plain text.
     pub fn text(&mut self, text: &str) -> String {
-        let text = tex::escape(text);
+        let mut text = tex::escape(text);
+        if self.journal.babel && self.can("babel") {
+            let (marked, used) = tex::foreign_words(&text, self.script());
+            text = marked;
+            self.languages.extend(used);
+        }
         if self.lang() == "en" {
             return text;
         }
         // „So“ reads better than „So``.
-        text.replace("``", "“").replace("''", "”")
+        text = text.replace("``", "“").replace("''", "”");
+        if self.lang() == "fr" {
+            // These marks never start a line.
+            for mark in ["»", ";", ":", "!", "?"] {
+                text = text.replace(&format!(" {mark}"), &format!("~{mark}"));
+            }
+            text = text.replace("« ", "«~");
+        }
+        text
     }
 
     /// An affiliation on one line.

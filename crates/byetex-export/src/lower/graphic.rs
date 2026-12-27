@@ -299,23 +299,28 @@ fn extent(frame: &Frame, outer: Transform, ink: &mut Option<(Point, Point)>) {
 }
 
 /// Draws the characters that no LaTeX font can be expected to have, one per
-/// page, so that each can be set like a letter.
+/// page, so that each can be set like a letter. Chinese and Japanese ones come
+/// from the font family that has most of them, which is returned too.
 pub fn glyphs(
     ctx: &mut Ctx,
     front: &ir::Front,
     body: &[ir::Block],
     locator: &mut SplitLocator,
     styles: StyleChain,
-) -> SourceResult<Option<ir::Glyphs>> {
+) -> SourceResult<(Option<&'static str>, Option<ir::Glyphs>)> {
     // Every string of the paper shows up in its debug text.
     let mut text = format!("{front:?}{body:?}{:?}", ctx.math_parts);
     for bib in &ctx.bib {
         text.push_str(&bib.text);
     }
-    let chars: std::collections::BTreeSet<char> = text
+    let mut chars: std::collections::BTreeSet<char> = text
         .chars()
         .filter(|c| crate::tex::needs_picture(*c))
         .collect();
+    let cjk = crate::tex::cjk_family(&chars);
+    if let Some(family) = cjk {
+        chars.retain(|c| !crate::tex::in_cjk(family, *c));
+    }
     let paged = TargetElem::target.set(Target::Paged).wrap();
     let styles = styles.chain(&paged);
     let mut found = Vec::new();
@@ -349,15 +354,16 @@ pub fn glyphs(
         });
     }
     if found.is_empty() {
-        return Ok(None);
+        return Ok((cjk, None));
     }
     let doc = PagedDocument::new(pages, DocumentInfo::default());
     let data = typst_pdf::pdf(&doc, &typst_pdf::PdfOptions::default())?;
     let asset = add_asset(ctx, "figures/letters.pdf", data, None);
-    Ok(Some(ir::Glyphs {
+    let glyphs = ir::Glyphs {
         chars: found,
         asset,
-    }))
+    };
+    Ok((cjk, Some(glyphs)))
 }
 
 /// Whether some font had all the characters of a drawn text.

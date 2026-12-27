@@ -1,6 +1,8 @@
 //! Gives the Typst compiler its files, fonts and packages. Offline by design.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use typst::diag::{FileError, FileResult, PackageError};
 use typst::foundations::{Bytes, Datetime, Duration};
@@ -10,20 +12,31 @@ use typst::text::{Font, FontBook};
 use typst::utils::LazyHash;
 use typst::{Library, World};
 use typst_kit::files::{FileLoader, FileStore, FsRoot};
-use typst_kit::fonts::{self, FontStore};
+#[cfg(any(feature = "embedded-fonts", not(target_arch = "wasm32")))]
+use typst_kit::fonts;
+use typst_kit::fonts::FontStore;
 
-use crate::{Error, Options};
+use crate::{Error, Options, Project};
 
 pub struct ExportWorld {
     library: LazyHash<Library>,
     fonts: FontStore,
     files: FileStore<Files>,
     main: FileId,
+    today: Option<Datetime>,
 }
 
 struct Files {
-    project: FsRoot,
-    packages: Vec<PathBuf>,
+    project: Root,
+    packages: Vec<Root>,
+}
+
+/// A folder, on disk or in memory.
+#[derive(Clone)]
+enum Root {
+    Disk(PathBuf),
+    /// All files, and the folder's path in them, empty or with a slash at the end.
+    Memory(Arc<BTreeMap<String, Bytes>>, String),
 }
 
 impl ExportWorld {
@@ -36,26 +49,113 @@ impl ExportWorld {
         };
         let path = VirtualPath::virtualize(&root, &input)
             .map_err(|e| Error::Io(input.clone(), format!("{e:?}")))?;
-        let mut store = FontStore::new();
-        store.extend(fonts::system());
-        store.extend(fonts::embedded());
-        Ok(Self {
+        let packages = package_dirs(options, &root);
+        let files = Files {
+            project: Root::Disk(root),
+            packages: packages.into_iter().map(Root::Disk).collect(),
+        };
+        Ok(Self::with(files, path, system_fonts(), utc_today()))
+    }
+
+    /// A paper in memory. There are no system fonts here, but fonts that come
+    /// with the paper are used.
+    pub fn in_memory(project: Project) -> Result<Self, Error> {
+        let main = project.main;
+        let fail = |why: String| Error::Io(PathBuf::from(&main), why);
+        if !project.files.contains_key(&main) {
+            return Err(fail("no such file".into()));
+        }
+        let path = VirtualPath::new(&main).map_err(|e| fail(format!("{e:?}")))?;
+        let files: BTreeMap<String, Bytes> = project
+            .files
+            .into_iter()
+            .map(|(path, data)| (path, Bytes::new(data)))
+            .collect();
+
+        let is_font = |path: &str| {
+            let ext = path.rsplit('.').next().unwrap_or_default();
+            ["ttf", "otf", "ttc", "otc"].contains(&ext.to_ascii_lowercase().as_str())
+        };
+        let own = files.iter().filter(|(path, _)| is_font(path));
+        let mut fonts = FontStore::new();
+        for data in own.map(|(_, data)| data).chain(&project.fonts) {
+            fonts.extend(Font::iter(data.clone()).map(|font| {
+                let info = font.info().clone();
+                (font, info)
+            }));
+        }
+        let project_root = Root::Memory(Arc::new(files), String::new());
+        let files = Files {
+            packages: vec![project_root.join("packages")],
+            project: project_root,
+        };
+        let today = match project.today {
+            Some((year, month, day)) => Datetime::from_ymd(year, month, day),
+            None => utc_today(),
+        };
+        Ok(Self::with(files, path, fonts, today))
+    }
+
+    fn with(
+        files: Files,
+        main: VirtualPath,
+        #[allow(unused_mut)] mut fonts: FontStore,
+        today: Option<Datetime>,
+    ) -> Self {
+        #[cfg(feature = "embedded-fonts")]
+        fonts.extend(fonts::embedded());
+        Self {
             library: LazyHash::new(crate::engine::library()),
-            fonts: store,
-            files: FileStore::new(Files {
-                project: FsRoot::new(root),
-                packages: package_dirs(options),
-            }),
-            main: RootedPath::new(VirtualRoot::Project, path).intern(),
-        })
+            fonts,
+            files: FileStore::new(files),
+            main: RootedPath::new(VirtualRoot::Project, main).intern(),
+            today,
+        }
     }
 }
 
-/// Package directories in lookup order.
-fn package_dirs(options: &Options) -> Vec<PathBuf> {
+impl Root {
+    fn join(&self, sub: &str) -> Self {
+        match self {
+            Self::Disk(dir) => Self::Disk(dir.join(sub)),
+            Self::Memory(files, dir) => Self::Memory(files.clone(), format!("{dir}{sub}/")),
+        }
+    }
+
+    fn exists(&self) -> bool {
+        match self {
+            Self::Disk(dir) => dir.is_dir(),
+            Self::Memory(files, dir) => files
+                .range(dir.clone()..)
+                .next()
+                .is_some_and(|(path, _)| path.starts_with(dir)),
+        }
+    }
+
+    fn load(&self, path: &VirtualPath) -> FileResult<Bytes> {
+        match self {
+            Self::Disk(dir) => FsRoot::new(dir.clone()).load(path),
+            Self::Memory(files, dir) => {
+                let path = format!("{dir}{}", path.get_without_slash());
+                match files.get(&path) {
+                    Some(data) => Ok(data.clone()),
+                    None if self.join(path.trim_start_matches(dir)).exists() => {
+                        Err(FileError::IsDirectory)
+                    }
+                    None => Err(FileError::NotFound(path.into())),
+                }
+            }
+        }
+    }
+}
+
+/// Package directories in lookup order. A `packages` folder beside the paper
+/// lets a paper travel with what it needs.
+fn package_dirs(options: &Options, root: &Path) -> Vec<PathBuf> {
     let env = |name: &str| std::env::var_os(name).map(PathBuf::from);
     let home = env("HOME").or_else(|| env("USERPROFILE"));
     let mut dirs: Vec<PathBuf> = options.package_path.iter().cloned().collect();
+    dirs.push(root.join("packages"));
     dirs.extend(env("TYPST_PACKAGE_PATH"));
     dirs.extend(env("TYPST_PACKAGE_CACHE_PATH"));
     dirs.extend(env("XDG_DATA_HOME").map(|d| d.join("typst/packages")));
@@ -76,13 +176,12 @@ fn package_dirs(options: &Options) -> Vec<PathBuf> {
 }
 
 impl Files {
-    fn package(&self, spec: &PackageSpec) -> FileResult<FsRoot> {
+    fn package(&self, spec: &PackageSpec) -> FileResult<Root> {
         let sub = format!("{}/{}/{}", spec.namespace, spec.name, spec.version);
         self.packages
             .iter()
             .map(|dir| dir.join(&sub))
-            .find(|dir| dir.is_dir())
-            .map(FsRoot::new)
+            .find(Root::exists)
             .ok_or_else(|| FileError::Package(PackageError::NotFound(spec.clone())))
     }
 }
@@ -122,20 +221,43 @@ impl World for ExportWorld {
     }
 
     fn today(&self, _: Option<Duration>) -> Option<Datetime> {
-        let secs = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()?
-            .as_secs() as i64;
-        // Civil date from days since 1970 (Howard Hinnant's algorithm).
-        let z = secs.div_euclid(86_400) + 719_468;
-        let era = z.div_euclid(146_097);
-        let doe = z.rem_euclid(146_097);
-        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-        let mp = (5 * doy + 2) / 153;
-        let day = doy - (153 * mp + 2) / 5 + 1;
-        let month = if mp < 10 { mp + 3 } else { mp - 9 };
-        let year = yoe + era * 400 + i64::from(month <= 2);
-        Datetime::from_ymd(year as i32, month as u8, day as u8)
+        self.today
     }
+}
+
+// A web page has no fonts or clock to ask: the caller gives what is needed.
+#[cfg(target_arch = "wasm32")]
+fn system_fonts() -> FontStore {
+    FontStore::new()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn utc_today() -> Option<Datetime> {
+    None
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn system_fonts() -> FontStore {
+    let mut fonts = FontStore::new();
+    fonts.extend(fonts::system());
+    fonts
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn utc_today() -> Option<Datetime> {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs() as i64;
+    // Civil date from days since 1970 (Howard Hinnant's algorithm).
+    let z = secs.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    Datetime::from_ymd(year as i32, month as u8, day as u8)
 }

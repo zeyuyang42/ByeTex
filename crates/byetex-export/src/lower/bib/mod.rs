@@ -106,6 +106,8 @@ impl Entry {
             // BibTeX knows the months by these names.
             if name == "month" && MONTHS.contains(&value.as_str()) {
                 out.push_str(&format!("  month = {value},\n"));
+            } else if ["author", "editor"].contains(&name.as_str()) {
+                out.push_str(&format!("  {name} = {{{}}},\n", initials(value)));
             } else {
                 out.push_str(&format!("  {name} = {{{value}}},\n"));
             }
@@ -113,6 +115,24 @@ impl Entry {
         out.push_str("}\n");
         out
     }
+}
+
+/// BibTeX shortens a name to its first byte. In front of letters that take
+/// several bytes, `\relax` makes it take the whole group.
+fn initials(names: &str) -> String {
+    let mut out = String::with_capacity(names.len());
+    let mut before = ' ';
+    let mut depth = 0i32;
+    for c in names.chars() {
+        depth += i32::from(c == '{') - i32::from(c == '}');
+        if depth == 0 && !c.is_ascii() && c.is_alphabetic() && !before.is_alphanumeric() {
+            out.push_str(&format!("{{\\relax {c}}}"));
+        } else {
+            out.push(c);
+        }
+        before = c;
+    }
+    out
 }
 
 const MONTHS: [&str; 12] = [

@@ -125,11 +125,25 @@ const REFERENCE_WORDS: &[&str] = &[
     "cases",
 ];
 
+/// Whether a visible citation of `key` is among these.
+fn cites(body: &[Inline], key: &str) -> bool {
+    body.iter().any(|inline| {
+        matches!(inline, Inline::Cite(cite)
+            if cite.form != CiteForm::Hidden && cite.items.iter().any(|item| item.key == key))
+    })
+}
+
 impl Writer<'_> {
     pub fn inlines(&mut self, body: &[Inline]) -> String {
         let before = self.before.take().unwrap_or_default();
         let mut out = String::new();
-        for inline in body {
+        for (i, inline) in body.iter().enumerate() {
+            if let Inline::Cite(cite) = inline {
+                self.cited_later = cite
+                    .items
+                    .iter()
+                    .all(|item| cites(&body[i + 1..], &item.key));
+            }
             self.inline(inline, &before, &mut out);
         }
         // A bracket after `\\`, `\item` and the like would be read as an option.
@@ -184,6 +198,8 @@ impl Writer<'_> {
             text.push_str(&part);
             short.push_str(&part);
         }
+        text = self.keep_case(text);
+        short = self.keep_case(short);
         let option = if notes {
             format!("[{{{}}}]", short.trim())
         } else {
@@ -468,7 +484,14 @@ impl Writer<'_> {
                     texts.push(shown(self, item));
                 }
                 out.push_str(&texts.join(", "));
-                out.push_str(&format!("\\nocite{{{}}}", keys(&cite.items)));
+                // The number leads to the entry. `Knuth (1984)` in two halves
+                // needs it once.
+                let (gap, command) = if self.cited_later {
+                    ("", "nocite")
+                } else {
+                    ("~", "cite")
+                };
+                out.push_str(&format!("{gap}\\{command}{{{}}}", keys(&cite.items)));
                 return;
             }
             CiteForm::Prose if !named => {
@@ -591,7 +614,17 @@ impl Writer<'_> {
         } else {
             match house {
                 Some(word) => word.to_string(),
-                None if supplement.is_empty() => "Equation".to_string(),
+                None if supplement.is_empty() => match self.lang() {
+                    "de" => "Gleichung",
+                    "fr" => "Équation",
+                    "es" => "Ecuación",
+                    "it" => "Equazione",
+                    "pt" => "Equação",
+                    "ru" => "Уравнение",
+                    "uk" => "Рівняння",
+                    _ => "Equation",
+                }
+                .to_string(),
                 None if start => capital(&supplement),
                 None => supplement,
             }
@@ -601,6 +634,9 @@ impl Writer<'_> {
             RefTarget::Heading { .. } | RefTarget::Appendix { .. }
         ) {
             self.refers_to_sections = true;
+            if let RefTarget::Heading { level } | RefTarget::Appendix { level } = r.target {
+                self.deepest_section = self.deepest_section.max(level);
+            }
         }
         // Some classes print the word themselves.
         let by_class =
@@ -686,11 +722,17 @@ fn typed_word(context: &str, supplement: &str) -> bool {
     }
     let word = last_word(context.trim_end_matches("\\,"));
     let word = word.trim_end_matches('.');
+    // `l'équation`
+    let word = word.rsplit(['\'', '’']).next().unwrap_or(word);
     if word.is_empty() {
         return false;
     }
     let same = supplement.trim_end_matches(['.', '~', ' ']).to_lowercase();
-    REFERENCE_WORDS.contains(&word) || (!same.is_empty() && (word == same || word == same + "s"))
+    REFERENCE_WORDS.contains(&word)
+        || (!same.is_empty()
+            && word
+                .strip_prefix(same.as_str())
+                .is_some_and(|end| matches!(end, "" | "s" | "n" | "en" | "es")))
 }
 
 /// Whether a citation is a part of speech here, as in `shown by [3]`.

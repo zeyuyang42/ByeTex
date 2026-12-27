@@ -78,3 +78,4 @@ dist_build.log
 
 # Holding area for scripts/cleanup — reviewed and emptied by hand, never committed.
 /.cleanup-trash/
+/crates/byetex-export-web/target

@@ -163,11 +163,12 @@ pub fn document(
     let parts = block::split_document(&mut ctx, &pairs, &mut locator)?;
     let (front, body) = front::resolve(&mut ctx, captured, &info, parts, &mut locator, styles)?;
 
-    let glyphs = graphic::glyphs(&mut ctx, &front, &body, &mut locator, styles)?;
+    let (cjk, glyphs) = graphic::glyphs(&mut ctx, &front, &body, &mut locator, styles)?;
     let paper = ir::Paper {
         front,
         body,
         glyphs,
+        cjk,
         bib: std::mem::take(&mut ctx.bib),
         assets: std::mem::take(&mut ctx.assets),
         column_width: pairs

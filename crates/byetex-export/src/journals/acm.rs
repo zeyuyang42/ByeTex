@@ -45,6 +45,8 @@ const ACM: Journal = Journal {
     ..BASE
 };
 
+/// `pbalance` instead of the default way to even out the last two columns,
+/// which loses floats that are still waiting at the end of the paper.
 pub static JOURNALS: &[Journal] = &[
     Journal {
         id: "acm",
@@ -61,21 +63,21 @@ pub static JOURNALS: &[Journal] = &[
     Journal {
         id: "acm-tog",
         name: "ACM Transactions on Graphics",
-        options: "acmtog,nonacm",
+        options: "acmtog,pbalance,nonacm",
         columns: 2,
         ..ACM
     },
     Journal {
         id: "acm-sigconf",
         name: "ACM conferences (SIGCONF)",
-        options: "sigconf,nonacm",
+        options: "sigconf,pbalance,nonacm",
         columns: 2,
         ..ACM
     },
     Journal {
         id: "acm-sigplan",
         name: "ACM SIGPLAN conferences",
-        options: "sigplan,nonacm",
+        options: "sigplan,pbalance,nonacm",
         columns: 2,
         ..ACM
     },
@@ -92,9 +94,10 @@ fn front(w: &mut Writer) -> String {
     let front = &paper.front;
     let mut out = String::new();
     let short = parts::short_title(w, 60).map_or(String::new(), |s| format!("[{s}]"));
-    let title = w.inlines(&front.title);
+    let title = w.inlines(&parts::plain(&front.title));
+    let title = w.keep_case(title);
     out.push_str(&format!("\\title{short}{{{title}}}\n"));
-    let subtitle = w.inlines(&front.subtitle);
+    let subtitle = w.inlines(&parts::plain(&front.subtitle));
     if !subtitle.is_empty() {
         out.push_str(&format!("\\subtitle{{{subtitle}}}\n"));
     }
@@ -105,7 +108,8 @@ fn front(w: &mut Writer) -> String {
         ..Default::default()
     };
     for author in &front.authors {
-        out.push_str(&format!("\\author{{{}}}\n", w.text(&author.name)));
+        let name = w.name(&author.name);
+        out.push_str(&format!("\\author{{{}}}\n", name));
         for note in parts::remarks(w, author, say) {
             out.push_str(&format!("\\authornote{{{note}}}\n"));
         }
@@ -130,7 +134,10 @@ fn front(w: &mut Writer) -> String {
         let short = parts::short_authors(w);
         out.push_str(&format!("\\renewcommand{{\\shortauthors}}{{{short}}}\n\n"));
     }
-    out.push_str(&parts::notes_thanks(w));
+    for note in parts::notes(w) {
+        // The class adds the full stop.
+        out.push_str(&format!("\\thanks{{{}}}\n", note.trim_end_matches('.')));
+    }
     out.push_str(&parts::abstract_env(w));
     out.push_str(&parts::keywords_command(w, ", "));
     out.push_str("\\maketitle\n\n");

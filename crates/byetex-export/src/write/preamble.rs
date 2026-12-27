@@ -3,8 +3,10 @@
 use std::collections::HashSet;
 
 use super::Writer;
+use crate::ir::Block;
+use crate::tex::Script;
 
-/// babel's name for a language, for the ones pdfLaTeX sets in Latin letters.
+/// babel's name for a language, for the ones pdfLaTeX has letters for.
 fn babel_name(lang: &str) -> Option<&'static str> {
     Some(match lang {
         "de" => "ngerman",
@@ -30,8 +32,34 @@ fn babel_name(lang: &str) -> Option<&'static str> {
         "lv" => "latvian",
         "lt" => "lithuanian",
         "tr" => "turkish",
+        "ru" => "russian",
+        "uk" => "ukrainian",
+        "be" => "belarusian",
+        "bg" => "bulgarian",
+        "sr" => "serbianc",
+        "mk" => "macedonian",
+        "el" => "greek",
         _ => return None,
     })
+}
+
+/// The class's fixed words in languages that babel does not cover.
+fn own_words(lang: &str) -> &'static [(&'static str, &'static str)] {
+    match lang {
+        "zh" => &[
+            ("figurename", "图"),
+            ("tablename", "表"),
+            ("abstractname", "摘要"),
+            ("refname", "参考文献"),
+        ],
+        "ja" => &[
+            ("figurename", "図"),
+            ("tablename", "表"),
+            ("abstractname", "概要"),
+            ("refname", "参考文献"),
+        ],
+        _ => &[],
+    }
 }
 
 /// Commands of amssymb and amsfonts, in order.
@@ -96,22 +124,34 @@ impl Writer<'_> {
         if uses("\\includegraphics") {
             self.need("graphicx");
         }
-        self.need_with("fontenc", "T1");
-        match self.lang().to_string().as_str() {
-            "en" => {}
-            lang => match babel_name(lang) {
-                Some(name) if journal.babel => {
-                    // `provide=*` takes the language from babel's own data, so
-                    // no further package has to be installed.
-                    self.need_with("babel", &format!("{name},provide=*"));
-                }
-                _ => {}
-            },
+        if let Some(family) = self.paper.cjk {
+            for (name, word) in own_words(self.lang()) {
+                let word = match *name {
+                    "refname" | "abstractname" if self.shouts() => {
+                        crate::tex::keep_case(word, family)
+                    }
+                    _ => word.to_string(),
+                };
+                self.setup.push(format!("\\def\\{name}{{{word}}}"));
+            }
         }
         if let (Some(line), true) = (journal.section_numbers, self.refers_to_sections) {
             self.setup
                 .push(format!("{line} % the text refers to sections by number"));
         }
+        // Without a number of its own, a heading would show its parent's.
+        let numbered = match journal.class {
+            "llncs" => 2,
+            "IEEEtran" | "mnras" => 4,
+            _ => 3,
+        };
+        let deepest = self.deepest_section.min(5);
+        if deepest > numbered {
+            self.setup.push(format!(
+                "\\setcounter{{secnumdepth}}{{{deepest}}} % the text refers to these by number"
+            ));
+        }
+        self.class_words();
 
         // Characters that need a definition, wherever they ended up.
         let mut texts = vec![text, block.as_str()];
@@ -121,15 +161,17 @@ impl Writer<'_> {
         let path = glyphs
             .and_then(|g| self.paper.assets.get(g.asset))
             .map_or("", |a| a.path.as_str());
-        let extras = crate::tex::extras(&texts, chars, path);
+        let script = self.script();
+        let extras = crate::tex::extras(&texts, script, self.paper.cjk, chars, path);
+        self.languages_and_encodings(&extras.encodings);
         for package in &extras.packages {
             self.need(package);
         }
         if extras.lines.iter().any(|l| l.contains("\\glyphpicture{")) {
             self.used_assets.extend(glyphs.map(|g| g.asset));
             self.warn(
-                "Some letters (for example Chinese, Japanese or Cyrillic) are set as small \
-                 pictures, because pdfLaTeX has no font for them on every system.",
+                "Some letters (for example Korean or Arabic) are set as small pictures, \
+                 because pdfLaTeX has no font for them on every system.",
             );
         }
         if !extras.lost.is_empty() {
@@ -155,6 +197,21 @@ impl Writer<'_> {
         if !journal.first.is_empty() {
             out.push_str(&format!("{}\n", journal.first));
         }
+        if journal.class == "aastex631" {
+            // The class loads or defines some of what these packages do.
+            for (package, line) in [
+                ("fvextra", "\\PassOptionsToPackage{mathlines}{lineno}"),
+                ("adjustbox", "\\let\\splitbox\\relax"),
+            ] {
+                if self.packages.contains_key(package) {
+                    out.push_str(&format!("{line} % for {package}\n"));
+                }
+            }
+            if self.packages.contains_key("algorithm") {
+                self.setup
+                    .push("\\makeatletter\\def\\ftype@algorithm{4}\\makeatother".into());
+            }
+        }
         for (name, options) in self.packages_in_order() {
             if options.is_empty() {
                 out.push_str(&format!("\\usepackage{{{name}}}\n"));
@@ -177,6 +234,105 @@ impl Writer<'_> {
             out.push_str(&format!("\n{block}"));
         }
         out
+    }
+
+    /// Fixed words of the class that babel leaves in English.
+    fn class_words(&mut self) {
+        let lang = self.lang();
+        if lang == "en" {
+            return;
+        }
+        let word = self.keywords_word();
+        let word = self.keep_case(word.to_string());
+        let mut lines = Vec::new();
+        match self.journal.class {
+            "IEEEtran" => lines.push(format!("\\def\\IEEEkeywordsname{{{word}}}")),
+            "acmart" => lines.push(format!("\\def\\keywordsname{{{word}}}")),
+            "revtex4-2" => lines.push(format!(
+                "\\makeatletter\\def\\@keys@name{{{word}: }}\\makeatother"
+            )),
+            "elsarticle" => {
+                lines.push(format!("\\keywordtitle{{{word}}}"));
+                if self.paper.cjk.is_some() || babel_name(self.lang()).is_some() {
+                    lines.push("\\abstracttitle{\\abstractname}".into());
+                }
+            }
+            // The class has its words in French, but for an older babel.
+            "llncs" if lang == "fr" => lines.push(
+                "\\makeatletter\\addto\\extrasfrench{\\switcht@francais}\\makeatother".into(),
+            ),
+            "llncs" if lang != "de" => {
+                lines.push(format!("\\def\\keywordname{{\\textbf{{{word}:}}}}"));
+                let mut seen = HashSet::new();
+                for block in &self.paper.body {
+                    let Block::Theorem(theorem) = block else {
+                        continue;
+                    };
+                    let kind = theorem.kind.as_str();
+                    if self.journal.theorems.contains(&kind) && seen.insert(kind) {
+                        let word = crate::tex::escape(&theorem.word);
+                        lines.push(format!("\\def\\{kind}name{{{word}}}"));
+                    }
+                }
+            }
+            // With even spaces after full stops, as babel sets them, the cite
+            // package drops the full stop after a raised number.
+            "spie" | "aiaa-tc" => lines.push(
+                "\\AddToHook{begindocument/end}{\\sfcode`\\.=1001 } % for the cite package".into(),
+            ),
+            _ => {}
+        }
+        self.setup.extend(lines);
+    }
+
+    /// babel and fontenc: the paper's own language comes last in both.
+    fn languages_and_encodings(&mut self, more: &[Script]) {
+        let lang = self.lang().to_string();
+        let script = self.script();
+        let mut encodings: Vec<&str> = more.iter().map(|s| s.encoding()).collect();
+        for language in &self.languages {
+            encodings.push(match *language {
+                "greek" => "LGR",
+                _ => "T2A",
+            });
+        }
+        encodings.extend(script.map(Script::encoding));
+        encodings.sort();
+        encodings.dedup();
+        // Greek stays a guest in its own paper: with LGR as the main encoding,
+        // every Latin letter of the class and the references would turn Greek.
+        let at = encodings.len() - usize::from(script == Some(Script::Cyrillic));
+        encodings.insert(at, "T1");
+        self.need_with("fontenc", &encodings.join(","));
+
+        let main = match lang.as_str() {
+            "en" => None,
+            lang => babel_name(lang),
+        };
+        let guests = self.languages.iter().copied();
+        let mut languages: Vec<&str> = guests.filter(|l| Some(*l) != main).collect();
+        if !self.journal.babel || (main.is_none() && languages.is_empty()) {
+            return;
+        }
+        languages.push(main.unwrap_or("english"));
+        if main.is_some() && script.is_none() {
+            // Takes the main language from babel's own data, so no further
+            // package has to be installed and no character becomes active.
+            languages.push("provide=*");
+        }
+        self.need_with("babel", &languages.join(","));
+        if let Some(main @ ("greek" | "ukrainian")) = main {
+            // The language's own letters would number lists, appendices and
+            // the class's addresses, where the author has a, b, c.
+            self.setup.push(format!(
+                "\\makeatletter\\let\\latinalph\\@alph\\let\\latinAlph\\@Alph\\let\\latinroman\\@roman\n\
+                 \\addto\\extras{main}{{\\let\\@alph\\latinalph\\let\\@Alph\\latinAlph\\let\\@roman\\latinroman}}\\makeatother"
+            ));
+        }
+        if script == Some(Script::Greek) {
+            self.setup
+                .push("\\addto\\extrasgreek{\\latintext} % Latin letters stay Latin".into());
+        }
     }
 
     /// hyperref wants to come last, cleveref after it; amsmath first.

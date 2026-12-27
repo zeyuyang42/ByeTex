@@ -16,6 +16,8 @@ const ELSARTICLE: Journal = Journal {
     class: "elsarticle",
     bib_style: "elsarticle-num",
     citations: Citations::Natbib { author_year: false },
+    // elsarticle-num tells natbib no names.
+    cites_names: false,
     provides: &["geometry", "graphicx", "natbib"],
     words: WORDS,
     // Its \thesection reads `Appendix A` after \appendix.
@@ -131,7 +133,7 @@ fn elsarticle(w: &mut Writer) -> String {
     let mut notes = String::new();
     let mut count = 0;
     for author in &front.authors {
-        let mut name = w.text(&author.name);
+        let mut name = w.name(&author.name);
         if author.corresponding {
             name.push_str("\\corref{cor1}");
         }
@@ -174,7 +176,7 @@ fn elsarticle(w: &mut Writer) -> String {
     out.push('\n');
     out.push_str(&parts::abstract_env(w));
     out.push_str(&parts::keywords_env(w, "keyword", " \\sep "));
-    out.push_str("\\end{frontmatter}\n\n");
+    out.push_str("\\end{frontmatter}\n\\suppressfloats[t] % no figure above the title\n\n");
     out.push_str(&parts::unplaced(w));
     out
 }
@@ -182,6 +184,8 @@ fn elsarticle(w: &mut Writer) -> String {
 fn cas(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
+    // The class sets natbib up without loading it.
+    w.need_with("natbib", w.journal.natbib);
     let mut out = String::from("\\let\\WriteBookmarks\\relax\n");
     if let Some(short) = parts::short_title(w, 60) {
         out.push_str(&format!("\\shorttitle{{{short}}}\n"));
@@ -215,7 +219,7 @@ fn cas(w: &mut Writer) -> String {
         };
         out.push_str(&format!(
             "\\author{marks}{{{}}}{options}\n",
-            w.text(&author.name)
+            w.name(&author.name)
         ));
         if author.corresponding {
             out.push_str("\\cormark[1]\n");

@@ -93,7 +93,7 @@ fn every_journal_prints_everything_the_title_page_has() {
             "0000-0002-1825-0097",
             "eneath the title",
             "3 May 1843",
-            "Paid by the Crown.",
+            "Paid by the Crown",
             "MSC codes: 11A05",
             "Draft of a memoir",
             "Now at home.",
@@ -205,4 +205,21 @@ fn packages_the_class_loads_are_left_alone() {
     };
     assert!(!tex("acm").contains("{hyperref}"));
     assert!(tex("ieee").contains("[hidelinks]{hyperref}"));
+}
+
+#[test]
+fn asce_theses_have_an_address() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("paper.typ");
+    let bib = "@book{a, title={A}, year={1}}\n@phdthesis{b, title={B}, author={C D}, school={E}, year={2000}}\n";
+    std::fs::write(dir.path().join("refs.bib"), bib).unwrap();
+    std::fs::write(&path, "See @a and @b.\n#bibliography(\"refs.bib\")").unwrap();
+    let options = byetex_export::Options {
+        journal: "asce".into(),
+        ..Default::default()
+    };
+    let export = byetex_export::export(&path, &options).unwrap();
+    let bib = export.assets.iter().find(|a| a.path == "refs.bib").unwrap();
+    let bib = String::from_utf8_lossy(&bib.data);
+    assert_eq!(bib.matches("address = {}").count(), 1, "{bib}");
 }

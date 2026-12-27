@@ -1,6 +1,7 @@
 //! Astronomy, chemistry, biology, physics outside APS and AIP.
 
 use super::{parts, word, Citations, Journal, Words, BASE};
+use crate::ir::Block;
 use crate::write::Writer;
 
 const FIG_ALWAYS: Words = Words {
@@ -75,6 +76,8 @@ pub static JOURNALS: &[Journal] = &[
             section: word("Section", "Section"),
             equation: word("equation", "Equation"),
         },
+        // The class sets captions of figures and tables only.
+        setup: &["\\makeatletter\\let\\@makecaption\\SFB@makefigurecaption\\makeatother"],
         front: mnras,
         ..BASE
     },
@@ -170,17 +173,17 @@ fn aas(w: &mut Writer) -> String {
     let short = parts::short_authors(w);
     out.push_str(&format!("\\shortauthors{{{short}}}\n\n"));
     let title = parts::title(w);
-    let funding: String = parts::notes(w)
-        .iter()
-        .map(|t| format!("\\footnote{{{t}}}"))
-        .collect();
+    // Text after the title would land above it.
+    let mut notes = parts::notes(w);
+    notes.extend(front.unplaced.iter().map(|t| w.inlines(t)));
+    let funding: String = notes.iter().map(|t| format!("\\footnote{{{t}}}")).collect();
     out.push_str(&format!("\\title{{{title}{funding}}}\n\n"));
     for author in &front.authors {
         let orcid = author
             .orcid
             .as_ref()
             .map_or(String::new(), |o| format!("[{}]", w.text(o)));
-        out.push_str(&format!("\\author{orcid}{{{}}}\n", w.text(&author.name)));
+        out.push_str(&format!("\\author{orcid}{{{}}}\n", w.name(&author.name)));
         let say = parts::Say {
             url: true,
             ..Default::default()
@@ -202,7 +205,7 @@ fn aas(w: &mut Writer) -> String {
     for author in front.authors.iter().filter(|a| a.corresponding) {
         out.push_str(&format!(
             "\\correspondingauthor{{{}}}\n",
-            w.text(&author.name)
+            w.name(&author.name)
         ));
     }
     let mails: Vec<String> = front
@@ -220,7 +223,14 @@ fn aas(w: &mut Writer) -> String {
     if !keywords.is_empty() {
         out.push_str(&format!("{keywords}\n"));
     }
-    out.push_str(&parts::unplaced(w));
+    // The class prints all this when it meets the first section.
+    if !matches!(paper.body.first(), Some(Block::Heading { level: 1, .. })) {
+        out.push_str(
+            "% What the class does at the first section, which is not here.\n\
+             \\makeatletter\\let\\doauthor\\olddoauthor\\let\\allauthors\\oldallauthors\n\
+             \\maketitle\\twocolumngrid\\global\\@firstsectionfalse\\makeatother\n\n",
+        );
+    }
     out
 }
 
@@ -234,7 +244,7 @@ fn mnras(w: &mut Writer) -> String {
     let count = front.authors.len();
     let mut names = Vec::new();
     for (i, author) in front.authors.iter().enumerate() {
-        let mut name = w.text(&author.name);
+        let mut name = w.name(&author.name);
         if i + 1 < count && count > 2 {
             name.push(',');
         }
@@ -262,6 +272,9 @@ fn mnras(w: &mut Writer) -> String {
     if !places.is_empty() {
         block.push_str(&format!("\n\\\\\n{}", places.join("\\\\\n")));
     }
+    if block.is_empty() {
+        block.push('~');
+    }
     let short = parts::short_authors(w);
     out.push_str(&format!("\\author[{short}]{{\n{block}\n}}\n"));
     let date = parts::date(w);
@@ -278,14 +291,16 @@ fn acs(w: &mut Writer) -> String {
     // The class reads the title page from the preamble.
     let mut out = String::new();
     for author in &front.authors {
-        out.push_str(&format!("\\author{{{}}}\n", w.text(&author.name)));
+        out.push_str(&format!("\\author{{{}}}\n", w.name(&author.name)));
         let say = parts::Say {
             orcid: true,
             url: true,
             ..Default::default()
         };
-        for note in parts::remarks(w, author, say) {
-            out.push_str(&format!("\\altaffiliation{{{note}}}\n"));
+        // The class has room for one note per author.
+        let notes = parts::remarks(w, author, say);
+        if !notes.is_empty() {
+            out.push_str(&format!("\\altaffiliation{{{}}}\n", notes.join(" ")));
         }
         // The class marks everyone with an address as a corresponding author.
         if let Some(email) = &author.email {
@@ -308,7 +323,11 @@ fn acs(w: &mut Writer) -> String {
         .collect();
     let short = parts::short_title(w, 60).map_or(String::new(), |s| format!("[{s}]"));
     out.push_str(&format!("\\title{short}{{{title}{funding}}}\n"));
-    out.push_str(&parts::keywords_command(w, ", "));
+    let keywords = parts::keywords_command(w, ", ");
+    if !keywords.is_empty() {
+        w.setup.push("\\setkeys{acs}{keywords=true}".into());
+        out.push_str(&keywords);
+    }
     w.title_block(out.trim_end());
     let mut out = parts::abstract_env(w);
     out.push_str(&parts::unplaced(w));
@@ -330,7 +349,7 @@ fn nature(w: &mut Writer) -> String {
             } else {
                 format!("$^{{{marks}}}$")
             };
-            format!("{}{mark}", w.text(&a.name))
+            format!("{}{mark}", w.name(&a.name))
         })
         .collect();
     let names = match names.as_slice() {
@@ -364,9 +383,7 @@ fn nature(w: &mut Writer) -> String {
         ));
     }
     out.push_str(&parts::abstract_env(w));
-    if let Some(keywords) = parts::keywords(w, ", ") {
-        out.push_str(&format!("\\noindent\\textbf{{Keywords:}} {keywords}\n\n"));
-    }
+    out.push_str(&parts::keywords_line(w));
     for note in parts::notes(w) {
         out.push_str(&format!("\\noindent {note}\n\n"));
     }
@@ -377,10 +394,16 @@ fn nature(w: &mut Writer) -> String {
 fn quantum(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
-    let mut out = format!("\\title{{{}}}\n", parts::title(w));
+    // The class loads it so late that other packages complain.
+    w.need("hyperref");
+    let title = parts::title(w);
+    if !title.is_ascii() || title.contains(['\\', '$']) {
+        w.option("allowfontchangeintitle");
+    }
+    let mut out = format!("\\title{{{title}}}\n");
     let mut funding = parts::funding_thanks(w);
     for author in &front.authors {
-        out.push_str(&format!("\\author{{{}}}\n", w.text(&author.name)));
+        out.push_str(&format!("\\author{{{}}}\n", w.name(&author.name)));
         for &i in &author.affiliations {
             let place = w.affiliation(i);
             out.push_str(&format!("\\affiliation{{{place}}}\n"));
@@ -411,9 +434,7 @@ fn quantum(w: &mut Writer) -> String {
     }
     out.push_str("\\maketitle\n\n");
     out.push_str(&parts::abstract_env(w));
-    if let Some(keywords) = parts::keywords(w, ", ") {
-        out.push_str(&format!("\\noindent\\textbf{{Keywords:}} {keywords}\n\n"));
-    }
+    out.push_str(&parts::keywords_line(w));
     out.push_str(&parts::unplaced(w));
     out
 }

@@ -1,0 +1,45 @@
+# The exporter as a WebAssembly module for a web page. A workspace of its own,
+# so that `cargo test --workspace` and release builds of the tool never touch
+# it; `build.sh` here makes the module.
+[workspace]
+
+[package]
+name = "byetex-export-web"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/zeyuyang42/ByeTex"
+rust-version = "1.92"
+description = "byetex-export for the browser: files in, LaTeX out, no imports."
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+brotli-decompressor = "5"
+byetex-export = { path = "../byetex-export", default-features = false }
+comemo = "0.5"
+
+[build-dependencies]
+brotli = "8"
+typst-assets = { version = "=0.15.1", features = ["fonts"] }
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Packing the fonts takes minutes without it.
+[profile.release.build-override]
+opt-level = 3
+
+[profile.dev.build-override]
+opt-level = 3
+
+# As in the main workspace.
+[profile.dev.package."*"]
+opt-level = 1
+debug = false

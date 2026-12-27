@@ -45,10 +45,10 @@ fn llncs(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
     let mut out = String::new();
-    let title = w.inlines(&front.title);
+    let title = w.inlines(&parts::plain(&front.title));
     let funding = parts::notes_thanks(w);
     out.push_str(&format!("\\title{{{title}{funding}}}\n"));
-    let subtitle = w.inlines(&front.subtitle);
+    let subtitle = w.inlines(&parts::plain(&front.subtitle));
     if !subtitle.is_empty() {
         out.push_str(&format!("\\subtitle{{{subtitle}}}\n"));
     }
@@ -58,7 +58,7 @@ fn llncs(w: &mut Writer) -> String {
     let one_place = front.affiliations.len() < 2;
     let mut names = Vec::new();
     for author in &front.authors {
-        let mut name = w.text(&author.name);
+        let mut name = w.name(&author.name);
         let marks = parts::marks(author);
         if !marks.is_empty() && !one_place {
             name.push_str(&format!("\\inst{{{marks}}}"));

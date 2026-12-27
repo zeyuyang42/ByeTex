@@ -15,6 +15,8 @@ pub struct Paper {
     pub column_width: f64,
     /// Characters no LaTeX font can be expected to have.
     pub glyphs: Option<Glyphs>,
+    /// The font family for Chinese or Japanese characters, if there are any.
+    pub cjk: Option<&'static str>,
     pub warnings: Vec<String>,
     /// Text-level content inside formulas. LaTeX maths in this model refers to
     /// entry `n` as [`MATH_PART`]` n `[`MATH_PART_END`].
