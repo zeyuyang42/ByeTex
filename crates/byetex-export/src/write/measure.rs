@@ -135,7 +135,9 @@ pub fn cell(body: &[Block]) -> (f64, bool) {
         many => (
             many.iter()
                 .map(|b| match b {
-                    Block::List(l) => l.items.iter().map(|i| cell(&i.body).0).fold(0.0, f64::max) + 2.0,
+                    Block::List(l) => {
+                        l.items.iter().map(|i| cell(&i.body).0).fold(0.0, f64::max) + 2.0
+                    }
                     other => cell(std::slice::from_ref(other)).0,
                 })
                 .fold(0.0, f64::max),

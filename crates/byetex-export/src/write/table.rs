@@ -248,7 +248,9 @@ impl Writer<'_> {
         let mut covered = vec![(0usize, 1usize); n];
         for (y, row) in table.rows.iter().enumerate() {
             let fill = row.cells.first().and_then(|c| c.fill).filter(|first| {
-                row.cells.iter().all(|c| c.fill == Some(*first) && c.rowspan == 1)
+                row.cells
+                    .iter()
+                    .all(|c| c.fill == Some(*first) && c.rowspan == 1)
                     && row.cells.iter().map(|c| c.colspan).sum::<usize>() == n
             });
             if let Some(fill) = fill {
@@ -263,7 +265,11 @@ impl Writer<'_> {
                     covered[x].0 -= 1;
                     let span = covered[x].1.max(1);
                     cells.push(if span > 1 {
-                        format!("\\multicolumn{{{span}}}{{{}c{}}}{{}}", first_bar(x, bar(0)), bar(x + span))
+                        format!(
+                            "\\multicolumn{{{span}}}{{{}c{}}}{{}}",
+                            first_bar(x, bar(0)),
+                            bar(x + span)
+                        )
                     } else {
                         String::new()
                     });
@@ -295,12 +301,8 @@ impl Writer<'_> {
                 let align = cell.align.unwrap_or(column);
                 let differs = align != column && !wraps && !body.is_empty();
                 if span > 1 || differs {
-                    let spec = format!(
-                        "{}{}{}",
-                        first_bar(x, bar(0)),
-                        letter(align),
-                        bar(x + span)
-                    );
+                    let spec =
+                        format!("{}{}{}", first_bar(x, bar(0)), letter(align), bar(x + span));
                     body = format!("\\multicolumn{{{span}}}{{{spec}}}{{{body}}}");
                 }
                 cells.push(body);

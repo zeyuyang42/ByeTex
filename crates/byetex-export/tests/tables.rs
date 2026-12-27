@@ -111,8 +111,13 @@ fn cell_alignment_and_fill() {
 #[test]
 fn long_text_wraps() {
     let words = "many words that go on for quite a while in this cell ".repeat(3);
-    let out = run(&format!("#table(columns: (auto, 1fr), [a], [{words}], [b], [short])"));
-    has(&out, &["\\raggedright\\arraybackslash}p{0.", "\\linewidth}"]);
+    let out = run(&format!(
+        "#table(columns: (auto, 1fr), [a], [{words}], [b], [short])"
+    ));
+    has(
+        &out,
+        &["\\raggedright\\arraybackslash}p{0.", "\\linewidth}"],
+    );
 }
 
 #[test]
@@ -140,14 +145,24 @@ fn wide_tables_take_both_columns() {
 #[test]
 fn footnotes_in_tables_are_kept() {
     let out = run("#figure(table(columns: 2, [a#footnote[First note.]], [b#footnote[Second note.]]), caption: [T.])");
-    has(&out, &["\\footnotemark", "\\footnotetext", "First note.", "Second note."]);
+    has(
+        &out,
+        &[
+            "\\footnotemark",
+            "\\footnotetext",
+            "First note.",
+            "Second note.",
+        ],
+    );
     let table = out.tex.find("\\end{table}").unwrap();
     assert!(out.tex.find("First note.").unwrap() > table);
 }
 
 #[test]
 fn notes_under_a_table() {
-    let out = run("#figure({table(columns: 2, [a], [b]); text(8pt)[_Note:_ all invented.]}, caption: [T.])");
+    let out = run(
+        "#figure({table(columns: 2, [a], [b]); text(8pt)[_Note:_ all invented.]}, caption: [T.])",
+    );
     has(&out, &["\\end{tabular}", "\\emph{Note:} all invented."]);
 }
 

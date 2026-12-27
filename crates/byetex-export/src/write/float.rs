@@ -53,7 +53,9 @@ impl Writer<'_> {
 
         self.in_float = true;
         let caption = self.caption(figure, &env);
-        if let ([table], [Block::Table(_)], [fit]) = (tables.as_slice(), figure.body.as_slice(), fits.as_slice()) {
+        if let ([table], [Block::Table(_)], [fit]) =
+            (tables.as_slice(), figure.body.as_slice(), fits.as_slice())
+        {
             if fit.long && !two && !self.in_box {
                 let long = self.long_table(table, fit, caption);
                 self.in_float = false;
@@ -85,13 +87,22 @@ impl Writer<'_> {
                 // Words under a table or a picture are notes on it.
                 Block::Par(text) if !has_picture(text) => {
                     let text = self.inlines(text);
-                    let before = if body.is_empty() { "" } else { "\\par\\smallskip\n" };
+                    let before = if body.is_empty() {
+                        ""
+                    } else {
+                        "\\par\\smallskip\n"
+                    };
                     format!(
                         "{before}\\begin{{minipage}}{{\\linewidth}}\\footnotesize\n{}\n\\end{{minipage}}\n",
                         text.trim()
                     )
                 }
-                other => self.blocks(std::slice::from_ref(other)).trim_end().to_string() + "\n",
+                other => {
+                    self.blocks(std::slice::from_ref(other))
+                        .trim_end()
+                        .to_string()
+                        + "\n"
+                }
             };
             body.push_str(&part);
         }
@@ -115,7 +126,8 @@ impl Writer<'_> {
         };
         if self.in_box {
             // Floats cannot leave a box.
-            let caption = |s: String| s.replacen("\\caption{", &format!("\\captionof{{{env}}}{{"), 1);
+            let caption =
+                |s: String| s.replacen("\\caption{", &format!("\\captionof{{{env}}}{{"), 1);
             if first.contains("\\caption{") || second.contains("\\caption{") {
                 self.define(
                     "\\makeatletter\\providecommand{\\captionof}[1]{\\def\\@captype{#1}\\caption}\\makeatother",
@@ -177,7 +189,9 @@ impl Writer<'_> {
         let text = figure.caption.as_ref().map(|c| self.caption_text(c));
         match text {
             Some(text) if figure.numbered => out.push_str(&format!("\\caption{{{text}}}\n")),
-            Some(text) => out.push_str(&format!("\\par\\smallskip\n{{\\footnotesize {text}\\par}}\n")),
+            Some(text) => out.push_str(&format!(
+                "\\par\\smallskip\n{{\\footnotesize {text}\\par}}\n"
+            )),
             // The number is referred to, so it has to exist.
             None if figure.numbered && figure.label.is_some() => out.push_str("\\caption{}\n"),
             None => {}
@@ -200,7 +214,8 @@ impl Writer<'_> {
         let outer = std::mem::replace(&mut self.in_argument, true);
         let text = self.inlines(&caption);
         self.in_argument = outer;
-        text.trim().replace("\\footnotemark", "\\protect\\footnotemark")
+        text.trim()
+            .replace("\\footnotemark", "\\protect\\footnotemark")
     }
 
     /// A picture drawn for a wide page is unreadable in one narrow column.
@@ -212,7 +227,10 @@ impl Writer<'_> {
                     width: Some(Size::Points(w)),
                     ..
                 }) => {
-                    self.paper.assets.get(*asset).is_some_and(|a| a.width_pt.is_some())
+                    self.paper
+                        .assets
+                        .get(*asset)
+                        .is_some_and(|a| a.width_pt.is_some())
                         && *w > 1.5 * self.line_width()
                 }
                 _ => false,
@@ -260,7 +278,9 @@ impl Writer<'_> {
 
     /// Panels with letters, or plain pictures side by side.
     fn panels(&mut self, panels: &[Panel], columns: usize, env: &str) -> String {
-        let named = panels.iter().any(|p| p.caption.is_some() || p.label.is_some());
+        let named = panels
+            .iter()
+            .any(|p| p.caption.is_some() || p.label.is_some());
         let native = self.journal.class == "acmart";
         if named {
             if native {
@@ -314,7 +334,11 @@ impl Writer<'_> {
                     out.push_str(&minipage(width, &body));
                 }
             } else if native {
-                let kind = if env == "table" { "subtable" } else { "subfigure" };
+                let kind = if env == "table" {
+                    "subtable"
+                } else {
+                    "subfigure"
+                };
                 out.push_str(&format!(
                     "\\begin{{{kind}}}[t]{{{width:.2}\\linewidth}}\n\\centering\n{body}\n\\caption{{{}}}{label}\n\\end{{{kind}}}",
                     caption.unwrap_or_default()
@@ -477,7 +501,9 @@ impl Writer<'_> {
 }
 
 fn minipage(width: f64, body: &str) -> String {
-    format!("\\begin{{minipage}}[t]{{{width:.2}\\linewidth}}\n\\centering\n{body}\n\\end{{minipage}}")
+    format!(
+        "\\begin{{minipage}}[t]{{{width:.2}\\linewidth}}\n\\centering\n{body}\n\\end{{minipage}}"
+    )
 }
 
 fn has_picture(body: &[Inline]) -> bool {

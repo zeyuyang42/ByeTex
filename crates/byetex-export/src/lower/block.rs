@@ -352,13 +352,41 @@ pub fn block(
             stack(ctx, elem, styles, locator, out)
         })?;
     } else if let Some(elem) = child.to_packed::<RectElem>() {
-        shape(ctx, child, elem.body.get_ref(styles).as_ref(), styles, locator, out)?;
+        shape(
+            ctx,
+            child,
+            elem.body.get_ref(styles).as_ref(),
+            styles,
+            locator,
+            out,
+        )?;
     } else if let Some(elem) = child.to_packed::<SquareElem>() {
-        shape(ctx, child, elem.body.get_ref(styles).as_ref(), styles, locator, out)?;
+        shape(
+            ctx,
+            child,
+            elem.body.get_ref(styles).as_ref(),
+            styles,
+            locator,
+            out,
+        )?;
     } else if let Some(elem) = child.to_packed::<CircleElem>() {
-        shape(ctx, child, elem.body.get_ref(styles).as_ref(), styles, locator, out)?;
+        shape(
+            ctx,
+            child,
+            elem.body.get_ref(styles).as_ref(),
+            styles,
+            locator,
+            out,
+        )?;
     } else if let Some(elem) = child.to_packed::<EllipseElem>() {
-        shape(ctx, child, elem.body.get_ref(styles).as_ref(), styles, locator, out)?;
+        shape(
+            ctx,
+            child,
+            elem.body.get_ref(styles).as_ref(),
+            styles,
+            locator,
+            out,
+        )?;
     } else if let Some(elem) = child.to_packed::<HtmlElem>() {
         if let Some(body) = elem.body.get_ref(styles) {
             if super::inline::handles(body) {
@@ -561,9 +589,9 @@ fn stack(
     let mut cells = Vec::new();
     for (x, body) in bodies.into_iter().enumerate() {
         // A box with a width of its own is the cell.
-        let own = body.to_packed::<BoxElem>().is_some_and(|b| {
-            !matches!(b.width.get(styles), typst::layout::Sizing::Auto)
-        });
+        let own = body
+            .to_packed::<BoxElem>()
+            .is_some_and(|b| !matches!(b.width.get(styles), typst::layout::Sizing::Auto));
         ctx.share = if own { share } else { share / n as f64 };
         cells.push(ir::GridCell {
             x,

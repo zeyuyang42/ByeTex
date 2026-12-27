@@ -6,8 +6,8 @@ use typst::introspection::{SplitLocator, TagElem};
 use typst::layout::{BoxElem, HElem, InlineElem};
 use typst::math::EquationElem;
 use typst::model::{
-    CiteElem, CiteGroup, DirectLinkElem, EmphElem, FootnoteBody, FootnoteElem, LinkElem, ParElem,
-    ParbreakElem, QuoteElem, RefElem, StrongElem,
+    CiteElem, CiteGroup, DirectLinkElem, EmphElem, FigureElem, FootnoteBody, FootnoteElem,
+    HeadingElem, LinkElem, ParElem, ParbreakElem, QuoteElem, RefElem, StrongElem,
 };
 use typst::routines::Pair;
 use typst::text::{
@@ -79,7 +79,9 @@ pub fn inlines(ctx: &mut Ctx, pairs: &[Pair], locator: &mut SplitLocator) -> Sou
         if let Some(tag) = child.to_packed::<TagElem>() {
             ctx.tag(&tag.tag);
             if let Some(elem) = started(child) {
-                if is_semantic(elem) {
+                // `show heading: box` puts a heading into the paragraph.
+                let boxed = ctx.hold && (elem.is::<HeadingElem>() || elem.is::<FigureElem>());
+                if is_semantic(elem) || boxed {
                     if let Some(end) = elem.location().and_then(|loc| end_of(pairs, i + 1, loc)) {
                         element(ctx, elem, styles, locator, &mut out)?;
                         for (inner, _) in &pairs[i + 1..=end] {
@@ -289,10 +291,8 @@ fn hold(
     let result = super::block::block(ctx, child, styles, locator, &mut blocks);
     ctx.hold = hold;
     result?;
-    let small = |b: &crate::ir::Block| {
-        use crate::ir::Block;
-        matches!(b, Block::Par(_) | Block::Graphic(_) | Block::Align(..))
-    };
+    use crate::ir::Block;
+    let small = |b: &Block| matches!(b, Block::Par(_) | Block::Graphic(_) | Block::Align(..));
     if hold && !blocks.iter().all(small) {
         out.push(Inline::Held(blocks));
     } else {
@@ -332,7 +332,11 @@ pub fn flatten(blocks: Vec<crate::ir::Block>) -> Inlines {
                 .rows
                 .into_iter()
                 .flat_map(|r| r.cells)
-                .flat_map(|c| flatten(c.body).into_iter().chain([Inline::Text(" ".into())]))
+                .flat_map(|c| {
+                    flatten(c.body)
+                        .into_iter()
+                        .chain([Inline::Text(" ".into())])
+                })
                 .collect(),
             Block::Terms(items) => items
                 .into_iter()
