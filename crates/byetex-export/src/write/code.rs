@@ -23,21 +23,24 @@ impl Writer<'_> {
             .lines()
             .map(|l| {
                 l.chars()
-                    .map(|c| {
-                        if c == '\t' {
-                            4.0
-                        } else {
-                            super::measure::em(c).max(0.5) / 0.5
-                        }
+                    .map(|c| match c {
+                        '\t' => 4.0,
+                        c if c.is_ascii() => 1.0,
+                        c => super::measure::em(c).max(0.5) / 0.5,
                     })
                     .sum::<f64>()
             })
             .fold(0.0, f64::max);
-        let room = |size: f64| self.line_width() / (0.525 * size);
+        let page = self.page();
+        let room = |size: f64| page.line / (page.typewriter * size);
         let mut options = Vec::new();
-        let size = [(9.0, "small"), (8.0, "footnotesize"), (7.0, "scriptsize")]
-            .into_iter()
-            .find(|(size, _)| longest <= room(*size));
+        let size = [
+            (page.sizes[1], "small"),
+            (page.sizes[2], "footnotesize"),
+            (page.sizes[3], "scriptsize"),
+        ]
+        .into_iter()
+        .find(|(size, _)| longest <= room(*size));
         match size {
             Some((_, name)) => options.push(format!("fontsize=\\{name}")),
             None => {

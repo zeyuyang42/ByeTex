@@ -322,7 +322,12 @@ impl Writer<'_> {
             }
             let (name, word) = (&env.name, crate::tex::escape(&env.word));
             let base = &plan.envs[env.base].name;
-            if !env.numbered {
+            if !env.numbered && !self.takes_amsthm() {
+                out.push_str(&format!(
+                    "\\newenvironment{{{name}}}[1][]{{\\par\\medskip\\noindent\\textbf{{{word}}}%\n  \
+                     \\ifx\\relax#1\\relax\\else\\ (#1)\\fi\\textbf{{.}} }}{{\\par\\medskip}}\n"
+                ));
+            } else if !env.numbered {
                 out.push_str(&format!("\\newtheorem*{{{name}}}{{{word}}}\n"));
             } else if base != name {
                 out.push_str(&format!("\\newtheorem{{{name}}}[{base}]{{{word}}}\n"));
@@ -354,7 +359,10 @@ impl Writer<'_> {
     }
 
     pub(super) fn theorem(&mut self, theorem: &Theorem, out: &mut String) {
-        self.need("amsthm");
+        let ams = self.takes_amsthm();
+        if ams {
+            self.need("amsthm");
+        }
         let name = match &theorem.name {
             Some(name) => {
                 let name = self.inlines(name);
@@ -396,6 +404,16 @@ impl Writer<'_> {
         };
         let mut body = self.blocks(&theorem.body);
         body.truncate(body.trim_end().len());
+        if env == "proof" && !ams {
+            match self.journal.class {
+                "llncs" => body.push_str("\\qed"),
+                "mnras" | "spie" => self.define(
+                    "\\renewenvironment{proof}[1][Proof]\n  \
+                     {\\par\\noindent\\textit{#1.} }{\\hspace*{\\fill}$\\square$\\par}",
+                ),
+                _ => {}
+            }
+        }
         let gap = if matches!(theorem.body.first(), Some(Block::List(_) | Block::Terms(_))) {
             // Otherwise the first item runs on in the heading's line.
             "\\leavevmode"

@@ -171,3 +171,20 @@ fn a_small_grid_of_words_is_a_table() {
     let out = run("#grid(columns: 3, [Elle], [est], [là], [3SG], [be], [there])");
     has(&out, &["Elle & est & là \\\\\n3SG & be & there"]);
 }
+
+#[test]
+fn long_headings_break_before_a_table_takes_the_page() {
+    let out = run(
+        "#figure(table(columns: 5, stroke: none, table.header([*Threshold value*], \
+         [*Annual yield (GWh)*], [*Relative gain (%)*], [*Largest extra damage (%)*], [*Hours of downtime*]), \
+         [0], [89.2], [0.93], [0.0], [12], [3], [89.6], [1.41], [3.0], [14]), caption: [Yield.])",
+    );
+    has(
+        &out,
+        &[
+            "\\begin{table}[htbp]",
+            "\\makecell[l]{\\textbf{Threshold} \\\\ \\textbf{value}}",
+        ],
+    );
+    lacks(&out, &["{table*}", "adjustbox"]);
+}
