@@ -379,7 +379,12 @@ fn contact(front: &mut ir::Front, mut mails: Vec<String>) -> bool {
             marks: Vec::new(),
         });
     }
+    let one = mails.first().filter(|_| mails.len() == 1).cloned();
     let open = crowd.mails(mails, None);
+    for person in &mut crowd.persons {
+        // Whoever is to be contacted, if that needs saying.
+        person.author.corresponding |= one.is_some() && person.author.email == one;
+    }
     front.authors = crowd.persons.into_iter().map(|p| p.author).collect();
     open.is_empty()
 }
