@@ -128,8 +128,7 @@ pub fn close(raw: Vec<Raw>, around: Env) -> Group {
         dangling: false,
         open: false,
         after_tall: false,
-        only: None,
-        breaks: Vec::new(),
+        ..Group::default()
     }
 }
 
@@ -171,6 +170,35 @@ impl Row {
     }
 }
 
+/// `"s.t." & x` keeps its space.
+fn space_at_points(raw: &mut [Raw]) {
+    let mut points = 0;
+    for i in 0..raw.len() {
+        match raw[i] {
+            Raw::Break => points = 0,
+            Raw::Align => {
+                points += 1;
+                let next = raw[i + 1..].iter().find(|r| !matches!(r, Raw::Space));
+                let plain = next.and_then(Raw::item).is_some_and(|item| {
+                    matches!(
+                        item.class,
+                        MathClass::Normal | MathClass::Alphabetic | MathClass::Opening
+                    )
+                });
+                if points % 2 == 0 || !plain || i < 2 || !matches!(raw[i - 1], Raw::Space) {
+                    continue;
+                }
+                if let Raw::Item(item) = &mut raw[i - 2] {
+                    if let Body::Text { after, .. } = &mut item.body {
+                        *after = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Splits pieces at line breaks and alignment points.
 pub fn split(raw: Vec<Raw>, around: Env) -> Vec<Row> {
     split_cells(raw, around, false)
@@ -178,6 +206,10 @@ pub fn split(raw: Vec<Raw>, around: Env) -> Vec<Row> {
 
 /// `apart`: columns have room between them, so that no space is needed there.
 pub fn split_cells(raw: Vec<Raw>, around: Env, apart: bool) -> Vec<Row> {
+    let mut raw = raw;
+    if !apart {
+        space_at_points(&mut raw);
+    }
     let mut rows = Vec::new();
     let mut row = Row::default();
     let mut cell = Vec::new();
@@ -271,12 +303,11 @@ fn element(
         if let Spacing::Rel(rel) = elem.amount {
             let size = styles.resolve(TextElem::size);
             let em = rel.abs.resolve(styles).to_pt() / size.to_pt().max(0.1);
-            if em != 0.0 {
-                out.push(Raw::Skip {
-                    em: em as f32,
-                    weak: elem.weak.get(styles),
-                });
-            }
+            // Even a space of zero counts: it turns the automatic one off.
+            out.push(Raw::Skip {
+                em: em as f32,
+                weak: elem.weak.get(styles) && em != 0.0,
+            });
         }
     } else if elem.is::<AlignPointElem>() {
         out.push(Raw::Align);
@@ -610,7 +641,12 @@ fn single(
             && l.3 == (env(styles).size, env(styles).color)
     });
     let closed = last.is_some_and(|l| l.0 == MathClass::Closing && l.1 == (false, false));
-    let tex = if fenced || level || closed || body.len == 0 {
+    // `\mathrm{SO}` is a group already.
+    let word = body.tex.strip_prefix("\\mathrm{").is_some_and(|rest| {
+        rest.strip_suffix('}')
+            .is_some_and(|name| name.chars().all(|c| c.is_ascii_alphanumeric()))
+    });
+    let tex = if fenced || level || closed || word || body.len == 0 {
         body.tex
     } else {
         format!("{{{}}}", body.tex)
@@ -650,6 +686,12 @@ fn symbol(
         }
         let rest: Vec<char> = chars.collect();
         match character(c, &rest, styles) {
+            // Letters of other scripts, as running text has them.
+            None if c.is_alphabetic() && !matches!(c, '\u{1d400}'..='\u{1d7ff}') => {
+                let tex = format!("\\text{{{}}}", plain_words(ctx, cluster));
+                let extent = Extent::new(0.8 * scale(env(styles).size), 0.7, 0.2);
+                push(out, tex, MathClass::Alphabetic, styles, extent);
+            }
             Some(item) => out.push(Raw::Item(Box::new(item))),
             None => {
                 let content = SymbolElem::packed(ecow::EcoString::from(cluster));
@@ -1368,6 +1410,7 @@ fn attach(
             }
         }
         item = scripts(ctx, item, slots, primes, locator, styles)?;
+        item.spaced = false;
     }
     out.push(Raw::Item(Box::new(item)));
     Ok(())
@@ -1660,6 +1703,10 @@ pub fn fenced(
         let body = finish(raw, here);
         let extent = Extent::new(body.extent.width + 3.5, 0.75, 0.25);
         let tex = format!("\\pmod{{{}}}", body.tex);
+        // It brings its own space.
+        while matches!(out.last(), Some(Raw::Space | Raw::Skip { .. })) {
+            out.pop();
+        }
         out.push(Raw::Space);
         push(out, tex, MathClass::Alphabetic, styles, extent);
         out.extend(tail);
@@ -1705,7 +1752,9 @@ pub fn fenced(
         return;
     }
 
-    if !auto || rows {
+    // `\left … \right` would hold a long part of a sentence together.
+    let long = here.size == MathSize::Text && inner.width > 6.0;
+    if !auto || rows || long {
         // A fixed size, or brackets that open and close on different rows.
         let big = big(asked / unit);
         let command = |which: &str| big.map_or(String::new(), |b| format!("{b}{which}"));
@@ -1743,11 +1792,15 @@ pub fn fenced(
         return;
     }
 
-    for piece in &mut raw {
+    let gaps = middle_gaps(&raw);
+    for (piece, (before, after)) in raw.iter_mut().zip(gaps) {
         let tex = tex_of(piece);
         if let (Raw::Item(item), Some(tex)) = (&mut *piece, tex) {
             if item.middle {
-                item.body = Body::Tex(format!("\\;\\middle{tex}\\;"));
+                let gap = |on: bool| if on { "\\;" } else { "" };
+                item.body = Body::Tex(format!("{}\\middle{tex}{}", gap(before), gap(after)));
+                item.class = MathClass::Opening;
+                item.rclass = MathClass::Opening;
                 item.symbol = None;
                 item.middle = false;
             }
@@ -1784,6 +1837,22 @@ fn big(size: f32) -> Option<&'static str> {
 }
 
 /// Brackets at their normal size, as separate pieces.
+/// Whether Typst leaves room before and after each `mid(…)`. Bra-kets switch
+/// it off with a space of zero.
+fn middle_gaps(raw: &[Raw]) -> Vec<(bool, bool)> {
+    let room = |piece: Option<&Raw>| match piece {
+        Some(Raw::Item(item)) => !item.middle,
+        Some(Raw::Space) => true,
+        _ => false,
+    };
+    (0..raw.len())
+        .map(|i| {
+            let before = i.checked_sub(1).and_then(|j| raw.get(j));
+            (room(before), room(raw.get(i + 1)))
+        })
+        .collect()
+}
+
 fn flat(open: Option<Raw>, mut raw: Vec<Raw>, shut: Option<Raw>, out: &mut Out) {
     let symbol = |r: &Option<Raw>| r.as_ref().and_then(Raw::item).and_then(|i| i.symbol);
     let bar = |c: Option<char>| match c {
@@ -1833,15 +1902,20 @@ fn flat(open: Option<Raw>, mut raw: Vec<Raw>, shut: Option<Raw>, out: &mut Out) 
     let paired = symbol(&open).is_some();
     out.extend(side(open, true));
 
-    for piece in &mut raw {
-        if let Raw::Item(item) = piece {
-            if item.middle {
-                item.body = Body::Tex("\\mid".into());
-                item.class = MathClass::Relation;
-                item.rclass = MathClass::Relation;
-                item.symbol = None;
-            }
+    let gaps = middle_gaps(&raw);
+    for (piece, gaps) in raw.iter_mut().zip(gaps) {
+        let Raw::Item(item) = piece else { continue };
+        if !item.middle || gaps != (true, true) {
+            continue;
         }
+        item.body = Body::Tex(match item.symbol {
+            Some('|') => "\\mid".into(),
+            Some('‖') => "\\parallel".into(),
+            _ => format!("\\mathrel{{{}}}", item.tex()),
+        });
+        item.class = MathClass::Relation;
+        item.rclass = MathClass::Relation;
+        item.symbol = None;
     }
     if paired {
         separators(&mut raw);

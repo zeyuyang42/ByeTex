@@ -94,7 +94,7 @@ fn brackets_grow_only_where_typst_stretches_them() {
             ("(x_i^2)", "(x_i^2)"),
             ("[0, 1)", "[0, 1)"),
             ("{x | x > 0}", "\\{x \\mid x > 0\\}"),
-            ("\"KL\"(p || q)", "\\mathrm{KL}(p \\parallel q)"),
+            ("\"KL\"(p || q)", "\\operatorname{KL}(p \\parallel q)"),
             ("P(x|y)", "P(x|y)"),
             ("abs(x)", "|x|"),
             ("norm(x)_2", "\\|x\\|_2"),
@@ -180,7 +180,7 @@ fn text_in_formulas() {
             ("x \"if\" y", "x \\text{ if } y"),
             ("x_\"max\"", "x_{\\mathrm{max}}"),
             ("5 \"kg\"", "5 \\text{ kg}"),
-            ("#[some *bold* words]", "\\text{some \\textbf{bold} words}"),
+            ("#[some *bold* words]", "some \\textbf{bold} words"),
             (
                 "text(fill: #red, x) + 1",
                 "\\textcolor[HTML]{FF4136}{x} + 1",
@@ -325,6 +325,95 @@ fn everywhere_in_a_paper() {
     ] {
         assert!(tex.contains(needle), "missing {needle}\n{tex}");
     }
+}
+
+/// The body of a paper for another journal.
+fn journal(name: &str, journal: &str, source: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("byetex-math-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("paper.typ");
+    std::fs::write(&path, source).unwrap();
+    let options = Options {
+        journal: journal.into(),
+        ..Options::default()
+    };
+    let out = export(&path, &options);
+    let _ = std::fs::remove_dir_all(&dir);
+    out.unwrap().tex
+}
+
+#[test]
+fn bra_kets_stay_close() {
+    let source = "#let ketbra(a, b) = $ lr(|#a#h(0pt)mid(chevron.r#h(0pt)chevron.l)#h(0pt)#b|) $\n\
+         #let braket(a, b) = $ lr(chevron.l #a#h(0pt)mid(|)#h(0pt)#b chevron.r) $\n\
+         QQ $ketbra(psi, psi)$ QQ $braket(a, b)$ QQ $lr({x mid(|) x > 0})$ QQ";
+    let tex = body("ket", source);
+    assert!(tex.contains("$|\\psi \\rangle \\langle \\psi|$"), "{tex}");
+    assert!(tex.contains("$\\langle a | b \\rangle$"), "{tex}");
+    assert!(tex.contains("$\\{x \\mid x > 0\\}$"), "{tex}");
+}
+
+#[test]
+fn chemistry_and_functions() {
+    check(
+        "chemistry",
+        &[
+            (
+                "upright(C O_2 + H_2 O)",
+                "\\mathrm{CO}_2 + \\mathrm{H}_2 \\mathrm{O}",
+            ),
+            ("upright(B a S O)_4", "\\mathrm{BaSO}_4"),
+            ("\"SL\"_2 (ZZ)", "\\mathrm{SL}_2(\\mathbb{Z})"),
+            ("D = tau \"diag\"(x)", "D = \\tau \\operatorname{diag}(x)"),
+            ("Gamma tack.r e : A -> B", "\\Gamma \\vdash e : A \\to B"),
+            ("a equiv b quad (mod p)", "a \\equiv b \\pmod{p}"),
+            ("bb(k) bb(b)", "\\Bbbk \\mathbbm{b}"),
+        ],
+    );
+}
+
+#[test]
+fn long_inline_formulas_can_break() {
+    let long = "QQ $D = \"diag\"(gamma_1^2 lambda_1^2, dots, gamma_J^2 lambda_J^2, 0,91)$ QQ \
+         $K = 0.0869 thin \"mPa s\" thin \"cm\"^3 thin \"g\"^(-1) thin \"s\"^(-1)$ QQ \
+         $x > 0 \"for all large enough\" n$ QQ $(a, b, c)$ QQ";
+    let tex = body("long-inline", long);
+    assert!(tex.contains(", \\allowbreak"), "{tex}");
+    assert!(tex.contains("0,91"), "{tex}");
+    assert!(
+        tex.contains("\\allowbreak\\mathrm") || tex.contains("\\allowbreak\\text"),
+        "{tex}"
+    );
+    assert!(tex.contains("$x > 0$ for all large enough $n$"), "{tex}");
+    assert!(tex.contains("$(a, b, c)$"), "{tex}");
+}
+
+#[test]
+fn words_stay_upright_in_italic_theorems() {
+    let source = "#figure(kind: \"theorem\", supplement: [Theorem], numbering: \"1\", \
+         [Then $x > 0 \"if\" y$ holds.])\n\nThen $x > 0 \"if\" z$.";
+    let tex = body("upright", source);
+    if tex.contains("\\begin{theorem}") {
+        assert!(tex.contains("\\textup{ if } y"), "{tex}");
+    }
+    assert!(tex.contains("\\text{ if } z"), "{tex}");
+}
+
+#[test]
+fn arrows_over_vectors_in_llncs() {
+    let tex = journal("orivec", "lncs", "= A\n\nWe see $arrow(E)$ here.");
+    assert!(tex.contains("orivec"), "{tex}");
+}
+
+#[test]
+fn other_scripts_in_formulas() {
+    let tex = body(
+        "scripts2",
+        "= A\n\nHere $x_\"сумма\" + \"最大\"$ and −1,62 are.",
+    );
+    assert!(tex.contains("\\foreignlanguage{russian}{сумма}"), "{tex}");
+    assert!(tex.contains("\\text{最大}"), "{tex}");
+    assert!(tex.contains("$-1{,}62$"), "{tex}");
 }
 
 #[test]

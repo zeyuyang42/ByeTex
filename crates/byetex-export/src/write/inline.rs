@@ -246,7 +246,11 @@ impl Writer<'_> {
             }
             Inline::NoBreakSpace => out.push('~'),
             Inline::Strong(b) => self.wrap("textbf", b, before, out),
-            Inline::Emph(b) => self.wrap("emph", b, before, out),
+            Inline::Emph(b) => {
+                let around = std::mem::replace(&mut self.italic, true);
+                self.wrap("emph", b, before, out);
+                self.italic = around;
+            }
             Inline::SmallCaps(b) => self.wrap("textsc", b, before, out),
             Inline::Underline(b) => self.wrap("underline", b, before, out),
             Inline::Strike(b) => {
@@ -295,13 +299,13 @@ impl Writer<'_> {
             // `$$` would open a display.
             Inline::Math(tex) if tex.trim().is_empty() => {}
             Inline::Math(math) => {
-                let math = &self.math(math);
-                if !math.trim().is_empty() {
+                let math = &self.inline_math(math);
+                if !math.is_empty() {
                     // `$$` would open a display.
-                    if out.ends_with('$') && !out.ends_with("\\$") {
+                    if math.starts_with('$') && out.ends_with('$') && !out.ends_with("\\$") {
                         out.push_str("{}");
                     }
-                    out.push_str(&format!("${math}$"));
+                    out.push_str(math);
                 }
             }
             Inline::Ref(r) => self.reference(r, before, out),
@@ -782,5 +786,5 @@ fn looks_like_url(text: &str) -> bool {
 /// first half of a chemical formula. TeX would not break it.
 fn is_long_formula(out: &str) -> bool {
     let word = out.rsplit([' ', '\n']).next().unwrap_or_default();
-    word.len() > 60 && word.ends_with('}') && word.matches("\\textsubscript").count() > 1
+    word.len() > 40 && word.ends_with('}') && word.matches("\\textsubscript").count() > 1
 }

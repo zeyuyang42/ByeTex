@@ -691,10 +691,11 @@ pub fn escape(text: &str) -> String {
                 while !glued && chars.get(i + 1).is_some_and(char::is_ascii_digit) {
                     i += 1;
                     t.math(&chars[i].to_string());
-                    let point = chars.get(i + 1).filter(|c| **c == '.');
+                    let point = chars.get(i + 1).filter(|c| matches!(c, '.' | ','));
                     if point.is_some() && chars.get(i + 2).is_some_and(char::is_ascii_digit) {
                         i += 1;
-                        t.math(".");
+                        // In maths, a plain comma has a gap after it.
+                        t.math(if chars[i] == ',' { "{,}" } else { "." });
                     }
                 }
             }

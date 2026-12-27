@@ -199,7 +199,8 @@ fn letter(c: char, style: MathStyle) -> Option<Letter> {
             DoubleStruck | DoubleStruckItalic => match c {
                 'k' => make(Alphabet::Default, false, "\\Bbbk"),
                 '1' => make(Alphabet::BbOne, false, "1"),
-                _ if digit || small => None,
+                _ if small => make(Alphabet::BbOne, false, &s),
+                _ if digit => None,
                 _ => make(Alphabet::Bb, false, &s),
             },
             _ if digit => make(Alphabet::Default, false, &s),
@@ -621,7 +622,8 @@ const SYMBOLS: &[(char, &str)] = &[
     ('⧫', "\\blacklozenge"),
     ('⋄', "\\diamond"),
     ('★', "\\bigstar"),
-    ('△', "\\triangle"),
+    // A binary sign, unlike `\triangle`.
+    ('△', "\\bigtriangleup"),
     ('▵', "\\vartriangle"),
     ('▽', "\\bigtriangledown"),
     ('▿', "\\triangledown"),

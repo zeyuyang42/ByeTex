@@ -413,7 +413,11 @@ impl Writer<'_> {
                 None => (theorem.kind.clone(), Fix::None),
             }
         };
+        let kind = theorem.kind.as_str();
+        let italic = kind != "proof" && style(kind) < if ams { 1 } else { 2 };
+        let around = std::mem::replace(&mut self.italic, italic);
         let mut body = self.blocks(&theorem.body);
+        self.italic = around;
         body.truncate(body.trim_end().len());
         if env == "proof" && !ams {
             match self.journal.class {
