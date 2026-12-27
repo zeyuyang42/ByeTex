@@ -123,8 +123,8 @@ pub fn article(w: &mut Writer) -> String {
     let funding = parts::funding_thanks(w);
     // Its own copy for the PDF's data chokes on commands.
     let bare = if w.journal.class == "tufte-handout" && title.contains(['\\', '$']) {
-        let words = parts::text_of(&front.title);
-        format!("[{{{}}}]", w.text(&words))
+        let words = w.text(&parts::text_of(&front.title));
+        format!("[{{{}}}]", w.keep_case(words))
     } else {
         String::new()
     };

@@ -557,3 +557,11 @@ fn asce_name_tag_fits_the_foot() {
         "{tex}"
     );
 }
+
+#[test]
+fn tufte_running_head_keeps_chinese_whole() {
+    let paper =
+        "#align(center)[#text(18pt)[*Beetles in 里山 (_satoyama_) woods*]\n\nJane Roe]\n= One\nText.";
+    let tex = exported("tufte", &[("p.typ", paper)]);
+    assert!(tex.contains("[{Beetles in \\NoCaseChange{里山}"), "{tex}");
+}
