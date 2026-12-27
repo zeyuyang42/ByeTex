@@ -74,11 +74,8 @@ fn aiaa(w: &mut Writer) -> String {
             .iter()
             .map(|&i| w.affiliation(i))
             .collect();
-        if !places.is_empty() {
-            block.push_str(&format!(
-                "\\\\\n  {{\\normalsize\\itshape {}}}",
-                places.join(";\\\\\n  ")
-            ));
+        for place in places {
+            block.push_str(&format!("\\\\\n  {{\\normalsize\\itshape {place}}}"));
         }
         blocks.push(block);
     }
@@ -143,9 +140,7 @@ fn spie(w: &mut Writer) -> String {
     let title = parts::title(w);
     if !title.is_ascii() {
         // The class's own title font has no accented letters.
-        w.setup.push(
-            "\\renewcommand{\\titlefont}{\\fontsize{16pt}{19.2pt}\\selectfont\\bfseries}".into(),
-        );
+        w.setup.push("\\renewcommand{\\settitlefont}{}".into());
     }
     out.push_str(&format!("\\title{{{title}}}\n"));
     let names: Vec<String> = front
