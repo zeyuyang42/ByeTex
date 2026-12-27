@@ -283,6 +283,14 @@ impl Writer<'_> {
                  fonts for them. A journal will want such a paper in XeLaTeX or LuaLaTeX.",
             );
         }
+        // The fonts have one letter for both, named after the Icelandic one.
+        let has = |list: &[&str]| texts.iter().any(|t| list.iter().any(|c| t.contains(c)));
+        if has(&["Đ", "\\DJ"]) && !has(&["Ð", "\\DH"]) {
+            self.setup.push(
+                "\\ifdefined\\pdfglyphtounicode\\pdfglyphtounicode{Eth}{0110}\\fi % Đ stays Đ when copied"
+                    .into(),
+            );
+        }
         if extras.lines.iter().any(|l| l.contains("\\glyphpicture{")) {
             self.used_assets.extend(glyphs.map(|g| g.asset));
             self.warn(

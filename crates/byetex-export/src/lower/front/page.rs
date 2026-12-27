@@ -139,6 +139,18 @@ impl Lines {
                     }
                 }
                 for line in text::split(body, &|_| false, true) {
+                    if let Some(parts) = person_row(&line) {
+                        let outer = self.cell;
+                        self.next_cell += 1;
+                        self.par += 1;
+                        self.cell = Some(self.next_cell);
+                        for part in parts {
+                            self.line(part, None, top, from_body, centered, runs);
+                        }
+                        self.cell = outer;
+                        self.par += 1;
+                        continue;
+                    }
                     for (n, part) in split_leads(line).into_iter().flat_map(split_roles).enumerate()
                     {
                         let len = self.items.len();
@@ -434,6 +446,25 @@ fn split_leads(line: Inlines) -> Vec<Inlines> {
         }
     }
     parts
+}
+
+/// `Ann Bee · North College · ann@x.org`: somebody and all about him.
+fn person_row(line: &Inlines) -> Option<Vec<Inlines>> {
+    const MARKS: &[char] = &['·', '|', '•'];
+    if !plain(line).contains(MARKS) {
+        return None;
+    }
+    let parts: Vec<Inlines> = text::split(line, &|c| MARKS.contains(&c), false)
+        .into_iter()
+        .map(|p| text::trim(p, &[]))
+        .filter(|p| !text::is_blank(p))
+        .collect();
+    let (first, rest) = parts.split_first()?;
+    let one = people::persons(first);
+    let named = matches!(one.as_slice(), [p] if words::is_name(&p.author.name));
+    let about = rest.iter().map(|p| plain(p)).any(|t| words::is_place(&t) || t.contains('@'));
+    let short = parts.iter().all(|p| tokens(&plain(p)).len() <= 16);
+    (named && about && short).then_some(parts)
 }
 
 /// Cuts `Contact: A. Bee · Manuscript of 21 April · 2,140 words`, where each
@@ -855,7 +886,18 @@ fn counted(body: &Inlines) -> Option<Inlines> {
         let mark = Inline::Super(vec![Inline::Text((next - 1).to_string())]);
         let (at, from) = end.unwrap_or((after.len(), after.len()));
         out.push(mark);
-        out.push(Inline::Text(after[..at].to_string()));
+        // `3 South College. * Corresponding author`
+        let mut part = &after[..at];
+        while let Some((i, c)) = part.char_indices().skip(1).find(|(i, c)| {
+            people::is_symbol_char(*c)
+                && part[..*i].trim_end().ends_with(['.', ',', ';'])
+                && part[*i + c.len_utf8()..].trim_start().starts_with(char::is_alphabetic)
+        }) {
+            out.push(Inline::Text(part[..i].trim_end().to_string()));
+            out.push(Inline::Super(vec![Inline::Text(c.to_string())]));
+            part = &part[i + c.len_utf8()..];
+        }
+        out.push(Inline::Text(part.to_string()));
         rest = &after[from..];
         if rest.is_empty() {
             break;
@@ -1109,7 +1151,9 @@ pub fn marked(
     // A mark that only leads to an address says whom to write to.
     let corr = words::says_corresponding(&bare)
         || only && people::is_symbol(&mark) && who.len() < people.persons.len().max(2);
-    let status = words::is_status(&bare);
+    // `³ A list of members is at the end of the paper` tells no address.
+    let told = !words::is_place(&bare) && words::is_plain_talk(&bare) && tokens(&bare).len() > 4;
+    let status = words::is_status(&bare) || told;
     if corr || equal || status || people::is_symbol(&mark) && !words::is_place(&bare) {
         for &i in &who {
             people.persons[i].author.corresponding |= corr;

@@ -1100,3 +1100,67 @@ fn summaries_in_many_languages() {
         assert_eq!(names(&p.front), ["Đặng Thị Ánh"]);
     }
 }
+
+#[test]
+fn a_town_on_its_own_line_is_no_second_address() {
+    let template = "#let paper(title: none, authors: (), body) = {\n\
+        align(center)[#text(17pt, strong(title))\n\n#grid(columns: authors.len(), column-gutter: 20pt,\n\
+        ..authors.map(a => [*#a.name* \\ #a.house \\ #a.town \\ #a.mail]))]\n body }";
+    let text = "#import \"template.typ\": paper\n#show: paper.with(title: [A Fine Title], authors: (\n\
+        (name: \"Ann Bee\", house: \"North University\", town: \"Oslo, Norway\", mail: \"ann@north.org\"),\n\
+        (name: \"Cid Dee\", house: \"South College\", town: \"Lyon, France\", mail: \"cid@south.org\")))\n= One\nText.";
+    let p = with_template(template, text);
+    assert_eq!(homes(&p, 0), ["North University, Oslo, Norway"]);
+    assert_eq!(homes(&p, 1), ["South College, Lyon, France"]);
+}
+
+#[test]
+fn a_sentence_says_who_works_where() {
+    let p = one("#set page(columns: 2)\n#place(top, scope: \"parent\", float: true)[#align(center)[#text(20pt)[A Fine Title]\n\n\
+         Ann Bee, Cid Dee, and Eve Fox]]\n#place(bottom, float: true)[#text(8pt)[\n\
+         A. Bee and C. Dee are with the Department of Toast, North University, Oslo, Norway (e-mail: bee\\@north.org; dee\\@north.org).\n\n\
+         E. Fox is with South College, Lyon, France.]]\n_Abstract_---We show something short here.\n= Introduction\nText.");
+    let toast = "Department of Toast, North University, Oslo, Norway";
+    assert_eq!(homes(&p, 0), [toast]);
+    assert_eq!(homes(&p, 1), [toast]);
+    assert_eq!(homes(&p, 2), ["South College, Lyon, France"]);
+    assert_eq!(p.front.authors[1].email.as_deref(), Some("dee@north.org"));
+}
+
+#[test]
+fn notes_that_are_never_printed_stay_out() {
+    let template = "#let paper(title: none, authors: (), funding: none, body) = {\n\
+        align(center)[#text(17pt, strong(title))\n\n#authors.join(\", \")]\n body }";
+    let text = "#import \"template.typ\": paper\n#show: paper.with(title: [A Fine Title], authors: (\"Ann Bee\", \"Cid Dee\"),\n\
+        funding: [Paid by the Secret Toast Fund under grant 7.])\n= One\nText.";
+    let p = with_template(template, text);
+    let tex = byetex_export::write::write(&p, find("ieee").unwrap());
+    let tex = format!("{:?}{tex:?}", p.front);
+    assert!(!tex.contains("Secret Toast"), "{tex}");
+}
+
+#[test]
+fn a_history_in_the_words_of_the_journal() {
+    use byetex_export::ir::Stage::{Accepted, Published, Received, Revised};
+    let p = one("#align(center)[#text(17pt)[*A Fine Title*]\n\nAnn Bee]\n\n#text(8pt)[_Article history:_ \\\n\
+         Received 14 October 2025 \\ Received in revised form 9 January 2026 \\ Accepted 2 February 2026 \\\n\
+         Available online 11 February 2026]\n\n*Abstract.* We show something short here.\n\n= One\nText.");
+    let steps: Vec<_> = p.front.history.iter().map(|h| (h.stage, h.date.as_str())).collect();
+    assert_eq!(
+        steps,
+        [
+            (Received, "14 October 2025"),
+            (Revised, "9 January 2026"),
+            (Accepted, "2 February 2026"),
+            (Published, "11 February 2026"),
+        ]
+    );
+    assert_eq!(said(&p.body), "One\nText.\n");
+}
+
+#[test]
+fn authors_removed_for_review_are_no_thanks() {
+    let p = one("#align(center)[#text(17pt)[*A Fine Title*]\n\n[Author names removed for peer review]]\n\n\
+         *Abstract.* We show something short here.\n\n= One\nText.");
+    assert!(p.front.thanks.is_empty(), "{:?}", p.front.thanks);
+}

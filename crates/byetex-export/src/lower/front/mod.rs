@@ -296,6 +296,17 @@ pub fn resolve(
         }
     }
 
+    // Lines of a table that the page helped to read.
+    let known = front_texts(&front);
+    let equal = front.authors.iter().any(|a| a.equal_contribution);
+    let writes = front.authors.iter().any(|a| a.corresponding);
+    front.unplaced.retain(|line| {
+        let text = plain(line);
+        let words = text::words(line);
+        coverage(&words, &known) < words.len()
+            && !(equal && words::says_equal(&text) || writes && words::says_corresponding(&text))
+    });
+
     let kept = leftovers(&mut front, &mut items, &reading, &told, by_template);
     for line in std::mem::take(&mut front.unplaced) {
         if !old_text(&mut front, &line) {
@@ -307,6 +318,7 @@ pub fn resolve(
         .flatten()
         .map(all_text)
         .collect();
+    lost(&mut front, &items[..start], &kept, &all);
     let printed = front_texts(&front);
     all.extend(printed.iter().map(|words| words.concat()));
     for line in layout.others(&all) {
@@ -741,6 +753,43 @@ pub fn coverage(words: &[String], texts: &[Vec<String>]) -> usize {
     found
 }
 
+/// Lines that were read, but of which more than a word is nowhere now: they
+/// stay as comments, because no word of the title page may get lost.
+fn lost(front: &mut ir::Front, items: &[Item], kept: &[Block], body: &[String]) {
+    let mut bag: std::collections::HashSet<String> = front_texts(front).into_iter().flatten().collect();
+    bag.extend(front.unplaced.iter().flat_map(|l| text::words(l)));
+    bag.extend(kept.iter().flat_map(text::block_words));
+    for step in &front.history {
+        bag.extend(tokens(&step.word));
+    }
+    if let Some(e) = &front.event {
+        bag.extend([&e.year, &e.doi, &e.isbn, &e.journal].into_iter().flat_map(|t| tokens(t)));
+    }
+    let all = bag.iter().map(String::as_str).collect::<Vec<_>>().join(" ");
+    for item in items.iter().filter(|i| i.used && i.line().is_some()) {
+        let line = item.text();
+        if words::lead(&line).is_some() || words::head(&line).is_some() {
+            continue;
+        }
+        let words = tokens(&line);
+        let missing: Vec<&String> = words
+            .iter()
+            .filter(|w| w.chars().count() > 2 || w.parse::<u32>().is_ok_and(|n| n > 9))
+            .filter(|w| !words::FILLER.contains(&w.as_str()) && !bag.contains(*w))
+            .filter(|w| !all.contains(w.as_str()))
+            .collect();
+        let equal = words::says_equal(&line) || words::says_corresponding(&line);
+        let few = if equal { 3 } else { 1 };
+        if missing.len() > few {
+            let joined = words.concat();
+            if body.iter().any(|b| tokens(b).concat().contains(&joined)) {
+                continue;
+            }
+            aside(front, &squeeze(&line));
+        }
+    }
+}
+
 /// Every text in the front matter, as words.
 fn front_texts(front: &ir::Front) -> Vec<Vec<String>> {
     let mut out: Vec<Vec<String>> = Vec::new();
@@ -970,7 +1019,8 @@ fn signature(
             let Some(line) = i.line() else { return false };
             let text = i.text();
             let mail = text.contains('@');
-            let here = words::is_place(&text)
+            // `Let G be a group.` is no address.
+            let here = words::is_place(&text) && !words::is_plain_talk(&text)
                 || words::is_street(&text)
                 || tags::ends_in_country(&text);
             place |= here;

@@ -158,7 +158,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
     let short_count = items.iter().filter(|i| ordinary(i)).count();
     // Without sections below, every sentence may be the paper's own.
     let plain_count = if known.closed { long_count } else { short_count };
-    items
+    let mut looks: Vec<Look> = items
         .iter()
         .enumerate()
         .map(|(at, item)| {
@@ -272,7 +272,36 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 count,
             }
         })
-        .collect()
+        .collect();
+    beside(items, &mut looks);
+    looks
+}
+
+/// Cells next to each other are built alike: where the others have their
+/// place of work, `INRAE Dijon` is one, too.
+fn beside(items: &[Item], looks: &mut [Look]) {
+    let mut cells: Vec<Vec<usize>> = Vec::new();
+    for (at, item) in items.iter().enumerate() {
+        if item.cell.is_none() || item.line().is_none() {
+            continue;
+        }
+        match cells.last_mut() {
+            Some(cell) if cell.last().is_some_and(|&b| items[b].cell == item.cell) => cell.push(at),
+            _ => cells.push(vec![at]),
+        }
+    }
+    for cell in &cells {
+        for (n, &at) in cell.iter().enumerate().skip(1) {
+            let others = cells.iter().filter(|c| c.len() == cell.len() && c[0] != cell[0]);
+            let others: Vec<usize> = others.map(|c| c[n]).collect();
+            let places = others.iter().filter(|&&o| looks[o].place).count();
+            let named = looks[cell[0]].names > 0.9;
+            if named && looks[at].names > 0.5 && !looks[at].place && places * 2 > others.len() {
+                looks[at].place = true;
+                looks[at].names = 0.0;
+            }
+        }
+    }
 }
 
 /// `**Methods.** We …`, `METHODS`: only words that are set apart.
@@ -769,6 +798,12 @@ fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 
         (_, Subtitle) => -12.0,
         // Text goes on under its heading.
         (Abstract, Abstract) if headed || lb.part => 0.0,
+        // A summary in bold, and the paper under it without a heading.
+        (Abstract, Abstract)
+            if la.count >= 12 && la.lead.is_none() && set_off(a) && lb.plain > 0 && !near =>
+        {
+            -8.0
+        }
         (Abstract, Abstract) => {
             if near || la.lead.is_some_and(|(_, bare)| bare) {
                 4.0

@@ -973,3 +973,25 @@ pub fn letter(index: usize) -> String {
         _ => (index + 1).to_string(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_get_short() {
+        for (name, mail, short) in [
+            ("Ann Bee, MD, PhD", None, "A. Bee"),
+            ("Prof. Dr.-Ing. Hannelore von der Aue", None, "H. von der Aue"),
+            ("Mary-Beth St. Clair, Sr.", None, "M.-B. St. Clair Sr."),
+            ("Cassius P. Underhill III", None, "C. P. Underhill III"),
+            ("Máire Ó Cinnéide", None, "M. Ó Cinnéide"),
+            ("Pilar Agüero y Sáenz", None, "P. Agüero y Sáenz"),
+            ("Íñigo Echegoyen Larrañaga", Some("i.echegoyen@x.org"), "Í. Echegoyen Larrañaga"),
+            ("沈 若溪 (SHEN Ruoxi)", None, "沈若溪"),
+            ("the Toast Consortium", None, "the Toast Consortium"),
+        ] {
+            assert_eq!(initials_with(name, mail), short, "{name}");
+        }
+    }
+}

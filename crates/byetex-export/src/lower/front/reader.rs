@@ -239,6 +239,18 @@ pub fn read(
         }
     }
 
+    // Above an abstract with its word, a line or two without one are none:
+    // `Student paper for the course Statics II, supervised by Eve Fox`.
+    if let Some(first) = tags[..start].iter().position(|t| *t == Tag::Abstract) {
+        let headed = (first..start).find(|&i| tags[i] == Tag::Abstract && opens(&items[i]));
+        let run = headed.map_or(first..first, |end| first..end);
+        let words: usize = run.clone().map(|i| looks[i].count).sum();
+        let plain = run.clone().all(|i| tags[i] == Tag::Abstract && !looks[i].part);
+        if words < 40 && plain {
+            tags[run].fill(Tag::Label);
+        }
+    }
+
     let above = titles_above(items, &mut tags, start);
     if std::env::var_os("BYETEX_TAGS").is_some() { // DEBUG
         for (i, item) in items.iter().enumerate() { // DEBUG
@@ -259,6 +271,14 @@ pub fn read(
     let subtitle: Vec<usize> = first_run(&tags, items, Tag::Subtitle);
     if front.title.is_empty() {
         front.title = joined(items, &title);
+        // `Title: Cooking Rice` in a table of the paper's data.
+        let line = plain(&front.title);
+        let word = line.split(':').next().unwrap_or_default();
+        let label = ["title", "titel", "titre", "título", "titolo", "название", "tytuł", "tittel"];
+        if word.len() < line.len() && label.contains(&word.trim().to_lowercase().as_str()) {
+            page::cut_start(&mut front.title, word.len() + 1);
+            text::trim_start(&mut front.title, &[]);
+        }
     }
     if front.subtitle.is_empty() && !title.is_empty() {
         let line = text::unstyled(joined(items, &subtitle));
@@ -1162,6 +1182,10 @@ fn place(
             return true;
         }
     }
+    if words::is_phone(&line) && !words::is_place(&line) {
+        people.asides.push(line);
+        return true;
+    }
     // A town or street below the organisation.
     let goes_on = open
         .as_ref()
@@ -1347,8 +1371,81 @@ fn remark(
     true
 }
 
+/// Addresses without names, each with the e-mail that says whose it is, as
+/// the AMS prints them. Returns whether all of them found somebody.
+fn addressed(front: &mut ir::Front, items: &mut [Item]) -> bool {
+    let mut blocks: Vec<(Vec<String>, Vec<String>)> = Vec::new();
+    for item in items.iter() {
+        let Some(line) = item.line() else { continue };
+        let (mails, rest) = page::line_mails(&line.body);
+        let rest = squeeze(&rest);
+        let rest = rest.trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ':' | '.'));
+        let place = !rest.is_empty() && !people::only_filler(rest);
+        if place && !words::is_place(rest) && !words::is_street(rest) && !tags::ends_in_country(rest) {
+            return false;
+        }
+        // An address after an e-mail is the next one's.
+        if place && blocks.last().is_none_or(|(_, m)| !m.is_empty()) {
+            blocks.push((Vec::new(), Vec::new()));
+        }
+        let Some((places, list)) = blocks.last_mut() else {
+            return false;
+        };
+        if place {
+            places.push(rest.to_string());
+        }
+        list.extend(mails);
+    }
+    let mut found = Vec::new();
+    for (at, (_, mails)) in blocks.iter().enumerate() {
+        let mut probe = People::default();
+        for author in &front.authors {
+            let author = ir::Author {
+                email: None,
+                ..author.clone()
+            };
+            probe.persons.push(people::Person {
+                author,
+                ..Default::default()
+            });
+        }
+        if front.authors.len() > 1 {
+            probe.mails(mails.clone(), None);
+        }
+        let who = probe.persons.into_iter().map(|p| p.author.email).enumerate();
+        let mut who: Vec<(usize, Option<String>)> = who.filter(|(_, m)| m.is_some()).collect();
+        if who.is_empty() && blocks.len() == front.authors.len() {
+            who.push((at, mails.first().cloned()));
+        }
+        if who.is_empty() || who.len() < mails.len() {
+            return false;
+        }
+        found.push(who);
+    }
+    if found.is_empty() {
+        return false;
+    }
+    let mut people = People::default();
+    for ((places, _), who) in blocks.into_iter().zip(found) {
+        let a = people.affiliation(words::affiliation(&places.join(", ")), Vec::new());
+        for (i, mail) in who {
+            let author = &mut front.authors[i];
+            author.email = author.email.take().or(mail);
+            if !author.affiliations.contains(&a) {
+                author.affiliations.push(a);
+            }
+        }
+    }
+    front.affiliations = people.affiliations;
+    items.iter_mut().for_each(|i| i.used = true);
+    true
+}
+
 /// Reads the lines below the text that tell who wrote it.
 pub fn people_at_end(front: &mut ir::Front, items: &mut [Item], known: &Known) {
+    if addressed(front, items) {
+        return;
+    }
     let looks = tags::looks(items, known);
     let tags: Vec<Tag> = looks
         .iter()
@@ -1416,7 +1513,21 @@ fn merge(front: &mut ir::Front, mut people: People, linked: bool) {
             whole(&told) == whole(&page) && page.len() <= told.len() && houses <= page.len()
         })
     };
-    let take = sure && !people.affiliations.is_empty() && (!linked || one_address());
+    // The template's fields were read in part: a town without its house.
+    let more_said = || {
+        !front.affiliations.is_empty()
+            && front.authors.iter().zip(&people.persons).all(|(a, p)| {
+                let told = lines(&front.affiliations, &a.affiliations).join(", ");
+                let page = lines(&people.affiliations, &p.author.affiliations).join(", ");
+                fold_words(&page).contains(&fold_words(&told))
+                    && !words::is_place(&told)
+                    && words::is_place(&page)
+            })
+    };
+    // Better all addresses for everybody than none at all.
+    let take = (sure || front.affiliations.is_empty())
+        && !people.affiliations.is_empty()
+        && (!linked || one_address() || more_said());
     if take {
         front.affiliations = std::mem::take(&mut people.affiliations);
         front.unplaced.clear();

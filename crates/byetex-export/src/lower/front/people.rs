@@ -378,10 +378,36 @@ pub fn refers(text: &str, name: &str) -> bool {
         })
 }
 
+/// `Ann Bee (North College, UK), Cid Dee (South College)`
+fn bracketed(line: &str) -> Option<Vec<(String, String)>> {
+    let line = match words::head_prefix(line) {
+        Some((words::Head::Names, at)) => &line[at..],
+        _ => line,
+    };
+    let mut out = Vec::new();
+    let mut rest = line.trim().trim_end_matches('.');
+    while !rest.is_empty() {
+        let (name, more) = rest.split_once(" (")?;
+        let (place, more) = more.split_once(')')?;
+        let name = name.trim_start_matches([',', ';', '&', ' ']);
+        let name = name.strip_prefix("and ").unwrap_or(name).trim();
+        if !words::is_name(name) || place.contains('@') {
+            return None;
+        }
+        out.push((name.to_string(), place.trim().to_string()));
+        rest = more.trim();
+    }
+    let place = |p: &String| words::is_place(p) || p.contains(", ");
+    (out.iter().any(|(_, p)| words::is_place(p)) && out.iter().all(|(_, p)| place(p))).then_some(out)
+}
+
 /// Reads names and places in running text: `By A. Bee of the Old Museum and
 /// C. Dee, North College`. Only if every part is one or the other.
 pub fn byline(line: &str) -> Option<Vec<(String, String)>> {
     let line = squeeze(line);
+    if let Some(found) = bracketed(&line) {
+        return Some(found);
+    }
     let (first, rest) = line.split_once(' ')?;
     let headed = words::head(first) == Some(words::Head::Names);
     let mut rest = if headed { rest.to_string() } else { line.clone() };

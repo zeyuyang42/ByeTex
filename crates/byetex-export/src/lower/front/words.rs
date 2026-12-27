@@ -1443,6 +1443,18 @@ pub fn is_post(text: &str) -> bool {
     words.len() <= 12 && (post(words.first()) || post(words.last()) || inside)
 }
 
+/// Whether a line gives a number to call or a room to knock at.
+pub fn is_phone(text: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "phone", "telephone", "tel", "fax", "mobile", "telefon", "teléfono", "téléphone",
+        "telefono", "tlf", "тел", "телефон", "room",
+    ];
+    let words = tokens(text);
+    words.len() <= 20
+        && words.iter().any(|w| WORDS.contains(&w.as_str()))
+        && text.chars().filter(char::is_ascii_digit).count() >= 3
+}
+
 /// Whether a line devotes the paper to somebody.
 pub fn is_dedication(text: &str) -> bool {
     let lower = text.to_lowercase();
@@ -1486,6 +1498,13 @@ const PARTICLES: &[&str] = &[
     "van", "von", "vom", "zu", "zur", "ten", "ter", "el", "al", "bin", "ibn", "ben", "af", "av",
     "y", "e", "und", "of", "st", "san", "op", "'t", "‘t", "’t", "ní", "ó", "zum", "d", "l", "al-", "dalla", "dello",
 ];
+
+/// Whether most words are small, as in a sentence and not in an address.
+pub fn is_plain_talk(text: &str) -> bool {
+    let words = text.split_whitespace().filter_map(|w| w.chars().find(|c| c.is_alphabetic()));
+    let (small, large): (Vec<char>, Vec<char>) = words.partition(|c| c.is_lowercase());
+    small.len() > large.len() && !text.contains(", ")
+}
 
 /// Whether some text could be one person's name.
 pub fn is_name(text: &str) -> bool {
@@ -2344,8 +2363,15 @@ pub fn is_version(text: &str) -> bool {
     let year = words
         .iter()
         .any(|w| w.len() == 4 && w.parse::<i32>().is_ok_and(|y| (1900..2100).contains(&y)));
+    // `Lessons from the winter of 2021` is a subtitle.
+    let more = words.iter().filter(|w| {
+        !MONTHS.contains(&w.as_str())
+            && !w.starts_with(|c: char| c.is_ascii_digit())
+            && w.chars().count() > 3
+    });
     year && words.len() <= 16
-        && (words.iter().any(|w| ABOUT.contains(&w.as_str())) || date(text).is_some())
+        && (words.iter().any(|w| ABOUT.contains(&w.as_str()))
+            || date(text).is_some() && (text.contains(',') || more.count() <= 1))
 }
 
 /// Whether a short line gives a date; returns the year.
