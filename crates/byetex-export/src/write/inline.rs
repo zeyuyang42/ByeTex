@@ -214,6 +214,7 @@ impl Writer<'_> {
                 }
                 out.push_str(&text);
             }
+<<<<<<< ours
             Inline::Break => {
                 let len = out.trim_end().len();
                 out.truncate(len);
@@ -222,6 +223,11 @@ impl Writer<'_> {
                     out.push_str(" \\\\\n");
                 }
             }
+=======
+            // `\\\\` would end the row.
+            Inline::Break if self.in_table => out.push_str("\\newline\n"),
+            Inline::Break => out.push_str(" \\\\\n"),
+>>>>>>> theirs
             Inline::NoBreakSpace => out.push('~'),
             Inline::Strong(b) => self.wrap("textbf", b, before, out),
             Inline::Emph(b) => self.wrap("emph", b, before, out),
