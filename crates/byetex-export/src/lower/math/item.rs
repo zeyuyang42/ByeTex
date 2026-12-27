@@ -768,6 +768,17 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
     ) {
         out.pop();
     }
+    // Only a comma inside a number has to be kept from making room.
+    for at in 0..out.len() {
+        let inside = out.get(at + 1).and_then(|t| t.raw.item()).is_some_and(
+            |i| matches!(&i.body, Body::Tex(t) if t.starts_with(|c: char| c.is_ascii_digit())),
+        );
+        if let (Raw::Item(item), false) = (&mut out[at].raw, inside) {
+            if matches!(&item.body, Body::Tex(t) if t == "{,}") {
+                item.body = Body::Tex(",".into());
+            }
+        }
+    }
     out
 }
 

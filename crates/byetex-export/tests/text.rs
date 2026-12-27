@@ -419,19 +419,19 @@ fn glossary_entries_are_text() {
 #[test]
 fn an_appendix_numbered_by_a_function() {
     for word in ["APPENDIX ", "Appendix ", "Anhang ", ""] {
-        let tex = text(
-            "elsevier",
-            &format!(
+        let source = format!(
                 "#set heading(numbering: \"1.1\")\n= Intro\nSee @a, @b and @c.\n\
                  #counter(heading).update(0)\n\
                  #set heading(numbering: (..n) => {{ let v = n.pos(); \
                  if v.len() == 1 {{ \"{word}\" + numbering(\"A.\", ..v) }} else {{ numbering(\"A.1\", ..v) }} }})\n\
                  = Proof <a>\n== Part <b>\n= Second <c>\n"
-            ),
         );
+        let tex = text("elsevier", &source);
         has(&tex, &["\\appendix\n\n\\section{Proof}"]);
         assert_eq!(tex.matches("\\appendix").count(), 1, "{tex}");
         has(&tex, &["See \\ref{a}, \\ref{b} and \\ref{c}."]);
+        let tex = text("lncs", &source);
+        has(&tex, &["See Sect.~\\ref{a}, Sect.~\\ref{b} and"]);
     }
 }
 

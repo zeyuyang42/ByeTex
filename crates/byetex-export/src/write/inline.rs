@@ -615,6 +615,12 @@ impl Writer<'_> {
             RefTarget::Figure(FigureKind::Image) => words.figure,
             RefTarget::Figure(FigureKind::Table) => words.table,
             RefTarget::Heading { .. } => words.section,
+            // Called a section by the paper.
+            RefTarget::Appendix { .. }
+                if supplement.eq_ignore_ascii_case("section") && !self.journal.appendix_word =>
+            {
+                words.section
+            }
             RefTarget::Equation => words.equation,
             _ => None,
         };
