@@ -434,3 +434,19 @@ fn full_numbers_in_nested_lists() {
     let out = run("#set enum(numbering: \"1.a)\", full: true)\n+ o\n  + p");
     has(&out, &["1.\\alph{enumii})"]);
 }
+
+#[test]
+fn long_words_can_break() {
+    let out = run(
+        "Call `corpus/_out/paper/figures/first_picture.pdf` or `short_name` and \
+         Cs#sub[0.05]\\(FA#sub[0.83]MA#sub[0.17])#sub[0.95]Pb\\(I#sub[0.83]Br#sub[0.17])#sub[3].",
+    );
+    has(
+        &out,
+        &[
+            "corpus/\\_\\allowbreak out/\\allowbreak paper/",
+            "\\texttt{short\\_name}",
+            "\\allowbreak Pb(I",
+        ],
+    );
+}

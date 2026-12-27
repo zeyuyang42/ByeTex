@@ -156,9 +156,10 @@ impl Writer<'_> {
                 Placement::Bottom => "b",
                 Placement::Auto => "tb",
             };
-            // This class prints the placement.
+            // This class prints the placement, and its figures do not float.
             let place = match (self.journal.class, env.as_str()) {
-                ("nature", "figure" | "table") => String::new(),
+                ("nature", "figure") => "\\leavevmode\\par".to_string(),
+                ("nature", "table") => String::new(),
                 _ => format!("[{place}]"),
             };
             out.push_str(&format!(

@@ -202,6 +202,10 @@ impl Writer<'_> {
     fn inline(&mut self, inline: &Inline, before: &str, out: &mut String) {
         match inline {
             Inline::Text(text) => {
+                if is_long_formula(out) && text.starts_with(|c: char| c == '(' || c.is_uppercase())
+                {
+                    out.push_str("\\allowbreak ");
+                }
                 let mut text = self.text(text);
                 // The end of one piece and the start of the next can meet in
                 // a ligature or run into a command's option.
@@ -248,7 +252,12 @@ impl Writer<'_> {
                 out.push_str(&body);
             }
             Inline::Code(code) => {
+<<<<<<< HEAD
                 out.push_str(&format!("\\texttt{{{}}}", tex::code(code)));
+=======
+                let code = self.breakable_code(code);
+                out.push_str(&format!("\\texttt{{{code}}}"));
+>>>>>>> origin/wip/export-floats
             }
             Inline::Quoted(b) => {
                 let (open, close) = match self.lang() {
@@ -618,6 +627,7 @@ impl Writer<'_> {
     }
 }
 
+<<<<<<< HEAD
 fn word_is_appendix(word: &str) -> bool {
     let word = word.to_lowercase();
     ["appendix", "app.", "section", "anhang", "annexe", ""]
@@ -725,4 +735,11 @@ fn looks_like_url(text: &str) -> bool {
         || text.to_lowercase().starts_with("doi:")
         || (text.contains('.') && text.contains('/') && !text.contains('('))
         || (text.contains('@') && text.contains('.'))
+=======
+/// Whether the text ends in a long word with an index at its end, like the
+/// first half of a chemical formula. TeX would not break it.
+fn is_long_formula(out: &str) -> bool {
+    let word = out.rsplit([' ', '\n']).next().unwrap_or_default();
+    word.len() > 60 && word.ends_with('}') && word.matches("\\textsubscript").count() > 1
+>>>>>>> origin/wip/export-floats
 }
