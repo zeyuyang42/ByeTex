@@ -1,0 +1,663 @@
+//! Authors and affiliations while they are being put together.
+
+use super::text::{self, fold, squeeze, GAP};
+use super::words;
+use crate::ir::{self, Affiliation, Author, Block, Inline};
+
+/// An author as found, before marks and affiliations are matched.
+#[derive(Debug, Clone, Default)]
+pub struct Person {
+    pub author: Author,
+    /// Marks behind the name: `1`, `a`, `*`.
+    pub marks: Vec<String>,
+}
+
+/// The authors and affiliations collected so far.
+#[derive(Debug, Default)]
+pub struct People {
+    pub persons: Vec<Person>,
+    pub affiliations: Vec<Affiliation>,
+    /// The marks or keys that each affiliation goes by.
+    pub ids: Vec<Vec<String>>,
+}
+
+impl People {
+    /// Adds an affiliation, or finds the same one again.
+    pub fn affiliation(&mut self, affiliation: Affiliation, ids: Vec<String>) -> usize {
+        if let Some(i) = self.affiliations.iter().position(|a| *a == affiliation) {
+            // Two entries with keys of their own stay two.
+            if ids.is_empty() || self.ids[i].is_empty() {
+                self.ids[i].extend(ids);
+                return i;
+            }
+        }
+        self.affiliations.push(affiliation);
+        self.ids.push(ids);
+        self.affiliations.len() - 1
+    }
+
+    /// The affiliation that goes by `key`.
+    pub fn find(&self, key: &str) -> Option<usize> {
+        let key = key.trim();
+        self.ids
+            .iter()
+            .position(|ids| ids.iter().any(|id| id == key))
+    }
+
+    /// Matches the marks behind names with affiliations and symbols. Returns
+    /// the marks that mean nothing we know.
+    pub fn link(&mut self) -> Vec<String> {
+        let mut open = Vec::new();
+        for i in 0..self.persons.len() {
+            for mark in std::mem::take(&mut self.persons[i].marks) {
+                match self.find(&mark) {
+                    Some(a) => {
+                        let list = &mut self.persons[i].author.affiliations;
+                        if !list.contains(&a) {
+                            list.push(a);
+                        }
+                    }
+                    None => open.push(mark),
+                }
+            }
+        }
+        open
+    }
+
+    /// Matches just one affiliation with the authors who carry its mark.
+    pub fn link_only(&mut self, a: usize) {
+        for person in &mut self.persons {
+            let hit = person.marks.iter().any(|m| self.ids[a].contains(m));
+            if hit && !person.author.affiliations.contains(&a) {
+                person.author.affiliations.push(a);
+            }
+        }
+    }
+
+    /// Gives each address to the author it belongs to. Returns those that fit
+    /// nobody.
+    pub fn mails(&mut self, mails: Vec<String>, only: Option<usize>) -> Vec<String> {
+        let mut open = Vec::new();
+        for mail in mails {
+            let local = fold(mail.split('@').next().unwrap_or_default());
+            let best = self
+                .persons
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.author.email.is_none())
+                .filter(|(_, p)| only.is_none_or(|a| p.author.affiliations.contains(&a)))
+                .map(|(i, p)| (name_score(&p.author.name, &local), i))
+                .filter(|(score, _)| *score > 0)
+                .max_by_key(|(score, i)| (*score, std::cmp::Reverse(*i)));
+            match best {
+                Some((_, i)) => self.persons[i].author.email = Some(mail),
+                None => open.push(mail),
+            }
+        }
+        // Nothing in common with any name: go by order if the numbers fit.
+        let free: Vec<usize> = (0..self.persons.len())
+            .filter(|&i| {
+                let author = &self.persons[i].author;
+                author.email.is_none() && only.is_none_or(|a| author.affiliations.contains(&a))
+            })
+            .collect();
+        if !open.is_empty() && open.len() == free.len() {
+            for (i, mail) in free.into_iter().zip(open.drain(..)) {
+                self.persons[i].author.email = Some(mail);
+            }
+        }
+        open
+    }
+
+    /// Affiliations without any author.
+    pub fn unused(&self) -> Vec<usize> {
+        (0..self.affiliations.len())
+            .filter(|i| {
+                !self
+                    .persons
+                    .iter()
+                    .any(|p| p.author.affiliations.contains(i))
+            })
+            .collect()
+    }
+
+    /// Moves everything into the front matter.
+    pub fn finish(mut self, front: &mut ir::Front) {
+        self.link();
+        let unused = self.unused();
+        if !unused.is_empty()
+            && self
+                .persons
+                .iter()
+                .all(|p| p.author.affiliations.is_empty())
+        {
+            // No marks at all: one for all, or one each.
+            if unused.len() == 1 || unused.len() != self.persons.len() {
+                for person in &mut self.persons {
+                    person.author.affiliations = unused.clone();
+                }
+            } else {
+                for (person, i) in self.persons.iter_mut().zip(unused) {
+                    person.author.affiliations = vec![i];
+                }
+            }
+        }
+        // Affiliations come in the order in which the authors use them.
+        for i in self.unused() {
+            let line = describe(&self.affiliations[i]);
+            front.unplaced.push(vec![Inline::Text(line)]);
+        }
+        front.affiliations = self.affiliations;
+        front.authors = self.persons.into_iter().map(|p| p.author).collect();
+    }
+}
+
+/// An affiliation on one line.
+pub fn describe(a: &Affiliation) -> String {
+    [
+        a.department.as_deref(),
+        Some(a.institution.as_str()),
+        a.address.as_deref(),
+        a.city.as_deref(),
+        a.region.as_deref(),
+        a.postcode.as_deref(),
+        a.country.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|p| !p.is_empty())
+    .collect::<Vec<_>>()
+    .join(", ")
+}
+
+/// How well an address fits a name.
+fn name_score(name: &str, local: &str) -> usize {
+    let words: Vec<String> = fold(name)
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect();
+    let pieces: Vec<&str> = local
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let mut score = 0;
+    for word in words.iter().filter(|w| w.len() > 2) {
+        // `brandstätter` is `brandstaetter` or `brandstatter` in an address.
+        let loose = |s: &str| s.replace("ae", "a").replace("oe", "o").replace("ue", "u");
+        if local.contains(word.as_str()) || loose(local).contains(&loose(word)) {
+            score += 10 + word.len();
+        } else if pieces.iter().any(|p| p.len() > 2 && word.starts_with(p)) {
+            score += 5;
+        }
+    }
+    let initials: String = words.iter().filter_map(|w| w.chars().next()).collect();
+    if score == 0 && initials.len() > 1 && pieces.first() == Some(&initials.as_str()) {
+        score = 3;
+    }
+    // Telling apart people of one family.
+    if score > 0 {
+        if let (Some(w), Some(p)) = (words.first(), pieces.first()) {
+            if w.chars().next() == p.chars().next() {
+                score += 1;
+            }
+        }
+    }
+    score
+}
+
+pub fn is_symbol(mark: &str) -> bool {
+    !mark.is_empty() && mark.chars().all(is_symbol_char)
+}
+
+pub fn is_symbol_char(c: char) -> bool {
+    matches!(
+        c,
+        '*' | '∗'
+            | '⁎'
+            | '＊'
+            | '†'
+            | '‡'
+            | '§'
+            | '¶'
+            | '‖'
+            | '#'
+            | '✉'
+            | '⋆'
+            | '★'
+            | '✝'
+            | '♦'
+            | '♯'
+    )
+}
+
+/// The marks in a superscript: `1,2`, `a, *`, `1*`.
+pub fn marks_of(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for part in text.split([',', ';', ' ', '\u{a0}']) {
+        let mut word = String::new();
+        for c in part.chars() {
+            if is_symbol_char(c) {
+                if !word.is_empty() {
+                    out.push(std::mem::take(&mut word));
+                }
+                let c = if matches!(c, '∗' | '⁎' | '＊') {
+                    '*'
+                } else {
+                    c
+                };
+                match out.last_mut() {
+                    Some(last) if last.starts_with(c) => last.push(c),
+                    _ => out.push(c.to_string()),
+                }
+            } else {
+                word.push(c);
+            }
+        }
+        if !word.is_empty() {
+            out.push(word);
+        }
+    }
+    out
+}
+
+/// The plain digit or letter of a Unicode superscript.
+fn unscript(c: char) -> Option<char> {
+    const SCRIPTS: &str = "⁰0¹1²2³3⁴4⁵5⁶6⁷7⁸8⁹9ᵃaᵇbᶜcᵈdᵉeᶠfᵍg";
+    let mut chars = SCRIPTS.chars();
+    while let (Some(from), Some(to)) = (chars.next(), chars.next()) {
+        if from == c {
+            return Some(to);
+        }
+    }
+    None
+}
+
+/// Letters behind a name that belong to it.
+fn is_suffix(text: &str) -> bool {
+    let bare: String = text
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect();
+    matches!(
+        bare.as_str(),
+        "jr" | "sr"
+            | "ii"
+            | "iii"
+            | "iv"
+            | "phd"
+            | "md"
+            | "msc"
+            | "bsc"
+            | "ma"
+            | "ms"
+            | "mph"
+            | "dphil"
+    )
+}
+
+/// What a line of authors is made of.
+enum Piece {
+    Text(String),
+    Mark(String),
+    Note(Vec<Block>),
+    Email(String),
+    Orcid(String),
+    Url(String),
+    End,
+}
+
+/// Reads a line of authors: names with their marks, footnotes and links.
+pub fn persons(body: &[Inline]) -> Vec<Person> {
+    let mut pieces = Vec::new();
+    cut(body, &mut pieces);
+    let mut out: Vec<Person> = Vec::new();
+    let mut current = Person::default();
+    let mut name = String::new();
+    let mut flush = |name: &mut String, current: &mut Person| {
+        let text = squeeze(name);
+        let text = text.trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '|'));
+        if is_suffix(text) {
+            if let Some(last) = out.last_mut() {
+                last.author.name.push_str(&format!(", {text}"));
+                last.marks.append(&mut current.marks);
+            }
+        } else if !text.is_empty() {
+            let mut person = std::mem::take(current);
+            person.author.name = text.to_string();
+            out.push(person);
+        } else if let Some(last) = out.last_mut() {
+            // A mark or note that came after the comma.
+            last.marks.append(&mut current.marks);
+            if last.author.note.is_none() {
+                last.author.note = current.author.note.take();
+            }
+            last.author.email = last.author.email.take().or(current.author.email.take());
+            last.author.orcid = last.author.orcid.take().or(current.author.orcid.take());
+        }
+        name.clear();
+        *current = Person::default();
+    };
+    for piece in pieces {
+        match piece {
+            Piece::Text(t) => {
+                // `Jane Doe¹ Ravi Menon²`: a mark ends a name, too.
+                if !current.marks.is_empty()
+                    && !name.trim().is_empty()
+                    && t.chars().filter(|c| c.is_alphabetic()).count() > 3
+                    && !is_suffix(&t)
+                {
+                    flush(&mut name, &mut current);
+                }
+                name.push_str(&t);
+            }
+            Piece::Mark(m) => current.marks.extend(marks_of(&m)),
+            Piece::Email(m) => current.author.email = Some(m),
+            Piece::Orcid(o) => current.author.orcid = Some(o),
+            Piece::Url(u) => current.author.url = Some(u),
+            Piece::Note(body) => {
+                let line = text::footnote_text(&body);
+                match &mut current.author.note {
+                    Some(note) => {
+                        note.push(Inline::Text(" ".into()));
+                        note.extend(line);
+                    }
+                    slot => *slot = Some(line),
+                }
+            }
+            Piece::End => flush(&mut name, &mut current),
+        }
+    }
+    flush(&mut name, &mut current);
+    out
+}
+
+fn cut(body: &[Inline], out: &mut Vec<Piece>) {
+    for inline in body {
+        match inline {
+            Inline::Text(t) => cut_text(t, out),
+            Inline::NoBreakSpace => out.push(Piece::Text(" ".into())),
+            Inline::Break => out.push(Piece::End),
+            Inline::Strong(b)
+            | Inline::Emph(b)
+            | Inline::SmallCaps(b)
+            | Inline::Underline(b)
+            | Inline::Colored(_, b)
+            | Inline::Highlight(b) => cut(b, out),
+            Inline::Super(b) => {
+                let mark = text::plain(b);
+                match b.iter().find(|i| matches!(i, Inline::Footnote { .. })) {
+                    Some(note) => cut(std::slice::from_ref(note), out),
+                    None => out.push(Piece::Mark(mark)),
+                }
+            }
+            Inline::Math(m) => out.push(Piece::Mark(math_mark(m))),
+            Inline::Footnote { body, .. } => out.push(Piece::Note(body.clone())),
+            Inline::Link { url, body } => {
+                let text = text::plain(body);
+                if let Some(id) = words::orcid(url) {
+                    out.push(Piece::Orcid(id));
+                    if words::orcid(&text).is_none() && text.to_lowercase().trim() != "id" {
+                        cut(body, out);
+                    }
+                } else if let Some(mail) = url.strip_prefix("mailto:") {
+                    out.push(Piece::Email(mail.to_string()));
+                    if !text.contains('@') && words::is_name(&text) {
+                        cut(body, out);
+                    }
+                } else {
+                    out.push(Piece::Url(url.clone()));
+                    cut(body, out);
+                }
+            }
+            Inline::Code(t) => cut_text(t, out),
+            _ => {}
+        }
+    }
+}
+
+/// `^{1}`, `{}^{*}`, `^\dagger` as a plain mark.
+fn math_mark(tex: &str) -> String {
+    let tex = tex
+        .replace("\\dagger", "†")
+        .replace("\\ddagger", "‡")
+        .replace("\\ast", "*")
+        .replace("\\star", "*");
+    tex.chars()
+        .filter(|c| !matches!(c, '{' | '}' | '^' | '\\' | ' '))
+        .collect()
+}
+
+fn cut_text(text: &str, out: &mut Vec<Piece>) {
+    let (mails, text) = if text.contains('@') {
+        words::emails(text)
+    } else {
+        (Vec::new(), text.to_string())
+    };
+    let text = match words::orcid(&text) {
+        Some(id) => {
+            let rest = text.replace(&id, "");
+            out.push(Piece::Orcid(id));
+            rest
+        }
+        None => text,
+    };
+    // Set apart by commas, semicolons, dots, gaps or the word `and`.
+    let mut text = format!(" {text} ");
+    for word in ["and", "und", "et", "with", "&"] {
+        text = text.replace(&format!(" {word} "), &format!(" {GAP} "));
+    }
+    for word in ["y", "e", "og", "och", "en"] {
+        // These also stand inside names, as in `Ortega y Gasset`.
+        let at = format!(" {word} ");
+        if let Some((before, after)) = text.clone().split_once(&at) {
+            let left = before.rsplit([',', ';', GAP]).next().unwrap_or_default();
+            let words = |s: &str| s.split_whitespace().count();
+            if words(left) != 1 && words(after) != 1 {
+                text = format!("{before} {GAP} {after}");
+            }
+        }
+    }
+    let mut chars: Vec<char> = text.chars().collect();
+    chars.remove(0);
+    chars.pop();
+    let mut word = String::new();
+    let push = |word: &mut String, out: &mut Vec<Piece>| {
+        if !word.is_empty() {
+            out.push(Piece::Text(std::mem::take(word)));
+        }
+    };
+    for (i, &c) in chars.iter().enumerate() {
+        let next = chars.get(i + 1);
+        if matches!(c, ',' | ';' | '·' | '•' | '|' | GAP | '，' | '、' | '\n') {
+            push(&mut word, out);
+            out.push(Piece::End);
+        } else if is_symbol_char(c) {
+            push(&mut word, out);
+            out.push(Piece::Mark(c.to_string()));
+        } else if let Some(d) = unscript(c) {
+            push(&mut word, out);
+            out.push(Piece::Mark(d.to_string()));
+        } else if c.is_ascii_digit()
+            && (word.ends_with(char::is_alphabetic) || word.is_empty())
+            && next.is_none_or(|n| !n.is_ascii_digit())
+        {
+            // `Jane Doe1`, set without a superscript.
+            push(&mut word, out);
+            out.push(Piece::Mark(c.to_string()));
+        } else {
+            word.push(c);
+        }
+    }
+    push(&mut word, out);
+    out.extend(mails.into_iter().map(Piece::Email));
+}
+
+/// Fits a note to its author: an affiliation, an address, or real remarks.
+pub fn read_note(person: &mut Person, people_affiliations: &mut Vec<(Affiliation, String)>) {
+    let Some(note) = person.author.note.take() else {
+        return;
+    };
+    let mut mails = Vec::new();
+    let mut line = String::new();
+    for inline in &note {
+        if let Inline::Link { url, .. } = inline {
+            if let Some(mail) = url.strip_prefix("mailto:") {
+                mails.push(mail.to_string());
+                continue;
+            }
+        }
+        line.push_str(&text::plain(std::slice::from_ref(inline)));
+    }
+    let (found, rest) = words::emails(&line);
+    mails.extend(found);
+    if person.author.email.is_none() && !mails.is_empty() {
+        person.author.email = Some(mails.remove(0));
+    } else if !mails.is_empty() {
+        person.author.note = Some(note);
+        return;
+    }
+    if words::says_corresponding(&rest) {
+        person.author.corresponding = true;
+    }
+    if words::says_equal(&rest) {
+        person.author.equal_contribution = true;
+    }
+    // The parts that say more than who to write to.
+    let mut left = Vec::new();
+    for sentence in rest.split(". ") {
+        let sentence = sentence.trim().trim_end_matches(['.', ':', ',', ';', ' ']);
+        if sentence.is_empty() {
+            continue;
+        }
+        if words::is_place(sentence)
+            && sentence.split_whitespace().count() <= 16
+            && !is_sentence(sentence)
+        {
+            people_affiliations.push((words::affiliation(sentence), String::new()));
+        } else if !only_filler(sentence) {
+            left.push(sentence.to_string());
+        }
+    }
+    if !left.is_empty() {
+        let mut line = left.join(". ");
+        if rest.trim_end().ends_with('.') {
+            line.push('.');
+        }
+        person.author.note = Some(vec![Inline::Text(line)]);
+    }
+}
+
+/// Whether some words say something about an affiliation rather than name it.
+fn is_sentence(text: &str) -> bool {
+    let words = text::tokens(text);
+    [
+        "supported",
+        "is",
+        "was",
+        "thanks",
+        "thank",
+        "gratefully",
+        "funded",
+        "we",
+        "acknowledges",
+        "unterstützt",
+        "financé",
+        "work",
+    ]
+    .iter()
+    .any(|w| words.iter().any(|t| t == w))
+}
+
+/// Whether only words are left that the class prints itself.
+pub fn only_filler(text: &str) -> bool {
+    text::tokens(text).iter().all(|t| {
+        words::FILLER.contains(&t.as_str())
+            || matches!(
+                t.as_str(),
+                "correspondante" | "autrice" | "a" | "the" | "for" | "for2" | "first" | "co"
+            )
+    }) || (words::says_corresponding(text) || words::says_equal(text))
+        && text.split_whitespace().count() <= 8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn t(s: &str) -> Inline {
+        Inline::Text(s.into())
+    }
+
+    #[test]
+    fn a_line_of_authors() {
+        let line = vec![
+            t("Aurélie "),
+            Inline::SmallCaps(vec![t("Desrochers-Lévêque")]),
+            Inline::Super(vec![t("1")]),
+            t(", Gaëtan "),
+            Inline::SmallCaps(vec![t("Kermorvan")]),
+            Inline::Super(vec![t("2")]),
+            t(" et Zoé "),
+            Inline::SmallCaps(vec![t("Thiébaut")]),
+            Inline::Super(vec![t("1,*")]),
+        ];
+        let found = persons(&line);
+        let names: Vec<_> = found.iter().map(|p| p.author.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Aurélie Desrochers-Lévêque",
+                "Gaëtan Kermorvan",
+                "Zoé Thiébaut"
+            ]
+        );
+        assert_eq!(found[2].marks, ["1", "*"]);
+    }
+
+    #[test]
+    fn plain_strings() {
+        let names = |s: &str| -> Vec<String> {
+            persons(&[t(s)])
+                .into_iter()
+                .map(|p| p.author.name)
+                .collect()
+        };
+        assert_eq!(
+            names("Jane Doe, John Roe and Max Moe"),
+            ["Jane Doe", "John Roe", "Max Moe"]
+        );
+        assert_eq!(
+            names("Jane Doe, Jr., John Roe, PhD"),
+            ["Jane Doe, Jr.", "John Roe, PhD"]
+        );
+        assert_eq!(names("Jane Doe¹, John Roe²"), ["Jane Doe", "John Roe"]);
+        assert_eq!(names("Jane Doe¹ John Roe²"), ["Jane Doe", "John Roe"]);
+        assert_eq!(names("Anne et Max"), ["Anne", "Max"]);
+    }
+
+    #[test]
+    fn addresses_find_their_author() {
+        let mut people = People {
+            persons: persons(&[t("Liisbet Kask, Duarte Figueira, Agnes Reinhold")]),
+            ..Default::default()
+        };
+        let open = people.mails(
+            ["reinhold@x.org", "kask@x.org", "df@x.org"]
+                .map(String::from)
+                .to_vec(),
+            None,
+        );
+        assert!(open.is_empty());
+        assert_eq!(
+            people.persons[0].author.email.as_deref(),
+            Some("kask@x.org")
+        );
+        assert_eq!(people.persons[1].author.email.as_deref(), Some("df@x.org"));
+        assert_eq!(
+            people.persons[2].author.email.as_deref(),
+            Some("reinhold@x.org")
+        );
+    }
+}

@@ -107,6 +107,14 @@ impl Writer<'_> {
             Block::Boxed(body) => self.boxed(body, out),
             Block::Rule => out.push_str("\\noindent\\hrulefill\n\n"),
             Block::PageBreak => {}
+            Block::References(items) => {
+                out.push_str(&format!("\\begin{{thebibliography}}{{{}}}\n", items.len()));
+                for item in items {
+                    let body = self.inlines(&item.body);
+                    out.push_str(&format!("\\bibitem{{{}}} {}\n", item.key, body.trim()));
+                }
+                out.push_str("\\end{thebibliography}\n\n");
+            }
             Block::Bibliography { .. } => {
                 let bib = self.bibliography();
                 out.push_str(&bib);

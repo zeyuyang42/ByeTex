@@ -231,6 +231,7 @@ dependencies = [
  "typst-realize",
  "typst-syntax",
  "unicode-math-class",
+ "unicode-normalization",
  "unicode-segmentation",
 ]
 

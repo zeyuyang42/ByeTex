@@ -335,6 +335,21 @@ pub fn grid(
     locator: &mut SplitLocator,
     out: &mut Vec<Block>,
 ) -> SourceResult<()> {
+    if ctx.watch.open && ctx.figures == 0 {
+        let grid = elem.grid.clone().unwrap();
+        for entry in &grid.entries {
+            if let Entry::Cell(cell) = entry {
+                let body = match cell.body.to_packed::<typst::layout::GridCell>() {
+                    Some(c) => c.body.clone(),
+                    None => cell.body.clone(),
+                };
+                ctx.watch.mark(out, super::front::CELL);
+                out.extend(ctx.blocks(&body, locator, styles)?);
+            }
+        }
+        ctx.watch.mark(out, super::front::CELLS_END);
+        return Ok(());
+    }
     let Some(grid) = elem.grid.clone() else {
         return Ok(());
     };
@@ -364,6 +379,7 @@ pub fn grid(
     for cell in table.rows.into_iter().flat_map(|r| r.cells) {
         out.extend(cell.body);
     }
+    ctx.watch.mark(out, super::front::CELLS_END);
     Ok(())
 }
 
