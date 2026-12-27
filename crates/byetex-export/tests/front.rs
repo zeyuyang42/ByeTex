@@ -1781,3 +1781,44 @@ fn towns_in_brackets() {
     assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee", "T. K. Raman"]);
     assert_eq!(homes(&p, 0), ["São Miguel"]);
 }
+
+#[test]
+fn several_people_below_the_word_authors() {
+    let p = one("#grid(columns: (2fr, 1fr), [#text(24pt)[*Lost Gloves*]\n\nGloves are lost one at a time. This paper asks what the owner should do with the other one, and shows that a market for single gloves cannot exist.], [#set text(8pt)\n*Authors* \\ Ann Bee \\ _Glove Institute, Oslo_ \\ Cid Dee-Fox \\ _University of Lyon_\n\n*Series* \\ Discussion Paper 2026-04])\n\n= One\nText.");
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee-Fox"]);
+    assert_eq!(homes(&p, 0), ["Glove Institute, Oslo"]);
+    assert_eq!(homes(&p, 1), ["University of Lyon"]);
+    assert!(p
+        .front
+        .asides
+        .iter()
+        .any(|a| a.contains("Discussion Paper")));
+}
+
+#[test]
+fn a_table_of_people_with_its_head() {
+    let p = one(&format!(
+        "#text(9pt)[SHORT PAPER · Open Access]\n\n#text(20pt)[*Phantom Jams*]\n#table(columns: 4, [*Name*], [*Affiliation*], [*E-mail*], [*Role*], [Ann Bee], [Crowd Lab, Oslo], [ann\\@crowd.org], [Lead], [Cid Dee], [Dept. of Physics, South College], [cid\\@south.org], [Theory]){BELOW}"
+    ));
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+    assert_eq!(homes(&p, 1), ["Dept. of Physics, South College"]);
+    assert!(p.front.authors[1]
+        .note
+        .as_ref()
+        .is_some_and(|n| words(n).contains("Theory")));
+}
+
+#[test]
+fn short_names_in_a_note_are_the_same_people() {
+    let p = one(&format!(
+        "#text(17pt)[*Dogs*]\n\nAnneliese Bee · Kwabena Ofori-Dee{BELOW}\n#place(bottom, float: true)[#text(7.5pt)[✉ A. Bee \\ bee\\@dogs.org \\ K. Ofori-Dee \\ k.ofori\\@west.org]]"
+    ));
+    assert_eq!(names(&p.front), ["Anneliese Bee", "Kwabena Ofori-Dee"]);
+}
+
+#[test]
+fn an_english_title_without_a_telling_word() {
+    let p = one("#text(18pt)[Cisza w pociągach]\n\n#text(12pt)[Silence in Suburban Trains]\n\nAnn Bee, North College, Oslo\n\n*Streszczenie:* W pociągach pasażerowie rzadko rozmawiają, a artykuł opisuje, jak cisza powstaje.\n\n*Abstract:* Passengers of suburban trains seldom talk. The article describes how the silence comes about.\n\n= Wstęp\nTekst.");
+    assert!(p.front.subtitle.is_empty(), "{:?}", p.front.subtitle);
+    assert!(said(&p.front.abstract_).contains("Silence in Suburban Trains"));
+}

@@ -465,7 +465,7 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
             (Some(a), Some(b)) => a != b && heads > 1,
             // `Balıkçı Teknelerinin Renkleri`
             (None, Some("en")) => heads > 1,
-            _ => false,
+            _ => heads > 1 && of_second(items, start, &line),
         };
         if other {
             other_title = line;
@@ -488,6 +488,24 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
         other_title,
         marks,
     }
+}
+
+/// Whether a line speaks of the same as the second abstract, in its words,
+/// and shares none with the first.
+fn of_second(items: &[Item], start: usize, line: &Inlines) -> bool {
+    let heads: Vec<usize> = (0..start).filter(|&i| opens(&items[i])).collect();
+    let [first, second, ..] = heads.as_slice() else {
+        return false;
+    };
+    let text = |from: usize, to: usize| -> Vec<String> {
+        let lines = items[from..to].iter().map(Item::text);
+        lines.flat_map(|l| tokens(&l)).collect()
+    };
+    let (first, second) = (text(*first, *second), text(*second, start));
+    let words = tokens(&text::plain_no_marks(line));
+    let words: Vec<&String> = words.iter().filter(|w| w.chars().count() > 4).collect();
+    let shared = |all: &[String]| words.iter().filter(|w| all.contains(w)).count();
+    shared(&second) > 1 && shared(&first) == 0
 }
 
 /// The names on the lines that are nothing but names.
@@ -927,6 +945,22 @@ fn crowd(
                     .persons
                     .iter()
                     .position(|o| fold_words(&o.author.name) == name)
+                    .or_else(|| {
+                        // `A. Bee` in a note, after Ann Bee over it.
+                        let short = p.author.name.split_whitespace().next()?.ends_with('.');
+                        let mut same = (0..people.persons.len()).filter(|&i| {
+                            let full = &people.persons[i].author.name;
+                            let first = |n: &str| fold(n).chars().next();
+                            words::mentions(&p.author.name, full)
+                                && first(full) == first(&p.author.name)
+                                && !full
+                                    .split_whitespace()
+                                    .next()
+                                    .is_some_and(|w| w.ends_with('.'))
+                        });
+                        let one = same.next().filter(|_| short)?;
+                        same.next().is_none().then_some(one)
+                    })
             })
             .collect();
         let again = !known.is_empty() && known.iter().all(Option::is_some);
@@ -1421,9 +1455,10 @@ fn near(a: &Item, b: &Item) -> bool {
 
 /// The names that a line belongs to: those in its cell, or right above it.
 fn owner(groups: &[Group], item: &Item, at: usize, items: &[Item]) -> usize {
-    let cell = item
-        .cell
-        .and_then(|c| groups.iter().position(|g| g.cell == Some(c)));
+    let cell = item.cell.and_then(|c| {
+        let above = groups.iter().rposition(|g| g.cell == Some(c) && g.at < at);
+        above.or_else(|| groups.iter().position(|g| g.cell == Some(c)))
+    });
     if let Some(found) = cell {
         return found;
     }

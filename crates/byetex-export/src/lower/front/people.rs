@@ -1167,6 +1167,19 @@ pub fn read_note(person: &mut Person, people_affiliations: &mut Vec<(Affiliation
             // The flag says it.
             continue;
         }
+        // `To whom enquiries should be sent: a@x.org, +1 555 0100`
+        if words::says_corresponding(sentence) && sentence.split_whitespace().count() < 16 {
+            let number = sentence
+                .rsplit([',', ':'])
+                .next()
+                .unwrap_or_default()
+                .trim();
+            let digits = number.chars().filter(char::is_ascii_digit).count();
+            if digits > 6 && !number.contains(char::is_alphabetic) {
+                left.push(number.to_string());
+                continue;
+            }
+        }
         if words::is_place(sentence)
             && !words::is_status(sentence)
             && sentence.split_whitespace().count() <= 16

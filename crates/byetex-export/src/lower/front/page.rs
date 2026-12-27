@@ -372,8 +372,21 @@ fn people_cells(table: &ir::Table) -> Option<Vec<Vec<Inlines>>> {
     };
     let filled = |row: &Vec<Vec<Inlines>>| row.iter().any(|c| !c.is_empty());
     rows.retain(filled);
-    if rows.len() > 1 && rows[0].iter().all(is_word) {
-        rows.remove(0);
+    // `Name | Affiliation | E-mail | Role`
+    let heads =
+        |row: &Vec<Vec<Inlines>>| row.iter().filter(|c| !c.is_empty() && is_word(c)).count();
+    let named = rows.len() > 1 && heads(&rows[0]) > 1 && {
+        let first = rows[0].first().and_then(|c| c.first()).map(|l| plain(l));
+        first.is_some_and(|w| words::head(&w) == Some(words::Head::Names))
+    };
+    let mut told = false;
+    let mut others: Vec<(usize, String)> = Vec::new();
+    if rows.len() > 1 && rows[0].iter().all(is_word) || named {
+        told = named;
+        let first = rows.remove(0);
+        // `Lead` alone does not say what it is.
+        let columns = first.iter().enumerate().filter(|(_, c)| !is_word(c));
+        others.extend(columns.filter_map(|(i, c)| Some((i, plain(c.first()?)))));
     }
     let person = |cell: &Vec<Inlines>| {
         cell.first().is_some_and(|l| {
@@ -390,6 +403,16 @@ fn people_cells(table: &ir::Table) -> Option<Vec<Vec<Inlines>>> {
     let cells = || rows.iter().flatten().filter(|c| !c.is_empty());
     if cells().count() == 0 {
         return None;
+    }
+    if told && rows.iter().all(|r| r.first().is_some_and(&person)) {
+        for row in &mut rows {
+            for (at, word) in &others {
+                if let Some(line) = row.get_mut(*at).and_then(|c| c.first_mut()) {
+                    line.insert(0, Inline::Text(format!("{word}: ")));
+                }
+            }
+        }
+        return Some(rows.iter().map(|r| r.concat()).collect());
     }
     // Everything about a person in one cell.
     if cells().all(|c| person(c) && address(c, 1)) {

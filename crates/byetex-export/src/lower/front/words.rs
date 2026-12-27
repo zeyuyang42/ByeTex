@@ -1034,6 +1034,7 @@ pub fn says_corresponding(text: &str) -> bool {
         "correspond",
         "korrespond",
         "to whom",
+        "reprint requests",
         "contact author",
         "通信作者",
         "通讯作者",
@@ -1239,6 +1240,7 @@ const ABOUT: &[&str] = &[
     "reviewers",
     "reviewed by",
     "communicated by",
+    "series",
     "citation",
     "cite this",
     "cite this article",
@@ -1403,7 +1405,13 @@ pub fn sentences(text: &str) -> Vec<&str> {
             && word
                 .chars()
                 .all(|c| c.is_uppercase() || matches!(c, '.' | '-'));
-        if !initials {
+        // `ul. Długa`, `Dr. Bee`
+        const SHORT: &[&str] = &[
+            "ul", "al", "pl", "os", "str", "av", "dr", "prof", "st", "dept", "univ", "inst", "no",
+            "nr", "tel", "vol", "bldg", "c", "ing", "bd", "sr", "ул", "пр", "д", "г",
+        ];
+        let short = SHORT.contains(&word.to_lowercase().as_str());
+        if !initials && !short {
             out.push(&text[from..at]);
             from = at + 2;
         }
@@ -1441,6 +1449,19 @@ pub fn is_kind_of_text(line: &str) -> bool {
         "курсовая",
         "дипломная",
     ];
+    // `SHORT PAPER · Open Access`
+    let mut parts = line.split(['·', '•', '|']).map(str::trim);
+    if line.contains(['·', '•', '|']) {
+        let mut any = false;
+        let all = parts.all(|p| {
+            let kind = !p.is_empty() && is_kind_of_text(p);
+            any |= kind;
+            kind || is_licence(p)
+        });
+        if any && all {
+            return true;
+        }
+    }
     let before = line.split([':', '：']).next().unwrap_or_default();
     let before = tokens(before).join(" ");
     // `DRAFT v0.3, not for circulation`
@@ -1496,6 +1517,13 @@ pub fn is_kind_of_text(line: &str) -> bool {
         return true;
     }
     const WHOLE: &[&str] = &[
+        "short paper",
+        "long paper",
+        "position paper",
+        "case study",
+        "technical note",
+        "opinion",
+        "research note",
         "original article",
         "study protocol",
         "protocol",
@@ -2598,6 +2626,9 @@ pub fn is_status(text: &str) -> bool {
     let lower = text.trim().to_lowercase();
     [
         "now at",
+        "role:",
+        "rolle:",
+        "contribution:",
         "present address",
         "current address",
         "currently at",

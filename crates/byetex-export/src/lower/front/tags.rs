@@ -82,6 +82,8 @@ pub struct Look {
     pub ordinary: bool,
     /// A name below the same one in another script.
     pub again: bool,
+    /// One of several names below the word `Authors`.
+    pub listed_name: bool,
     /// Every name in it has initials.
     pub signed: bool,
     /// Set like the text of the paper, and how many paragraphs are.
@@ -279,6 +281,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 places: own.count(),
                 summary,
                 again: false,
+                listed_name: false,
                 signed: false,
                 ordinary: ordinary(item),
                 reference: words::is_reference(&text),
@@ -335,6 +338,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
         }
     }
     romanised(items, &mut looks);
+    below_word(items, &mut looks);
     beside(items, &mut looks);
     roads(items, &mut looks);
     initials(&mut looks);
@@ -367,6 +371,24 @@ fn initials(looks: &mut [Look]) {
             look.signed = true;
         } else if shouts(look) && !look.known_names && !look.marked && !look.byline {
             look.names = 0.0;
+        }
+    }
+}
+
+/// Under `Authors` one name after the other has its place below it.
+fn below_word(items: &[Item], looks: &mut [Look]) {
+    for at in 0..items.len() {
+        if looks[at].head != Some((Head::Names, true)) {
+            continue;
+        }
+        for next in at + 1..items.len() {
+            let look = &looks[next];
+            if items[next].par != items[at].par || look.head.is_some() || look.lead.is_some() {
+                break;
+            }
+            let lodged = looks.get(next + 1).is_some_and(|l| l.place || l.country);
+            looks[next].listed_name =
+                looks[next].names > 0.9 && looks[next].count > 1 && !looks[next].place && lodged;
         }
     }
 }
@@ -828,6 +850,10 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 + flag(look.thanks && words < 90.0, 4.0)
                 + flag(look.status, 5.0)
                 + flag(
+                    look.prose && size < -0.1 && words::says_corresponding(&look.text),
+                    4.0,
+                )
+                + flag(
                     look.known_names && look.prose && size < -0.1 && !look.old && !look.reference,
                     5.0,
                 )
@@ -897,6 +923,7 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 - flag(!item.from_body, 40.0)
                 - flag(!look.prose && !heading, 1.0)
                 - flag(look.known_names && words < 40.0, 6.0)
+                - flag(look.thanks && size < -0.3 && words < 60.0, 3.0)
                 - flag(line.size > 0.0 && size.abs() > 0.15, 2.0)
         }
     };
@@ -1113,7 +1140,9 @@ fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 
             }
         }
         (Place, Names) => {
-            if near && a.cell == b.cell && a.cell.is_some() {
+            if lb.listed_name {
+                2.0
+            } else if near && a.cell == b.cell && a.cell.is_some() {
                 -3.5
             } else if near {
                 -1.5
