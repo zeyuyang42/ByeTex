@@ -102,6 +102,10 @@ impl Writer<'_> {
             Block::Figure(figure) => self.figure(figure, out),
             Block::Algorithm(algorithm) => self.algorithm(algorithm, out),
             Block::Table(table) => self.loose_table(table, out),
+            Block::Grid(grid) if grid.cells.iter().all(|c| has_graphic(&c.body)) => {
+                let grid = self.side_by_side(grid);
+                out.push_str(&format!("\\begin{{center}}\n{grid}\\end{{center}}\n\n"));
+            }
             // Only figures keep grids; elsewhere the cells follow each other.
             Block::Grid(grid) => {
                 for cell in &grid.cells {
@@ -312,6 +316,15 @@ impl Writer<'_> {
     }
 }
 
+/// Whether there is a picture right in this body.
+pub(crate) fn has_graphic(body: &[Block]) -> bool {
+    body.iter().any(|b| match b {
+        Block::Graphic(_) => true,
+        Block::Align(_, inner) => has_graphic(inner),
+        _ => false,
+    })
+}
+
 fn counter(depth: usize) -> &'static str {
     ["enumi", "enumii", "enumiii", "enumiv"][depth.saturating_sub(1).min(3)]
 }
@@ -325,6 +338,7 @@ fn mark_pattern(
     let first = marks.first()?;
     let last = marks.last()?;
     let count = marks.len() as u64;
+    let mut second = None;
     for (command, print) in STYLES {
         for start in number.map_or(1..=30, |n| n..=n) {
             let end = start + count - 1;
@@ -338,11 +352,16 @@ fn mark_pattern(
             };
             let (before, after) = (&first[..at], &first[at + a.len()..]);
             if *last == format!("{before}{b}{after}") {
-                return Some(((before.into(), command, after.into()), start));
+                let found = ((before.into(), *command, after.into()), start);
+                // In "1.a)" on its own the letter counts, not the digit.
+                if !after.contains(char::is_alphanumeric) {
+                    return Some(found);
+                }
+                second.get_or_insert(found);
             }
         }
     }
-    None
+    second
 }
 
 type Print = fn(u64) -> String;

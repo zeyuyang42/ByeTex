@@ -268,13 +268,22 @@ pub fn element(
             }
         }
     } else if let Some(elem) = child.to_packed::<BoxElem>() {
-        if let Some(body) = elem.body.get_ref(styles) {
-            let framed = elem.fill.get_ref(styles).is_some()
-                || elem
-                    .stroke
-                    .get_cloned(styles)
-                    .iter()
-                    .any(|s| matches!(s, Some(Some(_))));
+        let framed = elem.fill.get_ref(styles).is_some()
+            || elem
+                .stroke
+                .get_cloned(styles)
+                .iter()
+                .any(|s| matches!(s, Some(Some(_))));
+        let Some(body) = elem.body.get_ref(styles) else {
+            // A bar or a patch of colour.
+            if framed {
+                ctx.seen.shapes += 1;
+                let graphic = super::graphic::draw(ctx, child, styles, locator)?;
+                out.extend(graphic.map(Inline::Graphic));
+            }
+            return Ok(());
+        };
+        {
             let result = super::figure::or_draw(
                 ctx,
                 child,

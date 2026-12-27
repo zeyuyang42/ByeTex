@@ -19,6 +19,8 @@ pub(super) struct Fit {
     heads: Vec<f64>,
     /// Longer than a page.
     pub long: bool,
+    /// How many pages it takes.
+    pages: f64,
 }
 
 /// Commands from the text size down.
@@ -134,8 +136,42 @@ impl Writer<'_> {
     }
 
     fn lengthen(&self, mut fit: Fit, rows: f64, pt: f64) -> Fit {
-        fit.long = rows * pt * 1.25 > 560.0;
+        fit.pages = rows * pt * 1.25 / 560.0;
+        fit.long = fit.pages > 1.0;
         fit
+    }
+
+    /// The pieces of a table that is so long that it cannot be read when it is
+    /// scaled down to one page. For two-column pages, where `longtable` does
+    /// not work.
+    pub(super) fn pieces(&self, table: &Table, fit: &Fit) -> Option<Vec<Table>> {
+        if self.journal.columns == 1 || self.in_box || fit.pages < 1.4 {
+            return None;
+        }
+        let head = table.header_rows.min(table.rows.len());
+        let size = (table.rows.len() as f64 / fit.pages.ceil()).ceil() as usize;
+        let mut pieces = Vec::new();
+        let mut from = head;
+        while from < table.rows.len() {
+            let mut to = (from + size.max(1)).min(table.rows.len());
+            // Merged cells stay whole.
+            while to < table.rows.len()
+                && (from..to).any(|y| table.rows[y].cells.iter().any(|c| y + c.rowspan > to))
+            {
+                to += 1;
+            }
+            let rule = |y: usize| table.rules.get(y).cloned().unwrap_or_default();
+            let mut piece = table.clone();
+            piece.rows = [&table.rows[..head], &table.rows[from..to]].concat();
+            piece.rules = (0..=head).map(rule).collect();
+            if head == 0 {
+                piece.rules[0] = rule(from);
+            }
+            piece.rules.extend((from + 1..=to).map(rule));
+            pieces.push(piece);
+            from = to;
+        }
+        (pieces.len() > 1).then_some(pieces)
     }
 
     /// A table outside any figure.

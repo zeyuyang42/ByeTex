@@ -1,6 +1,7 @@
 //! Prints the neutral model as LaTeX.
 
 mod block;
+pub(crate) use block::has_graphic;
 mod class;
 mod code;
 mod float;

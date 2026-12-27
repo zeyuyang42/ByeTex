@@ -191,11 +191,26 @@ fn long_headings_break_before_a_table_takes_the_page() {
 
 #[test]
 fn any_block_can_stand_in_a_cell() {
-    let out = run(
-        "#figure(table(columns: 3, [#table(columns: 2, [n], [m])], \
+    let out = run("#figure(table(columns: 3, [#table(columns: 2, [n], [m])], \
          [#figure(rect[in cell], caption: [Inner.])], [#table(columns: 1, [k])], \
          [- a\n- b], [/ T: term], [#block(stroke: 1pt)[boxed]], \
-         [#quote(block: true)[said]], [```\ncode\n```], [$ x = y $]), caption: [Odd.])",
-    );
+         [#quote(block: true)[said]], [```\ncode\n```], [$ x = y $]), caption: [Odd.])");
     has(&out, &["n & m", "Inner.", "term", "boxed", "said", "x = y"]);
+}
+
+#[test]
+fn a_very_long_table_in_two_columns_goes_on_in_a_second_float() {
+    let out = run("#figure(table(columns: 2, table.header([Name], [Value]), \
+         ..range(200).map(i => [v#i])), caption: [Long.]) <long>");
+    has(
+        &out,
+        &[
+            "\\caption{Long.}",
+            "\\tablename~\\thetable (continued)",
+            "v0 & v1",
+            "v198 & v199",
+        ],
+    );
+    assert!(out.tex.matches("Name & Value").count() > 1);
+    lacks(&out, &["adjustbox"]);
 }

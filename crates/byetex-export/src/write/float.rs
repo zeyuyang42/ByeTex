@@ -12,6 +12,10 @@ const TAKEN: &[&str] = &[
     "part", "note", "map", "example", "title", "quote", "table", "figure",
 ];
 
+/// `\caption` outside a float.
+const CAPTION_OF: &str =
+    "\\makeatletter\\providecommand{\\captionof}[1]{\\def\\@captype{#1}\\caption}\\makeatother";
+
 impl Writer<'_> {
     /// Width of a line of text in points.
     pub(super) fn line_width(&self) -> f64 {
@@ -23,6 +27,19 @@ impl Writer<'_> {
     }
 
     pub(super) fn figure(&mut self, figure: &Figure, out: &mut String) {
+        // Floats cannot stand inside anything but text.
+        let boxed = self.in_box || self.in_float || self.in_table || self.in_argument;
+        let outer = (
+            std::mem::replace(&mut self.in_box, boxed),
+            std::mem::take(&mut self.in_float),
+        );
+        self.float(figure, out);
+        (self.in_box, self.in_float) = outer;
+        let notes = self.release_notes();
+        out.push_str(&notes);
+    }
+
+    fn float(&mut self, figure: &Figure, out: &mut String) {
         let env = self.float_name(figure);
         let two = self.journal.columns > 1;
 
@@ -45,7 +62,7 @@ impl Writer<'_> {
             && (figure.wide || fits.iter().any(|f| f.wide) || self.has_wide_drawing(figure));
 
         self.in_float = true;
-        let caption = self.caption(figure, &env);
+        let mut caption = self.caption(figure);
         if let ([table], [Block::Table(_)], [fit]) =
             (tables.as_slice(), figure.body.as_slice(), fits.as_slice())
         {
@@ -53,8 +70,16 @@ impl Writer<'_> {
                 let long = self.long_table(table, fit, caption);
                 self.in_float = false;
                 out.push_str(&long);
-                let notes = self.release_notes();
-                out.push_str(&notes);
+                return;
+            }
+        }
+
+        if let ([table], [Block::Table(_)], [fit]) =
+            (tables.as_slice(), figure.body.as_slice(), fits.as_slice())
+        {
+            if let Some(pieces) = self.pieces(table, fit) {
+                self.continued(&pieces, wide, &env, caption, out);
+                self.in_float = false;
                 return;
             }
         }
@@ -111,6 +136,10 @@ impl Writer<'_> {
                 body.push_str(&format!("% Alt text: {}\n", alt.replace(['\n', '\r'], " ")));
             }
         }
+        if self.in_box && caption.contains("\\caption{") {
+            self.define(CAPTION_OF);
+            caption = caption.replacen("\\caption{", &format!("\\captionof{{{env}}}{{"), 1);
+        }
         let above = env == "table" && self.journal.caption_above_table;
         let (first, second) = if above {
             (caption, body)
@@ -118,18 +147,8 @@ impl Writer<'_> {
             (body, caption)
         };
         if self.in_box {
-            // Floats cannot leave a box.
-            let caption =
-                |s: String| s.replacen("\\caption{", &format!("\\captionof{{{env}}}{{"), 1);
-            if first.contains("\\caption{") || second.contains("\\caption{") {
-                self.define(
-                    "\\makeatletter\\providecommand{\\captionof}[1]{\\def\\@captype{#1}\\caption}\\makeatother",
-                );
-            }
             out.push_str(&format!(
-                "\\begin{{center}}\n{}{}\\end{{center}}\n\n",
-                caption(first),
-                caption(second)
+                "\\begin{{center}}\n{first}{second}\\end{{center}}\n\n"
             ));
         } else {
             let star = if wide { "*" } else { "" };
@@ -145,8 +164,40 @@ impl Writer<'_> {
                 "\\begin{{{env}{star}}}[{place}]\n\\centering\n{first}{second}\\end{{{env}{star}}}\n\n"
             ));
         }
-        let notes = self.release_notes();
-        out.push_str(&notes);
+    }
+
+    /// A table in pieces, each in a float of its own.
+    fn continued(
+        &mut self,
+        pieces: &[crate::ir::Table],
+        wide: bool,
+        env: &str,
+        caption: String,
+        out: &mut String,
+    ) {
+        let star = if wide { "*" } else { "" };
+        let word = match self.paper.lang.as_str() {
+            "de" => "Fortsetzung",
+            "fr" => "suite",
+            "es" => "continuación",
+            "it" => "continua",
+            "pt" => "continuação",
+            _ => "continued",
+        };
+        let numbered = caption.contains("\\caption{");
+        let mut caption = caption;
+        for (i, piece) in pieces.iter().enumerate() {
+            if i > 0 && numbered {
+                caption =
+                    format!("{{\\footnotesize \\{env}name~\\the{env} ({word})\\par}}\\smallskip\n");
+            }
+            let fit = self.fit(piece, wide, wide);
+            let body = self.table(piece, &fit);
+            out.push_str(&format!(
+                "\\begin{{{env}{star}}}[p]\n\\centering\n{caption}{body}\\end{{{env}{star}}}\n\n"
+            ));
+            caption.clear();
+        }
     }
 
     /// The environment for a kind of figure; declares it when it is new.
@@ -177,7 +228,7 @@ impl Writer<'_> {
         name
     }
 
-    fn caption(&mut self, figure: &Figure, _env: &str) -> String {
+    fn caption(&mut self, figure: &Figure) -> String {
         let mut out = String::new();
         let text = figure.caption.as_ref().map(|c| self.caption_text(c));
         match text {
@@ -397,7 +448,7 @@ impl Writer<'_> {
     }
 
     /// Cells next to each other that are not lettered panels.
-    fn side_by_side(&mut self, grid: &Grid) -> String {
+    pub(super) fn side_by_side(&mut self, grid: &Grid) -> String {
         let mut out = String::new();
         let mut row = None;
         for cell in &grid.cells {
@@ -446,14 +497,29 @@ impl Writer<'_> {
         self.need("algpseudocode");
         let (env, own) = self.algorithm_float();
         let line = if own { "\\hrule\\smallskip\n" } else { "" };
-        let place = if self.in_box && !own { "H" } else { "htbp" };
-        out.push_str(&format!("\\begin{{{env}}}[{place}]\n{line}"));
-        self.in_float = true;
+        let boxed = self.in_box || self.in_float || self.in_table || self.in_argument;
+        let (begin, end) = match (boxed, own) {
+            (false, _) => (format!("\\begin{{{env}}}[htbp]"), format!("\\end{{{env}}}")),
+            (true, false) => (format!("\\begin{{{env}}}[H]"), format!("\\end{{{env}}}")),
+            (true, true) => {
+                self.define(CAPTION_OF);
+                (
+                    "\\par\\smallskip\\noindent\\begin{minipage}{\\linewidth}".into(),
+                    "\\end{minipage}\\par\\smallskip".into(),
+                )
+            }
+        };
+        let of = match boxed && own {
+            true => format!("of{{{env}}}"),
+            false => String::new(),
+        };
+        out.push_str(&format!("{begin}\n{line}"));
+        let outer = std::mem::replace(&mut self.in_float, true);
         if let Some(caption) = &algorithm.caption {
             let caption = self.caption_text(caption);
-            out.push_str(&format!("\\caption{{{caption}}}\n"));
+            out.push_str(&format!("\\caption{of}{{{caption}}}\n"));
         } else if algorithm.label.is_some() {
-            out.push_str("\\caption{}\n");
+            out.push_str(&format!("\\caption{of}{{}}\n"));
         }
         if let Some(label) = &algorithm.label {
             out.push_str(&format!("\\label{{{}}}\n", self.label(label)));
@@ -482,9 +548,9 @@ impl Writer<'_> {
             }
             out.push('\n');
         }
-        self.in_float = false;
+        self.in_float = outer;
         let line = if own { "\\smallskip\\hrule\n" } else { "" };
-        out.push_str(&format!("\\end{{algorithmic}}\n{line}\\end{{{env}}}\n\n"));
+        out.push_str(&format!("\\end{{algorithmic}}\n{line}{end}\n\n"));
         let notes = self.release_notes();
         out.push_str(&notes);
     }
