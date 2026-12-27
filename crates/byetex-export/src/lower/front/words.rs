@@ -3419,6 +3419,94 @@ pub fn is_house(text: &str) -> bool {
     HOUSES.iter().any(|h| text.contains(h))
 }
 
+/// `Three Rivers, MI`
+pub fn is_region_end(text: &str) -> bool {
+    text.rsplit_once(", ")
+        .is_some_and(|(_, last)| is_region(last))
+}
+
+/// `Pagewise Inc.`, `Huttenet Collective`: words that no person is called.
+/// Weaker than [`is_place`], so only the whole block makes use of it.
+pub fn is_firm(text: &str) -> bool {
+    const FIRMS: &[&str] = &[
+        "inc",
+        "ltd",
+        "llc",
+        "gmbh",
+        "corp",
+        "plc",
+        "ag",
+        "srl",
+        "collective",
+        "cooperative",
+        "conservatory",
+        "conservatorium",
+        "observatory",
+        "observatorium",
+        "systems",
+        "solutions",
+        "technologies",
+        "technology",
+        "labs",
+        "works",
+        "studio",
+        "studios",
+        "trust",
+        "council",
+        "agency",
+        "authority",
+        "association",
+        "society",
+        "foundation",
+        "company",
+        "consulting",
+        "partners",
+        "services",
+        "software",
+        "press",
+        "archive",
+        "archives",
+        "bureau",
+        "office",
+        "service",
+        "observatoire",
+        "conservatoire",
+        "conservatorio",
+        "osservatorio",
+        "observatorio",
+    ];
+    let words = tokens(text);
+    words.len() > 1 && words.iter().any(|w| FIRMS.contains(&w.as_str()))
+}
+
+/// `Huttenet, Akureyri, Iceland`: at least two parts, all of names.
+pub fn is_address(text: &str) -> bool {
+    const SMALL: &[&str] = &[
+        "of", "the", "for", "and", "de", "la", "del", "der", "di", "des", "du", "und", "van", "y",
+    ];
+    let parts: Vec<&str> = text.split(", ").map(str::trim).collect();
+    let word = |w: &str| {
+        SMALL.contains(&w) || w.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit())
+    };
+    let part = |p: &&str| {
+        p.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit())
+            && p.split_whitespace().count() <= 6
+            && p.split_whitespace().all(word)
+    };
+    parts.len() > 1
+        && parts.iter().all(part)
+        && !is_post(text)
+        && !text.contains(['@', ':', ';', '('])
+}
+
+/// Whether the first word is a common given name. That says little when it
+/// is not.
+pub fn is_given(name: &str) -> bool {
+    const GIVEN: &str = "aaron abdul adam adrian agnes ahmed aiko akira alan albert alejandro alessandro alex alexander alexandra ali alice alicia alina amal amanda amelia amina amir amy ana anastasia anders andrea andreas andrew andrzej angela anita anja ann anna anne annette anthony antoine anton antonio arjun arthur astrid barbara beatrice ben benjamin bernard bettina bianca björn boris brian bruno camille carl carla carlos carmen caroline catherine cecilia charles charlotte chen chiara chloé chris christian christina christine christoph christopher claire clara claudia colin cristina dag daniel daniela david deborah denis diana diego dieter dimitri dmitri dominik dora doris dorothea eduardo edward elena eleanor elias elisa elisabeth elizabeth ella emil emilia emily emma emmanuel enrique eric erik erika esther eva evelyn fabian fatima federico felix fernando fiona florian francesca francesco francis francisco franz frederik friedrich gabriel gabriela george georg gerard giovanni giulia giuseppe gloria grace greta guillaume gustav hana hanna hannah hans harald harriet hassan heather hector heidi heinrich helen helena helga henri henrik henry hiroshi hugo ian ibrahim ida ignacio igor ines ingrid irene iris isaac isabel isabella ivan jack jacob jacques jakob james jan jana jane janet javier jean jennifer jens jessica jesús joan johan johann johanna johannes john jon jonas jonathan jordan jorge josé josef joseph joshua juan judith julia julian julie jürgen kai karen karin karl katarina katharina katherine kathryn katrin keiko kenji kevin klaus kofi kristina lars laura laurent lena leo leon lidia lily linda lisa liu louis louise lucas lucia luis luisa lukas magdalena manuel marc marcel marcin marco marcus margaret maria maría marie marina mario mark marta martha martin martina mary mateo matthew matthias maurice max maya mehmet mei michael michel michelle miguel mihail mikhail milan mina miriam mohamed mohammed monika nadia naomi natalia natasha nathan nicholas nicolas nicole nikolai nils nina noah nora olaf ole olga oliver olivia omar oscar otto pablo paolo patricia patrick paul paula pavel pedro peter petra philip philipp pierre piotr priya rachel rafael raj ralf ramón raphael rebecca ricardo richard rita robert roberto roger roland rosa rose ruth ryan sabine sadia samir samuel sandra sara sarah sean sebastian sergei sergio silvia simon simone sofia sonja sophia sophie stefan stefano stella stephen steven sunita susan susanne sven sylvia tamara tanja tatiana theodor theresa thomas tim tobias tom tomás tomáš ulrich ulrike ursula valentina vera verena veronika victor victoria viktor vincent vladimir walter wei werner wilhelm william wolfgang yan yasmin yuki yusuf yves zoe";
+    let first = tokens(name).into_iter().next().unwrap_or_default();
+    GIVEN.split(' ').any(|g| g == first)
+}
+
 /// `MA`, `CA 94305`, `NSW`.
 fn is_region(text: &str) -> bool {
     const NAMES: &[&str] = &[

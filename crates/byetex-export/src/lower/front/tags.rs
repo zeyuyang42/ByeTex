@@ -301,7 +301,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 status: words::is_status(&super::page::leading_mark(&text).1),
                 orcid,
                 // `La Quebrada, Perú` below a name is no person.
-                byline: people::byline(&text).is_some_and(|b| {
+                byline: !marked && people::byline(&text).is_some_and(|b| {
                     item.cell.is_none() || b.iter().any(|(_, p)| words::is_place(p))
                 }),
                 post: words::is_post(&text),
@@ -362,7 +362,16 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
     whole_abstract(items, &mut looks);
     romanised(items, &mut looks);
     below_word(items, &mut looks);
+    // `Ann Bee (North College), Cid Dee (Huttenet)` may be long.
+    for look in looks.iter_mut().filter(|l| l.byline && l.count >= 45) {
+        if people::bracketed(&look.text).is_some() {
+            look.prose = false;
+            look.plain = 0;
+        }
+    }
     beside(items, &mut looks);
+    rows(items, &mut looks);
+    under_names(items, known, &mut looks);
     roads(items, &mut looks);
     initials(&mut looks);
     looks
@@ -512,6 +521,70 @@ fn roads(items: &[Item], looks: &mut [Look]) {
             // `Glenavon, UK` below `University of Glenavon`
             looks[at].names = 0.0;
         }
+    }
+}
+
+/// `Port Sarre` in small type below a name in bold is no person.
+fn under_names(items: &[Item], known: &Known, looks: &mut [Look]) {
+    let mut at = 1;
+    while at < items.len() {
+        let (a, b) = (&items[at - 1], &items[at]);
+        let sure = looks[at - 1].names > 0.9 && looks[at - 1].count > 1 && !looks[at - 1].place;
+        let near = a.par == b.par && a.cell == b.cell && !alike(a, b);
+        let lesser = match (a.line(), b.line()) {
+            (Some(x), Some(y)) => y.size < x.size - 0.3 || x.bold && !y.bold && y.size <= x.size,
+            _ => false,
+        };
+        if !(sure && near && lesser) {
+            at += 1;
+            continue;
+        }
+        let first = at;
+        while at < items.len() && items[at].par == a.par && alike(&items[first], &items[at]) {
+            let look = &mut looks[at];
+            let bare = words::without_title(&look.text);
+            let person = look.again
+                || look.marked
+                || look.known_names
+                || look.byline
+                || bare != look.text.trim()
+                || words::is_given(bare)
+                || known.authors.iter().any(|n| n == bare);
+            let free = !look.mail && !look.date && !look.web && !look.post && !look.old;
+            if look.names > 0.0 && look.count <= 8 && free && !person {
+                look.names = 0.0;
+                look.place = true;
+            }
+            at += 1;
+        }
+    }
+}
+
+/// `Ann Bee (North College)` over `Cid Dee (Huttenet)`: lines of one kind
+/// tell the same things.
+fn rows(items: &[Item], looks: &mut [Look]) {
+    let cut = |at: usize, by: &str| {
+        let (name, rest) = looks[at].text.split_once(by)?;
+        let name = name.trim();
+        let person = words::is_name(name) && name.contains(' ') && !words::is_place(name);
+        (person && !rest.trim().is_empty() && looks[at].count <= 30).then_some(())
+    };
+    let sure = |at: usize| looks[at].byline || looks[at].place || looks[at].mail;
+    let mut found = Vec::new();
+    for by in [" (", " – ", " — ", " | ", " / ", " · ", ", "] {
+        let all: Vec<usize> = (0..items.len())
+            .filter(|&at| items[at].line().is_some_and(|l| l.heading.is_none()))
+            .filter(|&at| looks[at].lead.is_none() && cut(at, by).is_some())
+            .collect();
+        for run in all.chunk_by(|&a, &b| b == a + 1 && alike(&items[a], &items[b])) {
+            let known = run.iter().filter(|&&at| sure(at)).count();
+            if run.len() > 1 && known > 0 && (by != ", " || known + 1 >= run.len()) {
+                found.extend(run.iter().copied());
+            }
+        }
+    }
+    for at in found {
+        looks[at].byline = true;
     }
 }
 
@@ -891,7 +964,7 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 + flag(look.known_names, 7.0)
                 // The template told who they are.
                 - flag(!look.known_names && !known.told.is_empty(), 5.0)
-                + flag(look.byline && words < 45.0, 8.0)
+                + flag(look.byline && (words < 45.0 || !look.prose), 8.0)
                 - flag(look.talk, 9.0)
                 + flag(look.mail && !look.only_mail && look.names > 0.9, 4.0)
                 + flag(look.orcid && !look.only_mail && look.names > 0.9, 6.0)
@@ -1209,8 +1282,10 @@ fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 
         (_, Keywords | Codes | Extra) if !headed => {
             if lb.codes {
                 0.0
-            } else {
+            } else if lb.listed || after == Extra {
                 -8.0
+            } else {
+                -30.0
             }
         }
         (Abstract, Body) => {
@@ -1295,7 +1370,7 @@ fn smaller(a: &Item, b: &Item) -> bool {
 }
 
 /// Whether two pieces are set alike.
-fn alike(a: &Item, b: &Item) -> bool {
+pub fn alike(a: &Item, b: &Item) -> bool {
     match (a.line(), b.line()) {
         (Some(x), Some(y)) => {
             let size = (x.size - y.size).abs() < 0.05;

@@ -6,6 +6,7 @@
 //! body; what the template printed around it is the class's job; the rest
 //! stays, as [`ir::Front::unplaced`].
 
+mod block;
 pub mod call;
 mod data;
 pub mod layout;

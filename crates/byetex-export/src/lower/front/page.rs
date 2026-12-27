@@ -861,7 +861,7 @@ fn person_row(line: &Inlines) -> Option<Vec<Inlines>> {
     let about = rest
         .iter()
         .map(|p| plain(p))
-        .any(|t| words::is_place(&t) || t.contains('@'));
+        .any(|t| words::is_place(&t) || words::is_firm(&t) || t.contains('@'));
     let short = parts.iter().all(|p| tokens(&plain(p)).len() <= 16);
     (named && about && short).then_some(parts)
 }
