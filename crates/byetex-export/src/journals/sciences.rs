@@ -200,6 +200,7 @@ fn aas(w: &mut Writer) -> String {
         }
         out.push('\n');
     }
+    out.push_str(&parts::history(w));
     // The class prints the addresses in one footnote and wants the
     // corresponding author named on its own.
     for author in front.authors.iter().filter(|a| a.corresponding) {
@@ -286,7 +287,14 @@ fn mnras(w: &mut Writer) -> String {
     }
     let short = parts::short_authors(w);
     out.push_str(&format!("\\author[{short}]{{\n{block}\n}}\n"));
-    let date = parts::date(w);
+    let mut date = parts::date(w);
+    if !front.history.is_empty() {
+        // `Accepted XXX. Received YYY`, as the class asks for it.
+        let mut steps = front.history.clone();
+        steps.reverse();
+        let steps = steps.iter().map(|s| format!("{:?} {}", s.stage, s.date));
+        date = w.text(&steps.collect::<Vec<_>>().join(". "));
+    }
     let todo = if date.trim().is_empty() {
         " % TODO: Accepted \\ldots. Received \\ldots"
     } else {

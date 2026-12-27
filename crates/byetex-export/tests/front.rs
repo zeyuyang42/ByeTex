@@ -539,8 +539,8 @@ fn hidden_authors_stay_hidden() {
         "{:?}",
         p.warnings
     );
-    assert_eq!(p.front.unplaced.len(), 1, "{:?}", p.front.unplaced);
-    assert_eq!(words(&p.front.unplaced[0]), "Submission #142");
+    assert_eq!(p.front.asides, ["Submission #142"]);
+    assert!(p.front.unplaced.is_empty(), "{:?}", p.front.unplaced);
     for journal in ["ieee", "acm-sigconf", "prl", "elsevier", "lncs"] {
         let tex = byetex_export::write::write(&p, find(journal).unwrap()).tex;
         assert!(!tex.to_lowercase().contains("secret"), "{journal}: {tex}");
@@ -759,13 +759,32 @@ Contact: #link("mailto:cid@example.org")
 = Introduction
 Text."#);
     let f = &p.front;
-    let thanks: Vec<String> = f.thanks.iter().map(|t| words(t)).collect();
-    assert_eq!(
-        thanks,
-        [
-            "Received 3 June 2025; accepted 14 August 2025.",
-            "Doctoral thesis, extended chapter"
-        ]
+    assert!(f.thanks.is_empty(), "{:?}", f.thanks);
+    assert_eq!(f.asides, ["Doctoral thesis, extended chapter"]);
+    let steps: Vec<&str> = f.history.iter().map(|s| s.date.as_str()).collect();
+    assert_eq!(steps, ["3 June 2025", "14 August 2025"]);
+    let tex = |journal: &str| byetex_export::write::write(&p, find(journal).unwrap()).tex;
+    for id in ["prl", "aas"] {
+        let tex = tex(id);
+        assert!(
+            tex.contains("\\received{3 June 2025}\n\\accepted{14 August 2025}\n"),
+            "{tex}"
+        );
+    }
+    assert!(tex("acm").contains("\\received[accepted]{14 August 2025}"));
+    assert!(tex("ieee").contains("Manuscript received 3 June 2025; accepted 14 August 2025."));
+    assert!(tex("mnras").contains("\\date{Accepted 14 August 2025. Received 3 June 2025}"));
+    let out = byetex_export::write::write(&p, find("lncs").unwrap());
+    for line in [
+        "\n% From the original title page: Received 3 June 2025\n",
+        "\n% From the original title page: Doctoral thesis, extended chapter\n",
+    ] {
+        assert!(out.tex.contains(line), "{}", out.tex);
+    }
+    assert!(
+        out.warnings.iter().any(|w| w.contains("3 June 2025")),
+        "{:?}",
+        out.warnings
     );
     assert!(f.date.is_empty());
     assert_eq!(f.authors[1].email.as_deref(), Some("cid@example.org"));
@@ -787,4 +806,145 @@ fn a_contact_line_below_the_text_names_the_author() {
         said(&p.body)
     );
     assert!(matches!(p.body[1], Block::Equation(_)), "{:?}", p.body);
+}
+
+/// Everything about a second language stands together, in this order.
+#[track_caller]
+fn second_language(p: &Paper) {
+    assert!(p.front.unplaced.is_empty(), "{:?}", p.front.unplaced);
+    assert_eq!(said(&p.body), "Einleitung\nText.\n");
+    assert_eq!(p.front.keywords.len(), 2, "{:?}", p.front.keywords);
+    for journal in byetex_export::journals::all() {
+        let tex = byetex_export::write::write(p, journal).tex;
+        let mut from = 0;
+        for part in [
+            "Wir zeigen",
+            "\\textbf{A Second Title: the Rest}",
+            "\\textbf{Abstract.}",
+            "We show",
+            "\\textbf{Keywords.}",
+            "yaw",
+        ] {
+            let found = tex[from..].find(part);
+            assert!(found.is_some(), "{}: {part} in\n{tex}", journal.id);
+            from += found.unwrap_or(0);
+        }
+        assert_eq!(tex.matches("Second Title").count(), 1, "{}", journal.id);
+    }
+}
+
+#[test]
+fn a_second_language_from_a_template() {
+    second_language(&with_template(
+        r#"#let paper(titel: none, title-en: none, autoren: (), zusammenfassung: none, abstract-en: none, schlagworte: (), keywords-en: (), body) = {
+  text(17pt, strong(titel)); parbreak()
+  autoren.join(", "); parbreak()
+  [*Zusammenfassung* #h(.5em) #zusammenfassung]; v(1em)
+  text(weight: "bold", title-en); linebreak()
+  [*Abstract* #h(.5em) #abstract-en]; v(1em)
+  [*Schlüsselwörter:* #schlagworte.join(" · ")]; parbreak()
+  [*Keywords:* #keywords-en.join(" · ")]; parbreak()
+  body
+}"#,
+        r#"#import "template.typ": paper
+#show: paper.with(titel: "Ein Titel", title-en: "A Second Title: the Rest", autoren: ("Ann Bee",),
+  zusammenfassung: [Wir zeigen hier etwas sehr Kurzes für alle.], abstract-en: [We show something short here for everybody.],
+  schlagworte: ("Windpark", "Gierwinkel"), keywords-en: ("wind farm", "yaw"))
+= Einleitung
+Text."#,
+    ));
+}
+
+#[test]
+fn a_second_language_by_hand() {
+    for boxed in [true, false] {
+        let (open, close) = if boxed { ("#block[", "]") } else { ("", "") };
+        for title in [
+            "*A Second Title: the Rest*",
+            "#text(14pt)[A Second Title: the Rest]",
+        ] {
+            second_language(&one(&format!(
+                "#align(center)[#text(17pt)[*Ein Titel*]\n\nAnn Bee]\n\n{open}\n*Zusammenfassung.* Wir zeigen hier etwas sehr Kurzes für alle.\n\n\
+                 *Schlüsselwörter:* Windpark, Gierwinkel\n\n{title}\n\n*Abstract* We show something short here for everybody.\n\n\
+                 *Keywords:* wind farm, yaw\n{close}\n\n= Einleitung\nText."
+            )));
+        }
+    }
+}
+
+#[test]
+fn a_title_alone() {
+    for title in [
+        "#align(center, text(18pt)[*Highlights in a Paper*])\n",
+        "#text(18pt)[Highlights in a Paper]\n\n",
+    ] {
+        let p = one(&format!(
+            "{title}= One\nSome text of the paper that is long enough.\n\n= Two\nMore."
+        ));
+        assert_eq!(words(&p.front.title), "Highlights in a Paper");
+        assert!(said(&p.body).starts_with("One\n"), "{}", said(&p.body));
+        assert!(
+            p.warnings.iter().any(|w| w.contains("no authors")),
+            "{:?}",
+            p.warnings
+        );
+    }
+    // Not much larger than the text, it may be anything.
+    let p =
+        one("#text(12pt)[Some words here]\n\n= One\nSome text of the paper that is long enough.");
+    assert!(p.front.title.is_empty());
+    assert!(said(&p.body).starts_with("Some words here\n"));
+}
+
+#[test]
+fn a_title_that_is_also_a_word_of_the_text() {
+    let p = one(
+        "#align(center)[#text(17pt)[Theorems] \\ Ann Lee \\ Example University]\n\
+         *Abstract.* We show something short here.\n\n= Theory\n\
+         *Theorem.* Many theorems hold. The rest is for the order of T.\n\n\
+         #align(center, line(length: 30%))\nWe thank Bob.",
+    );
+    assert_eq!(words(&p.front.title), "Theorems");
+    assert_eq!(names(&p.front), ["Ann Lee"]);
+    assert_eq!(houses(&p.front, 0), ["Example University"]);
+    assert!(!format!("{:?}", p.body).contains("Rule"), "{:?}", p.body);
+}
+
+#[test]
+fn an_accepted_date_beside_an_address() {
+    let p = with_template(
+        r#"#let paper(title: none, author: none, mail: none, date: none, abstract: none, body) = {
+  text(17pt, strong(title)); parbreak()
+  author; parbreak()
+  [✉ #link("mailto:" + mail, mail) #h(1fr) #date]; parbreak()
+  [*Abstract.* #abstract]; parbreak()
+  body
+}"#,
+        "#import \"template.typ\": paper\n#show: paper.with(title: \"A Title\", author: \"Ann Bee\", mail: \"ann@example.org\",\n\
+         date: \"Accepted 14 August 2025\", abstract: [We show something short here.])\n= Introduction\nText.",
+    );
+    assert_eq!(p.front.history.len(), 1, "{:?}", p.front.history);
+    assert_eq!(p.front.authors[0].email.as_deref(), Some("ann@example.org"));
+    assert!(p.front.unplaced.is_empty(), "{:?}", p.front.unplaced);
+}
+
+#[test]
+fn a_missing_title_is_told() {
+    let p = one("= One\nText.\n\n= Two\nText.");
+    assert!(p.front.title.is_empty());
+    let told = |p: &Paper| p.warnings.iter().any(|w| w.contains("No title"));
+    assert!(told(&p), "{:?}", p.warnings);
+    let p = one("#set document(title: [A Title])\n#title()\n\nAnn Lee\n\n= One\nText.");
+    assert!(!told(&p), "{:?}", p.warnings);
+}
+
+#[test]
+fn comments_keep_the_papers_own_words() {
+    let p = one("#set document(title: [Ein Titel])\n#set text(lang: \"de\")\n#title()\n\nAnn Lee\n\n\
+         ORIGINALARBEIT #h(1fr) Eingegangen: 3. Februar 2025\n\n*Zusammenfassung.* Kurz gesagt.\n\n= Eins\nText.");
+    let tex = byetex_export::write::write(&p, find("lncs").unwrap()).tex;
+    for line in ["ORIGINALARBEIT", "Eingegangen 3. Februar 2025"] {
+        let line = format!("% From the original title page: {line}\n");
+        assert!(tex.contains(&line), "{line}{tex}");
+    }
 }

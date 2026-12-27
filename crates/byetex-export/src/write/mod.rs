@@ -276,6 +276,8 @@ impl<'a> Writer<'a> {
             self.option(option);
         }
         let front = (self.journal.front)(self);
+        let old = crate::journals::parts::old_text(self, &front);
+        let front = old + &front;
         self.roman = !matches!(self.journal.class, "IEEEtran" | "nature");
         let body = self.blocks(&paper.body);
         self.roman = false;

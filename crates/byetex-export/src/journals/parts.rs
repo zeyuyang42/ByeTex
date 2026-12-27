@@ -1,6 +1,7 @@
 //! Title-page pieces that many classes share.
 
 use crate::ir::{Affiliation, Author, Inline, Inlines};
+use crate::lower::front::words;
 use crate::write::Writer;
 
 /// Without colours, and without bold type around everything: how titles look
@@ -779,18 +780,66 @@ pub fn date(w: &mut Writer) -> String {
     w.inlines(&paper.front.date)
 }
 
-/// Funding notes, then the date for classes that have no place for one.
+/// Notes about the whole paper.
 pub fn notes(w: &mut Writer) -> Vec<String> {
-    let mut out = funding(w);
-    let date = date(w);
-    if !date.is_empty() {
-        out.push(match w.lang() {
-            // `This version: June 2026` says what it is.
-            "en" if !date.contains(':') => format!("Manuscript dated {}", stop(&date)),
-            _ => stop(&date),
+    funding(w)
+}
+
+/// When the paper was received and accepted, for the classes that say it.
+pub fn history(w: &mut Writer) -> String {
+    use crate::ir::Stage;
+    let steps = &w.paper.front.history;
+    let mut out = String::new();
+    for step in steps {
+        let date = w.text(&step.date);
+        out.push_str(&match (w.journal.class, step.stage) {
+            ("acmart", Stage::Received) => format!("\\received{{{date}}}\n"),
+            ("acmart", Stage::Revised) => format!("\\received[revised]{{{date}}}\n"),
+            ("acmart", Stage::Accepted) => format!("\\received[accepted]{{{date}}}\n"),
+            ("acmart", Stage::Published) => String::new(),
+            (_, Stage::Received) => format!("\\received{{{date}}}\n"),
+            (_, Stage::Revised) => format!("\\revised{{{date}}}\n"),
+            (_, Stage::Accepted) => format!("\\accepted{{{date}}}\n"),
+            (_, Stage::Published) => format!("\\published{{{date}}}\n"),
         });
     }
     out
+}
+
+/// What the title page had and `printed`, the new one, does not: as comments.
+pub fn old_text(w: &mut Writer, printed: &str) -> String {
+    let front = &w.paper.front;
+    let mut lines = front.asides.clone();
+    if printed.contains("\\acmSubmissionID{") {
+        lines.retain(|l| words::submission(l).is_none());
+    }
+    for step in &front.history {
+        if !printed.contains(&w.text(&step.date)) {
+            lines.push(format!("{} {}", step.word, step.date));
+        }
+    }
+    for author in &front.authors {
+        if let Some(orcid) = author.orcid.as_ref().filter(|o| !printed.contains(*o)) {
+            lines.push(format!("{}, ORCID {orcid}", author.name));
+        }
+    }
+    let date = date(w);
+    if !date.trim().is_empty() && !printed.contains(&date) {
+        lines.push(text_of(&front.date));
+    }
+    if lines.is_empty() {
+        return String::new();
+    }
+    w.warn(format!(
+        "Not printed, because {} has no place for it on the title page, but kept as a comment \
+         at the top of the .tex: {}.",
+        w.journal.name,
+        lines.join("; ")
+    ));
+    lines
+        .iter()
+        .map(|l| format!("% From the original title page: {}\n", l.replace('\n', " ")))
+        .collect()
 }
 
 /// `\thanks{…}` per note of [`notes`].

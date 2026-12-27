@@ -13,7 +13,7 @@ mod people;
 pub mod shown;
 pub mod text;
 mod wording;
-mod words;
+pub mod words;
 
 use typst::diag::SourceResult;
 use typst::foundations::{Content, StyleChain, Value};
@@ -168,6 +168,7 @@ pub fn resolve(
         closed: end < body.len(),
         heading_title: lone,
         template: by_template,
+        text_size: page::usual_size(&runs),
     };
     // With a complete template call the author's text holds no title page.
     let whole = by_template && !front.abstract_.is_empty();
@@ -179,6 +180,7 @@ pub fn resolve(
     let mut items = lines.items;
     let start = page::read(&mut front, &mut items, &known);
     contacts(&mut front, &mut items[..start]);
+    page::translations(&mut front, &mut items[..start]);
     let titled = !front.title.is_empty();
     fall_back(&mut front, info, &known);
     if front.authors.is_empty() && (hidden.any_author() || known.anonymous) {
@@ -188,6 +190,12 @@ pub fn resolve(
     front.anonymous |= front.authors.iter().any(|a| shown::says_anonymous(&a.name));
     if let Some(warning) = hidden.warning(front.anonymous) {
         ctx.warn(warning);
+    }
+    if titled && !by_template && front.authors.is_empty() {
+        ctx.warn("The title page names no authors; please add them.");
+    }
+    if front.title.is_empty() {
+        ctx.warn("No title was found; please fill in \\title and check the authors.");
     }
     if let (true, Some(about)) = (front.abstract_.is_empty(), &info.description) {
         // A full abstract, not a line for search engines or a copy of the text.
@@ -213,12 +221,11 @@ pub fn resolve(
     }
 
     let kept = leftovers(ctx, &mut front, &mut items, start, &told, by_template);
-    // `Doctoral thesis, extended chapter`: a note on the title.
-    let (kinds, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut front.unplaced)
-        .into_iter()
-        .partition(|l| words::is_kind_of_text(&plain(l)));
-    front.unplaced = rest;
-    front.thanks.extend(kinds);
+    for line in std::mem::take(&mut front.unplaced) {
+        if !old_text(&mut front, &line) {
+            front.unplaced.push(line);
+        }
+    }
     let mut text = kept;
     if !whole {
         take_out(&mut body, &items, start);
@@ -247,17 +254,6 @@ pub fn resolve(
         text.append(&mut body);
         body = text;
     }
-    // The line below the title page is part of its look.
-    if let (true, Some(at)) = (
-        titled,
-        body.iter().position(
-            |b| !matches!(b, Block::Par(p) if matches!(p.as_slice(), [Inline::Anchor(_)])),
-        ),
-    ) {
-        if matches!(body[at], Block::Rule) {
-            body.remove(at);
-        }
-    }
     if lone && titled {
         raise_headings(&mut body);
     }
@@ -284,6 +280,7 @@ pub fn resolve(
     }
     body.extend(after);
     body.retain(|b| !matches!(b, Block::Par(line) if line.is_empty()));
+    without_rules(&mut body);
     clean(&mut front, &mut body);
     Ok((front, body))
 }
@@ -434,12 +431,8 @@ fn settle(front: &mut ir::Front) {
         }
     }
     // `(Received 3 June; accepted 14 August)` is no date of the paper.
-    let line = squeeze(&plain(&front.date));
-    let line = line.trim_matches(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '.'));
-    if words::is_history(line) {
+    if old_text(front, &front.date.clone()) {
         front.date.clear();
-        let line = data::capital(line).replace(") (", "; ");
-        front.thanks.push(vec![Inline::Text(format!("{line}."))]);
     }
     // `[500]Computer systems~Widgets`, ACM's classes, printed after the keywords.
     let mut classes = Vec::new();
@@ -600,6 +593,11 @@ fn front_texts(front: &ir::Front) -> Vec<Vec<String>> {
             .iter()
             .map(|a| tokens(&people::describe(a))),
     );
+    out.extend(front.asides.iter().map(|a| tokens(a)));
+    for step in &front.history {
+        out.push(tokens(&step.date));
+        out.extend(words::STAGES.iter().map(|(w, _)| vec![w.to_string()]));
+    }
     out.extend(front.abstract_.iter().map(text::block_words));
     for line in front.keywords.iter().chain(&front.thanks) {
         out.push(text::words(line));
@@ -808,6 +806,40 @@ fn restore(items: &[Item]) -> Vec<Block> {
     out
 }
 
+/// Takes what only the old journal or layout wants to have printed: `Received
+/// 3 June 2025`, `Submission #142`, `Doctoral thesis, extended chapter`.
+fn old_text(front: &mut ir::Front, line: &Inlines) -> bool {
+    let line = squeeze(&plain(line).replace(text::GAP, " "));
+    if let Some((before, found)) = words::history(&line) {
+        if !before.is_empty() && !front.asides.contains(&before) {
+            front.asides.push(before);
+        }
+        for step in found {
+            if !front.history.contains(&step) {
+                front.history.push(step);
+            }
+        }
+        return true;
+    }
+    let old = words::is_kind_of_text(&line) || words::submission(&line).is_some();
+    if old && !front.asides.contains(&line) {
+        front.asides.push(line);
+    }
+    old
+}
+
+/// Drops lines drawn between paragraphs: they are part of the old layout.
+fn without_rules(blocks: &mut Vec<Block>) {
+    blocks.retain_mut(|block| match block {
+        Block::Rule => false,
+        Block::Align(_, inner) => {
+            without_rules(inner);
+            !inner.is_empty()
+        }
+        _ => true,
+    });
+}
+
 /// Takes the marks of the title page out again.
 fn clean(front: &mut ir::Front, body: &mut Vec<Block>) {
     let mut sweep = |line: &mut Inlines| {
@@ -821,8 +853,12 @@ fn clean(front: &mut ir::Front, body: &mut Vec<Block>) {
         }
     };
     // An abstract set in bold as a whole: the class does that, or does not.
-    for block in &mut front.abstract_ {
-        if let Block::Par(body) = block {
+    for at in 0..front.abstract_.len() {
+        // Except for the title over an abstract in a second language.
+        let title = matches!(front.abstract_.get(at + 1),
+            Some(Block::Par(next)) if next.len() > 1 && matches!(next[0], Inline::Strong(_)));
+        let short = text::block_words(&front.abstract_[at]).len() <= 40;
+        if let (Block::Par(body), false) = (&mut front.abstract_[at], title && short) {
             *body = text::unbold(std::mem::take(body));
         }
     }
