@@ -371,8 +371,22 @@ fn keywords_item(data: Data) -> Vec<Inlines> {
 
 pub fn keyword_line(line: Inlines) -> Vec<Inlines> {
     let all = plain(&line);
+    // `μέλι, θυμάρι / honey, thyme`: the same words twice.
+    if let Some((first, second)) = all.split_once(" / ") {
+        let count = |s: &str| s.split([',', ';']).count();
+        let twice = count(first) > 1
+            && count(first) == count(second)
+            && !second.contains(" / ")
+            && super::people::is_latin(first) != super::people::is_latin(second);
+        if twice {
+            return keyword_line(vec![Inline::Text(first.to_string())]);
+        }
+    }
     // The strongest mark in use separates them.
-    let marks: &[char] = if all.contains(';') {
+    let marks: &[char] = if all.matches(';').count() == 1 && all.matches(',').count() > 2 {
+        // `grass, wind, pasture; sheep`
+        &[',', ';']
+    } else if all.contains(';') {
         &[';']
     } else if all.contains('；') {
         &['；']

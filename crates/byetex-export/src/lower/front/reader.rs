@@ -153,8 +153,16 @@ pub fn tidy(items: &mut Vec<Item>) {
             });
         beside || a.cell.is_some() && b.cell.is_some() && a.cell != b.cell
     };
+    // The name over an address says whose it is.
+    let owns = |at: usize| {
+        let next = items.get(at + 1).filter(|n| n.cell == items[at].cell);
+        items[at].cell.is_some()
+            && words::is_name(&items[at].text())
+            && next.is_some_and(|n| words::is_place(&n.text()) || n.text().contains('@'))
+    };
     let again = |at: usize| {
         texts[at].chars().count() >= 12
+            && !owns(at)
             && !(words::is_place(&items[at].text()) && words::lead(&items[at].text()).is_none())
             && (0..items.len()).any(|o| {
                 let more = size(&items[o]) - size(&items[at]);
@@ -212,10 +220,51 @@ fn cut_title(front: &ir::Front, items: &mut Vec<Item>) {
     items.insert(at, title);
 }
 
+/// A template may name only the English title and abstract in words that we
+/// know. If the page prints others above them, in larger type, those are the
+/// paper's own, and the page tells the rest.
+fn in_order(front: &mut ir::Front, items: &[Item]) {
+    let heads: Vec<usize> = (0..items.len()).filter(|&i| opens(&items[i])).collect();
+    let wanted = fold_words(&text::plain_no_marks(&front.title));
+    let line = |i: usize| items.get(i).and_then(Item::line);
+    let own = |i: usize| line(i).map(|l| fold_words(&text::plain_no_marks(&l.body)));
+    let Some(at) = (1..items.len()).find(|&i| own(i).as_deref() == Some(wanted.as_str())) else {
+        return;
+    };
+    let (Some(above), Some(here)) = (line(at - 1), line(at)) else {
+        return;
+    };
+    let text = plain(&above.body);
+    let language = words::language(&text::plain_no_marks(&front.title));
+    let fits = heads.len() > 1
+        && above.size > here.size * 1.1
+        && text::count(&text) >= 2
+        && !words::is_kind_of_text(&text)
+        && !words::is_place(&text)
+        && language.is_some()
+        && words::language(&text) != language;
+    let first = heads.first().map(|&h| {
+        let mut words = line(h).and_then(lead).map(|(_, rest)| text::words(&rest));
+        if words.as_ref().is_none_or(Vec::is_empty) {
+            words = line(h + 1).map(|l| text::words(&l.body));
+        }
+        words.unwrap_or_default()
+    });
+    let given: Vec<Vec<String>> = front.abstract_.iter().map(text::block_words).collect();
+    let later = first.is_some_and(|w| super::coverage(&w, &given) * 2 < w.len());
+    if !fits || !later {
+        return;
+    }
+    front.title.clear();
+    front.abstract_.clear();
+    front.keywords.clear();
+}
+
 /// Reads the page into `front`; marks the items that it used. `linked` when
 /// the template told for sure who works where.
 pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked: bool) -> Reading {
     cut_title(front, items);
+    in_order(front, items);
     let sure = known_title(front, items, known);
     if known.anonymous && front.authors.is_empty() {
         page::nobody(front, items);
@@ -843,6 +892,25 @@ fn crowd(
             }
             items[at].used = true;
             continue;
+        }
+        // `Rio MINASE` right below 水無瀬 理緒 is the same person.
+        let below = |p: &people::Person| {
+            let spot = items[at].spot.as_ref()?;
+            let group = groups.iter().find(|g| {
+                let above = g.spot.as_ref();
+                g.who.len() == 1 && above.is_some_and(|s| spot.below(s) && spot.size < s.size)
+            })?;
+            let old = &people.persons.get(group.who.start)?.author.name;
+            let foreign = !old.contains(|c: char| c.is_ascii_alphabetic());
+            (foreign && people::is_latin(&p.author.name)).then_some(group.who.start)
+        };
+        if let ([one], false) = (whole.as_slice(), again) {
+            if let Some(old) = below(one) {
+                let name = &mut people.persons[old].author.name;
+                *name = format!("{name} ({})", one.author.name);
+                items[at].used = true;
+                continue;
+            }
         }
         if again {
             for (person, at) in whole.into_iter().zip(known.iter().flatten()) {
@@ -1504,7 +1572,8 @@ fn reach(
     let bare = rest.trim_matches(|c: char| !c.is_alphanumeric());
     let contact = matches!(look.head, Some((words::Head::Contact, false)))
         && !bare.to_lowercase().starts_with("e");
-    let corr = words::says_corresponding(bare) || contact && found.len() == 1;
+    let says = words::says_corresponding(&look.text) && look.count < 30;
+    let corr = words::says_corresponding(bare) || (contact || says) && found.len() == 1;
     if corr {
         if found.is_empty() {
             let named = people

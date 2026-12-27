@@ -777,6 +777,13 @@ pub fn persons(body: &[Inline]) -> Vec<Person> {
                 .get_or_insert(vec![Inline::Text(pronouns)]);
         }
         let text = text.trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '|'));
+        // `Σπύρος Αγγελινάρας / Spyros Angelinaras`
+        let both = text.split_once('/').and_then(|(a, b)| {
+            let (a, b) = (a.trim(), b.trim());
+            let one = words::is_name(a) && words::is_name(b) && is_latin(a) != is_latin(b);
+            one.then(|| format!("{a} ({b})"))
+        });
+        let text = both.as_deref().unwrap_or(text);
         if is_and(text) {
             // `#h(1em) and #h(1em)` between two names.
             if let Some(last) = out.last_mut() {
@@ -1064,6 +1071,11 @@ pub fn read_note(person: &mut Person, people_affiliations: &mut Vec<(Affiliation
             }
         }
         line.push_str(&text::plain(std::slice::from_ref(inline)));
+    }
+    // His place has been read out of the sentence.
+    if words::works_at(&line).is_some() {
+        person.author.note = Some(note);
+        return;
     }
     let (found, rest) = words::emails(&line);
     let rest = super::page::without_empty(&rest);

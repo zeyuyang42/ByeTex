@@ -80,6 +80,8 @@ pub struct Look {
     pub summary: bool,
     /// Set like the text of the paper.
     pub ordinary: bool,
+    /// A name below the same one in another script.
+    pub again: bool,
     /// Every name in it has initials.
     pub signed: bool,
     /// Set like the text of the paper, and how many paragraphs are.
@@ -240,6 +242,11 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
             let begins = below(item) && items[..at].iter().any(bold);
             let summary = next.is_some_and(|n| first(n) && unlabelled(item))
                 || bold(item) && items[at + 1..].iter().any(below);
+            // `Introduction:` over `Methods:` belongs to the abstract.
+            let parted = opens_part(line)
+                && next.and_then(Item::line).is_some_and(|l| {
+                    opens_part(l) && !starts_paper(&plain(&l.body)) && !l.bold
+                });
             let opened = first(item) && at > 0 && unlabelled(&items[at - 1]);
             let orcid = words::orcid(&text).is_some() || words::orcids(&text).next().is_some();
             let (mails, rest) = super::page::line_mails(&line.body);
@@ -254,7 +261,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 names,
                 section: opened
                     || begins
-                    || item.from_body && (runs_in(line) || words::is_salutation(&text))
+                    || item.from_body && (runs_in(line) && !parted || words::is_salutation(&text))
                     || count <= 8
                         && (line.bold || line.size > usual * 1.05)
                         && words::is_section(&text)
@@ -271,6 +278,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 marked,
                 places: own.count(),
                 summary,
+                again: false,
                 signed: false,
                 ordinary: ordinary(item),
                 reference: words::is_reference(&text),
@@ -324,6 +332,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
             look.names = look.names.max(0.95);
         }
     }
+    romanised(items, &mut looks);
     beside(items, &mut looks);
     roads(items, &mut looks);
     initials(&mut looks);
@@ -357,6 +366,20 @@ fn initials(looks: &mut [Look]) {
         } else if shouts(look) && !look.known_names && !look.marked && !look.byline {
             look.names = 0.0;
         }
+    }
+}
+
+/// `Rio MINASE` in small type below 水無瀬 理緒
+fn romanised(items: &[Item], looks: &mut [Look]) {
+    let latin = |l: &Look| people::is_latin(&l.text);
+    for at in 1..items.len() {
+        let below = |i: usize| match (&items[at].spot, &items[i].spot) {
+            (Some(b), Some(a)) => b.below(a) && b.size < a.size,
+            _ => false,
+        };
+        let named = |l: &Look| l.names > 0.9 && l.count <= 5;
+        let twin = |i: usize| named(&looks[i]) && !latin(&looks[i]) && below(i);
+        looks[at].again = named(&looks[at]) && latin(&looks[at]) && (0..at).any(twin);
     }
 }
 
@@ -1049,7 +1072,7 @@ fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 
         }
         (Title, Names) => 1.0,
         // In smaller type below a name stands where somebody works.
-        (Names, Names) if smaller(a, b) => -5.0,
+        (Names, Names) if smaller(a, b) && !lb.again => -5.0,
         (Names, Names) => {
             if near || same_look {
                 0.5

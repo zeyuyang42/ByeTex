@@ -363,6 +363,9 @@ const LANGUAGES: &[&str] = &[
     "german",
     "french",
     "spanish",
+    "anglais",
+    "ingles",
+    "inglés",
     "deutsch",
     "englisch",
     "translated",
@@ -897,6 +900,13 @@ pub fn is_plain_summary(name: &str) -> bool {
 
 /// Recognises a run-in heading, given without its closing mark.
 pub fn lead(text: &str) -> Option<Lead> {
+    // `Λέξεις-κλειδιά / Keywords`
+    let mut both = text.split(" / ").map(one_lead);
+    let first = both.next().flatten()?;
+    both.all(|l| l == Some(first)).then_some(first)
+}
+
+fn one_lead(text: &str) -> Option<Lead> {
     let mut text = squeeze(text).to_lowercase();
     text.truncate(text.trim_end_matches([':', '：', '.', ' ']).len());
     // `K E Y W O R D S`, `摘 要`
@@ -1020,6 +1030,7 @@ pub fn says_corresponding(text: &str) -> bool {
         "通信作者",
         "通讯作者",
         "通訊作者",
+        "連絡先",
         "責任著者",
         "교신저자",
     ]
@@ -2221,7 +2232,7 @@ const PARTICLES: &[&str] = &[
     "de", "da", "do", "dos", "das", "di", "del", "della", "der", "den", "des", "du", "la", "le",
     "van", "von", "vom", "zu", "zur", "ten", "ter", "el", "al", "bin", "ibn", "ben", "af", "av",
     "y", "e", "und", "st", "san", "op", "'t", "‘t", "’t", "ní", "ó", "zum", "d", "l", "al-",
-    "dalla", "dello",
+    "dalla", "dello", "na",
 ];
 
 /// Two sentences or more in which most words are small.
@@ -2342,7 +2353,7 @@ pub fn is_name(text: &str) -> bool {
         "IN", "OF", "THE", "ON", "FOR", "WITH", "AND", "TO", "AT", "FROM", "BY", "В", "НА", "О",
         "С", "У", "ДЛЯ", "ПО", "UND", "DAS", "ZU", "NEL",
     ];
-    if words.iter().any(|w| SMALL.contains(w)) {
+    if words.iter().any(|w| SMALL.contains(w)) || words[0] == "The" {
         return false;
     }
     let mut proper = 0;
