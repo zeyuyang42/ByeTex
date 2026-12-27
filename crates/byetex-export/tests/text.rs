@@ -862,3 +862,15 @@ fn mnras_keeps_its_captions_and_capitals() {
         "{tex}"
     );
 }
+
+#[test]
+fn jmlr_frees_the_names_of_algorithm_commands() {
+    let source = "#figure(kind: \"algorithm\", supplement: [Algorithm], caption: [Cast], enum(numbering: \"1:\", [*for* $k = 1$ *to* 3 *do*], [*return* $v$]))";
+    let tex = run("jmlr", source).tex;
+    let at = |what: &str| {
+        tex.find(what)
+            .unwrap_or_else(|| panic!("no {what} in {tex}"))
+    };
+    assert!(at("\\@undefined}") < at("{algpseudocode}"));
+    assert!(!run("ieee", source).tex.contains("@undefined"));
+}

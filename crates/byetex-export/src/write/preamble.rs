@@ -322,6 +322,12 @@ impl Writer<'_> {
         if !journal.first.is_empty() {
             out.push_str(&format!("{}\n", journal.first));
         }
+        if journal.class == "jmlr" && self.packages.contains_key("algpseudocode") {
+            out.push_str(
+                "\\makeatletter\\@for\\x:=For,ForAll,If,ElsIf,Else,While,Repeat,Until,Loop,Function,Procedure,Return\\do{%\n  \
+                 \\expandafter\\let\\csname\\x\\endcsname\\@undefined}\\makeatother % the class's algorithm2e has these names too\n",
+            );
+        }
         if journal.class == "ecca" && self.packages.contains_key("amssymb") {
             self.setup.push(
                 "\\AtBeginDocument{\\let\\hbar\\relax\\DeclareMathSymbol{\\hbar}{\\mathord}{AMSb}{\"7E}} % lost between mathptmx and amssymb".into(),

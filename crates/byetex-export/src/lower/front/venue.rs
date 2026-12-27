@@ -42,7 +42,7 @@ pub fn read(front: &mut Front) -> Vec<String> {
             }
         }
     }
-    for line in front.unplaced.iter().flat_map(|l| lines(l)) {
+    for line in front.unplaced.iter().flat_map(lines) {
         note(&mut event, &plain(&line));
     }
     if event != Event::default() {
