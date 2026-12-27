@@ -825,8 +825,31 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                 item.body = Body::Tex(",".into());
             }
         }
+        if quantity(&out, at) {
+            if let Raw::Item(item) = &mut out[at].raw {
+                if let Body::Text { prose, .. } = &mut item.body {
+                    *prose = false;
+                }
+            }
+        }
     }
     out
+}
+
+/// `"Nu" = 3`: a word that is an operand is a quantity, not prose.
+fn quantity(tokens: &[Token], at: usize) -> bool {
+    use MathClass::*;
+    let class = |t: &Token| t.raw.item().map(|i| i.rclass);
+    let Some(Body::Text { look, plain, .. }) = tokens[at].raw.item().map(|i| &i.body) else {
+        return false;
+    };
+    let before = at.checked_sub(1).and_then(|i| tokens.get(i)).map(class);
+    let after = tokens.get(at + 1).map(class);
+    *look == TextLook::default()
+        && plain.chars().all(|c| c.is_ascii_alphabetic())
+        && (before.is_some() || after.is_some())
+        && before.is_none_or(|c| matches!(c, Some(Relation | Binary | Unary | Opening)))
+        && after.is_none_or(|c| matches!(c, Some(Relation | Binary | Closing)))
 }
 
 /// Whether something new begins after a piece of this class.

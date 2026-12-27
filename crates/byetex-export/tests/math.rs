@@ -532,8 +532,8 @@ fn units_are_maths() {
                 "\\frac{\\mathrm{kJ}}{\\mathrm{mol} \\,\\mathrm{K}}",
             ),
             ("20 \"per site\"", "20 \\text{ per site}"),
-            ("\"pH\" = 7", "\\text{pH} = 7"),
-            ("\"MT\" = a", "\\text{MT} = a"),
+            ("\"pH\" = 7", "\\mathrm{pH} = 7"),
+            ("\"MT\" = a", "\\mathrm{MT} = a"),
         ],
     );
 }
