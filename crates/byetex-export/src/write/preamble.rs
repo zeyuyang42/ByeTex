@@ -279,6 +279,11 @@ impl Writer<'_> {
                     }
                 }
             }
+            // With even spaces after full stops, as babel sets them, the cite
+            // package drops the full stop after a raised number.
+            "spie" | "aiaa-tc" => lines.push(
+                "\\AddToHook{begindocument/end}{\\sfcode`\\.=1001 } % for the cite package".into(),
+            ),
             _ => {}
         }
         self.setup.extend(lines);
