@@ -89,7 +89,19 @@ impl Writer<'_> {
                 out.push_str(&format!("\\phantomsection\\label{{{}}}", self.label(label)));
             }
             Inline::Footnote { body, label } => {
+                let outer = std::mem::replace(&mut self.in_argument, true);
+                let held = std::mem::take(&mut self.held_notes);
                 let body = self.blocks(body);
+                self.held_notes = held;
+                self.in_argument = outer;
+                if self.in_float || self.in_table {
+                    // LaTeX loses the text of notes in floats and tables.
+                    let label = label.as_ref().map(|l| self.label(l));
+                    let label = label.map(|l| format!("\\label{{{l}}}")).unwrap_or_default();
+                    self.held_notes.push(format!("{}{label}", body.trim()));
+                    out.push_str("\\footnotemark{}");
+                    return;
+                }
                 out.push_str(&format!("\\footnote{{{}}}", body.trim()));
                 if let Some(label) = label {
                     let at = out.len() - 1;

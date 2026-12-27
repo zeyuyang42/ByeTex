@@ -1,0 +1,432 @@
+//! Theorem environments, numbered the way the author's PDF numbers them.
+//!
+//! The model knows the number each theorem shows. From these we work out the
+//! scheme (which environments share a counter, whether it restarts in each
+//! section), declare it, and correct the few numbers that do not follow it.
+
+use std::collections::BTreeMap;
+
+use super::Writer;
+use crate::ir::{Block, Theorem};
+
+/// What the whole paper needs, worked out before anything is printed.
+#[derive(Debug, Default)]
+pub struct Plan {
+    /// Environments in order of appearance.
+    envs: Vec<Env>,
+    /// 0: counted through the paper, 1: by section, 2: by subsection.
+    within: usize,
+    /// Per theorem in document order.
+    uses: Vec<Use>,
+    /// Theorems printed so far.
+    next: usize,
+    /// Some theorem stands in the appendix.
+    in_appendix: bool,
+}
+
+#[derive(Debug)]
+struct Env {
+    name: String,
+    word: String,
+    kind: String,
+    numbered: bool,
+    /// Environment whose counter this one uses.
+    base: usize,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Use {
+    env: usize,
+    fix: Fix,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+enum Fix {
+    #[default]
+    None,
+    /// The counter jumps to this value.
+    Set(u64),
+    /// The number is not one the counter can print.
+    Tag(String),
+}
+
+enum Event {
+    Section(usize),
+    Appendix,
+    Theorem { env: usize, number: Option<String> },
+}
+
+const DEFINITIONS: &[&str] = &[
+    "definition",
+    "example",
+    "assumption",
+    "axiom",
+    "condition",
+    "problem",
+    "exercise",
+    "question",
+    "notation",
+    "construction",
+    "criterion",
+];
+const REMARKS: &[&str] = &["remark", "note", "observation", "fact", "claim"];
+
+/// Order in which the styles are declared.
+fn style(kind: &str) -> usize {
+    if DEFINITIONS.contains(&kind) {
+        1
+    } else if REMARKS.contains(&kind) {
+        2
+    } else {
+        0
+    }
+}
+
+impl Plan {
+    /// `theirs` are the environments the class defines and counts itself.
+    pub fn new(body: &[Block], theirs: &[&str]) -> Self {
+        let mut plan = Self::default();
+        let mut events = Vec::new();
+        plan.collect(body, &mut events);
+
+        let counted: Vec<usize> = (0..plan.envs.len())
+            .filter(|&e| plan.envs[e].numbered && !theirs.contains(&plan.envs[e].name.as_str()))
+            .collect();
+        let mut best = (usize::MAX, 0, vec![0; plan.envs.len()]);
+        for within in 0..3 {
+            for groups in groupings(&counted, plan.envs.len()) {
+                let wrong = simulate(&events, &groups, &counted, within)
+                    .iter()
+                    .filter(|f| **f != Fix::None)
+                    .count();
+                if wrong < best.0 {
+                    best = (wrong, within, groups);
+                }
+            }
+        }
+        let (_, within, groups) = best;
+        plan.within = within;
+        for (used, fix) in plan
+            .uses
+            .iter_mut()
+            .zip(simulate(&events, &groups, &counted, within))
+        {
+            used.fix = fix;
+        }
+        // The counter belongs to the environment that is declared first.
+        for e in 0..plan.envs.len() {
+            plan.envs[e].base = counted
+                .iter()
+                .copied()
+                .filter(|&o| groups[o] == groups[e])
+                .min_by_key(|&o| (style(&plan.envs[o].kind), plan.envs[o].kind != "theorem", o))
+                .filter(|_| counted.contains(&e))
+                .unwrap_or(e);
+        }
+        plan
+    }
+
+    fn collect(&mut self, blocks: &[Block], events: &mut Vec<Event>) {
+        for block in blocks {
+            match block {
+                Block::Heading {
+                    level,
+                    numbered: true,
+                    ..
+                } => events.push(Event::Section(*level)),
+                Block::AppendixStart => {
+                    events.push(Event::Appendix);
+                    self.in_appendix = false;
+                }
+                Block::Theorem(t) if t.kind == "proof" => self.collect(&t.body, events),
+                Block::Theorem(t) => {
+                    let env = self.env(t);
+                    events.push(Event::Theorem {
+                        env,
+                        number: t.number.clone().filter(|_| t.numbered),
+                    });
+                    self.uses.push(Use {
+                        env,
+                        fix: Fix::None,
+                    });
+                    if events.iter().any(|e| matches!(e, Event::Appendix)) {
+                        self.in_appendix = true;
+                    }
+                    self.collect(&t.body, events);
+                }
+                Block::Align(_, inner) | Block::Boxed(inner) => self.collect(inner, events),
+                Block::Quote { body, .. } => self.collect(body, events),
+                Block::List(list) => {
+                    for item in &list.items {
+                        self.collect(&item.body, events);
+                    }
+                }
+                Block::Terms(items) => {
+                    for (_, body) in items {
+                        self.collect(body, events);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn env(&mut self, t: &Theorem) -> usize {
+        let same = |e: &Env| e.word == t.word && e.numbered == t.numbered;
+        if let Some(found) = self.envs.iter().position(same) {
+            return found;
+        }
+        // Two words of one family need two names.
+        let mut name = t.kind.clone();
+        if !t.numbered && self.envs.iter().any(|e| e.name == name) {
+            name.push('*');
+        }
+        if self.envs.iter().any(|e| e.name == name) {
+            name = crate::lower::theorem::slug(&t.word);
+        }
+        while self.envs.iter().any(|e| e.name == name) {
+            name.push('x');
+        }
+        self.envs.push(Env {
+            name,
+            word: t.word.clone(),
+            kind: t.kind.clone(),
+            numbered: t.numbered,
+            base: 0,
+        });
+        self.envs.len() - 1
+    }
+}
+
+/// Ways to share counters among the environments, simplest first: each its
+/// own, all one, then everything in between.
+fn groupings(counted: &[usize], total: usize) -> Vec<Vec<usize>> {
+    let own: Vec<usize> = (0..total).collect();
+    let Some(&first) = counted.first() else {
+        return vec![own];
+    };
+    let mut one = own.clone();
+    for &e in counted {
+        one[e] = first;
+    }
+    let mut out = vec![one, own.clone()];
+    if counted.len() <= 7 {
+        // All set partitions, grown one environment at a time.
+        let mut partial = vec![own];
+        for (i, &e) in counted.iter().enumerate().skip(1) {
+            let mut more = Vec::new();
+            for groups in &partial {
+                more.push(groups.clone());
+                let mut hosts: Vec<usize> = counted[..i].iter().map(|&o| groups[o]).collect();
+                hosts.sort_unstable();
+                hosts.dedup();
+                for host in hosts {
+                    let mut joined = groups.clone();
+                    joined[e] = host;
+                    more.push(joined);
+                }
+            }
+            partial = more;
+        }
+        out.extend(partial);
+    }
+    out
+}
+
+/// Counts through the paper as LaTeX would and says what to correct.
+fn simulate(events: &[Event], groups: &[usize], counted: &[usize], within: usize) -> Vec<Fix> {
+    let mut section = 0u64;
+    let mut subsection = 0u64;
+    let mut appendix = false;
+    let mut counters: BTreeMap<usize, u64> = BTreeMap::new();
+    let mut fixes = Vec::new();
+    for event in events {
+        match event {
+            Event::Section(1) => {
+                section += 1;
+                subsection = 0;
+                if within > 0 {
+                    counters.clear();
+                }
+            }
+            Event::Section(2) => {
+                subsection += 1;
+                if within > 1 {
+                    counters.clear();
+                }
+            }
+            Event::Section(_) => {}
+            Event::Appendix => {
+                appendix = true;
+                section = 0;
+                if within > 0 {
+                    counters.clear();
+                }
+            }
+            Event::Theorem { env, number } => {
+                let (Some(shown), true) = (number, counted.contains(env)) else {
+                    fixes.push(Fix::None);
+                    continue;
+                };
+                let counter = counters.entry(groups[*env]).or_default();
+                *counter += 1;
+                let mut prefix = String::new();
+                if within > 0 {
+                    prefix = match u8::try_from(section) {
+                        Ok(n @ 1..=26) if appendix => format!("{}.", (b'A' + n - 1) as char),
+                        _ => format!("{section}."),
+                    };
+                }
+                if within > 1 {
+                    prefix.push_str(&format!("{subsection}."));
+                }
+                fixes.push(if *shown == format!("{prefix}{counter}") {
+                    Fix::None
+                } else {
+                    match shown.strip_prefix(&prefix).and_then(|n| n.parse().ok()) {
+                        Some(n) => {
+                            *counter = n;
+                            Fix::Set(n)
+                        }
+                        None => Fix::Tag(shown.clone()),
+                    }
+                });
+            }
+        }
+    }
+    fixes
+}
+
+impl Writer<'_> {
+    /// `\newtheorem` lines for everything in use.
+    pub(super) fn theorem_definitions(&mut self) -> String {
+        let plan = &self.theorem_plan;
+        let class = self.journal.theorems;
+        let mut order: Vec<&Env> = plan
+            .envs
+            .iter()
+            .filter(|e| !class.contains(&e.name.as_str()))
+            .collect();
+        order.sort_by_key(|e| {
+            let base = &plan.envs[e.base].name;
+            (style(&e.kind), *base != e.name)
+        });
+        let mut out = String::new();
+        let mut current = 0;
+        for env in order {
+            let style = style(&env.kind);
+            if style != current && self.packages.contains_key("amsthm") {
+                let name = ["plain", "definition", "remark"][style];
+                out.push_str(&format!("\\theoremstyle{{{name}}}\n"));
+                current = style;
+            }
+            let (name, word) = (&env.name, crate::tex::escape(&env.word));
+            let base = &plan.envs[env.base].name;
+            if !env.numbered {
+                out.push_str(&format!("\\newtheorem*{{{name}}}{{{word}}}\n"));
+            } else if base != name {
+                out.push_str(&format!("\\newtheorem{{{name}}}[{base}]{{{word}}}\n"));
+            } else if plan.within > 0 {
+                let unit = ["", "section", "subsection"][plan.within];
+                out.push_str(&format!("\\newtheorem{{{name}}}{{{word}}}[{unit}]\n"));
+                out.push_str(&number_format(name, plan.within, "arabic"));
+            } else {
+                out.push_str(&format!("\\newtheorem{{{name}}}{{{word}}}\n"));
+            }
+        }
+        out
+    }
+
+    /// Theorem numbers by section count in letters from here on.
+    pub(super) fn theorems_in_appendix(&self) -> String {
+        let plan = &self.theorem_plan;
+        if plan.within == 0 || !plan.in_appendix {
+            return String::new();
+        }
+        plan.envs
+            .iter()
+            .enumerate()
+            .filter(|(i, e)| {
+                e.numbered && e.base == *i && !self.journal.theorems.contains(&e.name.as_str())
+            })
+            .map(|(_, e)| number_format(&e.name, plan.within, "Alph"))
+            .collect()
+    }
+
+    pub(super) fn theorem(&mut self, theorem: &Theorem, out: &mut String) {
+        self.need("amsthm");
+        let name = match &theorem.name {
+            Some(name) => {
+                let name = self.inlines(name);
+                if name.contains(']') {
+                    format!("[{{{name}}}]")
+                } else {
+                    format!("[{name}]")
+                }
+            }
+            None => String::new(),
+        };
+        let label = match &theorem.label {
+            Some(label) => format!("\\label{{{}}}", self.label(label)),
+            None => String::new(),
+        };
+        let (env, fix) = if theorem.kind == "proof" {
+            ("proof".to_string(), Fix::None)
+        } else {
+            let plan = &mut self.theorem_plan;
+            let used = plan.uses.get(plan.next).cloned().unwrap_or_default();
+            plan.next += 1;
+            match plan.envs.get(used.env) {
+                Some(env) => {
+                    let base = plan.envs[env.base].name.clone();
+                    let fix = match used.fix {
+                        Fix::Set(n) => {
+                            out.push_str(&format!(
+                                "\\setcounter{{{base}}}{{{}}}\n",
+                                n.saturating_sub(1)
+                            ));
+                            Fix::None
+                        }
+                        fix => fix,
+                    };
+                    (env.name.clone(), fix)
+                }
+                None => (theorem.kind.clone(), Fix::None),
+            }
+        };
+        let mut body = self.blocks(&theorem.body);
+        body.truncate(body.trim_end().len());
+        let gap = if matches!(theorem.body.first(), Some(Block::List(_) | Block::Terms(_))) {
+            // Otherwise the first item runs on in the heading's line.
+            "\\leavevmode"
+        } else {
+            ""
+        };
+        let text = format!(
+            "\\begin{{{env}}}{name}{label}{gap}\n{}\n\\end{{{env}}}\n",
+            body.trim_start()
+        );
+        match fix {
+            Fix::Tag(tag) => {
+                let tag = self.text(&tag);
+                out.push_str(&format!(
+                    "{{\\renewcommand{{\\the{env}}}{{{tag}}}%\n{text}}}\n\n"
+                ));
+            }
+            _ => {
+                out.push_str(&text);
+                out.push('\n');
+            }
+        }
+    }
+}
+
+/// Classes that print section numbers in Roman still get `2.1` here.
+fn number_format(env: &str, within: usize, section: &str) -> String {
+    let sub = if within > 1 {
+        "\\arabic{subsection}."
+    } else {
+        ""
+    };
+    format!("\\renewcommand{{\\the{env}}}{{\\{section}{{section}}.{sub}\\arabic{{{env}}}}}\n")
+}

@@ -1,7 +1,7 @@
 //! Block-level printing.
 
 use super::Writer;
-use crate::ir::{Align, Block, Equation, List, Theorem};
+use crate::ir::{Align, Block, Equation, List};
 
 const SECTIONS: &[&str] = &[
     "section",
@@ -37,7 +37,11 @@ impl Writer<'_> {
                 }
                 out.push_str("\n\n");
             }
-            Block::AppendixStart => out.push_str("\\appendix\n\n"),
+            Block::AppendixStart => {
+                out.push_str("\\appendix\n");
+                out.push_str(&self.theorems_in_appendix());
+                out.push('\n');
+            }
             Block::Par(body) => {
                 let body = self.inlines(body);
                 out.push_str(body.trim());
@@ -46,11 +50,18 @@ impl Writer<'_> {
             Block::List(list) => self.list(list, out),
             Block::Terms(items) => {
                 out.push_str("\\begin{description}\n");
+                self.in_list += 1;
                 for (term, body) in items {
                     let term = self.inlines(term);
                     let body = self.blocks(body);
-                    out.push_str(&format!("\\item[{{{term}}}] {}\n", body.trim()));
+                    let term = if term.contains(']') {
+                        format!("{{{term}}}")
+                    } else {
+                        term
+                    };
+                    out.push_str(&format!("\\item[{term}] {}\n", body.trim()));
                 }
+                self.in_list -= 1;
                 out.push_str("\\end{description}\n\n");
             }
             Block::Quote { body, attribution } => {
@@ -62,17 +73,17 @@ impl Writer<'_> {
                 }
                 out.push_str("\\end{quote}\n\n");
             }
-            Block::Code { text, .. } => {
-                out.push_str(&format!(
-                    "\\begin{{verbatim}}\n{text}\n\\end{{verbatim}}\n\n"
-                ));
-            }
+            Block::Code { text, .. } => self.code(text, out),
             Block::Equation(eq) => self.equation(eq, out),
             Block::Figure(figure) => self.figure(figure, out),
             Block::Algorithm(algorithm) => self.algorithm(algorithm, out),
-            Block::Table(table) => {
-                let table = self.table(table);
-                out.push_str(&format!("\\begin{{center}}\n{table}\\end{{center}}\n\n"));
+            Block::Table(table) => self.loose_table(table, out),
+            // Only figures keep grids; elsewhere the cells follow each other.
+            Block::Grid(grid) => {
+                for cell in &grid.cells {
+                    let body = self.blocks(&cell.body);
+                    out.push_str(&body);
+                }
             }
             Block::Graphic(graphic) => {
                 let graphic = self.graphic(graphic);
@@ -81,22 +92,8 @@ impl Writer<'_> {
                 ));
             }
             Block::Theorem(theorem) => self.theorem(theorem, out),
-            Block::Align(align, body) => {
-                let env = match align {
-                    Align::Left => "flushleft",
-                    Align::Center => "center",
-                    Align::Right => "flushright",
-                };
-                let body = self.blocks(body);
-                out.push_str(&format!(
-                    "\\begin{{{env}}}\n{}\n\\end{{{env}}}\n\n",
-                    body.trim()
-                ));
-            }
-            Block::Boxed(body) => {
-                let body = self.blocks(body);
-                out.push_str(&body);
-            }
+            Block::Align(align, body) => self.aligned(*align, body, out),
+            Block::Boxed(body) => self.boxed(body, out),
             Block::Rule => out.push_str("\\noindent\\hrulefill\n\n"),
             Block::PageBreak => {}
             Block::Bibliography { .. } => {
@@ -106,19 +103,143 @@ impl Writer<'_> {
         }
     }
 
+    /// Floats, headings and the like place themselves; only text is aligned.
+    fn aligned(&mut self, align: Align, body: &[Block], out: &mut String) {
+        let env = match align {
+            Align::Left => "flushleft",
+            Align::Center => "center",
+            Align::Right => "flushright",
+        };
+        let text = |b: &Block| {
+            matches!(
+                b,
+                Block::Par(_) | Block::Graphic(_) | Block::Rule | Block::List(_) | Block::Terms(_)
+            )
+        };
+        for run in body.chunk_by(|a, b| text(a) == text(b)) {
+            let inner = self.blocks(run);
+            if text(&run[0]) && inner.starts_with("\\begin{center}") && run.len() == 1 {
+                out.push_str(&inner);
+            } else if text(&run[0]) {
+                out.push_str(&format!(
+                    "\\begin{{{env}}}\n{}\n\\end{{{env}}}\n\n",
+                    inner.trim()
+                ));
+            } else {
+                out.push_str(&inner);
+            }
+        }
+    }
+
     fn list(&mut self, list: &List, out: &mut String) {
         let env = if list.ordered { "enumerate" } else { "itemize" };
-        out.push_str(&format!("\\begin{{{env}}}\n"));
-        for item in &list.items {
+        out.push_str(&format!("\\begin{{{env}}}"));
+        self.in_list += 1;
+        let mut own_marks = false;
+        if list.ordered {
+            self.in_enum += 1;
+            let setup = self.enumeration(list);
+            own_marks = setup.is_none();
+            out.push_str(&setup.unwrap_or_default());
+        }
+        out.push('\n');
+        for (i, item) in list.items.iter().enumerate() {
             let body = self.blocks(&item.body);
-            out.push_str("\\item ");
+            out.push_str("\\item");
+            if own_marks {
+                let mark = self.text(item.mark.as_deref().unwrap_or_default());
+                out.push_str(&format!("[{{{mark}}}]"));
+            } else if let (Some(number), true) = (item.number, i > 0) {
+                // A jump in the numbers.
+                let due = list.items[i - 1].number.map(|n| n + 1);
+                if due.is_some_and(|due| due != number) {
+                    let at = out.len() - "\\item".len();
+                    let set = format!(
+                        "\\setcounter{{{}}}{{{}}}\n",
+                        counter(self.in_enum),
+                        number.saturating_sub(1)
+                    );
+                    out.insert_str(at, &set);
+                }
+            }
+            let body = body.trim();
+            // `[` after an item would be read as its mark.
+            out.push_str(if body.starts_with('[') { " {}" } else { " " });
             if let Some(label) = &item.label {
                 out.push_str(&format!("\\label{{{}}}", self.label(label)));
             }
-            out.push_str(body.trim());
+            out.push_str(body);
             out.push('\n');
         }
+        if list.ordered {
+            self.in_enum -= 1;
+        }
+        self.in_list -= 1;
         out.push_str(&format!("\\end{{{env}}}\n\n"));
+    }
+
+    /// What follows `\begin{enumerate}` so that it counts as the author's list
+    /// does. `None` when the marks follow no pattern.
+    fn enumeration(&mut self, list: &List) -> Option<String> {
+        let counter = counter(self.in_enum);
+        let first = list.items.first();
+        let start = first.and_then(|i| i.number).unwrap_or(list.start);
+        // Typst's own default gives way to the class's.
+        let pattern = if matches!(list.pattern.as_deref(), Some("1.")) {
+            None
+        } else {
+            let marks: Vec<&str> = list
+                .items
+                .iter()
+                .map(|i| i.mark.as_deref().map(str::trim))
+                .collect::<Option<_>>()?;
+            let (pattern, from) = mark_pattern(&marks, first.and_then(|i| i.number))?;
+            let start = if first.and_then(|i| i.number).is_some() {
+                start
+            } else {
+                from
+            };
+            return Some(self.list_setup(counter, Some(pattern), start));
+        };
+        Some(self.list_setup(counter, pattern, start))
+    }
+
+    fn list_setup(
+        &mut self,
+        counter: &str,
+        pattern: Option<(String, &'static str, String)>,
+        start: u64,
+    ) -> String {
+        let shown = pattern.map(|(before, command, after)| {
+            let (before, after) = (self.text(&before), self.text(&after));
+            (before, command, after)
+        });
+        // These classes set lists their own way, which enumitem would undo.
+        if matches!(self.journal.class, "IEEEtran" | "revtex4-2" | "llncs") {
+            let mut out = String::new();
+            if let Some((before, command, after)) = shown {
+                out.push_str(&format!(
+                    "\n\\renewcommand{{\\label{counter}}}{{{before}\\{command}{{{counter}}}{after}}}"
+                ));
+            }
+            if start != 1 {
+                let before = start.saturating_sub(1);
+                out.push_str(&format!("\n\\setcounter{{{counter}}}{{{before}}}"));
+            }
+            return out;
+        }
+        let mut options = Vec::new();
+        if let Some((before, command, after)) = shown {
+            options.push(format!("label={{{before}\\{command}*{after}}}"));
+        }
+        if start != 1 {
+            options.push(format!("start={start}"));
+        }
+        if options.is_empty() {
+            return String::new();
+        }
+        self.need("enumitem");
+        format!("[{}]", options.join(","))
     }
 
     fn equation(&mut self, eq: &Equation, out: &mut String) {
@@ -144,25 +265,78 @@ impl Writer<'_> {
             "\\begin{{equation{star}}}{label}\n{body}\n\\end{{equation{star}}}\n"
         ));
     }
+}
 
-    fn theorem(&mut self, theorem: &Theorem, out: &mut String) {
-        let env = &theorem.kind;
-        self.theorems.insert(env.clone(), theorem.word.clone());
-        if env == "proof" {
-            self.need("amsthm");
+fn counter(depth: usize) -> &'static str {
+    ["enumi", "enumii", "enumiii", "enumiv"][depth.saturating_sub(1).min(3)]
+}
+
+/// What a list's marks have in common: text before, the counter's style, text
+/// after; and the number of the first one.
+fn mark_pattern(
+    marks: &[&str],
+    number: Option<u64>,
+) -> Option<((String, &'static str, String), u64)> {
+    let first = marks.first()?;
+    let last = marks.last()?;
+    let count = marks.len() as u64;
+    for (command, print) in STYLES {
+        for start in number.map_or(1..=30, |n| n..=n) {
+            let end = start + count - 1;
+            let (a, b) = (print(start), print(end));
+            if a.is_empty() || b.is_empty() {
+                continue;
+            }
+            // The counter is the last thing in "1.2" that fits.
+            let Some(at) = first.rfind(&a) else {
+                continue;
+            };
+            let (before, after) = (&first[..at], &first[at + a.len()..]);
+            if *last == format!("{before}{b}{after}") {
+                return Some(((before.into(), command, after.into()), start));
+            }
         }
-        let name = match &theorem.name {
-            Some(name) => format!("[{{{}}}]", self.inlines(name)),
-            None => String::new(),
-        };
-        let label = match &theorem.label {
-            Some(label) => format!("\\label{{{}}}", self.label(label)),
-            None => String::new(),
-        };
-        let body = self.blocks(&theorem.body);
-        out.push_str(&format!(
-            "\\begin{{{env}}}{name}{label}\n{}\n\\end{{{env}}}\n\n",
-            body.trim()
-        ));
     }
+    None
+}
+
+type Print = fn(u64) -> String;
+
+const STYLES: &[(&str, Print)] = &[
+    ("arabic", |n| n.to_string()),
+    ("roman", |n| roman(n).to_lowercase()),
+    ("Roman", roman),
+    ("alph", |n| letter(n, b'a')),
+    ("Alph", |n| letter(n, b'A')),
+];
+
+fn letter(n: u64, base: u8) -> String {
+    match u8::try_from(n) {
+        Ok(n @ 1..=26) => ((base + n - 1) as char).to_string(),
+        _ => String::new(),
+    }
+}
+
+fn roman(mut n: u64) -> String {
+    let mut out = String::new();
+    if n > 400 {
+        return out;
+    }
+    for (value, text) in [
+        (100, "C"),
+        (90, "XC"),
+        (50, "L"),
+        (40, "XL"),
+        (10, "X"),
+        (9, "IX"),
+        (5, "V"),
+        (4, "IV"),
+        (1, "I"),
+    ] {
+        while n >= value {
+            out.push_str(text);
+            n -= value;
+        }
+    }
+    out
 }

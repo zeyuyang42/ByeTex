@@ -1,15 +1,17 @@
-//! Figures, and the things papers build out of figures: theorems, algorithms.
+//! Figures, and the things papers build out of figures: theorems, algorithms,
+//! panels, drawings.
 
 use typst::diag::SourceResult;
+use typst::engine::Engine;
 use typst::foundations::{Content, NativeElement, Packed, Smart, StyleChain, Value};
 use typst::introspection::SplitLocator;
 use typst::layout::PlacementScope;
-use typst::model::{FigureElem, FigureKind, TableElem};
+use typst::model::{FigureElem, FigureKind, Refable, TableElem};
 use typst::text::RawElem;
 use typst::visualize::ImageElem;
 
-use super::{label_name, Ctx};
-use crate::ir::{self, Block};
+use super::{algorithm, graphic, label_name, theorem, Ctx};
+use crate::ir::{self, Block, Inline, Inlines};
 
 /// What a figure stands for.
 pub enum Role {
@@ -19,32 +21,52 @@ pub enum Role {
     Algorithm,
 }
 
-/// Environment families with a LaTeX counterpart, by the word that names them.
-const THEOREMS: &[&str] = &[
-    "theorem",
-    "lemma",
-    "corollary",
-    "proposition",
-    "conjecture",
-    "definition",
-    "example",
-    "remark",
-    "axiom",
-    "claim",
-    "assumption",
-    "hypothesis",
-    "notation",
-    "property",
-    "observation",
-    "fact",
-    "problem",
-    "exercise",
-    "note",
-    "condition",
-    "criterion",
-    "question",
-    "proof",
-];
+/// Running counts of what tells a drawing from text.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Seen {
+    /// Lines, curves, circles and the like.
+    pub shapes: usize,
+    /// Boxes with a border or a background.
+    pub frames: usize,
+    /// Things put at a position.
+    pub places: usize,
+    pub images: usize,
+    /// Tables, code, headings, figures: never part of a drawing.
+    pub text: usize,
+}
+
+impl Seen {
+    fn since(self, before: Self) -> Self {
+        Self {
+            shapes: self.shapes - before.shapes,
+            frames: self.frames - before.frames,
+            places: self.places - before.places,
+            images: self.images - before.images,
+            text: self.text - before.text,
+        }
+    }
+
+    /// Whether this much in a figure's body makes it a drawing.
+    fn is_figure(self, words: usize) -> bool {
+        if self.text > 0 {
+            return false;
+        }
+        let marks = self.shapes + self.places + self.frames;
+        self.places > 0
+            || self.images == 0
+                && (self.shapes > 0 && words <= 150
+                    || self.frames > 1 && words <= 40 * self.frames.min(5)
+                    || marks == 1 && words <= 12)
+    }
+
+    /// Outside figures, only what is clearly drawn is taken for a drawing.
+    fn is_loose(self, words: usize) -> bool {
+        self.text == 0
+            && words <= 120
+            && self.places > 0
+            && (self.shapes + self.frames > 0 || self.places > 2)
+    }
+}
 
 pub fn role(elem: &Packed<FigureElem>) -> Role {
     let kind = match elem.kind.get_ref(StyleChain::default()) {
@@ -55,25 +77,36 @@ pub fn role(elem: &Packed<FigureElem>) -> Role {
         FigureKind::Elem(e) if e == TableElem::ELEM => Role::Float(ir::FigureKind::Table),
         FigureKind::Elem(e) if e == RawElem::ELEM => Role::Float(ir::FigureKind::Code),
         FigureKind::Elem(e) if e == ImageElem::ELEM => Role::Float(ir::FigureKind::Image),
-        FigureKind::Elem(e) => Role::Float(ir::FigureKind::Other(e.name().to_string())),
+        FigureKind::Elem(e) => Role::Float(ir::FigureKind::Other(word(elem, e.name()))),
         FigureKind::Name(name) => {
             let lower = name.to_lowercase();
-            let word = supplement_word(elem).to_lowercase();
-            if lower.contains("algorithm") || word.starts_with("algorithm") {
+            let printed = supplement_word(elem);
+            let first = printed.to_lowercase();
+            if ["algo", "pseudocode"].iter().any(|w| lower.starts_with(w))
+                || ["algorit", "algorithm", "алгоритм"]
+                    .iter()
+                    .any(|w| first.starts_with(w))
+            {
                 return Role::Algorithm;
             }
-            for family in THEOREMS {
-                if lower == *family || word == *family {
-                    return Role::Theorem((*family).to_string());
-                }
+            if let Some(family) = theorem::family(&printed).or_else(|| theorem::family(&lower)) {
+                return Role::Theorem(family.to_string());
             }
-            if lower.contains("theorem") || lower.contains("thm") {
-                return Role::Theorem("theorem".to_string());
+            if ["theorem", "thm", "statement"]
+                .iter()
+                .any(|w| lower.contains(w))
+            {
+                return Role::Theorem(theorem::slug(if printed.is_empty() {
+                    "theorem"
+                } else {
+                    &printed
+                }));
             }
             match lower.as_str() {
-                "image" | "figure" => Role::Float(ir::FigureKind::Image),
-                "table" => Role::Float(ir::FigureKind::Table),
-                _ => Role::Float(ir::FigureKind::Other(name.to_string())),
+                "image" | "figure" | "fig" => Role::Float(ir::FigureKind::Image),
+                "table" | "tbl" => Role::Float(ir::FigureKind::Table),
+                "raw" | "code" | "listing" => Role::Float(ir::FigureKind::Code),
+                _ => Role::Float(ir::FigureKind::Other(word(elem, &name))),
             }
         }
     }
@@ -81,9 +114,32 @@ pub fn role(elem: &Packed<FigureElem>) -> Role {
 
 fn supplement_word(elem: &Packed<FigureElem>) -> String {
     match elem.clone().pack().field_by_name("supplement") {
-        Ok(Value::Content(content)) => content.plain_text().to_string(),
+        Ok(Value::Content(content)) => content.plain_text().trim().to_string(),
         _ => String::new(),
     }
+}
+
+fn word(elem: &Packed<FigureElem>, kind: &str) -> String {
+    let word = supplement_word(elem);
+    if word.is_empty() {
+        kind.to_string()
+    } else {
+        word
+    }
+}
+
+/// The number the author's PDF prints.
+fn printed_number(ctx: &mut Ctx, elem: &Packed<FigureElem>, styles: StyleChain) -> Option<String> {
+    let numbering = elem.numbering.get_cloned(styles)?;
+    let location = elem.location()?;
+    let engine: &mut Engine = ctx.engine;
+    let number = elem
+        .counter()
+        .display_at(engine, location, styles, &numbering, elem.span())
+        .ok()?;
+    let text = number.plain_text();
+    let text = text.trim().trim_end_matches('.');
+    (!text.is_empty()).then(|| text.to_string())
 }
 
 pub fn figure(
@@ -99,23 +155,43 @@ pub fn figure(
         Some(caption) => Some(ctx.plain_inlines(&caption.body, locator, styles)?),
         None => None,
     };
+    let caption = caption.filter(|c| !c.is_empty());
+    let printed = supplement_word(elem);
     match role(elem) {
         Role::Theorem(kind) => {
-            let word = supplement_word(elem);
             let body = ctx.blocks(&elem.body, locator, styles)?;
+            let number = printed_number(ctx, elem, styles);
+            let theorem = statement(kind, printed, number, body);
             out.push(Block::Theorem(ir::Theorem {
-                kind,
-                word,
-                name: caption.filter(|c| !c.is_empty()),
+                name: theorem.name.or(caption),
                 label,
-                numbered,
-                body,
+                numbered: numbered && theorem.kind != "proof",
+                ..theorem
             }));
         }
         Role::Algorithm => {
-            let body = ctx.blocks(&elem.body, locator, styles)?;
+            let outer = std::mem::replace(&mut ctx.pseudocode, true);
+            let body = ctx.blocks(&elem.body, locator, styles);
+            ctx.pseudocode = outer;
+            let mut body = body?;
+            let mut caption = caption;
+            if caption.is_none() {
+                caption = printed_title(&mut body, &printed);
+            }
+            if let Some((lines, line_numbers)) = algorithm::read(&body) {
+                out.push(Block::Algorithm(ir::Algorithm {
+                    caption,
+                    label,
+                    numbered,
+                    lines,
+                    line_numbers,
+                }));
+                return Ok(());
+            }
+            algorithm::clean_blocks(&mut body);
             out.push(Block::Figure(ir::Figure {
                 kind: ir::FigureKind::Other("Algorithm".into()),
+                word: printed,
                 body,
                 caption,
                 label,
@@ -127,7 +203,39 @@ pub fn figure(
             }));
         }
         Role::Float(kind) => {
-            let body = ctx.blocks(&elem.body, locator, styles)?;
+            let image = !matches!(kind, ir::FigureKind::Table | ir::FigureKind::Code);
+            ctx.figures += 1;
+            let body = if image {
+                body_or_drawing(ctx, &elem.body, styles, locator)
+            } else {
+                ctx.blocks(&elem.body, locator, styles)
+            };
+            ctx.figures -= 1;
+            let mut body = body?;
+
+            // A figure that prints "Condition 2." itself, whatever its kind.
+            if caption.is_none() && matches!(kind, ir::FigureKind::Other(_)) {
+                if let [Block::Theorem(t)] = body.as_mut_slice() {
+                    let mut t = t.clone();
+                    t.label = label;
+                    out.push(Block::Theorem(t));
+                    return Ok(());
+                }
+                if let Some(head) = theorem::take_head(&mut body, Some(&printed)) {
+                    theorem::upright(&mut body);
+                    out.push(Block::Theorem(ir::Theorem {
+                        kind: theorem::slug(&head.word),
+                        word: head.word,
+                        name: head.name,
+                        label,
+                        numbered,
+                        number: printed_number(ctx, elem, styles).or(head.number),
+                        body,
+                    }));
+                    return Ok(());
+                }
+            }
+
             let placement = match elem.placement.get(styles) {
                 None => ir::Placement::Here,
                 Some(Smart::Auto) => ir::Placement::Auto,
@@ -136,21 +244,442 @@ pub fn figure(
                     _ => ir::Placement::Top,
                 },
             };
+            let (body, panels, panel_columns) = panels(body);
             out.push(Block::Figure(ir::Figure {
                 kind,
+                word: printed,
                 body,
                 caption,
                 label,
                 numbered,
                 wide: elem.scope.get(styles) == PlacementScope::Parent,
                 placement,
-                panels: Vec::new(),
-                panel_columns: 0,
+                panels,
+                panel_columns,
             }));
         }
     }
     Ok(())
 }
 
-#[allow(dead_code)]
-fn unused(_: &Content) {}
+/// A theorem whose word is known, with the printed heading taken off.
+fn statement(
+    kind: String,
+    word: String,
+    number: Option<String>,
+    mut body: Vec<Block>,
+) -> ir::Theorem {
+    // A coloured theorem box, or one that its own block gave away.
+    while let [Block::Boxed(inner)] = body.as_mut_slice() {
+        body = std::mem::take(inner);
+    }
+    if let [Block::Theorem(inner)] = body.as_slice() {
+        return ir::Theorem {
+            number: number.or_else(|| inner.number.clone()),
+            ..inner.clone()
+        };
+    }
+    let head = theorem::take_head(&mut body, Some(&word)).unwrap_or_default();
+    if kind == "proof" {
+        theorem::strip_qed(&mut body);
+    } else {
+        theorem::upright(&mut body);
+    }
+    ir::Theorem {
+        kind,
+        word: if word.is_empty() { head.word } else { word },
+        name: head.name,
+        label: None,
+        numbered: true,
+        number: number.or(head.number),
+        body,
+    }
+}
+
+/// "**Algorithm 1** Priced routing" set as the first line of the body.
+fn printed_title(body: &mut Vec<Block>, word: &str) -> Option<Inlines> {
+    let first = match body.first()? {
+        Block::Par(_) => 0,
+        Block::Align(_, _) | Block::Boxed(_) if body.len() == 1 => {
+            let (Block::Align(_, inner) | Block::Boxed(inner)) = &mut body[0] else {
+                return None;
+            };
+            return printed_title(inner, word);
+        }
+        _ => return None,
+    };
+    let mut one = vec![body[first].clone()];
+    let head = theorem::take_head(&mut one, Some(word))?;
+    if head.word.is_empty() {
+        return None;
+    }
+    // What follows the title on further lines is code.
+    let mut title = head.name.unwrap_or_default();
+    let mut rest = match one.pop() {
+        Some(Block::Par(rest)) => rest,
+        _ => Vec::new(),
+    };
+    let stop = rest.iter().position(|i| matches!(i, Inline::Break));
+    let code = match stop {
+        Some(at) => rest.split_off(at + 1),
+        None => Vec::new(),
+    };
+    title.extend(rest.into_iter().filter(|i| !matches!(i, Inline::Break)));
+    algorithm::clean(&mut title);
+    if code.is_empty() {
+        body.remove(first);
+    } else {
+        body[first] = Block::Par(code);
+    }
+    let title = super::inline::tidy(title);
+    (!title.is_empty()).then_some(title)
+}
+
+// ---------------------------------------------------------------- drawings
+
+/// What a lowering may have added, so that it can be taken back.
+struct Mark {
+    nodes: usize,
+    assets: usize,
+    warnings: usize,
+    seen: Seen,
+    appendix: bool,
+}
+
+impl Mark {
+    fn set(ctx: &Ctx) -> Self {
+        Self {
+            nodes: ctx.nodes.len(),
+            assets: ctx.assets.len(),
+            warnings: ctx.warnings.len(),
+            seen: ctx.seen,
+            appendix: ctx.in_appendix,
+        }
+    }
+
+    fn undo(self, ctx: &mut Ctx) {
+        ctx.nodes.truncate(self.nodes);
+        ctx.assets.truncate(self.assets);
+        ctx.warnings.truncate(self.warnings);
+        ctx.drawn.retain(|_, index| *index < self.assets);
+        ctx.seen = self.seen;
+        ctx.in_appendix = self.appendix;
+        ctx.open.clear();
+    }
+}
+
+/// Lowers a figure's body, or draws it as one picture when that is what it is.
+fn body_or_drawing(
+    ctx: &mut Ctx,
+    content: &Content,
+    styles: StyleChain,
+    locator: &mut SplitLocator,
+) -> SourceResult<Vec<Block>> {
+    let mark = Mark::set(ctx);
+    let blocks = ctx.blocks(content, locator, styles)?;
+    let seen = ctx.seen.since(mark.seen);
+    // Panels are looked at one by one.
+    if seen.is_figure(words(&blocks)) && !has_drawn_cells(&blocks) {
+        mark.undo(ctx);
+        if let Some(graphic) = graphic::draw(ctx, content, styles, locator)? {
+            ctx.seen.shapes += 1;
+            return Ok(vec![Block::Graphic(graphic)]);
+        }
+        return ctx.blocks(content, locator, styles);
+    }
+    Ok(blocks)
+}
+
+/// A grid whose cells hold a picture each, with "(a) …" under it.
+fn has_drawn_cells(blocks: &[Block]) -> bool {
+    match blocks {
+        [Block::Grid(grid)] => {
+            grid.cells.len() > 1 && to_panels(grid).is_some_and(|p| p.len() > 1)
+        }
+        [Block::Align(_, inner) | Block::Boxed(inner)] => has_drawn_cells(inner),
+        _ => false,
+    }
+}
+
+/// Lowers `child` with `lower`; when what came out is a loose drawing, takes
+/// it back and draws it whole.
+pub fn or_draw<T>(
+    ctx: &mut Ctx,
+    child: &Content,
+    styles: StyleChain,
+    locator: &mut SplitLocator,
+    lower: impl FnOnce(&mut Ctx, &mut SplitLocator) -> SourceResult<T>,
+    count: impl FnOnce(&T) -> usize,
+) -> SourceResult<Result<T, ir::Graphic>> {
+    let mark = Mark::set(ctx);
+    let out = lower(ctx, locator)?;
+    let seen = ctx.seen.since(mark.seen);
+    if seen.places == 0 || !seen.is_loose(count(&out)) {
+        return Ok(Ok(out));
+    }
+    let before = mark.nodes;
+    let kept = ctx.nodes.split_off(before);
+    let assets = ctx.assets.len();
+    match graphic::draw(ctx, child, styles, locator)? {
+        Some(graphic) => {
+            // Pictures of the parts stay in the list; only used ones ship.
+            ctx.seen = mark.seen;
+            ctx.seen.shapes += 1;
+            debug_assert!(ctx.assets.len() >= assets);
+            Ok(Err(graphic))
+        }
+        None => {
+            ctx.nodes.truncate(before);
+            ctx.nodes.extend(kept);
+            Ok(Ok(out))
+        }
+    }
+}
+
+/// Words a reader would see.
+pub fn words(blocks: &[Block]) -> usize {
+    blocks
+        .iter()
+        .map(|block| match block {
+            Block::Par(body) | Block::Heading { body, .. } => words_inline(body),
+            Block::Align(_, inner) | Block::Boxed(inner) => words(inner),
+            Block::Quote { body, .. } => words(body),
+            Block::List(list) => list.items.iter().map(|i| words(&i.body)).sum(),
+            Block::Terms(items) => items
+                .iter()
+                .map(|(t, b)| words_inline(t) + words(b))
+                .sum(),
+            Block::Grid(grid) => grid.cells.iter().map(|c| words(&c.body)).sum(),
+            Block::Theorem(t) => words(&t.body),
+            Block::Equation(_) => 1,
+            _ => 0,
+        })
+        .sum()
+}
+
+pub fn words_inline(body: &[Inline]) -> usize {
+    body.iter()
+        .map(|inline| match inline {
+            Inline::Text(t) => t.split_whitespace().count(),
+            Inline::Strong(b)
+            | Inline::Emph(b)
+            | Inline::SmallCaps(b)
+            | Inline::Underline(b)
+            | Inline::Highlight(b)
+            | Inline::Quoted(b)
+            | Inline::Colored(_, b)
+            | Inline::Link { body: b, .. } => words_inline(b),
+            _ => 0,
+        })
+        .sum()
+}
+
+// ------------------------------------------------------------------ panels
+
+/// Splits a figure's body into panels where it has them.
+fn panels(body: Vec<Block>) -> (Vec<Block>, Vec<ir::Panel>, usize) {
+    let mut grids = 0;
+    let mut nested = 0;
+    count(&body, &mut grids, &mut nested);
+    let body = lift(body);
+    // Figures one after the other, without a grid.
+    if nested > 0 && grids == 0 {
+        let mut panels = Vec::new();
+        let mut rest = Vec::new();
+        for block in body {
+            match block {
+                Block::Figure(inner) => panels.push(panel(inner, 1.0)),
+                other => rest.push(other),
+            }
+        }
+        let columns = if panels.len() > 1 { 2 } else { 1 };
+        for panel in &mut panels {
+            panel.width = 1.0 / columns as f64;
+        }
+        return (rest, panels, columns);
+    }
+    if let Some(at) = body.iter().position(|b| matches!(b, Block::Grid(_))) {
+        if let Block::Grid(grid) = &body[at] {
+            if let Some(panels) = to_panels(grid) {
+                let columns = grid.widths.len();
+                // Anything around the grid stays in the body, below it.
+                let mut rest = body;
+                rest.remove(at);
+                return (rest, panels, columns);
+            }
+        }
+    }
+    (body, Vec::new(), 0)
+}
+
+fn count(blocks: &[Block], grids: &mut usize, figures: &mut usize) {
+    for block in blocks {
+        match block {
+            Block::Grid(_) => *grids += 1,
+            Block::Figure(_) => *figures += 1,
+            Block::Align(_, inner) => count(inner, grids, figures),
+            _ => {}
+        }
+    }
+}
+
+/// Alignment around everything in a figure is the class's business.
+fn lift(blocks: Vec<Block>) -> Vec<Block> {
+    let mut out = Vec::new();
+    for block in blocks {
+        match block {
+            Block::Align(ir::Align::Center, inner) => out.extend(lift(inner)),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn panel(figure: ir::Figure, width: f64) -> ir::Panel {
+    let mut body = figure.body;
+    // Panels inside panels are rare; keep their pictures in order.
+    for inner in figure.panels {
+        body.extend(inner.body);
+        if let Some(caption) = inner.caption {
+            body.push(Block::Par(caption));
+        }
+    }
+    ir::Panel {
+        width,
+        body,
+        caption: figure.caption,
+        label: figure.label,
+    }
+}
+
+/// Reads the cells of a grid as panels: figures of their own, pictures with a
+/// lettered line, or pictures with lettered cells next to them.
+fn to_panels(grid: &ir::Grid) -> Option<Vec<ir::Panel>> {
+    let mut panels: Vec<(usize, usize, ir::Panel)> = Vec::new();
+    let mut captioned = false;
+    for cell in &grid.cells {
+        let width = grid
+            .widths
+            .iter()
+            .skip(cell.x)
+            .take(cell.colspan)
+            .sum::<f64>();
+        let body = lift(cell.body.clone());
+        if body.is_empty() {
+            continue;
+        }
+        if let [Block::Figure(inner)] = body.as_slice() {
+            captioned |= inner.caption.is_some();
+            panels.push((cell.x, cell.y, panel(inner.clone(), width)));
+            continue;
+        }
+        let picture = |b: &Block| {
+            matches!(b, Block::Graphic(_) | Block::Table(_))
+                || matches!(b, Block::Par(p) if p.iter().any(|i| matches!(i, Inline::Graphic(_))))
+        };
+        if body.iter().any(picture) {
+            let (body, caption) = split_caption(body);
+            captioned |= caption.is_some();
+            panels.push((
+                cell.x,
+                cell.y,
+                ir::Panel {
+                    width,
+                    body,
+                    caption,
+                    label: None,
+                },
+            ));
+            continue;
+        }
+        // A cell of words belongs to the picture above it, or beside it.
+        let [Block::Par(words)] = body.as_slice() else {
+            return None;
+        };
+        let owner = panels
+            .iter_mut()
+            .rev()
+            .find(|(x, y, p)| *x == cell.x && *y < cell.y && p.caption.is_none())?;
+        owner.2.caption = Some(words.clone());
+        captioned = true;
+    }
+    if panels.len() < 2 && !captioned {
+        return None;
+    }
+    // The class prints the letters, so they have to be the ones it would use.
+    for (i, (_, _, panel)) in panels.iter_mut().enumerate() {
+        if let Some(caption) = &mut panel.caption {
+            let letter = (b'a' + (i % 26) as u8) as char;
+            strip_letter(caption, letter);
+        }
+    }
+    Some(panels.into_iter().map(|(_, _, p)| p).collect())
+}
+
+/// Splits "picture (a) Maximum load" into the picture and its caption.
+fn split_caption(body: Vec<Block>) -> (Vec<Block>, Option<Inlines>) {
+    let mut pictures = Vec::new();
+    let mut words = Vec::new();
+    for block in body {
+        match block {
+            Block::Par(p) => {
+                let mut text = Vec::new();
+                for inline in p {
+                    match inline {
+                        Inline::Graphic(g) => pictures.push(Block::Graphic(g)),
+                        Inline::Break if text.is_empty() => {}
+                        other => text.push(other),
+                    }
+                }
+                let text = super::inline::tidy(text);
+                if words_inline(&text) > 0 || !text.is_empty() {
+                    if !words.is_empty() {
+                        words.push(Inline::Text(" ".into()));
+                    }
+                    words.extend(text);
+                }
+            }
+            Block::Align(_, inner) => {
+                let (inner, caption) = split_caption(inner);
+                pictures.extend(inner);
+                words.extend(caption.unwrap_or_default());
+            }
+            other => pictures.push(other),
+        }
+    }
+    (pictures, (!words.is_empty()).then_some(words))
+}
+
+/// Removes "(a)", "a)" or "a." in front of a panel's caption.
+fn strip_letter(caption: &mut Inlines, letter: char) {
+    let text: String = caption
+        .iter()
+        .take(2)
+        .map(|i| match i {
+            Inline::Text(t) => t.clone(),
+            Inline::Strong(b) | Inline::Emph(b) => match b.as_slice() {
+                [Inline::Text(t)] => t.clone(),
+                _ => "\u{fffc}".into(),
+            },
+            _ => "\u{fffc}".into(),
+        })
+        .collect();
+    let start = text.len() - text.trim_start().len();
+    let rest = &text[start..];
+    for mark in [
+        format!("({letter})"),
+        format!("{letter})"),
+        format!("{letter}."),
+        format!("({})", letter.to_ascii_uppercase()),
+    ] {
+        if rest.starts_with(&mark) {
+            let mut cut = (start + mark.len()).min(text.len());
+            while text[cut..].starts_with([' ', '.', ':', '\u{a0}']) {
+                cut += text[cut..].chars().next().map_or(1, char::len_utf8);
+            }
+            let from = text[..cut].chars().count();
+            *caption = theorem::slice(caption, from, usize::MAX);
+            return;
+        }
+    }
+}

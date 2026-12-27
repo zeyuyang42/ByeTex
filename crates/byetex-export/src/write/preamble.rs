@@ -33,11 +33,7 @@ impl Writer<'_> {
                 out.push_str(&format!("\\usepackage[{options}]{{{name}}}\n"));
             }
         }
-        for (env, word) in &self.theorems {
-            if !journal.theorems.contains(&env.as_str()) && env != "proof" {
-                out.push_str(&format!("\\newtheorem{{{env}}}{{{word}}}\n"));
-            }
-        }
+        out.push_str(&self.theorem_definitions());
         for line in &self.preamble {
             out.push_str(line);
             out.push('\n');

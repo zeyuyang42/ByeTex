@@ -1,0 +1,836 @@
+//! Theorems, however the author made them.
+//!
+//! Typst has no theorem element. Papers build them from figures of a custom
+//! kind or from plain blocks, and print the heading themselves: "**Theorem 3**
+//! (Name)**.** …". The class prints that heading in LaTeX, so it is read here,
+//! taken off the text and turned into a word, a number and a name.
+
+use crate::ir::{Align, Block, Inline, Inlines, Theorem};
+
+/// Environment family by the word that names it, in the languages papers use.
+const WORDS: &[(&str, &[&str])] = &[
+    (
+        "theorem",
+        &[
+            "theorem",
+            "thm",
+            "satz",
+            "théorème",
+            "theoreme",
+            "teorema",
+            "stelling",
+            "sats",
+            "sætning",
+            "twierdzenie",
+            "věta",
+            "теорема",
+            "θεώρημα",
+            "定理",
+        ],
+    ),
+    (
+        "lemma",
+        &[
+            "lemma",
+            "hilfssatz",
+            "lemme",
+            "lema",
+            "lemat",
+            "лемма",
+            "λήμμα",
+            "引理",
+            "補題",
+        ],
+    ),
+    (
+        "corollary",
+        &[
+            "corollary",
+            "korollar",
+            "folgerung",
+            "corollaire",
+            "corolario",
+            "corollario",
+            "corolário",
+            "gevolg",
+            "wniosek",
+            "důsledek",
+            "следствие",
+            "推论",
+            "系",
+        ],
+    ),
+    (
+        "proposition",
+        &[
+            "proposition",
+            "prop",
+            "proposición",
+            "proposizione",
+            "proposição",
+            "propositie",
+            "предложение",
+            "утверждение",
+            "命题",
+            "命題",
+        ],
+    ),
+    (
+        "conjecture",
+        &[
+            "conjecture",
+            "vermutung",
+            "conjetura",
+            "congettura",
+            "гипотеза",
+            "猜想",
+        ],
+    ),
+    (
+        "definition",
+        &[
+            "definition",
+            "définition",
+            "definición",
+            "definizione",
+            "definição",
+            "definitie",
+            "definice",
+            "definicja",
+            "определение",
+            "ορισμός",
+            "定义",
+            "定義",
+        ],
+    ),
+    (
+        "example",
+        &[
+            "example",
+            "beispiel",
+            "exemple",
+            "ejemplo",
+            "esempio",
+            "exemplo",
+            "voorbeeld",
+            "przykład",
+            "пример",
+            "例",
+        ],
+    ),
+    (
+        "remark",
+        &[
+            "remark",
+            "bemerkung",
+            "anmerkung",
+            "remarque",
+            "observación",
+            "osservazione",
+            "observação",
+            "opmerking",
+            "uwaga",
+            "замечание",
+            "注",
+        ],
+    ),
+    ("axiom", &["axiom", "axiome", "axioma", "аксиома"]),
+    (
+        "claim",
+        &["claim", "behauptung", "affirmation", "afirmación"],
+    ),
+    (
+        "assumption",
+        &[
+            "assumption",
+            "annahme",
+            "voraussetzung",
+            "supuesto",
+            "предположение",
+            "假设",
+        ],
+    ),
+    (
+        "hypothesis",
+        &["hypothesis", "hypothese", "hypothèse", "hipótesis", "ipotesi"],
+    ),
+    ("notation", &["notation", "notación", "notazione"]),
+    ("property", &["property", "eigenschaft", "propriété", "propiedad"]),
+    ("observation", &["observation", "beobachtung"]),
+    ("fact", &["fact", "tatsache", "fait"]),
+    ("result", &["result", "ergebnis", "résultat", "resultado"]),
+    ("problem", &["problem", "problème", "problema"]),
+    ("exercise", &["exercise", "aufgabe", "exercice", "ejercicio"]),
+    ("note", &["note", "notiz"]),
+    ("condition", &["condition", "bedingung"]),
+    ("criterion", &["criterion", "kriterium", "critère"]),
+    ("question", &["question", "frage"]),
+    ("construction", &["construction", "konstruktion"]),
+    ("postulate", &["postulate", "postulat"]),
+    ("principle", &["principle", "prinzip", "principe"]),
+];
+
+const PROOFS: &[&str] = &[
+    "proof",
+    "beweis",
+    "beweisskizze",
+    "démonstration",
+    "demonstration",
+    "preuve",
+    "demostración",
+    "prueba",
+    "dimostrazione",
+    "demonstração",
+    "prova",
+    "bewijs",
+    "bevis",
+    "dowód",
+    "důkaz",
+    "доказательство",
+    "απόδειξη",
+    "证明",
+    "証明",
+    "sketch of proof",
+    "sketch of the proof",
+];
+
+/// The environment family a word stands for: `Satz` → `theorem`.
+pub fn family(word: &str) -> Option<&'static str> {
+    let word = word.trim().to_lowercase();
+    if PROOFS.contains(&word.as_str()) {
+        return Some("proof");
+    }
+    WORDS
+        .iter()
+        .find(|(_, words)| words.contains(&word.as_str()))
+        .map(|(family, _)| *family)
+}
+
+/// An environment name for a word without a family.
+pub fn slug(word: &str) -> String {
+    let name: String = word
+        .to_lowercase()
+        .chars()
+        .filter(char::is_ascii_alphabetic)
+        .collect();
+    if name.is_empty() {
+        "statement".into()
+    } else {
+        name
+    }
+}
+
+/// What a printed heading says.
+#[derive(Debug, Default)]
+pub struct Head {
+    pub word: String,
+    pub number: Option<String>,
+    pub name: Option<Inlines>,
+}
+
+/// Reads "Theorem 3 (Name)." off the front of `blocks`. `known` is the word
+/// when it is already certain that this is a theorem; otherwise the heading
+/// has to be set off from the text by its style.
+pub fn take_head(blocks: &mut Vec<Block>, known: Option<&str>) -> Option<Head> {
+    let first = first_par(blocks)?;
+    let chars = plain(first, false);
+    let mut at = skip(&chars, 0, |c| {
+        c.is_whitespace() || "▶▷►▪■●◆•§".contains(c)
+    });
+
+    let rest: String = chars[at..].iter().map(|(c, _)| *c).collect();
+    let lower = rest.to_lowercase();
+    let styled = chars.get(at).is_some_and(|(_, styled)| *styled);
+    let word = match known {
+        Some(word) if !word.is_empty() && lower.starts_with(&word.to_lowercase()) => {
+            Some(rest.chars().take(word.chars().count()).collect::<String>())
+        }
+        _ => {
+            let word: String = rest.chars().take_while(|c| c.is_alphabetic()).collect();
+            let fits = family(&word).is_some_and(|f| f != "proof");
+            (fits && (styled || known.is_some())).then_some(word)
+        }
+    };
+    let Some(word) = word else {
+        // The heading came from a show rule; only the name may be left.
+        known?;
+        let (name, end) = bracketed(&chars, at)?;
+        let end = skip(&chars, end, is_separator);
+        if !styled {
+            return None;
+        }
+        let name = plain_name(slice(first, name.0, name.1));
+        *first = rest_of(first, end);
+        drop_empty(blocks);
+        return Some(Head {
+            name: Some(name),
+            ..Default::default()
+        });
+    };
+    at += word.chars().count();
+    if chars.get(at).is_some_and(|(c, _)| c.is_alphanumeric()) {
+        return None;
+    }
+
+    let after_word = at;
+    at = skip(&chars, at, char::is_whitespace);
+    let (number, end) = number(&chars, at);
+    at = if number.is_some() { end } else { after_word };
+    let numbered = number.is_some();
+    let mut separated = false;
+    let end = skip(&chars, at, |c| c == '.' || c == ':');
+    if end > at {
+        separated = true;
+        at = end;
+    }
+    let mut name = None;
+    let start = skip(&chars, at, char::is_whitespace);
+    if let Some((range, end)) = bracketed(&chars, start) {
+        // "Definition. (We write …)" is text, not a name.
+        let next = skip(&chars, end, char::is_whitespace);
+        let closes = chars.get(next).is_none_or(|(c, _)| is_separator(*c))
+            || chars.get(start).is_some_and(|(_, s)| *s)
+            || !separated;
+        if closes {
+            name = Some(plain_name(slice(first, range.0, range.1)));
+            at = end;
+        }
+    }
+    // ". —" takes two rounds.
+    for _ in 0..2 {
+        let start = skip(&chars, at, char::is_whitespace);
+        let end = skip(&chars, start, is_separator);
+        if end > start {
+            separated = true;
+            at = end;
+        }
+    }
+    let ends_here = chars.get(at).is_none_or(|(_, s)| !*s || known.is_some());
+    // "**Example selection.** We chose …" is a run-in heading.
+    if known.is_none() && !(numbered || separated && ends_here || name.is_some()) {
+        return None;
+    }
+    if known.is_none() && !numbered && !separated {
+        return None;
+    }
+    let body = rest_of(first, at);
+    *first = body;
+    drop_empty(blocks);
+    Some(Head { word, number, name })
+}
+
+/// Reads "Proof." or "Proof of Theorem 3." off the front of `blocks`. Returns
+/// what to print instead of the class's own word.
+fn take_proof_head(blocks: &mut Vec<Block>) -> Option<Option<Inlines>> {
+    let first = first_par(blocks)?;
+    let chars = plain(first, false);
+    let start = skip(&chars, 0, char::is_whitespace);
+    if !chars.get(start).is_some_and(|(_, styled)| *styled) {
+        return None;
+    }
+    let end = (start..chars.len())
+        .find(|&i| !chars[i].1 && !chars[i].0.is_whitespace())
+        .unwrap_or(chars.len());
+    let text: String = chars[start..end].iter().map(|(c, _)| *c).collect();
+    let lower = text.to_lowercase();
+    let word = PROOFS.iter().find(|w| {
+        lower.strip_prefix(*w).is_some_and(|rest| {
+            let mut rest = rest.trim_start_matches([' ', '\u{a0}']).chars();
+            match rest.next() {
+                None => true,
+                Some(c) if is_separator(c) || c == '(' => true,
+                // "Proof of Theorem 3", not "Proof of concept".
+                Some(_) => is_about(&lower[w.len()..]),
+            }
+        })
+    })?;
+    let mut stop = end;
+    // The separator may be set in plain type.
+    let sep = skip(&chars, skip(&chars, stop, char::is_whitespace), is_separator);
+    if sep > skip(&chars, stop, char::is_whitespace) {
+        stop = sep;
+    }
+    let mut name_end = end;
+    while name_end > start && (is_separator(chars[name_end - 1].0) || chars[name_end - 1].0 == ' ')
+    {
+        name_end -= 1;
+    }
+    let plain_word = *word == "proof" && name_end - start == word.chars().count();
+    let name = (!plain_word).then(|| unstyled(slice(first, start, name_end)));
+    // Running straight on in the same style is not a heading.
+    let closed = stop > name_end || end == chars.len() || name_end < end;
+    if !closed {
+        return None;
+    }
+    *first = rest_of(first, stop);
+    drop_empty(blocks);
+    Some(name)
+}
+
+/// " of Theorem 3", " of the main result".
+fn is_about(rest: &str) -> bool {
+    let rest = rest.trim();
+    let mut words = rest.split([' ', '\u{a0}']);
+    let first = words.next().unwrap_or_default();
+    if !["of", "von", "de", "du", "des", "der", "del", "di", "for", "sketch", "outline", "(sketch)"]
+        .contains(&first)
+    {
+        return false;
+    }
+    // The atom stands for a live reference.
+    rest.contains(ATOM)
+        || rest.contains(|c: char| c.is_ascii_digit())
+        || words.any(|w| family(w.trim_matches(|c: char| !c.is_alphabetic())).is_some())
+        || matches!(first, "sketch" | "outline" | "(sketch)")
+}
+
+/// Turns the body of one block into a theorem or a proof, if that is what it
+/// is. The end of the block is the end of the statement.
+pub fn from_block(mut blocks: Vec<Block>) -> Result<Theorem, Vec<Block>> {
+    if let Some(name) = take_proof_head(&mut blocks) {
+        strip_qed(&mut blocks);
+        return Ok(proof(name, blocks));
+    }
+    match take_head(&mut blocks, None) {
+        Some(head) => Ok(statement(head, blocks)),
+        None => Err(blocks),
+    }
+}
+
+fn proof(name: Option<Inlines>, body: Vec<Block>) -> Theorem {
+    Theorem {
+        kind: "proof".into(),
+        word: "Proof".into(),
+        name,
+        label: None,
+        numbered: false,
+        number: None,
+        body,
+    }
+}
+
+fn statement(head: Head, mut body: Vec<Block>) -> Theorem {
+    let kind = family(&head.word).map_or_else(|| slug(&head.word), str::to_string);
+    upright(&mut body);
+    Theorem {
+        kind,
+        word: head.word,
+        name: head.name,
+        label: None,
+        numbered: head.number.is_some(),
+        number: head.number,
+        body,
+    }
+}
+
+/// Finds theorems and proofs written straight into the text, without a block
+/// of their own.
+pub fn in_flow(blocks: Vec<Block>) -> Vec<Block> {
+    let mut out = Vec::with_capacity(blocks.len());
+    let mut rest: std::collections::VecDeque<Block> = blocks.into();
+    while let Some(block) = rest.pop_front() {
+        if !matches!(block, Block::Par(_)) {
+            out.push(block);
+            continue;
+        }
+        let mut one = vec![block];
+        let saved = one.clone();
+        if let Some(name) = take_proof_head(&mut one) {
+            // The proof runs to its end mark; without one we cannot tell.
+            if !strip_qed(&mut one) {
+                let end = rest
+                    .iter()
+                    .take_while(|b| !matches!(b, Block::Heading { .. } | Block::Theorem(_)))
+                    .position(ends_with_qed);
+                let Some(end) = end else {
+                    out.extend(saved);
+                    continue;
+                };
+                one.extend(rest.drain(..=end));
+                strip_qed(&mut one);
+            }
+            out.push(Block::Theorem(proof(name, one)));
+            continue;
+        }
+        match take_head(&mut one, None) {
+            // Without a number, "Remark." may be a run-in heading for pages.
+            Some(head) if head.number.is_some() => {
+                let italic = is_emph(&one);
+                while matches!(rest.front(), Some(Block::Equation(_))) {
+                    one.extend(rest.pop_front());
+                    if italic && rest.front().is_some_and(|b| is_emph(std::slice::from_ref(b))) {
+                        one.extend(rest.pop_front());
+                    }
+                }
+                out.push(Block::Theorem(statement(head, one)));
+            }
+            _ => out.extend(saved),
+        }
+    }
+    out
+}
+
+fn is_emph(blocks: &[Block]) -> bool {
+    matches!(blocks.last(), Some(Block::Par(p)) if matches!(p.first(), Some(Inline::Emph(_))))
+}
+
+/// The class sets the body in its own style, so italics that cover all of it
+/// go.
+pub fn upright(blocks: &mut [Block]) {
+    let all = blocks.iter().all(|b| match b {
+        Block::Par(p) => p.iter().all(|i| match i {
+            Inline::Text(t) => t.trim().is_empty() || !t.chars().any(char::is_alphabetic),
+            Inline::Strong(b) => matches!(b.as_slice(), [Inline::Emph(_)]),
+            _ => true,
+        }),
+        _ => true,
+    });
+    if !all {
+        return;
+    }
+    for block in blocks {
+        if let Block::Par(p) = block {
+            let mut out = Vec::new();
+            for inline in std::mem::take(p) {
+                match inline {
+                    Inline::Emph(b) => out.extend(b),
+                    other => out.push(other),
+                }
+            }
+            *p = super::inline::tidy(out);
+        }
+    }
+}
+
+const QED: &[&str] = &["∎", "◻", "□", "■", "▪", "◼", "⬜", "◀", "◁", "☐", "▢", "⊓⊔", "◽", "◾"];
+const QED_TEX: &[&str] = &[
+    "square",
+    "blacksquare",
+    "Box",
+    "Diamond",
+    "qed",
+    "qedsymbol",
+    "QED",
+    "ballot",
+    "blacklozenge",
+    "lozenge",
+    "Square",
+    "CheckedBox",
+    "whitesquare",
+];
+
+fn is_qed(inline: &Inline) -> bool {
+    match inline {
+        Inline::Math(tex) => {
+            let core: String = tex
+                .replace("\\mathop", "")
+                .replace("\\ensuremath", "")
+                .replace("\\mathord", "")
+                .chars()
+                .filter(|c| !"\\{}$ ".contains(*c))
+                .collect();
+            QED_TEX.contains(&core.as_str()) || QED.contains(&core.as_str())
+        }
+        Inline::Text(t) => {
+            let t = t.trim();
+            QED.contains(&t) || t.eq_ignore_ascii_case("q.e.d.") || t == "QED"
+        }
+        Inline::Strong(b) | Inline::Emph(b) | Inline::Colored(_, b) => {
+            matches!(b.as_slice(), [one] if is_qed(one))
+        }
+        Inline::Graphic(g) => matches!(g.width, Some(crate::ir::Size::Points(w)) if w < 14.0),
+        _ => false,
+    }
+}
+
+fn ends_with_qed(block: &Block) -> bool {
+    strip_qed(&mut vec![block.clone()])
+}
+
+/// Removes the author's end mark; `proof` prints its own.
+pub fn strip_qed(blocks: &mut Vec<Block>) -> bool {
+    let Some(last) = blocks.last_mut() else {
+        return false;
+    };
+    let (found, empty) = match last {
+        Block::Par(body) => {
+            let found = strip_qed_inline(body);
+            (found, body.is_empty())
+        }
+        Block::Align(Align::Right | Align::Center, inner) => {
+            let found = strip_qed(inner);
+            (found, inner.is_empty())
+        }
+        Block::List(list) => match list.items.last_mut() {
+            Some(item) => (strip_qed(&mut item.body), false),
+            None => (false, false),
+        },
+        Block::Graphic(g) => {
+            let small = matches!(g.width, Some(crate::ir::Size::Points(w)) if w < 14.0);
+            (small, small)
+        }
+        Block::Equation(eq) => match eq.rows.last_mut() {
+            Some(row) => {
+                let found = QED_TEX.iter().find_map(|q| {
+                    let rest = row.tex.trim_end().strip_suffix(q)?.strip_suffix('\\')?;
+                    Some(rest.trim_end().to_string())
+                });
+                let hit = found.is_some();
+                if let Some(rest) = found {
+                    let rest = rest.trim_end_matches("\\quad").trim_end_matches("\\qquad");
+                    row.tex = rest.trim_end().to_string();
+                }
+                (hit, false)
+            }
+            None => (false, false),
+        },
+        _ => (false, false),
+    };
+    if empty {
+        blocks.pop();
+    }
+    found
+}
+
+fn strip_qed_inline(body: &mut Inlines) -> bool {
+    let blank = |i: &Inline| match i {
+        Inline::Text(t) => t.trim().is_empty(),
+        Inline::Break | Inline::NoBreakSpace => true,
+        _ => false,
+    };
+    let end = body.iter().rposition(|i| !blank(i)).map_or(0, |i| i + 1);
+    let Some(last) = end.checked_sub(1).and_then(|i| body.get_mut(i)) else {
+        return false;
+    };
+    let found = if is_qed(last) {
+        body.truncate(end - 1);
+        true
+    } else {
+        match last {
+            Inline::Text(t) => {
+                let text = t.trim_end();
+                match QED.iter().find_map(|q| text.strip_suffix(q)) {
+                    Some(rest) => {
+                        *t = rest.trim_end().to_string();
+                        true
+                    }
+                    None => false,
+                }
+            }
+            Inline::Emph(b) | Inline::Strong(b) => strip_qed_inline(b),
+            _ => false,
+        }
+    };
+    if found {
+        while body.last().is_some_and(blank) {
+            body.pop();
+        }
+        if let Some(Inline::Text(t)) = body.last_mut() {
+            *t = t.trim_end().to_string();
+        }
+    }
+    found
+}
+
+// Character positions in marked-up text. Anything that is not text counts as
+// one character, so that a cut never splits a formula or a reference.
+
+const ATOM: char = '\u{fffc}';
+
+/// The characters of `body` and whether each is set off by its style.
+fn plain(body: &[Inline], styled: bool) -> Vec<(char, bool)> {
+    let mut out = Vec::new();
+    for inline in body {
+        match inline {
+            Inline::Text(t) => out.extend(t.chars().map(|c| (c, styled))),
+            Inline::Break | Inline::NoBreakSpace => out.push((' ', styled)),
+            Inline::Strong(b)
+            | Inline::Emph(b)
+            | Inline::SmallCaps(b)
+            | Inline::Underline(b)
+            | Inline::Highlight(b)
+            | Inline::Colored(_, b) => out.extend(plain(b, true)),
+            Inline::Math(tex) => {
+                let mut chars = tex.chars();
+                match (chars.next(), chars.next()) {
+                    (Some(c), None) => out.push((c, styled)),
+                    _ => out.push((ATOM, styled)),
+                }
+            }
+            _ => out.push((ATOM, styled)),
+        }
+    }
+    out
+}
+
+fn len(inline: &Inline) -> usize {
+    match inline {
+        Inline::Text(t) => t.chars().count(),
+        Inline::Strong(b)
+        | Inline::Emph(b)
+        | Inline::SmallCaps(b)
+        | Inline::Underline(b)
+        | Inline::Highlight(b)
+        | Inline::Colored(_, b) => b.iter().map(len).sum(),
+        _ => 1,
+    }
+}
+
+/// The characters `from..to`, with their markup.
+pub fn slice(body: &[Inline], from: usize, to: usize) -> Inlines {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for inline in body {
+        let size = len(inline);
+        let (start, end) = (at, at + size);
+        at = end;
+        if end <= from && size > 0 || start >= to {
+            continue;
+        }
+        if start >= from && end <= to {
+            out.push(inline.clone());
+            continue;
+        }
+        let (a, b) = (from.saturating_sub(start), to.min(end) - start);
+        let cut = |b_: &Inlines| slice(b_, a, b);
+        let part = match inline {
+            Inline::Text(t) => Inline::Text(t.chars().skip(a).take(b - a).collect()),
+            Inline::Strong(x) => Inline::Strong(cut(x)),
+            Inline::Emph(x) => Inline::Emph(cut(x)),
+            Inline::SmallCaps(x) => Inline::SmallCaps(cut(x)),
+            Inline::Underline(x) => Inline::Underline(cut(x)),
+            Inline::Highlight(x) => Inline::Highlight(cut(x)),
+            Inline::Colored(c, x) => Inline::Colored(*c, cut(x)),
+            other => other.clone(),
+        };
+        out.push(part);
+    }
+    super::inline::tidy(out)
+}
+
+/// Everything from `from` on; left-over empty markup goes.
+fn rest_of(body: &[Inline], from: usize) -> Inlines {
+    let chars = plain(body, false);
+    let from = skip(&chars, from, char::is_whitespace);
+    let mut out = slice(body, from, usize::MAX);
+    out.retain(|i| match i {
+        Inline::Strong(b) | Inline::Emph(b) => !b.is_empty(),
+        _ => true,
+    });
+    super::inline::tidy(out)
+}
+
+/// A name in one style all through takes the class's style.
+fn plain_name(name: Inlines) -> Inlines {
+    match name.as_slice() {
+        [Inline::Strong(_) | Inline::Emph(_) | Inline::SmallCaps(_)] => unstyled(name),
+        _ => name,
+    }
+}
+
+/// Takes the outer style off a heading.
+fn unstyled(body: Inlines) -> Inlines {
+    let mut out = Vec::new();
+    for inline in body {
+        match inline {
+            Inline::Strong(b) | Inline::Emph(b) | Inline::SmallCaps(b) => out.extend(unstyled(b)),
+            other => out.push(other),
+        }
+    }
+    super::inline::tidy(out)
+}
+
+fn skip(chars: &[(char, bool)], from: usize, f: impl Fn(char) -> bool) -> usize {
+    let mut at = from;
+    while chars.get(at).is_some_and(|(c, _)| f(*c)) {
+        at += 1;
+    }
+    at
+}
+
+fn is_separator(c: char) -> bool {
+    matches!(c, '.' | ':' | '—' | '–' | '-' | '。' | '：')
+}
+
+/// `(…)` at `at`: the range inside, and where it ends.
+fn bracketed(chars: &[(char, bool)], at: usize) -> Option<((usize, usize), usize)> {
+    let close = match chars.get(at)?.0 {
+        '(' => ')',
+        '[' => ']',
+        '（' => '）',
+        _ => return None,
+    };
+    let open = chars[at].0;
+    let mut depth = 0;
+    for (i, (c, _)) in chars.iter().enumerate().skip(at) {
+        if *c == open {
+            depth += 1;
+        } else if *c == close {
+            depth -= 1;
+            if depth == 0 {
+                return Some(((at + 1, i), i + 1));
+            }
+        }
+    }
+    None
+}
+
+/// `3`, `2.1`, `A.4`, `IV`, `3'`, `A`. Letters only count next to an end, so
+/// that "Theorem A holds" is not one.
+fn number(chars: &[(char, bool)], at: usize) -> (Option<String>, usize) {
+    let mut end = at;
+    let mut text = String::new();
+    while let Some((c, _)) = chars.get(end) {
+        let fits = c.is_ascii_digit()
+            || c.is_ascii_uppercase()
+            || matches!(c, '\'' | '′' | '*')
+            || matches!(c, '.' | '-')
+                && !text.is_empty()
+                && chars.get(end + 1).is_some_and(|(n, _)| {
+                    n.is_ascii_digit() || n.is_ascii_uppercase() && *c == '.' && {
+                        // "Theorem 1.Let" is a missing space, not a number.
+                        !chars.get(end + 2).is_some_and(|(m, _)| m.is_ascii_lowercase())
+                    }
+                })
+            || c.is_ascii_lowercase() && text.ends_with(|c: char| c.is_ascii_digit());
+        if !fits {
+            break;
+        }
+        text.push(*c);
+        end += 1;
+    }
+    let closed = chars.get(end).is_none_or(|(c, _)| !c.is_alphanumeric());
+    let fine = text.chars().any(|c| c.is_ascii_digit())
+        || !text.is_empty()
+            && text.chars().count() <= 4
+            && chars
+                .get(end)
+                .is_none_or(|(c, _)| is_separator(*c) || *c == '(' || *c == ' ');
+    if closed && fine {
+        (Some(text), end)
+    } else {
+        (None, at)
+    }
+}
+
+fn first_par(blocks: &mut [Block]) -> Option<&mut Inlines> {
+    match blocks.first_mut()? {
+        Block::Par(p) => Some(p),
+        Block::Align(_, inner) => first_par(inner),
+        _ => None,
+    }
+}
+
+fn drop_empty(blocks: &mut Vec<Block>) {
+    let empty = match blocks.first_mut() {
+        Some(Block::Par(p)) => p.is_empty(),
+        Some(Block::Align(_, inner)) => {
+            drop_empty(inner);
+            inner.is_empty()
+        }
+        _ => false,
+    };
+    if empty {
+        blocks.remove(0);
+    }
+}

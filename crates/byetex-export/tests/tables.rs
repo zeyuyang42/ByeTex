@@ -1,0 +1,158 @@
+//! Tables.
+
+use byetex_export::{export, Export, Options};
+
+fn run(source: &str) -> Export {
+    let dir = tempfile::tempdir().unwrap();
+    let paper = dir.path().join("paper.typ");
+    std::fs::write(&paper, source).unwrap();
+    export(&paper, &Options::default()).unwrap()
+}
+
+#[track_caller]
+fn has(out: &Export, needles: &[&str]) {
+    for needle in needles {
+        assert!(out.tex.contains(needle), "missing {needle}\n{}", out.tex);
+    }
+}
+
+#[track_caller]
+fn lacks(out: &Export, needles: &[&str]) {
+    for needle in needles {
+        assert!(!out.tex.contains(needle), "unwanted {needle}\n{}", out.tex);
+    }
+}
+
+#[test]
+fn booktabs_rules_come_from_the_lines() {
+    let out = run(
+        "#figure(table(columns: 3, align: (left, center, right), stroke: none, \
+         table.hline(), [A], [B], [C], table.hline(stroke: .5pt), [1], [2], [3], [4], [5], [6], table.hline()), \
+         caption: [T.]) <t>",
+    );
+    has(
+        &out,
+        &[
+            "\\begin{tabular}{lcr}\n\\toprule\nA & B & C \\\\\n\\midrule\n1 & 2 & 3 \\\\\n4 & 5 & 6 \\\\\n\\bottomrule\n\\end{tabular}",
+            "\\caption{T.}\n\\label{t}",
+        ],
+    );
+}
+
+#[test]
+fn a_grid_stays_a_grid() {
+    let out = run("#table(columns: 2, [a], [b], [c], [d])");
+    has(
+        &out,
+        &["{|l|l|}\n\\hline\na & b \\\\\n\\hline\nc & d \\\\\n\\hline"],
+    );
+    lacks(&out, &["toprule", "booktabs"]);
+}
+
+#[test]
+fn no_lines_means_none() {
+    let out = run("#table(columns: 2, stroke: none, [a], [b], [c], [d])");
+    lacks(&out, &["rule", "hline", "|"]);
+}
+
+#[test]
+fn merged_cells() {
+    let out = run(
+        "#table(columns: 4, stroke: none, align: (left, center, center, center),\n\
+         table.header(table.cell(rowspan: 2)[Method], table.cell(colspan: 3)[Bridge], \
+         table.hline(start: 1, end: 4, stroke: .4pt), [x], [y], [z]),\n\
+         table.hline(), [M], [1], [2], [3])",
+    );
+    has(
+        &out,
+        &[
+            "\\multirow{2}{*}{Method} & \\multicolumn{3}{c}{Bridge} \\\\\n\\cmidrule(lr){2-4}\n & x & y & z \\\\\n\\midrule",
+        ],
+    );
+}
+
+#[test]
+fn partial_lines_stay_apart() {
+    let out = run(
+        "#table(columns: 5, stroke: none, [], table.cell(colspan: 2)[P], table.cell(colspan: 2)[Q], \
+         table.hline(start: 1, end: 3), table.hline(start: 3, end: 5), [a], [b], [c], [d], [e])",
+    );
+    has(&out, &["\\cmidrule(lr){2-3}\\cmidrule(lr){4-5}"]);
+}
+
+#[test]
+fn strokes_by_function() {
+    let out = run(
+        "#table(columns: 2, stroke: (x, y) => if y == 0 { (top: 1pt, bottom: .5pt) } else if y == 2 { (bottom: 1pt) }, \
+         [h], [k], [a], [b], [c], [d])",
+    );
+    has(
+        &out,
+        &["\\toprule\nh & k \\\\\n\\midrule\na & b \\\\\nc & d \\\\\n\\bottomrule"],
+    );
+}
+
+#[test]
+fn cell_alignment_and_fill() {
+    let out = run(
+        "#table(columns: 2, stroke: none, align: right, table.cell(align: center)[h], [k], [1], [2], [3], [4], \
+         table.cell(fill: luma(200))[5], [6], table.cell(fill: luma(200))[7], table.cell(fill: luma(200))[8])",
+    );
+    has(
+        &out,
+        &[
+            "\\multicolumn{1}{c}{h} & k",
+            "\\cellcolor[HTML]{C8C8C8}5 & 6",
+            "\\rowcolor[HTML]{C8C8C8}\n7 & 8",
+        ],
+    );
+}
+
+#[test]
+fn long_text_wraps() {
+    let words = "many words that go on for quite a while in this cell ".repeat(3);
+    let out = run(&format!("#table(columns: (auto, 1fr), [a], [{words}], [b], [short])"));
+    has(&out, &["\\raggedright\\arraybackslash}p{0.", "\\linewidth}"]);
+}
+
+#[test]
+fn paragraphs_and_lists_in_cells() {
+    let out = run("#table(columns: 2, [One.\n\nTwo.], [- x\n- y], [c], [d])");
+    has(&out, &["One.\\par", "\\begin{itemize}"]);
+    lacks(&out, &["{|l|l|}"]);
+}
+
+#[test]
+fn line_breaks_in_cells() {
+    let out = run("#table(columns: 2, [One \\ Two], [b], [c], [d])");
+    has(&out, &["\\makecell[l]{One \\\\ Two}"]);
+}
+
+#[test]
+fn wide_tables_take_both_columns() {
+    let cells = "[1.2345 (0.12)], ".repeat(18);
+    let out = run(&format!(
+        "#figure(table(columns: 9, {cells}), caption: [Wide.])"
+    ));
+    has(&out, &["\\begin{table*}"]);
+}
+
+#[test]
+fn footnotes_in_tables_are_kept() {
+    let out = run("#figure(table(columns: 2, [a#footnote[First note.]], [b#footnote[Second note.]]), caption: [T.])");
+    has(&out, &["\\footnotemark", "\\footnotetext", "First note.", "Second note."]);
+    let table = out.tex.find("\\end{table}").unwrap();
+    assert!(out.tex.find("First note.").unwrap() > table);
+}
+
+#[test]
+fn notes_under_a_table() {
+    let out = run("#figure({table(columns: 2, [a], [b]); text(8pt)[_Note:_ all invented.]}, caption: [T.])");
+    has(&out, &["\\end{tabular}", "\\emph{Note:} all invented."]);
+}
+
+#[test]
+fn a_small_grid_of_words_is_a_table() {
+    let out = run("#grid(columns: 3, [Elle], [est], [là], [3SG], [be], [there])");
+    has(&out, &["Elle & est & là \\\\\n3SG & be & there"]);
+}

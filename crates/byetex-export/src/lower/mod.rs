@@ -10,6 +10,7 @@
 //! something purely visual, we go by the tag: the journal's class decides how
 //! a heading looks, not the paper's template.
 
+pub mod algorithm;
 pub mod bib;
 pub mod block;
 pub mod figure;
@@ -19,6 +20,7 @@ pub mod inline;
 pub mod math;
 pub mod refs;
 pub mod table;
+pub mod theorem;
 
 use std::collections::HashMap;
 
@@ -55,6 +57,16 @@ pub struct Ctx<'a, 'e> {
     pub in_appendix: bool,
     /// Hash of already drawn pictures → asset index.
     pub drawn: HashMap<u128, usize>,
+    /// Shapes met so far, to tell a drawing from text.
+    pub seen: figure::Seen,
+    /// How many figures we are inside of.
+    pub figures: usize,
+    /// Inside pseudocode, where indents carry meaning.
+    pub pseudocode: bool,
+    /// Top-level headings with ordinary numbers so far.
+    pub sections: usize,
+    /// Share of the text column that is available here.
+    pub share: f64,
 }
 
 /// The visible text properties we turn into markup.
@@ -115,6 +127,11 @@ pub fn document(
         open: Vec::new(),
         in_appendix: false,
         drawn: HashMap::new(),
+        seen: figure::Seen::default(),
+        figures: 0,
+        pseudocode: false,
+        sections: 0,
+        share: 1.0,
     };
     let mut info = DocumentInfo::default();
     info.populate(styles);
@@ -138,6 +155,10 @@ pub fn document(
         body,
         bib: std::mem::take(&mut ctx.bib),
         assets: std::mem::take(&mut ctx.assets),
+        column_width: pairs
+            .iter()
+            .find(|(child, _)| child.is::<typst::model::ParElem>())
+            .map_or(0.0, |(_, styles)| graphic::column_width(*styles)),
         lang: info.locale.unwrap_or_default().rfc_3066().to_string(),
         warnings: std::mem::take(&mut ctx.warnings),
     };

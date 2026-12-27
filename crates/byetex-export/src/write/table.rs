@@ -1,48 +1,438 @@
-//! Tables.
+//! Tables: the author's lines and alignment, fitted to the class's columns.
 
-use super::Writer;
-use crate::ir::{Align, Block, RowRule, Table};
+use super::{measure, Writer};
+use crate::ir::{Align, Block, Cell, Inline, RowRule, Table};
+
+/// How a table is made to fit.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Fit {
+    /// Needs both columns of a two-column page.
+    pub wide: bool,
+    size: Option<&'static str>,
+    /// Less space between columns.
+    tight: bool,
+    /// Scaled down, because nothing else is enough.
+    scaled: bool,
+    /// Per column: its share of the line when its text has to wrap.
+    wraps: Vec<Option<f64>>,
+    /// Longer than a page.
+    pub long: bool,
+}
+
+/// Points per em and the command, from the text size down.
+const SIZES: &[(f64, Option<&str>)] = &[
+    (10.0, None),
+    (9.0, Some("small")),
+    (8.0, Some("footnotesize")),
+    (7.0, Some("scriptsize")),
+];
 
 impl Writer<'_> {
-    pub(super) fn table(&mut self, table: &Table) -> String {
-        self.need("booktabs");
-        self.in_table = true;
-        let spec: String = table
-            .columns
-            .iter()
-            .map(|c| match c.align {
-                Some(Align::Center) => 'c',
-                Some(Align::Right) => 'r',
-                _ => 'l',
-            })
-            .collect();
-        let mut out = format!("\\begin{{tabular}}{{{spec}}}\n\\toprule\n");
+    pub(super) fn fit(&self, table: &Table, may_widen: bool, widened: bool) -> Fit {
+        let n = table.columns.len();
+        // Width of each column on one line, in ems, and whether its cells are
+        // paragraphs.
+        let mut natural = vec![0.0f64; n];
+        let mut blocks = vec![false; n];
+        let mut rows = 0.0;
+        for row in &table.rows {
+            for cell in &row.cells {
+                let (width, paragraphs) = measure::cell(&cell.body);
+                if cell.colspan == 1 && cell.x < n {
+                    natural[cell.x] = natural[cell.x].max(width);
+                    blocks[cell.x] |= paragraphs;
+                }
+            }
+            rows += 1.0;
+        }
+        // A merged cell can be wider than what it spans.
+        for cell in table.rows.iter().flat_map(|r| &r.cells) {
+            if cell.colspan > 1 && cell.x + cell.colspan <= n {
+                let span = cell.x..cell.x + cell.colspan;
+                let (width, _) = measure::cell(&cell.body);
+                let have: f64 = natural[span.clone()].iter().sum();
+                if width > have && width < 40.0 {
+                    for w in &mut natural[span] {
+                        *w += (width - have) / cell.colspan as f64;
+                    }
+                }
+            }
+        }
+        let long: Vec<bool> = (0..n).map(|x| blocks[x] || natural[x] > 20.0).collect();
+        let any_long = long.iter().any(|l| *l);
+
+        let share = self.panel.unwrap_or(1.0);
+        let mut places = Vec::new();
+        if !widened {
+            places.push((self.line_width() * share, false));
+        }
+        if widened || may_widen && self.journal.columns > 1 {
+            places.push((self.text_width() * share, true));
+        }
+        let mut fit = Fit {
+            wide: widened,
+            ..Default::default()
+        };
+        for (i, &(room, wide)) in places.iter().enumerate() {
+            let last = i + 1 == places.len();
+            for &(pt, size) in SIZES {
+                // Small print is for tables that have nowhere else to go.
+                if pt < 8.0 && !last {
+                    continue;
+                }
+                let gap = if pt < 9.0 { 8.0 } else { 12.0 };
+                let gaps = n as f64 * gap;
+                let stiff: f64 = (0..n).filter(|&x| !long[x]).map(|x| natural[x] * pt).sum();
+                let soft: f64 = (0..n).filter(|&x| long[x]).map(|x| natural[x] * pt).sum();
+                fit.wide = wide;
+                fit.size = size;
+                fit.tight = pt < 9.0;
+                if stiff + soft + gaps <= room && !blocks.iter().any(|b| *b) {
+                    return self.lengthen(fit, rows, pt);
+                }
+                if any_long {
+                    let count = long.iter().filter(|l| **l).count() as f64;
+                    let left = room - stiff - gaps;
+                    // Room for a few words per line, and not too many lines.
+                    let fine = left >= count * 9.0 * pt && (left >= soft / 6.0 || last);
+                    if fine {
+                        fit.wraps = share_out(&natural, &long, left / room, soft / pt);
+                        return self.lengthen(fit, rows, pt);
+                    }
+                }
+            }
+        }
+        // Still too wide: let every column with words in it wrap, or scale.
+        let room = places.last().map_or(self.line_width(), |p| p.0);
+        if any_long {
+            let total: f64 = natural.iter().map(|w| w.max(2.0).sqrt()).sum();
+            let gaps = n as f64 * 8.0 / room;
+            fit.wraps = natural
+                .iter()
+                .map(|w| Some(w.max(2.0).sqrt() / total * (1.0 - gaps).max(0.3)))
+                .collect();
+        } else {
+            fit.scaled = true;
+        }
+        self.lengthen(fit, rows, 7.0)
+    }
+
+    fn lengthen(&self, mut fit: Fit, rows: f64, pt: f64) -> Fit {
+        fit.long = rows * pt * 1.25 > 560.0;
+        fit
+    }
+
+    /// A table outside any figure.
+    pub(super) fn loose_table(&mut self, table: &Table, out: &mut String) {
+        let fit = self.fit(table, false, false);
+        if fit.long && self.journal.columns == 1 && !self.in_box {
+            let long = self.long_table(table, &fit, String::new());
+            out.push_str(&long);
+        } else {
+            let table = self.table(table, &fit);
+            out.push_str(&format!("\\begin{{center}}\n{table}\\end{{center}}\n\n"));
+        }
+        let notes = self.release_notes();
+        out.push_str(&notes);
+    }
+
+    pub(super) fn table(&mut self, table: &Table, fit: &Fit) -> String {
+        let (spec, body) = self.rows(table, fit);
+        let mut out = String::new();
+        if let Some(size) = fit.size {
+            out.push_str(&format!("\\{size}\n"));
+        }
+        if fit.tight {
+            out.push_str("\\setlength{\\tabcolsep}{4pt}\n");
+        }
+        let two_column_long = fit.long && self.journal.columns > 1;
+        if fit.scaled || two_column_long {
+            self.need("adjustbox");
+            let height = if two_column_long {
+                ",max totalheight=0.9\\textheight"
+            } else {
+                ""
+            };
+            out.push_str(&format!(
+                "\\begin{{adjustbox}}{{max width=\\linewidth{height}}}\n"
+            ));
+        }
+        out.push_str(&format!(
+            "\\begin{{tabular}}{{{spec}}}\n{body}\\end{{tabular}}\n"
+        ));
+        if fit.scaled || two_column_long {
+            out.push_str("\\end{adjustbox}\n");
+        }
+        // The size is for this table only.
+        if fit.size.is_some() || fit.tight {
+            out = format!("{{{}}}\n", out.trim_end());
+        }
+        out
+    }
+
+    /// A table that runs over pages.
+    pub(super) fn long_table(&mut self, table: &Table, fit: &Fit, caption: String) -> String {
+        self.need("longtable");
+        let (spec, body) = self.rows(table, fit);
+        let mut out = String::from("{");
+        if let Some(size) = fit.size {
+            out.push_str(&format!("\\{size}"));
+        }
+        if fit.tight {
+            out.push_str("\\setlength{\\tabcolsep}{4pt}");
+        }
+        out.push_str(&format!("%\n\\begin{{longtable}}{{{spec}}}\n"));
+        if !caption.is_empty() {
+            let caption = caption.trim_end().replace("\n\\label", "\\label");
+            out.push_str(&format!("{caption}\\\\\n"));
+        }
+        if table.header_rows > 0 {
+            // Repeat the head: everything up to the line under it.
+            let mut ends = body.match_indices(" \\\\\n").map(|(i, m)| i + m.len());
+            if let Some(end) = ends.nth(table.header_rows - 1) {
+                let rest = &body[end..];
+                let rule = rest
+                    .lines()
+                    .next()
+                    .filter(|l| l.starts_with("\\midrule") || l.starts_with("\\hline"));
+                let end = end + rule.map_or(0, |l| l.len() + 1);
+                out.push_str(&format!("{}\\endhead\n{}", &body[..end], &body[end..]));
+                out.push_str("\\end{longtable}}\n\n");
+                return out;
+            }
+        }
+        out.push_str(&body);
+        out.push_str("\\end{longtable}}\n\n");
+        out
+    }
+
+    /// The column specification and the rows with their lines.
+    fn rows(&mut self, table: &Table, fit: &Fit) -> (String, String) {
+        let nested = std::mem::replace(&mut self.in_table, true);
+        let n = table.columns.len();
+        let ruled = table.vrules.iter().any(|v| *v);
+        let bar = |x: usize| {
+            if table.vrules.get(x).copied().unwrap_or(false) {
+                "|"
+            } else {
+                ""
+            }
+        };
+        let mut spec = bar(0).to_string();
+        for (x, column) in table.columns.iter().enumerate() {
+            let align = column.align.unwrap_or(Align::Left);
+            match fit.wraps.get(x).copied().flatten() {
+                Some(share) => {
+                    self.need("array");
+                    let set = match align {
+                        Align::Left => "\\raggedright",
+                        Align::Center => "\\centering",
+                        Align::Right => "\\raggedleft",
+                    };
+                    spec.push_str(&format!(
+                        ">{{{set}\\arraybackslash}}p{{{share:.2}\\linewidth}}"
+                    ));
+                }
+                None => spec.push(letter(align)),
+            }
+            spec.push_str(bar(x + 1));
+        }
+
+        let mut out = String::new();
+        self.rule(table, 0, ruled, &mut out);
+        // Rows still covered by a merged cell, and how many columns it takes.
+        let mut covered = vec![(0usize, 1usize); n];
         for (y, row) in table.rows.iter().enumerate() {
-            if y > 0 && y == table.header_rows {
-                out.push_str("\\midrule\n");
-            } else if let Some(RowRule::Partial(ranges)) = table.rules.get(y) {
+            let fill = row.cells.first().and_then(|c| c.fill).filter(|first| {
+                row.cells.iter().all(|c| c.fill == Some(*first) && c.rowspan == 1)
+                    && row.cells.iter().map(|c| c.colspan).sum::<usize>() == n
+            });
+            if let Some(fill) = fill {
+                self.need("xcolor");
+                self.need("colortbl");
+                out.push_str(&format!("\\rowcolor[HTML]{{{}}}\n", hex(fill)));
+            }
+            let mut cells = Vec::new();
+            let mut x = 0;
+            while x < n {
+                if covered[x].0 > 0 {
+                    covered[x].0 -= 1;
+                    let span = covered[x].1.max(1);
+                    cells.push(if span > 1 {
+                        format!("\\multicolumn{{{span}}}{{{}c{}}}{{}}", first_bar(x, bar(0)), bar(x + span))
+                    } else {
+                        String::new()
+                    });
+                    x += span;
+                    continue;
+                }
+                let Some(cell) = row.cells.iter().find(|c| c.x == x) else {
+                    cells.push(String::new());
+                    x += 1;
+                    continue;
+                };
+                let span = cell.colspan.max(1).min(n - x);
+                if cell.rowspan > 1 {
+                    covered[x] = (cell.rowspan - 1, span);
+                }
+                let wraps = span == 1 && fit.wraps.get(x).copied().flatten().is_some();
+                let mut body = self.cell(cell, wraps);
+                if let Some(fill) = cell.fill.filter(|_| fill.is_none()) {
+                    self.need("xcolor");
+                    self.need("colortbl");
+                    body = format!("\\cellcolor[HTML]{{{}}}{body}", hex(fill));
+                }
+                if cell.rowspan > 1 {
+                    self.need("multirow");
+                    let width = if wraps { "=" } else { "*" };
+                    body = format!("\\multirow{{{}}}{{{width}}}{{{body}}}", cell.rowspan);
+                }
+                let column = table.columns[x].align.unwrap_or(Align::Left);
+                let align = cell.align.unwrap_or(column);
+                let differs = align != column && !wraps && !body.is_empty();
+                if span > 1 || differs {
+                    let spec = format!(
+                        "{}{}{}",
+                        first_bar(x, bar(0)),
+                        letter(align),
+                        bar(x + span)
+                    );
+                    body = format!("\\multicolumn{{{span}}}{{{spec}}}{{{body}}}");
+                }
+                cells.push(body);
+                x += span;
+            }
+            let line = cells.join(" & ");
+            // `[` after a line end would be read as an option.
+            if line.starts_with(['[', '*']) {
+                out.push_str("{}");
+            }
+            out.push_str(&line);
+            out.push_str(" \\\\\n");
+            self.rule(table, y + 1, ruled, &mut out);
+        }
+        self.in_table = nested;
+        (spec, out)
+    }
+
+    fn rule(&mut self, table: &Table, y: usize, ruled: bool, out: &mut String) {
+        let Some(rule) = table.rules.get(y) else {
+            return;
+        };
+        if ruled {
+            match rule {
+                RowRule::None => {}
+                RowRule::Full { .. } => out.push_str("\\hline\n"),
+                RowRule::Partial(ranges) => {
+                    for (a, b) in ranges {
+                        out.push_str(&format!("\\cline{{{}-{b}}}", a + 1));
+                    }
+                    out.push('\n');
+                }
+            }
+            return;
+        }
+        match rule {
+            RowRule::None => return,
+            RowRule::Full { .. } => out.push_str(if y == 0 {
+                "\\toprule\n"
+            } else if y == table.rows.len() {
+                "\\bottomrule\n"
+            } else {
+                "\\midrule\n"
+            }),
+            RowRule::Partial(ranges) => {
                 for (a, b) in ranges {
-                    out.push_str(&format!("\\cmidrule{{{}-{}}}", a + 1, b));
+                    out.push_str(&format!("\\cmidrule(lr){{{}-{b}}}", a + 1));
                 }
                 out.push('\n');
             }
-            let mut cells = Vec::new();
-            for cell in &row.cells {
-                let body = match cell.body.as_slice() {
-                    [Block::Par(inlines)] => self.inlines(inlines),
-                    other => self.blocks(other).trim().replace("\n\n", " "),
-                };
-                cells.push(if cell.colspan > 1 {
-                    format!("\\multicolumn{{{}}}{{c}}{{{body}}}", cell.colspan)
-                } else {
-                    body
-                });
-            }
-            out.push_str(&cells.join(" & "));
-            out.push_str(" \\\\\n");
         }
-        out.push_str("\\bottomrule\n\\end{tabular}\n");
-        self.in_table = false;
-        out
+        self.need("booktabs");
     }
+
+    fn cell(&mut self, cell: &Cell, wraps: bool) -> String {
+        match cell.body.as_slice() {
+            [] => String::new(),
+            [Block::Par(body)] => self.cell_lines(body, cell.align, wraps),
+            [Block::Align(align, inner)] => {
+                if let [Block::Par(body)] = inner.as_slice() {
+                    return self.cell_lines(body, Some(*align), wraps);
+                }
+                let inner = self.blocks(inner);
+                inner.trim().replace("\n\n", "\\par ")
+            }
+            [Block::Graphic(graphic)] => self.graphic(graphic),
+            [Block::Equation(eq)] => {
+                let rows: Vec<_> = eq.rows.iter().map(|r| r.tex.replace('&', "")).collect();
+                format!("${}$", rows.join(" \\quad "))
+            }
+            [Block::Table(table)] => {
+                let fit = Fit::default();
+                self.table(table, &fit).trim().to_string()
+            }
+            many => {
+                let parts: Vec<String> = many
+                    .iter()
+                    .map(|b| self.blocks(std::slice::from_ref(b)).trim().to_string())
+                    .collect();
+                parts.join("\\par ")
+            }
+        }
+    }
+
+    /// Text of a cell; line breaks need a box of their own.
+    fn cell_lines(&mut self, body: &[Inline], align: Option<Align>, wraps: bool) -> String {
+        let lines: Vec<String> = body
+            .split(|i| matches!(i, Inline::Break))
+            .map(|line| self.inlines(line).trim().to_string())
+            .filter(|line| !line.is_empty())
+            .collect();
+        if lines.len() < 2 {
+            return lines.into_iter().next().unwrap_or_default();
+        }
+        if wraps {
+            return lines.join(" \\newline ");
+        }
+        self.need("makecell");
+        let align = letter(align.unwrap_or(Align::Left));
+        format!("\\makecell[{align}]{{{}}}", lines.join(" \\\\ "))
+    }
+}
+
+/// Divides what is left of the line among the columns that wrap, longer texts
+/// getting more, but not in full proportion.
+fn share_out(natural: &[f64], long: &[bool], left: f64, soft: f64) -> Vec<Option<f64>> {
+    let weight = |w: f64| (w / soft.max(1.0)).sqrt();
+    let total: f64 = natural
+        .iter()
+        .zip(long)
+        .filter(|(_, l)| **l)
+        .map(|(w, _)| weight(*w))
+        .sum();
+    natural
+        .iter()
+        .zip(long)
+        .map(|(w, l)| l.then(|| (left * weight(*w) / total.max(1e-6)).min(0.95)))
+        .collect()
+}
+
+fn letter(align: Align) -> char {
+    match align {
+        Align::Left => 'l',
+        Align::Center => 'c',
+        Align::Right => 'r',
+    }
+}
+
+fn first_bar(x: usize, bar: &'static str) -> &'static str {
+    if x == 0 {
+        bar
+    } else {
+        ""
+    }
+}
+
+fn hex(color: crate::ir::Color) -> String {
+    format!("{:02X}{:02X}{:02X}", color.r, color.g, color.b)
 }

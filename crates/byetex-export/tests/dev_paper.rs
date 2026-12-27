@@ -37,7 +37,11 @@ fn structure_survives_evaluation() {
 fn references_know_their_target() {
     let paper = read(PAPER.as_ref(), &Options::default()).unwrap();
     let mut targets = Vec::new();
-    for block in &paper.body {
+    let inner = paper.body.iter().flat_map(|b| match b {
+        Block::Theorem(t) => t.body.as_slice(),
+        _ => &[],
+    });
+    for block in paper.body.iter().chain(inner) {
         if let Block::Par(body) = block {
             for inline in body {
                 if let Inline::Ref(r) = inline {
@@ -58,7 +62,7 @@ fn writes_live_latex() {
         "\\documentclass[journal]{IEEEtran}",
         "\\section{Problem setup}\n\\label{setup}",
         "\\eqref{step}",
-        "\\begin{theorem}[{Convergence}]\\label{main}",
+        "\\begin{theorem}[Convergence]\\label{main}",
         "\\cite{robbins}",
         "\\bibliography{refs}",
     ] {

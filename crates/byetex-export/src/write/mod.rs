@@ -1,10 +1,13 @@
 //! Prints the neutral model as LaTeX.
 
 mod block;
+mod code;
 mod float;
 mod inline;
+mod measure;
 mod preamble;
 mod table;
+mod theorem;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -20,8 +23,7 @@ pub struct Writer<'a> {
     packages: BTreeMap<String, String>,
     /// Extra preamble lines, in order, each once.
     preamble: Vec<String>,
-    /// Theorem-like environments in use → the printed word.
-    theorems: BTreeMap<String, String>,
+    theorem_plan: theorem::Plan,
     /// Typst label → LaTeX label.
     labels: HashMap<String, String>,
     used_assets: BTreeSet<usize>,
@@ -29,6 +31,19 @@ pub struct Writer<'a> {
     /// How deep we are in lists, floats and the like.
     in_float: bool,
     in_table: bool,
+    in_list: usize,
+    /// How deep we are in numbered lists.
+    in_enum: usize,
+    /// Inside a box, which floats cannot leave.
+    in_box: bool,
+    /// Inside a command's argument, where verbatim text breaks.
+    in_argument: bool,
+    /// The float being printed spans both columns.
+    wide: bool,
+    /// Share of the line the current panel takes.
+    panel: Option<f64>,
+    /// Footnotes waiting for the end of the float or table they stand in.
+    held_notes: Vec<String>,
 }
 
 pub fn write(paper: &Paper, journal: &Journal) -> Export {
@@ -37,12 +52,19 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
         journal,
         packages: BTreeMap::new(),
         preamble: Vec::new(),
-        theorems: BTreeMap::new(),
+        theorem_plan: theorem::Plan::new(&paper.body, journal.theorems),
         labels: HashMap::new(),
         used_assets: BTreeSet::new(),
         warnings: paper.warnings.clone(),
         in_float: false,
         in_table: false,
+        in_list: 0,
+        in_enum: 0,
+        in_box: false,
+        in_argument: false,
+        wide: false,
+        panel: None,
+        held_notes: Vec::new(),
     };
     w.name_labels();
     let front = (journal.front)(&mut w);

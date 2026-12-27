@@ -1,0 +1,89 @@
+//! Code listings: every character as it is, whatever the line length.
+
+use super::Writer;
+
+impl Writer<'_> {
+    pub(super) fn code(&mut self, text: &str, out: &mut String) {
+        let text = text.trim_end_matches('\n');
+        if self.in_argument || self.in_table {
+            let code = self.code_lines(text);
+            out.push_str(&code);
+            out.push_str("\n\n");
+            return;
+        }
+        self.need("fancyvrb");
+        if text.contains(['\'', '`']) {
+            self.need("upquote");
+        }
+        for c in text.chars().filter(|c| !c.is_ascii()) {
+            self.printable(c);
+        }
+
+        let longest = text
+            .lines()
+            .map(|l| {
+                l.chars()
+                    .map(|c| if c == '\t' { 4.0 } else { super::measure::em(c).max(0.5) / 0.5 })
+                    .sum::<f64>()
+            })
+            .fold(0.0, f64::max);
+        let room = |size: f64| self.line_width() / (0.525 * size);
+        let mut options = Vec::new();
+        let size = [(9.0, "small"), (8.0, "footnotesize"), (7.0, "scriptsize")]
+            .into_iter()
+            .find(|(size, _)| longest <= room(*size));
+        match size {
+            Some((_, name)) => options.push(format!("fontsize=\\{name}")),
+            None => {
+                self.need("fvextra");
+                options.push("fontsize=\\footnotesize".into());
+                options.push("breaklines".into());
+                options.push("breakanywhere".into());
+            }
+        }
+        if text.contains('\t') {
+            options.push("tabsize=4".into());
+        }
+        out.push_str(&format!(
+            "\\begin{{Verbatim}}[{}]\n{text}\n\\end{{Verbatim}}\n\n",
+            options.join(",")
+        ));
+    }
+
+    /// Code where a verbatim environment cannot go: footnotes, cells,
+    /// captions.
+    fn code_lines(&mut self, text: &str) -> String {
+        let lines: Vec<String> = text
+            .lines()
+            .map(|line| {
+                let line = line.replace('\t', "    ");
+                let code = line.trim_start();
+                let indent = "~".repeat(line.len() - code.len());
+                let code = self.text(code).replace("  ", " ~");
+                format!("\\texttt{{{indent}{code}}}")
+            })
+            .collect();
+        if self.in_table && lines.len() > 1 {
+            self.need("makecell");
+            return format!("\\makecell[l]{{{}}}", lines.join(" \\\\ "));
+        }
+        format!("\\par\\noindent {}\\par", lines.join("\\\\\n"))
+    }
+
+    /// Makes sure pdfLaTeX can print `c` when it stands in code.
+    fn printable(&mut self, c: char) {
+        let command = self.text(&c.to_string());
+        if command.contains(c) || command.is_empty() {
+            return;
+        }
+        let command = if command.starts_with('$') {
+            format!("\\ensuremath{{{}}}", command.trim_matches('$'))
+        } else {
+            command
+        };
+        self.define(&format!(
+            "\\DeclareUnicodeCharacter{{{:04X}}}{{{command}}}",
+            c as u32
+        ));
+    }
+}

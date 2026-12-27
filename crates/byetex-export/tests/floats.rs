@@ -1,0 +1,309 @@
+//! Figures, drawings, code, algorithms, lists and boxes.
+
+use byetex_export::{export, Export, Options};
+
+const PIXEL: &[u8] = &[
+    0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, b'I', b'H', b'D', b'R', 0, 0, 0,
+    1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 0x0d, b'I', b'D', b'A', b'T',
+    0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0, 0x1f, 0, 5, 0, 1, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0, 0,
+    0, 0, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
+];
+const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40" fill="#336699"/></svg>"##;
+
+fn run(source: &str) -> Export {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.png"), PIXEL).unwrap();
+    std::fs::write(dir.path().join("b.png"), [PIXEL, b"x"].concat()).unwrap();
+    std::fs::write(dir.path().join("plot.svg"), SVG).unwrap();
+    let paper = dir.path().join("paper.typ");
+    std::fs::write(&paper, source).unwrap();
+    export(&paper, &Options::default()).unwrap()
+}
+
+#[track_caller]
+fn has(out: &Export, needles: &[&str]) {
+    for needle in needles {
+        assert!(out.tex.contains(needle), "missing {needle}\n{}", out.tex);
+    }
+}
+
+#[track_caller]
+fn lacks(out: &Export, needles: &[&str]) {
+    for needle in needles {
+        assert!(!out.tex.contains(needle), "unwanted {needle}\n{}", out.tex);
+    }
+}
+
+fn pdfs(out: &Export) -> usize {
+    let pdf = out.assets.iter().filter(|a| a.path.ends_with(".pdf"));
+    pdf.inspect(|a| assert!(a.data.starts_with(b"%PDF"))).count()
+}
+
+#[test]
+fn image_files_ship_and_svg_becomes_pdf() {
+    let out = run(
+        "#figure(image(\"a.png\", width: 100%), caption: [Dot.]) <dot>\n\
+         #figure(image(\"plot.svg\", width: 80%), caption: [Plot.])\nSee @dot.",
+    );
+    has(
+        &out,
+        &[
+            "{figures/a.png}",
+            "{figures/plot.pdf}",
+            "\\caption{Dot.}\n\\label{dot}",
+            "\\ref{dot}",
+        ],
+    );
+    assert_eq!(pdfs(&out), 1);
+}
+
+#[test]
+fn a_drawing_is_one_picture() {
+    let out = run(
+        "#figure(block(width: 6cm, height: 2cm, {\n\
+           place(rect(width: 2cm, height: 1cm)[Encoder])\n\
+           place(dx: 4cm, rect(width: 2cm, height: 1cm)[Decoder])\n\
+           place(dx: 2cm, dy: .5cm, line(length: 2cm))\n\
+           place(dx: 2.5cm, dy: .1cm)[latent]\n\
+         }), caption: [The model.])",
+    );
+    assert_eq!(pdfs(&out), 1);
+    lacks(&out, &["Encoder", "latent"]);
+    has(&out, &["\\caption{The model.}"]);
+}
+
+#[test]
+fn flowchart_of_boxes_is_one_picture() {
+    let out = run(
+        "#figure(stack(dir: ltr, spacing: 1em, box(stroke: 1pt, inset: 4pt)[Read], $->$, \
+         box(stroke: 1pt, inset: 4pt)[Write]), caption: [Flow.])",
+    );
+    assert_eq!(pdfs(&out), 1);
+    lacks(&out, &["Read"]);
+}
+
+#[test]
+fn drawings_outside_figures_stay_whole() {
+    let out = run(
+        "Before.\n\n#box(width: 3cm, height: 2cm, {\n place(circle(radius: 5mm))\n \
+         place(dx: 1cm)[node]\n})\n\nAfter.",
+    );
+    assert_eq!(pdfs(&out), 1);
+    lacks(&out, &["node"]);
+    has(&out, &["Before.", "After."]);
+}
+
+#[test]
+fn a_framed_text_stays_text() {
+    let out = run(
+        "#rect(width: 100%, inset: 8pt)[We found that the method works well for all of the \
+         cases that were tried in this study, and list them.]\n\n\
+         #block(fill: luma(240), inset: 6pt)[*Key point.* Shaded words stay words.]",
+    );
+    has(
+        &out,
+        &["We found that the method", "Shaded words", "\\begin{framed}"],
+    );
+    assert_eq!(pdfs(&out), 0);
+}
+
+#[test]
+fn nested_figures_are_panels_with_labels() {
+    let out = run(
+        "#figure(grid(columns: 2, gutter: 1em,\n\
+           [#figure(image(\"a.png\"), caption: [Left], kind: \"sub\", supplement: none, numbering: \"(a)\") <fig-l>],\n\
+           [#figure(image(\"b.png\"), caption: [Right], kind: \"sub\", supplement: none, numbering: \"(a)\") <fig-r>],\n\
+         ), caption: [Both.]) <fig-both>\n\nSee @fig-l and @fig-both.",
+    );
+    has(
+        &out,
+        &[
+            "\\subfloat[Left\\label{fig-l}]",
+            "\\subfloat[Right\\label{fig-r}]",
+            "\\caption{Both.}\n\\label{fig-both}",
+            "caption=false",
+        ],
+    );
+    assert_eq!(out.tex.matches("\\begin{figure}").count(), 1);
+}
+
+#[test]
+fn lettered_grid_cells_are_panels() {
+    for grid in [
+        "columns: 2, [#image(\"a.png\") (a) Maximum load], [#image(\"b.png\") (b) Sensitivity]",
+        "columns: 2, image(\"a.png\"), image(\"b.png\"), [(a) Maximum load], [(b) Sensitivity]",
+        "columns: 1, image(\"a.png\"), [(a) Maximum load], image(\"b.png\"), [(b) Sensitivity]",
+    ] {
+        let out = run(&format!("#figure(grid({grid}), caption: [Both.])"));
+        has(&out, &["\\subfloat[Maximum load]", "\\subfloat[Sensitivity]"]);
+        lacks(&out, &["(a)", "(b)"]);
+    }
+}
+
+#[test]
+fn custom_kinds_get_their_own_float() {
+    let out = run(
+        "#figure(image(\"a.png\"), kind: \"scheme\", supplement: [Scheme], caption: [Route.]) <s>\n\
+         See @s.",
+    );
+    has(
+        &out,
+        &[
+            "\\begin{scheme}",
+            "name=Scheme",
+            "{scheme}",
+            "Scheme~\\ref{s}",
+        ],
+    );
+}
+
+#[test]
+fn wide_figures_span_columns() {
+    let out = run(
+        "#set page(columns: 2)\n#figure(image(\"a.png\"), scope: \"parent\", placement: top, caption: [W.])",
+    );
+    has(&out, &["\\begin{figure*}[t]", "\\end{figure*}"]);
+}
+
+#[test]
+fn code_survives_exactly() {
+    let out = run("```rust\nfn main() {\n\tlet x = '\\n'; // 100% & #1 → ok\n}\n```");
+    has(
+        &out,
+        &["fn main() {\n\tlet x = '\\n'; // 100% & #1 → ok\n}\n\\end{Verbatim}"],
+    );
+}
+
+#[test]
+fn code_in_a_footnote_has_no_verbatim() {
+    let out = run("Text#footnote[Run\n```sh\nmake a_b\n  make c\n```\nfirst.] here.");
+    lacks(&out, &["erbatim"]);
+    has(&out, &["\\texttt{make a\\_b}", "make"]);
+}
+
+#[test]
+fn listings_are_floats() {
+    let out = run(
+        "#show figure.where(kind: raw): set figure(supplement: [Listing])\n\
+         #figure(```py\nprint(1)\n```, caption: [One line.]) <l>\nSee @l.",
+    );
+    has(&out, &["\\begin{listing}", "print(1)", "\\caption{One line.}", "Listing~\\ref{l}"]);
+}
+
+#[test]
+fn algorithm_from_numbered_lines() {
+    let out = run(
+        "#figure(kind: \"algorithm\", supplement: [Algorithm], caption: [Main loop], \
+         block(stroke: (top: 1pt, bottom: 1pt), inset: 4pt)[\n\
+         #set align(left)\n\
+         *Input:* threshold $h$ \\\n\
+         1: #h(0.5em) *loop* \\\n\
+         2: #h(1.5em) send \\\n\
+         3: #h(0.5em) stop\n\
+         ]) <alg>\nSee @alg.",
+    );
+    has(
+        &out,
+        &[
+            "\\begin{algorithm}",
+            "\\caption{Main loop}\n\\label{alg}",
+            "\\begin{algorithmic}[1]",
+            "\\Statex \\textbf{Input:} threshold",
+            "\\State \\textbf{loop}\n",
+            "\\State \\hspace{1.5em}send",
+            "\\State stop",
+            "Algorithm~\\ref{alg}",
+        ],
+    );
+    lacks(&out, &["1:", "2:"]);
+}
+
+#[test]
+fn algorithm_from_a_grid_with_printed_title() {
+    let out = run(
+        "#let ind(n, body) = pad(left: n * 1.2em, body)\n\
+         #let algorithm(title, ..lines) = figure(kind: \"algorithm\", supplement: [Algorithm], \
+           align(left, block(width: 100%, {\n\
+             [*Algorithm #context counter(figure.where(kind: \"algorithm\")).display()* #title]\n\
+             line(length: 100%)\n\
+             grid(columns: (1.5em, 1fr), ..lines.pos().enumerate().map(((i, l)) => (text(8pt)[#(i + 1):], l)).flatten())\n\
+           })))\n\
+         #algorithm([Routing step], [*for* all $e$ *do*], ind(1)[send #h(1fr) _note_], [*end for*]) <r>",
+    );
+    has(
+        &out,
+        &[
+            "\\caption{Routing step}\n\\label{r}",
+            "\\begin{algorithmic}[1]",
+            "\\State \\textbf{for} all",
+            "\\State \\hspace{1.5em}send \\hfill",
+            "\\State \\textbf{end for}",
+        ],
+    );
+    lacks(&out, &["Algorithm 1", "1:"]);
+}
+
+#[test]
+fn algorithm_from_a_nested_list() {
+    let out = run(
+        "#figure(kind: \"algorithm\", supplement: [Algorithm], caption: [Sum], align(left)[\n\
+         + *for* each item *do*\n  + add it\n+ return])",
+    );
+    has(
+        &out,
+        &["[1]\n\\State \\textbf{for} each item \\textbf{do}\n\\State \\hspace{1.5em}add it\n\\State return"],
+    );
+}
+
+#[test]
+fn list_patterns_and_starts() {
+    let out = run(
+        "#set enum(numbering: \"(a)\")\n+ one\n+ two\n\nText.\n\n#enum(start: 4, numbering: \"i.\")[four][five]\n\n\
+         #set enum(numbering: \"1.a)\")\n+ outer\n  + inner",
+    );
+    has(&out, &["\\alph{enumi}", "\\roman{enumi}", "\\setcounter{enumi}{3}", "\\alph{enumii}"]);
+}
+
+#[test]
+fn plain_lists_stay_plain() {
+    let out = run("+ one\n+ two\n  - deep\n\n- a\n- b\n\n/ Term: what it is");
+    has(&out, &["\\begin{enumerate}\n\\item one", "\\begin{itemize}\n\\item deep", "\\item[Term] what it is"]);
+    lacks(&out, &["enumi", "setcounter"]);
+}
+
+#[test]
+fn numbered_grid_rows_are_a_list() {
+    let out = run("#grid(columns: (2em, 1fr), [(1)], [Elle est partie.], [(2)], [Il est venu.])");
+    has(&out, &["\\begin{enumerate}", "(\\arabic{enumi})", "\\item Elle est partie."]);
+}
+
+#[test]
+fn centred_things_do_not_nest_floats() {
+    let out = run("#align(center)[#figure(image(\"a.png\"), caption: [X.])]\n\n#align(center)[Words.]");
+    has(&out, &["\\begin{center}\nWords.\n\\end{center}"]);
+    lacks(&out, &["\\begin{center}\n\\begin{figure}"]);
+}
+
+#[test]
+fn a_figure_in_a_box_does_not_float() {
+    let out = run("Lead-in text that is longer than the box, so that the box is not taken for the paper itself, as a call with one big block at the end would be.\n\n#block(stroke: 1pt, inset: 4pt)[Some words. #figure(image(\"a.png\"), caption: [X.]) <x>]");
+    has(&out, &["\\begin{framed}", "\\captionof{figure}{X.}", "\\label{x}"]);
+    lacks(&out, &["\\begin{figure}"]);
+}
+
+#[test]
+fn appendix_starts_once_with_letters() {
+    let out = run(
+        "#set heading(numbering: \"1.\")\n= One\nText.\n\
+         #counter(heading).update(0)\n#set heading(numbering: (..n) => numbering(\"A.1\", ..n), supplement: [Appendix])\n\
+         = Proofs\n= Data",
+    );
+    assert_eq!(out.tex.matches("\\append").count(), 1, "{}", out.tex);
+    assert!(out.tex.find("\\append") < out.tex.find("\\section{Proofs}"));
+}
+
+#[test]
+fn letters_from_the_start_are_no_appendix() {
+    let out = run("#set heading(numbering: \"A.1\")\n= One\n= Two");
+    lacks(&out, &["\\append"]);
+}

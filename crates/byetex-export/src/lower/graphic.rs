@@ -1,14 +1,21 @@
-//! Pictures: image files are shipped as they are, everything drawn in Typst is
-//! laid out by the compiler and shipped as a vector PDF.
+//! Pictures: image files are shipped as they are when pdfLaTeX can read them;
+//! everything else, and everything drawn in Typst, is laid out by the compiler
+//! and shipped as a vector PDF.
 
 use typst::diag::SourceResult;
-use typst::foundations::{Content, Derived, Packed, Smart, StyleChain, Target, TargetElem};
+use typst::foundations::{
+    Content, Derived, Packed, Resolve, Smart, StyleChain, Target, TargetElem,
+};
 use typst::introspection::SplitLocator;
-use typst::layout::{Abs, Axes, Region, Rel, Sides, Size};
+use typst::layout::{
+    Abs, Axes, Frame, FrameItem, PageElem, Point, Region, Rel, Sides, Size, Sizing, Transform,
+};
 use typst::loading::DataSource;
 use typst::model::DocumentInfo;
 use typst::utils::hash128;
-use typst::visualize::ImageElem;
+use typst::visualize::{
+    ExchangeFormat, ImageElem, ImageFit, ImageFormat, RasterFormat, VectorFormat,
+};
 use typst_html::{HtmlFrame, HtmlNode};
 use typst_layout::{Page, PagedDocument};
 
@@ -16,11 +23,54 @@ use super::Ctx;
 use crate::engine::TEXT_WIDTH_PT;
 use crate::ir;
 
+/// Width of a text column on the author's own page.
+pub fn column_width(styles: StyleChain) -> f64 {
+    let a4 = (595.28, 841.89);
+    let mut width = match styles.get(PageElem::width) {
+        Smart::Custom(w) => w.resolve(styles).to_pt(),
+        Smart::Auto => return TEXT_WIDTH_PT,
+    };
+    let mut height = match styles.get(PageElem::height) {
+        Smart::Custom(h) => h.resolve(styles).to_pt(),
+        Smart::Auto => a4.1,
+    };
+    if styles.get(PageElem::flipped) {
+        std::mem::swap(&mut width, &mut height);
+    }
+    let auto = 2.5 / 21.0 * width.min(height);
+    let margin = styles.get(PageElem::margin);
+    let side = |s: Option<Smart<Rel<typst::layout::Length>>>| match s {
+        Some(Smart::Custom(rel)) => {
+            rel.rel.get() * width + rel.abs.resolve(styles).to_pt()
+        }
+        _ => auto,
+    };
+    let text = match margin {
+        Smart::Custom(m) => width - side(m.sides.left) - side(m.sides.right),
+        Smart::Auto => width - 2.0 * auto,
+    };
+    let columns = styles.get(PageElem::columns).get() as f64;
+    // Typst's default gutter is 4% of the text width.
+    let column = (text - (columns - 1.0) * 0.04 * text) / columns;
+    if column.is_finite() && column > 50.0 {
+        column
+    } else {
+        TEXT_WIDTH_PT
+    }
+}
+
+/// Space there is at this point of the author's layout.
+fn available(ctx: &Ctx, styles: StyleChain) -> f64 {
+    (column_width(styles) * ctx.share).max(20.0)
+}
+
 pub fn image(
     ctx: &mut Ctx,
     elem: &Packed<ImageElem>,
     styles: StyleChain,
+    locator: &mut SplitLocator,
 ) -> SourceResult<Option<ir::Graphic>> {
+    ctx.seen.images += 1;
     let Derived {
         source,
         derived: loaded,
@@ -29,36 +79,94 @@ pub fn image(
         DataSource::Path(path) => super::file_name(path),
         DataSource::Bytes(_) => None,
     };
+    let alt: Option<String> = elem.alt.get_cloned(styles).map(Into::into);
+    let full = available(ctx, styles);
+
+    let format = match elem.format.get(styles) {
+        Smart::Custom(format) => Some(format),
+        Smart::Auto => ImageFormat::detect(&loaded.data),
+    };
+    let extension = match format {
+        Some(ImageFormat::Raster(RasterFormat::Exchange(ExchangeFormat::Png))) => Some("png"),
+        Some(ImageFormat::Raster(RasterFormat::Exchange(ExchangeFormat::Jpg))) => Some("jpg"),
+        Some(ImageFormat::Vector(VectorFormat::Pdf)) if elem.page.get(styles).get() == 1 => {
+            Some("pdf")
+        }
+        _ => None,
+    };
+
+    // The size it has on the page: what is not given follows from the picture.
+    let natural = elem.decode(ctx.engine, styles).ok().map(|image| {
+        let scale = 72.0 / image.dpi().unwrap_or(72.0);
+        (image.width() * scale, image.height() * scale)
+    });
+    let aspect = natural.map(|(w, h)| w / h.max(1e-6));
+    let resolve = |rel: Rel<typst::layout::Length>| {
+        rel.rel.get() * full + rel.abs.resolve(styles).to_pt()
+    };
+    let width = match elem.width.get(styles) {
+        Smart::Custom(rel) => Some((resolve(rel), rel.rel.get() > 0.0)),
+        Smart::Auto => None,
+    };
+    let height = match elem.height.get(styles) {
+        Sizing::Rel(rel) if rel.rel.get() == 0.0 => Some(rel.abs.resolve(styles).to_pt()),
+        _ => None,
+    };
+    // Cropped or squeezed pictures are only right when Typst sets them.
+    let bent = match (width, height, aspect) {
+        (Some((w, _)), Some(h), Some(aspect)) if elem.fit.get(styles) != ImageFit::Contain => {
+            (w / h.max(1e-6) / aspect - 1.0).abs() > 0.03
+        }
+        _ => false,
+    };
+
+    let Some(extension) = extension.filter(|_| !bent) else {
+        let stem = name
+            .as_deref()
+            .and_then(|n| n.rsplit_once('.'))
+            .map(|(stem, _)| stem.to_string());
+        let graphic = draw_as(ctx, elem.pack_ref(), styles, locator, stem)?;
+        return Ok(graphic.map(|g| ir::Graphic {
+            width: width
+                .filter(|(_, relative)| *relative)
+                .map(|(w, _)| ir::Size::Relative((w / full).min(1.0)))
+                .or(g.width),
+            alt,
+            ..g
+        }));
+    };
+
+    let size = match (width, height, aspect) {
+        (Some((w, true)), None, _) => ir::Size::Relative(w / full),
+        (Some((w, _)), None, _) => ir::Size::Points(w),
+        (Some((w, _)), Some(h), Some(aspect)) => ir::Size::Points(w.min(h * aspect)),
+        (None, Some(h), Some(aspect)) => ir::Size::Points(h * aspect),
+        _ => match natural {
+            Some((w, _)) if w < 0.98 * full => ir::Size::Points(w),
+            _ => ir::Size::Relative(1.0),
+        },
+    };
+
     let data = loaded.data.to_vec();
     let key = hash128(&data);
     let asset = match ctx.drawn.get(&key) {
         Some(&index) => index,
         None => {
-            let name = name.unwrap_or_else(|| format!("image-{}.bin", ctx.assets.len() + 1));
-            let index = add_asset(ctx, &format!("figures/{name}"), data, None);
+            let stem = match &name {
+                Some(name) => name.rsplit_once('.').map_or(name.as_str(), |(s, _)| s),
+                None => "image",
+            };
+            let path = format!("figures/{}.{extension}", stem.replace('.', "-"));
+            let index = add_asset(ctx, &path, data, None);
             ctx.drawn.insert(key, index);
             index
         }
     };
-    let width = match elem.width.get(styles) {
-        Smart::Custom(width) => Some(size(width, styles)),
-        Smart::Auto => None,
-    };
     Ok(Some(ir::Graphic {
         asset,
-        width,
-        alt: elem.alt.get_cloned(styles).map(Into::into),
+        width: Some(size),
+        alt,
     }))
-}
-
-fn size(width: Rel<typst::layout::Length>, styles: StyleChain) -> ir::Size {
-    use typst::foundations::Resolve;
-    let rel = width.rel.get();
-    if rel > 0.0 {
-        ir::Size::Relative(rel)
-    } else {
-        ir::Size::Points(width.abs.resolve(styles).to_pt())
-    }
 }
 
 /// Lays out content and keeps it as a picture. `None` when there is nothing to
@@ -69,6 +177,16 @@ pub fn draw(
     styles: StyleChain,
     locator: &mut SplitLocator,
 ) -> SourceResult<Option<ir::Graphic>> {
+    draw_as(ctx, content, styles, locator, None)
+}
+
+fn draw_as(
+    ctx: &mut Ctx,
+    content: &Content,
+    styles: StyleChain,
+    locator: &mut SplitLocator,
+    name: Option<String>,
+) -> SourceResult<Option<ir::Graphic>> {
     let paged = TargetElem::target.set(Target::Paged).wrap();
     let locator = locator.next(&content.span());
     let frame = (ctx.engine.library.routines.layout_frame)(
@@ -77,7 +195,7 @@ pub fn draw(
         locator,
         styles.chain(&paged),
         Region::new(
-            Size::new(Abs::pt(TEXT_WIDTH_PT), Abs::inf()),
+            Size::new(Abs::pt(available(ctx, styles)), Abs::inf()),
             Axes::splat(false),
         ),
     )?;
@@ -86,9 +204,9 @@ pub fn draw(
         styles,
         content.span(),
     )));
-    if frame.width().to_pt() < 0.5 || frame.height().to_pt() < 0.5 {
+    let Some(frame) = whole(frame) else {
         return Ok(None);
-    }
+    };
     let width = frame.width().to_pt();
     let key = hash128(&frame);
     let asset = match ctx.drawn.get(&key) {
@@ -104,8 +222,11 @@ pub fn draw(
             };
             let doc = PagedDocument::new(ecow::eco_vec![page], DocumentInfo::default());
             let data = typst_pdf::pdf(&doc, &typst_pdf::PdfOptions::default())?;
-            let name = format!("figures/drawing-{}.pdf", ctx.assets.len() + 1);
-            let index = add_asset(ctx, &name, data, Some(width));
+            let path = match name {
+                Some(stem) => format!("figures/{}.pdf", stem.replace('.', "-")),
+                None => "figures/drawing.pdf".to_string(),
+            };
+            let index = add_asset(ctx, &path, data, Some(width));
             ctx.drawn.insert(key, index);
             index
         }
@@ -115,6 +236,69 @@ pub fn draw(
         width: Some(ir::Size::Points(width)),
         alt: None,
     }))
+}
+
+/// Grows a frame so that nothing sticks out of it: labels placed outside their
+/// box are common, and a PDF page would cut them off.
+fn whole(frame: Frame) -> Option<Frame> {
+    let mut ink: Option<(Point, Point)> = None;
+    extent(&frame, Transform::identity(), &mut ink);
+    let (min, max) = ink?;
+    let zero = Abs::zero();
+    let (left, top) = (min.x.min(zero), min.y.min(zero));
+    let (right, bottom) = (max.x.max(frame.width()), max.y.max(frame.height()));
+    let size = Size::new(right - left, bottom - top);
+    let fine = |v: Abs| v.to_pt().is_finite() && v.to_pt() >= 0.5;
+    if !fine(size.x) || !fine(size.y)
+    {
+        return None;
+    }
+    if (size.x - frame.width()).to_pt() < 0.3 && (size.y - frame.height()).to_pt() < 0.3 {
+        return Some(frame);
+    }
+    let mut out = Frame::soft(size);
+    out.push_frame(Point::new(-left, -top), frame);
+    Some(out)
+}
+
+/// Bounds of what is visible in a frame.
+fn extent(frame: &Frame, outer: Transform, ink: &mut Option<(Point, Point)>) {
+    let mut add = |ts: Transform, min: Point, max: Point| {
+        for corner in [min, max, Point::new(min.x, max.y), Point::new(max.x, min.y)] {
+            let p = corner.transform(ts);
+            let (lo, hi) = ink.get_or_insert((p, p));
+            *lo = Point::new(lo.x.min(p.x), lo.y.min(p.y));
+            *hi = Point::new(hi.x.max(p.x), hi.y.max(p.y));
+        }
+    };
+    let mut groups = Vec::new();
+    for (pos, item) in frame.items() {
+        let ts = outer.pre_concat(Transform::translate(pos.x, pos.y));
+        match item {
+            FrameItem::Group(group) => {
+                let ts = ts.pre_concat(group.transform);
+                if group.clip.is_some() {
+                    add(ts, Point::zero(), group.frame.size().to_point());
+                } else {
+                    groups.push((&group.frame, ts));
+                }
+            }
+            FrameItem::Text(text) => add(
+                ts,
+                Point::new(Abs::zero(), text.size * -0.8),
+                Point::new(text.width(), text.size * 0.25),
+            ),
+            FrameItem::Shape(shape, _) => {
+                let bbox = shape.bbox(true);
+                add(ts, bbox.min, bbox.max);
+            }
+            FrameItem::Image(_, size, _) => add(ts, Point::zero(), size.to_point()),
+            FrameItem::Link(..) | FrameItem::Tag(_) => {}
+        }
+    }
+    for (frame, ts) in groups {
+        extent(frame, ts, ink);
+    }
 }
 
 fn add_asset(ctx: &mut Ctx, path: &str, data: Vec<u8>, width_pt: Option<f64>) -> usize {

@@ -153,7 +153,27 @@ pub fn element(
         }
     } else if let Some(elem) = child.to_packed::<BoxElem>() {
         if let Some(body) = elem.body.get_ref(styles) {
-            out.extend(ctx.inlines(body, locator, styles)?);
+            let framed = elem.fill.get_ref(styles).is_some()
+                || elem
+                    .stroke
+                    .get_cloned(styles)
+                    .iter()
+                    .any(|s| matches!(s, Some(Some(_))));
+            let result = super::figure::or_draw(
+                ctx,
+                child,
+                styles,
+                locator,
+                |ctx, locator| {
+                    ctx.seen.frames += usize::from(framed);
+                    ctx.inlines(body, locator, styles)
+                },
+                |body| super::figure::words_inline(body),
+            )?;
+            match result {
+                Ok(body) => out.extend(body),
+                Err(graphic) => out.push(Inline::Graphic(graphic)),
+            }
         }
     } else if let Some(elem) = child.to_packed::<StrongElem>() {
         let body = ctx.inlines(&elem.body, locator, styles)?;
@@ -223,14 +243,27 @@ pub fn element(
             }
         }
     } else if let Some(elem) = child.to_packed::<ImageElem>() {
-        if let Some(graphic) = super::graphic::image(ctx, elem, styles)? {
+        if let Some(graphic) = super::graphic::image(ctx, elem, styles, locator)? {
             out.push(Inline::Graphic(graphic));
         }
     } else if let Some(elem) = child.to_packed::<HElem>() {
-        if !elem.amount.is_zero() {
+        if ctx.pseudocode {
+            use typst::foundations::Resolve;
+            use typst::layout::Spacing;
+            let mark = match elem.amount {
+                Spacing::Fr(_) => super::algorithm::FILL.to_string(),
+                Spacing::Rel(rel) => {
+                    let size = styles.resolve(TextElem::size).to_pt();
+                    let em = rel.abs.resolve(styles).to_pt() / size.max(1.0);
+                    super::algorithm::indent(em)
+                }
+            };
+            push_raw(out, &mark);
+        } else if !elem.amount.is_zero() {
             push_raw(out, " ");
         }
     } else if child.is::<InlineElem>() {
+        ctx.seen.shapes += 1;
         if let Some(graphic) = super::graphic::draw(ctx, child, styles, locator)? {
             out.push(Inline::Graphic(graphic));
         }
@@ -251,6 +284,8 @@ pub fn flatten(blocks: Vec<crate::ir::Block>) -> Inlines {
         let part = match block {
             Block::Par(body) | Block::Heading { body, .. } => body,
             Block::Align(_, inner) | Block::Boxed(inner) => flatten(inner),
+            Block::Theorem(theorem) => flatten(theorem.body),
+            Block::Grid(grid) => flatten(grid.cells.into_iter().flat_map(|c| c.body).collect()),
             Block::Graphic(graphic) => vec![Inline::Graphic(graphic)],
             Block::Equation(eq) => eq
                 .rows

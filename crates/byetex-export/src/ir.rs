@@ -11,6 +11,8 @@ pub struct Paper {
     pub assets: Vec<Asset>,
     /// BCP 47 language of the document, e.g. `en` or `de`.
     pub lang: String,
+    /// Width of a text column in the author's layout, in points; 0 if unknown.
+    pub column_width: f64,
     pub warnings: Vec<String>,
 }
 
@@ -93,6 +95,8 @@ pub enum Block {
     Table(Table),
     /// A picture outside any figure.
     Graphic(Graphic),
+    /// Things set side by side in a figure.
+    Grid(Grid),
     Theorem(Theorem),
     Algorithm(Algorithm),
     Align(Align, Vec<Block>),
@@ -125,6 +129,8 @@ pub struct List {
 #[derive(Debug, Clone, Default)]
 pub struct ListItem {
     pub number: Option<u64>,
+    /// What the author sees in front of the item, e.g. `(b)`; ordered lists.
+    pub mark: Option<String>,
     pub label: Option<String>,
     pub body: Vec<Block>,
 }
@@ -149,6 +155,8 @@ pub struct EquationRow {
 #[derive(Debug, Clone)]
 pub struct Figure {
     pub kind: FigureKind,
+    /// The word printed before the number, e.g. `Listing`.
+    pub word: String,
     pub body: Vec<Block>,
     pub caption: Option<Inlines>,
     pub label: Option<String>,
@@ -180,7 +188,24 @@ pub enum Placement {
 }
 
 #[derive(Debug, Clone)]
+pub struct Grid {
+    /// Shares of the width, one per column.
+    pub widths: Vec<f64>,
+    pub cells: Vec<GridCell>,
+}
+
+#[derive(Debug, Clone)]
+pub struct GridCell {
+    pub x: usize,
+    pub y: usize,
+    pub colspan: usize,
+    pub body: Vec<Block>,
+}
+
+#[derive(Debug, Clone)]
 pub struct Panel {
+    /// Share of the figure's width.
+    pub width: f64,
     pub body: Vec<Block>,
     pub caption: Option<Inlines>,
     pub label: Option<String>,
@@ -273,6 +298,8 @@ pub struct Theorem {
     pub name: Option<Inlines>,
     pub label: Option<String>,
     pub numbered: bool,
+    /// The number as the author's PDF prints it, e.g. `2.3`.
+    pub number: Option<String>,
     pub body: Vec<Block>,
 }
 
@@ -282,8 +309,18 @@ pub struct Algorithm {
     pub label: Option<String>,
     pub numbered: bool,
     /// Lines with their indent depth.
-    pub lines: Vec<(usize, Inlines)>,
+    pub lines: Vec<AlgorithmLine>,
     pub line_numbers: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct AlgorithmLine {
+    pub depth: usize,
+    /// Has a number, when the algorithm has them.
+    pub numbered: bool,
+    pub body: Inlines,
+    /// Set at the right margin, usually a comment.
+    pub aside: Option<Inlines>,
 }
 
 /// Text-level content.

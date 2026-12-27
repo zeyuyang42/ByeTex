@@ -1,23 +1,86 @@
 //! Tables and grids.
 
 use typst::diag::SourceResult;
-use typst::foundations::{Packed, Smart, StyleChain};
+use typst::foundations::{Content, Packed, Resolve, Smart, StyleChain};
 use typst::introspection::SplitLocator;
-use typst::layout::resolve::{CellGrid, Entry};
-use typst::layout::{Dir, FixAlignment, FixedAlignment, GridElem, Sizing};
+use typst::layout::resolve::{Cell, CellGrid, Entry, LinePosition};
+use typst::layout::{Dir, FixAlignment, FixedAlignment, GridCell, GridElem, Sizing};
 use typst::model::{TableCell, TableElem};
+use typst::visualize::{Color, Paint};
 
-use super::Ctx;
-use crate::ir::{self, Block};
+use super::{algorithm, figure, Ctx};
+use crate::ir::{self, Block, Inline};
 
 pub fn table(
     ctx: &mut Ctx,
     elem: &Packed<TableElem>,
     styles: StyleChain,
     locator: &mut SplitLocator,
-) -> SourceResult<ir::Table> {
-    let grid = elem.grid.as_ref().unwrap().clone();
-    cells(ctx, &grid, styles, locator)
+) -> SourceResult<Option<ir::Table>> {
+    ctx.seen.text += 1;
+    let Some(grid) = elem.grid.clone() else {
+        return Ok(None);
+    };
+    // What is drawn in a cell says nothing about what surrounds the table.
+    let seen = ctx.seen;
+    let table = cells(ctx, &grid, styles, locator)?;
+    ctx.seen = seen;
+    Ok(Some(table))
+}
+
+/// Shares of the text width; `None` for columns that fit their content.
+fn widths(ctx: &Ctx, grid: &CellGrid, styles: StyleChain) -> Vec<Option<f64>> {
+    let step = step(grid);
+    let full = super::graphic::column_width(styles) * ctx.share;
+    let fractions: f64 = grid
+        .cols
+        .iter()
+        .map(|s| match s {
+            Sizing::Fr(fr) => fr.get(),
+            _ => 0.0,
+        })
+        .sum();
+    let fixed: f64 = grid
+        .cols
+        .iter()
+        .map(|s| match s {
+            Sizing::Rel(rel) => rel.rel.get() + rel.abs.resolve(styles).to_pt() / full,
+            _ => 0.0,
+        })
+        .sum();
+    grid.cols
+        .iter()
+        .step_by(step)
+        .map(|size| match size {
+            Sizing::Fr(fr) if fractions > 0.0 => {
+                Some(fr.get() / fractions * (1.0 - fixed).clamp(0.1, 1.0))
+            }
+            Sizing::Rel(rel) => {
+                let share = rel.rel.get() + rel.abs.resolve(styles).to_pt() / full;
+                (share > 0.0).then_some(share.min(1.0))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+// Gutter tracks sit between content tracks, so every other one is real.
+fn step(grid: &CellGrid) -> usize {
+    if grid.has_gutter {
+        2
+    } else {
+        1
+    }
+}
+
+fn cell_body(cell: &Cell) -> Content {
+    if let Some(c) = cell.body.to_packed::<TableCell>() {
+        c.body.clone()
+    } else if let Some(c) = cell.body.to_packed::<GridCell>() {
+        c.body.clone()
+    } else {
+        cell.body.clone()
+    }
 }
 
 fn cells(
@@ -26,95 +89,245 @@ fn cells(
     styles: StyleChain,
     locator: &mut SplitLocator,
 ) -> SourceResult<ir::Table> {
-    // Gutter tracks sit between content tracks, so every other one is real.
-    let step = if grid.has_gutter { 2 } else { 1 };
+    let step = step(grid);
     let col_count = grid.cols.len().div_ceil(step);
     let row_count = grid.rows.len().div_ceil(step);
-
-    let fractions: f64 = grid
-        .cols
-        .iter()
-        .map(|s| {
-            if let Sizing::Fr(fr) = s {
-                fr.get()
-            } else {
-                0.0
-            }
-        })
-        .sum();
-    let columns = (0..col_count)
-        .map(|x| ir::Column {
-            align: None,
-            width: match grid.cols[x * step] {
-                Sizing::Fr(fr) if fractions > 0.0 => Some(fr.get() / fractions),
-                Sizing::Rel(rel) if rel.rel.get() > 0.0 => Some(rel.rel.get()),
-                Sizing::Rel(rel) => {
-                    use typst::foundations::Resolve;
-                    Some(rel.abs.resolve(styles).to_pt() / crate::engine::TEXT_WIDTH_PT)
-                }
-                _ => None,
-            },
-        })
+    let columns = widths(ctx, grid, styles)
+        .into_iter()
+        .map(|width| ir::Column { align: None, width })
         .collect();
 
     let mut table = ir::Table {
         columns,
         ..Default::default()
     };
+    // Pictures in cells count their width from the cell.
+    let share = ctx.share;
+    ctx.share = share / col_count.max(1) as f64;
     for y in 0..row_count {
         let mut row = ir::Row::default();
         for x in 0..col_count {
-            let index = y * col_count + x;
-            let Some(Entry::Cell(cell)) = grid.entries.get(index) else {
+            let Some(Entry::Cell(cell)) = grid.entries.get(y * col_count + x) else {
                 continue;
             };
-            let align =
-                cell.body
-                    .to_packed::<TableCell>()
-                    .and_then(|c| match c.align.get(styles) {
-                        Smart::Custom(a) => a.x().map(|x| match x.fix(Dir::LTR) {
-                            FixedAlignment::Start => ir::Align::Left,
-                            FixedAlignment::Center => ir::Align::Center,
-                            FixedAlignment::End => ir::Align::Right,
-                        }),
-                        Smart::Auto => None,
-                    });
-            let body = match cell.body.to_packed::<TableCell>() {
-                Some(c) => ctx.blocks(&c.body, locator, styles)?,
-                None => ctx.blocks(&cell.body, locator, styles)?,
-            };
+            let align = cell
+                .body
+                .to_packed::<TableCell>()
+                .map(|c| c.align.get(styles))
+                .or_else(|| {
+                    let c = cell.body.to_packed::<GridCell>()?;
+                    Some(c.align.get(styles))
+                })
+                .and_then(|align| match align {
+                    Smart::Custom(a) => a.x().map(|x| match x.fix(Dir::LTR) {
+                        FixedAlignment::Start => ir::Align::Left,
+                        FixedAlignment::Center => ir::Align::Center,
+                        FixedAlignment::End => ir::Align::Right,
+                    }),
+                    Smart::Auto => None,
+                });
             row.cells.push(ir::Cell {
                 x,
                 colspan: cell.colspan.get(),
                 rowspan: cell.rowspan.get(),
                 align,
-                fill: None,
-                body,
+                fill: cell.fill.as_ref().and_then(color),
+                body: ctx.blocks(&cell_body(cell), locator, styles)?,
             });
         }
         table.rows.push(row);
     }
+    ctx.share = share;
+
     table.header_rows = grid
         .headers
         .iter()
+        .filter(|h| h.range.start == 0 || h.level.get() > 1)
         .map(|h| h.range.end.div_ceil(step))
         .max()
         .unwrap_or(0);
-    table.rules = vec![ir::RowRule::Full { heavy: false }; row_count + 1];
-    table.vrules = vec![false; col_count + 1];
+    table.rules = (0..=row_count)
+        .map(|y| row_rule(grid, y, col_count, row_count))
+        .collect();
+    table.vrules = (0..=col_count)
+        .map(|x| column_rule(grid, x, col_count, row_count))
+        .collect();
     for (x, column) in table.columns.iter_mut().enumerate() {
-        column.align = table
-            .rows
-            .iter()
-            .rev()
-            .flat_map(|r| &r.cells)
-            .find(|c| c.x == x && c.colspan == 1)
-            .and_then(|c| c.align);
+        column.align = common_align(&table.rows[table.header_rows.min(row_count)..], x)
+            .or_else(|| common_align(&table.rows, x));
     }
     Ok(table)
 }
 
-/// A grid is layout, not data: read its cells in order.
+/// The alignment most cells of a column have.
+fn common_align(rows: &[ir::Row], x: usize) -> Option<ir::Align> {
+    let count = |align| {
+        rows.iter()
+            .flat_map(|r| &r.cells)
+            .filter(|c| c.x == x && c.colspan == 1 && c.align.unwrap_or(ir::Align::Left) == align)
+            .count()
+    };
+    [ir::Align::Left, ir::Align::Center, ir::Align::Right]
+        .into_iter()
+        .map(|align| (count(align), align))
+        .filter(|(n, _)| *n > 0)
+        // The first of equals: left before centre before right.
+        .rev()
+        .max_by_key(|(n, _)| *n)
+        .map(|(_, align)| align)
+}
+
+/// A paint as one colour; white and transparent are none.
+fn color(paint: &Paint) -> Option<ir::Color> {
+    let color = match paint {
+        Paint::Solid(color) => color.to_rgb(),
+        Paint::Gradient(gradient) => {
+            let middle = gradient.sample(typst::visualize::RatioOrAngle::Ratio(
+                typst::layout::Ratio::new(0.5),
+            ));
+            middle.to_rgb()
+        }
+        Paint::Tiling(_) => return None,
+    };
+    let byte = |v: f32| ((v * color.alpha + 1.0 - color.alpha) * 255.0).round() as u8;
+    let color = ir::Color {
+        r: byte(color.red),
+        g: byte(color.green),
+        b: byte(color.blue),
+    };
+    let white = ir::Color {
+        r: 255,
+        g: 255,
+        b: 255,
+    };
+    (color != white).then_some(color)
+}
+
+/// The cell that covers `(x, y)`, and where it starts.
+fn owner(grid: &CellGrid, x: usize, y: usize, columns: usize) -> Option<(usize, &Cell)> {
+    let index = y * columns + x;
+    match grid.entries.get(index)? {
+        Entry::Cell(cell) => Some((index, cell)),
+        Entry::Merged { parent } => {
+            Some((*parent, grid.entries.get(*parent)?.as_cell()?))
+        }
+    }
+}
+
+type Stroke = typst::visualize::Stroke<typst::layout::Abs>;
+
+/// Thickness of a line that can be seen.
+fn visible(stroke: &Stroke) -> Option<f64> {
+    let paint = stroke.paint.clone().unwrap_or(Color::BLACK.into());
+    if let Paint::Solid(color) = &paint {
+        let rgb = color.to_rgb();
+        if rgb.alpha < 0.02 || (rgb.red, rgb.green, rgb.blue) == (1.0, 1.0, 1.0) {
+            return None;
+        }
+    }
+    let width = stroke
+        .thickness
+        .unwrap_or(typst::layout::Abs::pt(1.0))
+        .to_pt();
+    (width > 0.0).then_some(width)
+}
+
+/// The line above row `y`, put together from drawn lines and cell borders the
+/// way Typst does it: a drawn line wins over the borders.
+fn row_rule(grid: &CellGrid, y: usize, columns: usize, rows: usize) -> ir::RowRule {
+    // Per column: which line it belongs to, and how thick it is.
+    let mut parts: Vec<Option<(usize, f64)>> = vec![None; columns];
+    let above_below = |x: usize| {
+        let above = y.checked_sub(1).and_then(|y| owner(grid, x, y, columns));
+        let below = (y < rows).then(|| owner(grid, x, y, columns)).flatten();
+        (above, below)
+    };
+    for (x, part) in parts.iter_mut().enumerate() {
+        let (above, below) = above_below(x);
+        if let (Some((a, _)), Some((b, _))) = (above, below) {
+            if a == b {
+                continue; // inside a merged cell
+            }
+        }
+        let border = [
+            above.and_then(|(_, c)| c.stroke.bottom.as_deref()),
+            below.and_then(|(_, c)| c.stroke.top.as_deref()),
+        ];
+        let width = border.into_iter().flatten().filter_map(visible);
+        *part = width.max_by(f64::total_cmp).map(|w| (0, w));
+        // With gutter, lines below a row are stored with that row.
+        let lines = |y: Option<usize>, position| {
+            y.and_then(|y| grid.hlines.get(y))
+                .into_iter()
+                .flatten()
+                .filter(move |l| l.position == position)
+        };
+        let near = lines(y.checked_sub(1), LinePosition::After)
+            .chain(lines(Some(y), LinePosition::Before));
+        for (i, line) in near.enumerate() {
+            if line.start <= x && line.end.is_none_or(|end| x < end.get()) {
+                *part = line.stroke.as_deref().and_then(visible).map(|w| (i + 1, w));
+            }
+        }
+    }
+    let covered = parts.iter().flatten().count();
+    if covered == 0 {
+        return ir::RowRule::None;
+    }
+    if covered == columns {
+        let width = parts.iter().flatten().map(|(_, w)| *w).fold(0.0, f64::max);
+        let groups: std::collections::BTreeSet<_> = parts.iter().flatten().map(|(i, _)| i).collect();
+        if groups.len() == 1 {
+            return ir::RowRule::Full { heavy: width > 0.75 };
+        }
+    }
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    let mut last = None;
+    for (x, part) in parts.iter().enumerate() {
+        let id = part.map(|(id, _)| id);
+        match (id, ranges.last_mut()) {
+            (Some(_), Some(range)) if id == last && range.1 == x => range.1 = x + 1,
+            (Some(_), _) => ranges.push((x, x + 1)),
+            _ => {}
+        }
+        last = id;
+    }
+    if ranges.as_slice() == [(0, columns)] {
+        return ir::RowRule::Full { heavy: false };
+    }
+    ir::RowRule::Partial(ranges)
+}
+
+/// Whether a line runs before column `x` along most of the table.
+fn column_rule(grid: &CellGrid, x: usize, columns: usize, rows: usize) -> bool {
+    let mut open = 0;
+    let mut lined = 0;
+    for y in 0..rows {
+        let left = x.checked_sub(1).and_then(|x| owner(grid, x, y, columns));
+        let right = (x < columns).then(|| owner(grid, x, y, columns)).flatten();
+        if let (Some((a, _)), Some((b, _))) = (left, right) {
+            if a == b {
+                continue;
+            }
+        }
+        open += 1;
+        let border = [
+            left.and_then(|(_, c)| c.stroke.right.as_deref()),
+            right.and_then(|(_, c)| c.stroke.left.as_deref()),
+        ];
+        let mut line = border.into_iter().flatten().any(|s| visible(s).is_some());
+        for drawn in grid.vlines.get(x).into_iter().flatten() {
+            if drawn.start <= y && drawn.end.is_none_or(|end| y < end.get()) {
+                line = drawn.stroke.as_deref().is_some_and(|s| visible(s).is_some());
+            }
+        }
+        lined += usize::from(line);
+    }
+    lined > 0 && lined * 2 > open
+}
+
+/// Lowers a grid. Most are layout, not data, and are read in order; but a grid
+/// also holds side-by-side pictures, numbered examples and small tables.
 pub fn grid(
     ctx: &mut Ctx,
     elem: &Packed<GridElem>,
@@ -122,15 +335,176 @@ pub fn grid(
     locator: &mut SplitLocator,
     out: &mut Vec<Block>,
 ) -> SourceResult<()> {
-    let grid = elem.grid.as_ref().unwrap().clone();
-    for entry in &grid.entries {
-        if let Entry::Cell(cell) = entry {
-            let body = match cell.body.to_packed::<typst::layout::GridCell>() {
-                Some(c) => c.body.clone(),
-                None => cell.body.clone(),
-            };
-            out.extend(ctx.blocks(&body, locator, styles)?);
-        }
+    let Some(grid) = elem.grid.clone() else {
+        return Ok(());
+    };
+    let seen = ctx.seen;
+    let table = cells(ctx, &grid, styles, locator)?;
+    let _ = seen;
+    if ctx.pseudocode {
+        pseudocode_rows(table, out);
+        return Ok(());
+    }
+    if let Some(list) = numbered_rows(&table) {
+        out.push(Block::List(list));
+        return Ok(());
+    }
+    let drawn = ctx.seen.shapes + ctx.seen.places + ctx.seen.images + ctx.seen.frames
+        > seen.shapes + seen.places + seen.images + seen.frames;
+    if !drawn && is_data(&table) {
+        ctx.seen.text += 1;
+        out.push(Block::Table(table));
+        return Ok(());
+    }
+    if ctx.figures > 0 && table.columns.len() * table.rows.len() > 1 {
+        let columns = table.columns.len();
+        out.push(Block::Grid(side_by_side(table, columns)));
+        return Ok(());
+    }
+    for cell in table.rows.into_iter().flat_map(|r| r.cells) {
+        out.extend(cell.body);
     }
     Ok(())
+}
+
+pub fn side_by_side(table: ir::Table, columns: usize) -> ir::Grid {
+    let given: f64 = table.columns.iter().filter_map(|c| c.width).sum();
+    let open = table.columns.iter().filter(|c| c.width.is_none()).count();
+    let rest = ((1.0 - given) / open.max(1) as f64).max(0.05);
+    let mut widths: Vec<f64> = table
+        .columns
+        .iter()
+        .map(|c| c.width.unwrap_or(rest))
+        .collect();
+    // Fixed columns that leave room keep their size; too wide ones shrink.
+    let sum: f64 = widths.iter().sum();
+    if sum > 1.0 {
+        widths.iter_mut().for_each(|w| *w /= sum);
+    }
+    let _ = columns;
+    let cells = table
+        .rows
+        .into_iter()
+        .enumerate()
+        .flat_map(|(y, row)| {
+            row.cells.into_iter().map(move |cell| ir::GridCell {
+                x: cell.x,
+                y,
+                colspan: cell.colspan,
+                body: cell.body,
+            })
+        })
+        .collect();
+    ir::Grid { widths, cells }
+}
+
+/// Lines with their numbers in a column of their own.
+fn pseudocode_rows(table: ir::Table, out: &mut Vec<Block>) {
+    for row in table.rows {
+        let mut line: Vec<Inline> = Vec::new();
+        let mut more = Vec::new();
+        for (i, cell) in row.cells.into_iter().enumerate() {
+            let mut body = cell.body;
+            if i == 0 && body.is_empty() {
+                continue;
+            }
+            if i == 0 && is_mark(&body).is_some_and(|m| m.chars().any(|c| c.is_ascii_digit())) {
+                line.push(Inline::Text(algorithm::NUMBERED.to_string()));
+                continue;
+            }
+            if let Some(Block::Par(first)) = body.first_mut() {
+                if line.iter().any(|i| !matches!(i, Inline::Text(t) if t == "\u{e002}")) {
+                    line.push(Inline::Text(algorithm::FILL.to_string()));
+                }
+                line.append(first);
+                body.remove(0);
+            }
+            more.extend(body);
+        }
+        if !line.is_empty() {
+            out.push(Block::Par(line));
+        }
+        out.extend(more);
+    }
+}
+
+/// `(1)`, `2.`, `iv)`: a cell that only counts.
+fn is_mark(body: &[Block]) -> Option<String> {
+    let [Block::Par(p)] = body else {
+        return None;
+    };
+    let mut text = String::new();
+    for inline in p {
+        match inline {
+            Inline::Text(t) => text.push_str(t),
+            Inline::Strong(b) => match b.as_slice() {
+                [Inline::Text(t)] => text.push_str(t),
+                _ => return None,
+            },
+            _ => return None,
+        }
+    }
+    let text = text.trim().to_string();
+    let core = text.trim_matches(['(', ')', '[', ']', '.', ':']);
+    let fits = !core.is_empty()
+        && core.len() <= 4
+        && (core.chars().all(|c| c.is_ascii_digit())
+            || core.len() < text.len()
+                && (core.len() == 1 && core.chars().all(|c| c.is_ascii_alphabetic())
+                    || core.chars().all(|c| "ivx".contains(c))));
+    fits.then_some(text)
+}
+
+/// Rows of "(1) | text" are a numbered list set by hand.
+fn numbered_rows(table: &ir::Table) -> Option<ir::List> {
+    if table.columns.len() != 2 || table.vrules.iter().any(|v| *v) {
+        return None;
+    }
+    let mut items = Vec::new();
+    for row in &table.rows {
+        let [mark, body] = row.cells.as_slice() else {
+            return None;
+        };
+        let text = is_mark(&mark.body)?;
+        // A column of plain numbers is data.
+        if text.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        items.push(ir::ListItem {
+            number: None,
+            mark: Some(text),
+            label: None,
+            body: body.body.clone(),
+        });
+    }
+    (!items.is_empty()).then_some(ir::List {
+        ordered: true,
+        pattern: None,
+        start: 1,
+        tight: false,
+        items,
+    })
+}
+
+/// Whether a grid holds data: it has lines, or rows of short entries.
+fn is_data(table: &ir::Table) -> bool {
+    if table.columns.len() < 2 || table.rows.len() < 2 {
+        return false;
+    }
+    let lined = table.rules.iter().any(|r| *r != ir::RowRule::None);
+    let mut filled = 0;
+    let short = table.rows.iter().flat_map(|r| &r.cells).all(|cell| {
+        match cell.body.as_slice() {
+            [] => true,
+            [Block::Par(p)] => {
+                filled += 1;
+                figure::words_inline(p) <= if lined { 30 } else { 6 }
+                    && !p.iter().any(|i| {
+                        matches!(i, Inline::Break | Inline::Link { .. } | Inline::Footnote { .. })
+                    })
+            }
+            _ => false,
+        }
+    });
+    short && filled * 2 > table.columns.len() * table.rows.len()
 }

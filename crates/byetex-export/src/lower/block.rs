@@ -1,13 +1,14 @@
 //! Block-level lowering: paragraphs, headings, lists, quotes, code, layout.
 
 use typst::diag::SourceResult;
-use typst::foundations::{Content, Smart, StyleChain};
+use typst::foundations::{Content, StyleChain};
 use typst::introspection::{MetadataElem, SplitLocator, TagElem};
 use typst::layout::{
     AlignElem, BlockBody, BlockElem, BoxElem, ColbreakElem, ColumnsElem, FixAlignment,
     FixedAlignment, GridElem, HElem, HideElem, MoveElem, PadElem, PagebreakElem, PlaceElem,
     StackChild, StackElem, VElem,
 };
+use typst::layout::{RepeatElem, RotateElem, ScaleElem, SkewElem};
 use typst::math::EquationElem;
 use typst::model::{
     Attribution, BibliographyElem, DividerElem, EnumElem, FigureElem, HeadingElem, ListElem,
@@ -15,12 +16,14 @@ use typst::model::{
 };
 use typst::routines::Pair;
 use typst::text::{RawElem, SpaceElem};
-use typst::visualize::{ImageElem, LineElem};
+use typst::visualize::{CircleElem, EllipseElem, ImageElem, LineElem, RectElem, SquareElem};
 use typst_html::HtmlElem;
 
 use super::{end_of, label_name, started, Ctx};
 use crate::engine::{BODY_END, BODY_START};
 use crate::ir::{self, Block};
+
+use super::{algorithm, figure, theorem};
 
 /// The document cut at the body markers.
 #[derive(Debug, Default)]
@@ -46,6 +49,8 @@ pub fn split_document(
     if !parts.marked {
         std::mem::swap(&mut parts.before, &mut parts.body);
     }
+    parts.body = theorem::in_flow(std::mem::take(&mut parts.body));
+    parts.after = theorem::in_flow(std::mem::take(&mut parts.after));
     Ok(parts)
 }
 
@@ -164,11 +169,17 @@ pub fn block(
         push_par(out, body);
     } else if let Some(elem) = child.to_packed::<HeadingElem>() {
         let level = elem.resolve_level(styles).get();
+        ctx.seen.text += 1;
         let numbering = elem.numbering.get_ref(styles);
         let body = ctx.plain_inlines(&elem.body, locator, heading_styles(styles))?;
-        if !ctx.in_appendix && is_appendix(level, numbering.as_ref()) {
-            ctx.in_appendix = true;
-            out.push(Block::AppendixStart);
+        if level == 1 && numbering.is_some() && !ctx.in_appendix {
+            if !is_lettered(ctx, elem, styles) {
+                ctx.sections += 1;
+            } else if ctx.sections > 0 {
+                // Letters from the first heading on are just a numbering.
+                ctx.in_appendix = true;
+                out.push(Block::AppendixStart);
+            }
         }
         out.push(Block::Heading {
             level,
@@ -198,15 +209,18 @@ pub fn block(
             push_par(out, vec![ir::Inline::Math(tex)]);
         }
     } else if let Some(elem) = child.to_packed::<FigureElem>() {
-        super::figure::figure(ctx, elem, styles, locator, out)?;
+        let seen = ctx.seen;
+        figure::figure(ctx, elem, styles, locator, out)?;
+        ctx.seen = seen;
+        ctx.seen.text += 1;
     } else if let Some(elem) = child.to_packed::<TableElem>() {
-        out.push(Block::Table(super::table::table(
-            ctx, elem, styles, locator,
-        )?));
+        out.extend(super::table::table(ctx, elem, styles, locator)?.map(Block::Table));
     } else if let Some(elem) = child.to_packed::<GridElem>() {
-        super::table::grid(ctx, elem, styles, locator, out)?;
+        whole_or(ctx, child, styles, locator, out, |ctx, locator, out| {
+            super::table::grid(ctx, elem, styles, locator, out)
+        })?;
     } else if let Some(elem) = child.to_packed::<ImageElem>() {
-        if let Some(graphic) = super::graphic::image(ctx, elem, styles)? {
+        if let Some(graphic) = super::graphic::image(ctx, elem, styles, locator)? {
             out.push(Block::Graphic(graphic));
         }
     } else if let Some(elem) = child.to_packed::<BibliographyElem>() {
@@ -214,6 +228,7 @@ pub fn block(
         out.push(Block::Bibliography { title });
     } else if let Some(elem) = child.to_packed::<RawElem>() {
         if elem.block.get(styles) {
+            ctx.seen.text += 1;
             out.push(Block::Code {
                 text: super::raw_text(child),
                 lang: elem.lang.get_cloned(styles).map(Into::into),
@@ -236,6 +251,7 @@ pub fn block(
         for item in &elem.children {
             items.push(ir::ListItem {
                 number: None,
+                mark: None,
                 label: item.label().map(label_name),
                 body: ctx.blocks(&item.body, locator, styles)?,
             });
@@ -248,28 +264,7 @@ pub fn block(
             items,
         }));
     } else if let Some(elem) = child.to_packed::<EnumElem>() {
-        let pattern = match elem.numbering.get_ref(styles) {
-            typst::model::Numbering::Pattern(p) => p.pieces.first().map(|_| pattern_text(p)),
-            typst::model::Numbering::Func(_) => None,
-        };
-        let mut items = Vec::new();
-        for item in &elem.children {
-            items.push(ir::ListItem {
-                number: match item.number.get(styles) {
-                    Smart::Custom(n) => Some(n),
-                    Smart::Auto => None,
-                },
-                label: item.label().map(label_name),
-                body: ctx.blocks(&item.body, locator, styles)?,
-            });
-        }
-        out.push(Block::List(ir::List {
-            ordered: true,
-            pattern,
-            start: elem.start.get(styles).unwrap_or(1),
-            tight: elem.tight.get(styles),
-            items,
-        }));
+        out.push(Block::List(enumeration(ctx, elem, styles, locator)?));
     } else if let Some(elem) = child.to_packed::<TermsElem>() {
         let mut items = Vec::new();
         for item in &elem.children {
@@ -281,21 +276,34 @@ pub fn block(
     } else if let Some(elem) = child.to_packed::<BlockElem>() {
         match elem.body.get_ref(styles) {
             Some(BlockBody::Content(body)) => {
-                let framed = elem.fill.get_ref(styles).is_some()
-                    || elem
-                        .stroke
+                let framed = is_framed(
+                    elem.fill.get_ref(styles).as_ref(),
+                    elem.stroke
                         .get_cloned(styles)
                         .iter()
-                        .any(|s| matches!(s, Some(Some(_))));
-                let inner = ctx.blocks(body, locator, styles)?;
-                if framed && !inner.is_empty() {
-                    out.push(Block::Boxed(inner));
-                } else {
-                    out.extend(inner);
-                }
+                        .filter(|s| matches!(s, Some(Some(_))))
+                        .count(),
+                );
+                let spare = elem.inset.get_cloned(styles).left;
+                whole_or(ctx, child, styles, locator, out, |ctx, locator, out| {
+                    ctx.seen.frames += usize::from(framed);
+                    let mut inner = ctx.blocks(body, locator, styles)?;
+                    if ctx.pseudocode {
+                        if let Some(left) = spare {
+                            algorithm::shift(&mut inner, em(left, styles));
+                        }
+                    }
+                    container(ctx, inner, framed, out);
+                    Ok(())
+                })?;
             }
             Some(_) => draw(ctx, child, styles, locator, out)?,
-            None => {}
+            None => {
+                // A block of colour or a frame around nothing.
+                if elem.fill.get_ref(styles).is_some() {
+                    draw(ctx, child, styles, locator, out)?;
+                }
+            }
         }
     } else if let Some(elem) = child.to_packed::<AlignElem>() {
         let inner = ctx.blocks(&elem.body, locator, styles)?;
@@ -313,19 +321,39 @@ pub fn block(
             out.push(Block::Align(align, inner));
         }
     } else if let Some(elem) = child.to_packed::<PadElem>() {
-        out.extend(ctx.blocks(&elem.body, locator, styles)?);
+        let mut inner = ctx.blocks(&elem.body, locator, styles)?;
+        if ctx.pseudocode {
+            algorithm::shift(&mut inner, em(elem.left.get(styles), styles));
+        }
+        out.extend(inner);
     } else if let Some(elem) = child.to_packed::<ColumnsElem>() {
         out.extend(ctx.blocks(&elem.body, locator, styles)?);
     } else if let Some(elem) = child.to_packed::<MoveElem>() {
+        ctx.seen.places += 1;
         out.extend(ctx.blocks(&elem.body, locator, styles)?);
     } else if let Some(elem) = child.to_packed::<PlaceElem>() {
-        out.extend(ctx.blocks(&elem.body, locator, styles)?);
-    } else if let Some(elem) = child.to_packed::<StackElem>() {
-        for item in &elem.children {
-            if let StackChild::Block(body) = item {
-                out.extend(ctx.blocks(body, locator, styles)?);
-            }
+        if !elem.float.get(styles) {
+            ctx.seen.places += 1;
         }
+        out.extend(ctx.blocks(&elem.body, locator, styles)?);
+    } else if let Some(elem) = child.to_packed::<ScaleElem>() {
+        out.extend(ctx.blocks(&elem.body, locator, styles)?);
+    } else if let Some(elem) = child.to_packed::<RotateElem>() {
+        turned(ctx, child, &elem.body, styles, locator, out)?;
+    } else if let Some(elem) = child.to_packed::<SkewElem>() {
+        turned(ctx, child, &elem.body, styles, locator, out)?;
+    } else if let Some(elem) = child.to_packed::<StackElem>() {
+        whole_or(ctx, child, styles, locator, out, |ctx, locator, out| {
+            stack(ctx, elem, styles, locator, out)
+        })?;
+    } else if let Some(elem) = child.to_packed::<RectElem>() {
+        shape(ctx, child, elem.body.get_ref(styles).as_ref(), styles, locator, out)?;
+    } else if let Some(elem) = child.to_packed::<SquareElem>() {
+        shape(ctx, child, elem.body.get_ref(styles).as_ref(), styles, locator, out)?;
+    } else if let Some(elem) = child.to_packed::<CircleElem>() {
+        shape(ctx, child, elem.body.get_ref(styles).as_ref(), styles, locator, out)?;
+    } else if let Some(elem) = child.to_packed::<EllipseElem>() {
+        shape(ctx, child, elem.body.get_ref(styles).as_ref(), styles, locator, out)?;
     } else if let Some(elem) = child.to_packed::<HtmlElem>() {
         if let Some(body) = elem.body.get_ref(styles) {
             if super::inline::handles(body) {
@@ -338,11 +366,30 @@ pub fn block(
         }
     } else if child.is::<PagebreakElem>() {
         // Page breaks are the class's business; a weak one is not even visible.
-    } else if child.is::<LineElem>() || child.is::<DividerElem>() {
+    } else if child.is::<DividerElem>() {
         out.push(Block::Rule);
+    } else if let Some(elem) = child.to_packed::<LineElem>() {
+        if is_rule(elem, styles) {
+            out.push(Block::Rule);
+        } else {
+            draw(ctx, child, styles, locator, out)?;
+        }
     } else if let Some(elem) = child.to_packed::<BoxElem>() {
         if let Some(body) = elem.body.get_ref(styles) {
-            out.extend(ctx.blocks(body, locator, styles)?);
+            let framed = is_framed(
+                elem.fill.get_ref(styles).as_ref(),
+                elem.stroke
+                    .get_cloned(styles)
+                    .iter()
+                    .filter(|s| matches!(s, Some(Some(_))))
+                    .count(),
+            );
+            whole_or(ctx, child, styles, locator, out, |ctx, locator, out| {
+                ctx.seen.frames += usize::from(framed);
+                let inner = ctx.blocks(body, locator, styles)?;
+                container(ctx, inner, framed, out);
+                Ok(())
+            })?;
         }
     } else if child.is::<OutlineElem>()
         || child.is::<HideElem>()
@@ -351,6 +398,7 @@ pub fn block(
         || child.is::<ColbreakElem>()
         || child.is::<HElem>()
         || child.is::<VElem>()
+        || child.is::<RepeatElem>()
     {
         // A table of contents is regenerated by classes that want one; the
         // rest is spacing.
@@ -364,6 +412,256 @@ pub fn block(
     Ok(())
 }
 
+/// Lowers a container with `lower`, unless it turns out to be a drawing.
+fn whole_or(
+    ctx: &mut Ctx,
+    child: &Content,
+    styles: StyleChain,
+    locator: &mut SplitLocator,
+    out: &mut Vec<Block>,
+    lower: impl FnOnce(&mut Ctx, &mut SplitLocator, &mut Vec<Block>) -> SourceResult<()>,
+) -> SourceResult<()> {
+    let result = figure::or_draw(
+        ctx,
+        child,
+        styles,
+        locator,
+        |ctx, locator| {
+            let mut inner = Vec::new();
+            lower(ctx, locator, &mut inner)?;
+            Ok(inner)
+        },
+        |blocks| figure::words(blocks),
+    )?;
+    match result {
+        Ok(inner) => out.extend(inner),
+        Err(graphic) => out.push(Block::Graphic(graphic)),
+    }
+    Ok(())
+}
+
+/// What a block holds: a theorem, a box, or just its content.
+fn container(ctx: &Ctx, inner: Vec<Block>, framed: bool, out: &mut Vec<Block>) {
+    if inner.is_empty() {
+        return;
+    }
+    if ctx.pseudocode {
+        out.extend(inner);
+        return;
+    }
+    match theorem::from_block(inner) {
+        Ok(theorem) => out.push(Block::Theorem(theorem)),
+        // The box around a theorem, a table or a picture is decoration.
+        Err(inner)
+            if framed
+                && !matches!(
+                    inner.as_slice(),
+                    [Block::Theorem(_)
+                        | Block::Table(_)
+                        | Block::Graphic(_)
+                        | Block::Figure(_)
+                        | Block::Algorithm(_)
+                        | Block::Code { .. }
+                        | Block::Boxed(_)]
+                ) =>
+        {
+            out.push(Block::Boxed(inner));
+        }
+        Err(inner) => out.extend(inner),
+    }
+}
+
+/// Lines above and below, or a bar at the side, do not make a box.
+fn is_framed(fill: Option<&typst::visualize::Paint>, sides: usize) -> bool {
+    use typst::visualize::Paint;
+    let filled = fill.is_some_and(|paint| match paint {
+        Paint::Solid(color) => {
+            let c = color.to_rgb();
+            c.alpha > 0.02 && (c.red, c.green, c.blue) != (1.0, 1.0, 1.0)
+        }
+        _ => true,
+    });
+    filled || sides >= 3
+}
+
+/// A rectangle or circle: a box when it holds prose, a drawing otherwise.
+fn shape(
+    ctx: &mut Ctx,
+    child: &Content,
+    body: Option<&Content>,
+    styles: StyleChain,
+    locator: &mut SplitLocator,
+    out: &mut Vec<Block>,
+) -> SourceResult<()> {
+    let Some(body) = body else {
+        return draw(ctx, child, styles, locator, out);
+    };
+    ctx.seen.frames += 1;
+    let inner = ctx.blocks(body, locator, styles)?;
+    container(ctx, inner, true, out);
+    Ok(())
+}
+
+/// Turned text reads the same; turned drawings have to be drawn.
+fn turned(
+    ctx: &mut Ctx,
+    child: &Content,
+    body: &Content,
+    styles: StyleChain,
+    locator: &mut SplitLocator,
+    out: &mut Vec<Block>,
+) -> SourceResult<()> {
+    let before = ctx.seen;
+    let inner = ctx.blocks(body, locator, styles)?;
+    if ctx.seen.shapes + ctx.seen.frames + ctx.seen.places + ctx.seen.images
+        > before.shapes + before.frames + before.places + before.images
+        && ctx.seen.text == before.text
+    {
+        ctx.seen = before;
+        return draw(ctx, child, styles, locator, out);
+    }
+    out.extend(inner);
+    Ok(())
+}
+
+fn stack(
+    ctx: &mut Ctx,
+    elem: &typst::foundations::Packed<StackElem>,
+    styles: StyleChain,
+    locator: &mut SplitLocator,
+    out: &mut Vec<Block>,
+) -> SourceResult<()> {
+    let bodies: Vec<&Content> = elem
+        .children
+        .iter()
+        .filter_map(|item| match item {
+            StackChild::Block(body) => Some(body),
+            StackChild::Spacing(_) => None,
+        })
+        .collect();
+    let across = elem.dir.get(styles).axis() == typst::layout::Axis::X;
+    if !across || ctx.figures == 0 || bodies.len() < 2 {
+        for body in bodies {
+            out.extend(ctx.blocks(body, locator, styles)?);
+        }
+        return Ok(());
+    }
+    // Side by side in a figure: one row of a grid.
+    let share = ctx.share;
+    let n = bodies.len();
+    let mut cells = Vec::new();
+    for (x, body) in bodies.into_iter().enumerate() {
+        // A box with a width of its own is the cell.
+        let own = body.to_packed::<BoxElem>().is_some_and(|b| {
+            !matches!(b.width.get(styles), typst::layout::Sizing::Auto)
+        });
+        ctx.share = if own { share } else { share / n as f64 };
+        cells.push(ir::GridCell {
+            x,
+            y: 0,
+            colspan: 1,
+            body: ctx.blocks(body, locator, styles)?,
+        });
+    }
+    ctx.share = share;
+    out.push(Block::Grid(ir::Grid {
+        widths: vec![1.0 / n as f64; n],
+        cells,
+    }));
+    Ok(())
+}
+
+fn enumeration(
+    ctx: &mut Ctx,
+    elem: &typst::foundations::Packed<EnumElem>,
+    styles: StyleChain,
+    locator: &mut SplitLocator,
+) -> SourceResult<ir::List> {
+    use comemo::Track;
+    use typst::foundations::Context;
+    use typst::model::Numbering;
+
+    let numbering = elem.numbering.get_ref(styles);
+    let pattern = match numbering {
+        Numbering::Pattern(p) => Some(pattern_text(p)),
+        Numbering::Func(_) => None,
+    };
+    let reversed = elem.reversed.get(styles);
+    let full = elem.full.get(styles);
+    let mut parents = styles.get_cloned(EnumElem::parents);
+    let count = elem.children.len() as u64;
+    let start = elem
+        .start
+        .get(styles)
+        .unwrap_or(if reversed { count } else { 1 });
+    let mut number = start;
+    let mut items = Vec::new();
+    for item in &elem.children {
+        number = item.number.get(styles).unwrap_or(number);
+        let mark = match numbering {
+            Numbering::Pattern(p) if !full => p
+                .apply_kth(ctx.engine, item.span(), parents.len(), number)
+                .to_string(),
+            _ => {
+                let numbers = if full {
+                    parents.push(number);
+                    let numbers = parents.clone();
+                    parents.pop();
+                    numbers
+                } else {
+                    [number].into_iter().collect()
+                };
+                let context = Context::new(None, Some(styles));
+                numbering
+                    .apply(ctx.engine, context.track(), item.span(), &numbers)?
+                    .display()
+                    .plain_text()
+                    .to_string()
+            }
+        };
+        let body = item
+            .body
+            .clone()
+            .set(EnumElem::parents, [number].into_iter().collect());
+        items.push(ir::ListItem {
+            number: Some(number),
+            mark: Some(mark),
+            label: item.label().map(label_name),
+            body: ctx.blocks(&body, locator, styles)?,
+        });
+        number = if reversed {
+            number.saturating_sub(1)
+        } else {
+            number.saturating_add(1)
+        };
+    }
+    Ok(ir::List {
+        ordered: true,
+        pattern,
+        start,
+        tight: elem.tight.get(styles),
+        items,
+    })
+}
+
+/// A length in ems of the text around it.
+fn em(length: typst::layout::Rel<typst::layout::Length>, styles: StyleChain) -> f64 {
+    use typst::foundations::Resolve;
+    let size = styles.resolve(typst::text::TextElem::size).to_pt();
+    length.abs.resolve(styles).to_pt() / size.max(1.0)
+}
+
+/// A long horizontal line separates; anything else is part of a drawing.
+fn is_rule(elem: &typst::foundations::Packed<LineElem>, styles: StyleChain) -> bool {
+    use typst::foundations::Resolve;
+    let length = elem.length.get(styles);
+    let level = elem.end.get(styles).is_none()
+        && elem.start.get(styles).x.is_zero()
+        && elem.start.get(styles).y.is_zero()
+        && elem.angle.get(styles).to_deg().rem_euclid(180.0).abs() < 0.5;
+    level && (length.rel.get() > 0.15 || length.abs.resolve(styles).to_pt() > 60.0)
+}
+
 /// Draws whatever has no LaTeX equivalent as a vector picture.
 fn draw(
     ctx: &mut Ctx,
@@ -372,6 +670,7 @@ fn draw(
     locator: &mut SplitLocator,
     out: &mut Vec<Block>,
 ) -> SourceResult<()> {
+    ctx.seen.shapes += 1;
     if let Some(graphic) = super::graphic::draw(ctx, child, styles, locator)? {
         out.push(Block::Graphic(graphic));
     }
@@ -394,11 +693,35 @@ fn heading_styles(styles: StyleChain) -> StyleChain {
     styles
 }
 
-fn is_appendix(level: usize, numbering: Option<&typst::model::Numbering>) -> bool {
-    use typst::model::Numbering;
-    level == 1
-        && matches!(numbering, Some(Numbering::Pattern(p))
-            if p.pieces.first().is_some_and(|(_, kind)| kind.shorthand() == Some("A")))
+/// Whether this heading is numbered `A`, perhaps with a word before it.
+fn is_lettered(
+    ctx: &mut Ctx,
+    elem: &typst::foundations::Packed<HeadingElem>,
+    styles: StyleChain,
+) -> bool {
+    use typst::model::{Numbering, Refable};
+    match elem.numbering.get_ref(styles) {
+        Some(Numbering::Pattern(p)) => p
+            .pieces
+            .first()
+            .is_some_and(|(_, kind)| kind.shorthand() == Some("A")),
+        Some(numbering @ Numbering::Func(_)) => {
+            let Some(location) = elem.location() else {
+                return false;
+            };
+            let number =
+                elem.counter()
+                    .display_at(ctx.engine, location, styles, numbering, elem.span());
+            let text = number.map(|n| n.plain_text()).unwrap_or_default();
+            let core = text
+                .trim()
+                .trim_start_matches(|c: char| c.is_alphabetic() && c != 'A' || c.is_whitespace());
+            let core = if core.is_empty() { text.trim() } else { core };
+            let core = core.trim_start_matches("Appendix").trim();
+            core.trim_end_matches(['.', ':', ')']) == "A"
+        }
+        None => false,
+    }
 }
 
 fn pattern_text(pattern: &typst::model::NumberingPattern) -> String {

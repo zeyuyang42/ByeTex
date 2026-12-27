@@ -1,102 +1,498 @@
-//! Figures, pictures and algorithms.
+//! Figures, panels, pictures, algorithms and boxes.
 
 use super::Writer;
-use crate::ir::{Algorithm, Figure, FigureKind, Graphic, Size};
+use crate::ir::{
+    Algorithm, Block, Figure, FigureKind, Graphic, Grid, Inline, Inlines, Panel, Placement, Size,
+};
+
+/// Names that LaTeX already uses for something else.
+const TAKEN: &[&str] = &[
+    "box", "item", "list", "math", "text", "frame", "par", "center", "program", "output", "input",
+    "part", "note", "map", "example", "title", "quote", "table", "figure",
+];
 
 impl Writer<'_> {
-    pub(super) fn figure(&mut self, figure: &Figure, out: &mut String) {
-        let env = match figure.kind {
-            FigureKind::Table => "table",
-            _ => "figure",
-        };
-        let star = if figure.wide && self.journal.columns > 1 {
-            "*"
+    /// Width of a line of text in points: a rough figure for the class.
+    pub(super) fn line_width(&self) -> f64 {
+        if self.journal.columns > 1 {
+            245.0
         } else {
-            ""
-        };
-        self.in_float = true;
-        let mut caption = match &figure.caption {
-            Some(caption) => format!("\\caption{{{}}}\n", self.inlines(caption)),
-            None => String::new(),
-        };
-        if let Some(label) = &figure.label {
-            caption.push_str(&format!("\\label{{{}}}\n", self.label(label)));
+            345.0
         }
-        let mut body = String::new();
-        for block in &figure.body {
-            match block {
-                crate::ir::Block::Graphic(g) => {
-                    let g = self.graphic(g);
-                    body.push_str(&g);
-                    body.push('\n');
-                }
-                crate::ir::Block::Table(t) => {
-                    let t = self.table(t);
-                    body.push_str(&t);
-                }
-                other => {
-                    let other = self.blocks(std::slice::from_ref(other));
-                    body.push_str(&other);
-                }
+    }
+
+    pub(super) fn text_width(&self) -> f64 {
+        if self.journal.columns > 1 {
+            500.0
+        } else {
+            345.0
+        }
+    }
+
+    pub(super) fn figure(&mut self, figure: &Figure, out: &mut String) {
+        let env = self.float_name(figure);
+        let two = self.journal.columns > 1;
+
+        // Decide about the width before anything is printed.
+        let tables: Vec<_> = figure
+            .body
+            .iter()
+            .filter_map(|b| match b {
+                Block::Table(t) => Some(t),
+                _ => None,
+            })
+            .collect();
+        let widened = figure.wide && two;
+        let fits: Vec<_> = tables
+            .iter()
+            .map(|t| self.fit(t, !self.in_box, widened))
+            .collect();
+        let wide = two
+            && !self.in_box
+            && (figure.wide || fits.iter().any(|f| f.wide) || self.has_wide_drawing(figure));
+
+        self.in_float = true;
+        let caption = self.caption(figure, &env);
+        if let ([table], [Block::Table(_)], [fit]) = (tables.as_slice(), figure.body.as_slice(), fits.as_slice()) {
+            if fit.long && !two && !self.in_box {
+                let long = self.long_table(table, fit, caption);
+                self.in_float = false;
+                out.push_str(&long);
+                let notes = self.release_notes();
+                out.push_str(&notes);
+                return;
             }
         }
+
+        let line = std::mem::replace(&mut self.wide, wide);
+        let mut body = String::new();
+        if !figure.panels.is_empty() {
+            let panels = self.panels(&figure.panels, figure.panel_columns, &env);
+            body.push_str(&panels);
+        }
+        let mut fits = fits.into_iter();
+        for block in &figure.body {
+            let part = match block {
+                Block::Graphic(g) => self.graphic(g) + "\n",
+                Block::Table(t) => {
+                    let mut fit = fits.next().unwrap_or_default();
+                    if wide && !fit.wide {
+                        fit = self.fit(t, true, true);
+                    }
+                    self.table(t, &fit)
+                }
+                Block::Grid(grid) => self.side_by_side(grid),
+                // Words under a table or a picture are notes on it.
+                Block::Par(text) if !has_picture(text) => {
+                    let text = self.inlines(text);
+                    let before = if body.is_empty() { "" } else { "\\par\\smallskip\n" };
+                    format!(
+                        "{before}\\begin{{minipage}}{{\\linewidth}}\\footnotesize\n{}\n\\end{{minipage}}\n",
+                        text.trim()
+                    )
+                }
+                other => self.blocks(std::slice::from_ref(other)).trim_end().to_string() + "\n",
+            };
+            body.push_str(&part);
+        }
+        self.wide = line;
         self.in_float = false;
+
+        let alt = alt_text(figure);
+        if let Some(alt) = alt {
+            if self.journal.class == "acmart" {
+                let alt = self.text(&alt);
+                body.push_str(&format!("\\Description{{{alt}}}\n"));
+            } else {
+                body.push_str(&format!("% Alt text: {}\n", alt.replace(['\n', '\r'], " ")));
+            }
+        }
         let above = env == "table" && self.journal.caption_above_table;
         let (first, second) = if above {
             (caption, body)
         } else {
             (body, caption)
         };
-        out.push_str(&format!(
-            "\\begin{{{env}{star}}}[tbp]\n\\centering\n{first}{second}\\end{{{env}{star}}}\n\n"
+        if self.in_box {
+            // Floats cannot leave a box.
+            let caption = |s: String| s.replacen("\\caption{", &format!("\\captionof{{{env}}}{{"), 1);
+            if first.contains("\\caption{") || second.contains("\\caption{") {
+                self.define(
+                    "\\makeatletter\\providecommand{\\captionof}[1]{\\def\\@captype{#1}\\caption}\\makeatother",
+                );
+            }
+            out.push_str(&format!(
+                "\\begin{{center}}\n{}{}\\end{{center}}\n\n",
+                caption(first),
+                caption(second)
+            ));
+        } else {
+            let star = if wide { "*" } else { "" };
+            let place = match figure.placement {
+                Placement::Here if wide => "tp",
+                Placement::Here => "htbp",
+                Placement::Top => "t",
+                Placement::Bottom if wide => "t",
+                Placement::Bottom => "b",
+                Placement::Auto => "tb",
+            };
+            out.push_str(&format!(
+                "\\begin{{{env}{star}}}[{place}]\n\\centering\n{first}{second}\\end{{{env}{star}}}\n\n"
+            ));
+        }
+        let notes = self.release_notes();
+        out.push_str(&notes);
+    }
+
+    /// The environment for a kind of figure; declares it when it is new.
+    fn float_name(&mut self, figure: &Figure) -> String {
+        let word = match &figure.kind {
+            FigureKind::Table => return "table".into(),
+            FigureKind::Image => return "figure".into(),
+            FigureKind::Code => &figure.word,
+            FigureKind::Other(word) => word,
+        };
+        let figures = ["figure", "fig.", "fig", "abbildung", "abb.", "figura", ""];
+        if figures.contains(&word.to_lowercase().as_str()) {
+            return "figure".into();
+        }
+        if word.eq_ignore_ascii_case("algorithm") {
+            self.need("algorithm");
+            return "algorithm".into();
+        }
+        let mut name = crate::lower::theorem::slug(word);
+        if TAKEN.contains(&name.as_str()) {
+            name.push_str("float");
+        }
+        self.need("newfloat");
+        let word = self.text(word);
+        self.define(&format!(
+            "\\DeclareFloatingEnvironment[name={word},placement=htbp]{{{name}}}"
         ));
+        name
+    }
+
+    fn caption(&mut self, figure: &Figure, _env: &str) -> String {
+        let mut out = String::new();
+        let text = figure.caption.as_ref().map(|c| self.caption_text(c));
+        match text {
+            Some(text) if figure.numbered => out.push_str(&format!("\\caption{{{text}}}\n")),
+            Some(text) => out.push_str(&format!("\\par\\smallskip\n{{\\footnotesize {text}\\par}}\n")),
+            // The number is referred to, so it has to exist.
+            None if figure.numbered && figure.label.is_some() => out.push_str("\\caption{}\n"),
+            None => {}
+        }
+        if let Some(label) = &figure.label {
+            out.push_str(&format!("\\label{{{}}}\n", self.label(label)));
+        }
+        out
+    }
+
+    fn caption_text(&mut self, caption: &Inlines) -> String {
+        // A line break in a caption breaks the caption.
+        let caption: Inlines = caption
+            .iter()
+            .map(|i| match i {
+                Inline::Break => Inline::Text(" ".into()),
+                other => other.clone(),
+            })
+            .collect();
+        let outer = std::mem::replace(&mut self.in_argument, true);
+        let text = self.inlines(&caption);
+        self.in_argument = outer;
+        text.trim().replace("\\footnotemark", "\\protect\\footnotemark")
+    }
+
+    /// A picture drawn for a wide page is unreadable in one narrow column.
+    fn has_wide_drawing(&self, figure: &Figure) -> bool {
+        figure.panels.is_empty()
+            && figure.body.iter().any(|b| match b {
+                Block::Graphic(Graphic {
+                    asset,
+                    width: Some(Size::Points(w)),
+                    ..
+                }) => {
+                    self.paper.assets.get(*asset).is_some_and(|a| a.width_pt.is_some())
+                        && *w > 1.5 * self.line_width()
+                }
+                _ => false,
+            })
     }
 
     pub(super) fn graphic(&mut self, graphic: &Graphic) -> String {
+        let Some(asset) = self.paper.assets.get(graphic.asset) else {
+            return String::new();
+        };
+        let path = asset.path.clone();
         self.used_assets.insert(graphic.asset);
-        let width = match graphic.width {
-            Some(Size::Relative(f)) => format!("width={:.3}\\linewidth", f.min(1.0)),
-            Some(Size::Points(pt)) => {
-                self.need("adjustbox");
-                format!("width={pt:.1}bp,max width=\\linewidth")
+        let share = self.panel.unwrap_or(1.0);
+        let line = if self.wide {
+            self.text_width()
+        } else {
+            self.line_width()
+        };
+        let theirs = self.paper.column_width;
+        let part = match graphic.width {
+            None => share,
+            Some(Size::Points(pt)) => (pt / line).min(share),
+            // Inside a cell the share is of that cell.
+            Some(Size::Relative(f)) if self.panel.is_some() || theirs <= 0.0 => f.min(1.0) * share,
+            // The same size on paper, as far as the column allows.
+            Some(Size::Relative(f)) => (f * theirs / line).clamp(f.min(1.0) * 0.8, 1.0),
+        };
+        if self.in_table || self.in_list > 0 {
+            if let Some(Size::Points(pt)) = graphic.width {
+                if pt < line {
+                    return format!("\\includegraphics[width={pt:.0}bp]{{{path}}}");
+                }
             }
-            None => "width=\\linewidth".to_string(),
-        };
-        let command = if matches!(graphic.width, Some(Size::Points(_))) {
-            "adjustimage"
-        } else {
-            ""
-        };
-        let path = &self.paper.assets[graphic.asset].path;
-        if command.is_empty() {
-            format!("\\includegraphics[{width}]{{{path}}}")
-        } else {
-            format!("\\{command}{{{width}}}{{{path}}}")
         }
+        let width = if part > 0.985 {
+            "\\linewidth".to_string()
+        } else if part < 0.12 {
+            format!("{:.1}bp", part * line)
+        } else {
+            let text = format!("{part:.2}");
+            format!("{}\\linewidth", text.trim_end_matches('0'))
+        };
+        format!("\\includegraphics[width={width}]{{{path}}}")
+    }
+
+    /// Panels with letters, or plain pictures side by side.
+    fn panels(&mut self, panels: &[Panel], columns: usize, env: &str) -> String {
+        let named = panels.iter().any(|p| p.caption.is_some() || p.label.is_some());
+        let native = self.journal.class == "acmart";
+        if named {
+            if native {
+                self.need("subcaption");
+            } else {
+                // Without its captions the package leaves the class's alone.
+                self.need_with("subfig", "caption=false");
+            }
+        }
+        let columns = columns.max(1);
+        // Panels next to each other share the line, with a little air.
+        let mut out = String::new();
+        let mut used = 0.0;
+        for (i, panel) in panels.iter().enumerate() {
+            let mut width = panel.width.clamp(0.05, 1.0);
+            if columns > 1 {
+                width *= 0.97;
+            }
+            if i > 0 {
+                if used + width > 1.0 {
+                    out.push_str("\\\\[1ex]\n");
+                    used = 0.0;
+                } else {
+                    out.push_str("\\hfill\n");
+                }
+            }
+            used += width;
+            let outer = self.panel.replace(width);
+            let simple = matches!(panel.body.as_slice(), [Block::Graphic(_)]);
+            let body = if simple && !native {
+                self.graphic_of(&panel.body)
+            } else {
+                // Inside a minipage the line is the panel.
+                self.panel = Some(1.0);
+                let line = std::mem::replace(&mut self.in_box, true);
+                let body = self.panel_body(&panel.body, width);
+                self.in_box = line;
+                body
+            };
+            self.panel = outer;
+            let caption = panel.caption.as_ref().map(|c| self.caption_text(c));
+            let label = panel
+                .label
+                .as_ref()
+                .map(|l| format!("\\label{{{}}}", self.label(l)))
+                .unwrap_or_default();
+            if !named {
+                if simple {
+                    out.push_str(&body);
+                } else {
+                    out.push_str(&minipage(width, &body));
+                }
+            } else if native {
+                let kind = if env == "table" { "subtable" } else { "subfigure" };
+                out.push_str(&format!(
+                    "\\begin{{{kind}}}[t]{{{width:.2}\\linewidth}}\n\\centering\n{body}\n\\caption{{{}}}{label}\n\\end{{{kind}}}",
+                    caption.unwrap_or_default()
+                ));
+            } else {
+                let caption = caption.unwrap_or_default();
+                let caption = if caption.contains(['[', ']']) {
+                    format!("{{{caption}}}")
+                } else {
+                    caption
+                };
+                let body = if simple { body } else { minipage(width, &body) };
+                out.push_str(&format!("\\subfloat[{caption}{label}]{{{body}}}"));
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    fn graphic_of(&mut self, body: &[Block]) -> String {
+        match body {
+            [Block::Graphic(g)] => self.graphic(g),
+            _ => String::new(),
+        }
+    }
+
+    /// The content of a panel of the given share of the line.
+    fn panel_body(&mut self, body: &[Block], width: f64) -> String {
+        let mut out = String::new();
+        for block in body {
+            let part = match block {
+                Block::Table(t) => {
+                    self.panel = Some(width);
+                    let fit = self.fit(t, false, self.wide);
+                    self.panel = Some(1.0);
+                    self.table(t, &fit)
+                }
+                Block::Graphic(g) => {
+                    // Points are measured against the panel, not the line.
+                    let mut g = g.clone();
+                    if let Some(Size::Points(pt)) = g.width {
+                        g.width = Some(Size::Points(pt / width));
+                    }
+                    self.graphic(&g)
+                }
+                other => self.blocks(std::slice::from_ref(other)),
+            };
+            out.push_str(part.trim_end());
+            out.push('\n');
+        }
+        out.trim_end().to_string()
+    }
+
+    /// Cells next to each other that are not lettered panels.
+    fn side_by_side(&mut self, grid: &Grid) -> String {
+        let mut out = String::new();
+        let mut row = None;
+        for cell in &grid.cells {
+            if cell.body.is_empty() {
+                continue;
+            }
+            let width: f64 = grid.widths.iter().skip(cell.x).take(cell.colspan).sum();
+            let width = (width * 0.97).clamp(0.05, 1.0);
+            match row {
+                Some(y) if y == cell.y => out.push_str("\\hfill\n"),
+                Some(_) => out.push_str("\\\\[1ex]\n"),
+                None => {}
+            }
+            row = Some(cell.y);
+            let outer = self.panel.replace(1.0);
+            let line = std::mem::replace(&mut self.in_box, true);
+            let body = self.panel_body(&cell.body, width);
+            self.in_box = line;
+            self.panel = outer;
+            out.push_str(&minipage(width, &body));
+        }
+        out.push('\n');
+        out
     }
 
     pub(super) fn algorithm(&mut self, algorithm: &Algorithm, out: &mut String) {
         self.need("algorithm");
         self.need("algpseudocode");
-        out.push_str("\\begin{algorithm}\n");
+        let place = if self.in_box { "H" } else { "htbp" };
+        out.push_str(&format!("\\begin{{algorithm}}[{place}]\n"));
+        self.in_float = true;
         if let Some(caption) = &algorithm.caption {
-            let caption = self.inlines(caption);
+            let caption = self.caption_text(caption);
             out.push_str(&format!("\\caption{{{caption}}}\n"));
+        } else if algorithm.label.is_some() {
+            out.push_str("\\caption{}\n");
         }
         if let Some(label) = &algorithm.label {
             out.push_str(&format!("\\label{{{}}}\n", self.label(label)));
         }
-        out.push_str(&format!(
-            "\\begin{{algorithmic}}{}\n",
-            if algorithm.line_numbers { "[1]" } else { "" }
-        ));
-        for (depth, line) in &algorithm.lines {
-            let line = self.inlines(line);
-            out.push_str(&format!(
-                "\\State \\hspace{{{:.1}em}}{line}\n",
-                *depth as f64 * 1.5
-            ));
+        let numbers = if algorithm.line_numbers { "[1]" } else { "" };
+        out.push_str(&format!("\\begin{{algorithmic}}{numbers}\n"));
+        for line in &algorithm.lines {
+            let body = self.inlines(&line.body);
+            let command = if algorithm.line_numbers && !line.numbered {
+                "\\Statex"
+            } else {
+                "\\State"
+            };
+            let indent = if line.depth > 0 {
+                format!("\\hspace{{{}em}}", line.depth as f64 * 1.5)
+            } else {
+                String::new()
+            };
+            out.push_str(&format!("{command} {indent}{}", body.trim()));
+            if let Some(aside) = &line.aside {
+                let aside = self.inlines(aside);
+                out.push_str(&format!(" \\hfill {}", aside.trim()));
+            }
+            out.push('\n');
         }
+        self.in_float = false;
         out.push_str("\\end{algorithmic}\n\\end{algorithm}\n\n");
+        let notes = self.release_notes();
+        out.push_str(&notes);
     }
+
+    /// A framed or shaded box that can break across columns.
+    pub(super) fn boxed(&mut self, body: &[Block], out: &mut String) {
+        let fixed = self.in_float || self.in_table || self.in_argument || self.in_box;
+        let outer = std::mem::replace(&mut self.in_box, true);
+        let body = self.blocks(body);
+        self.in_box = outer;
+        let body = body.trim();
+        if fixed {
+            out.push_str(&format!(
+                "\\fbox{{\\parbox{{\\dimexpr\\linewidth-2\\fboxsep-2\\fboxrule}}{{{body}}}}}\n\n"
+            ));
+        } else {
+            self.need("framed");
+            out.push_str(&format!("\\begin{{framed}}\n{body}\n\\end{{framed}}\n\n"));
+        }
+    }
+
+    /// Footnotes from inside a float or table, printed after it.
+    pub(super) fn release_notes(&mut self) -> String {
+        if self.in_float || self.in_table || self.in_argument {
+            return String::new();
+        }
+        let notes = std::mem::take(&mut self.held_notes);
+        let mut out = String::new();
+        for (i, note) in notes.iter().enumerate() {
+            if i == 0 && notes.len() > 1 {
+                out.push_str(&format!(
+                    "\\addtocounter{{footnote}}{{-{}}}\n",
+                    notes.len() - 1
+                ));
+            } else if i > 0 {
+                out.push_str("\\stepcounter{footnote}");
+            }
+            out.push_str(&format!("\\footnotetext{{{note}}}\n"));
+        }
+        out
+    }
+}
+
+fn minipage(width: f64, body: &str) -> String {
+    format!("\\begin{{minipage}}[t]{{{width:.2}\\linewidth}}\n\\centering\n{body}\n\\end{{minipage}}")
+}
+
+fn has_picture(body: &[Inline]) -> bool {
+    body.iter().any(|i| matches!(i, Inline::Graphic(_)))
+}
+
+/// The author's descriptions of the pictures.
+fn alt_text(figure: &Figure) -> Option<String> {
+    let mut found: Vec<&str> = Vec::new();
+    let panels = figure.panels.iter().flat_map(|p| &p.body);
+    for block in figure.body.iter().chain(panels) {
+        if let Block::Graphic(Graphic { alt: Some(alt), .. }) = block {
+            found.push(alt.trim());
+        }
+    }
+    found.retain(|a| !a.is_empty());
+    (!found.is_empty()).then(|| found.join(" "))
 }
