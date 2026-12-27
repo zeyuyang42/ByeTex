@@ -600,7 +600,7 @@ pub fn protect(title: &str) -> String {
         .filter(|w| !w.first && is_capital(&text(w)))
         .count();
     let sentence = small >= 2 && small * 2 > large || small >= 1 && large == 0;
-    let german = small >= 1 && title.split(' ').any(|w| GERMAN.contains(&w));
+    let german = title.split(' ').any(|w| GERMAN.contains(&w));
     let keep: Vec<&Word> = words
         .iter()
         .filter(|w| {
@@ -664,30 +664,23 @@ const LINKING: &[&str] = &[
     "without",
 ];
 
+/// Words that only German has; its nouns keep their capitals.
 const GERMAN: &[&str] = &[
     "der",
-    "die",
     "das",
     "und",
     "eine",
     "einer",
     "eines",
-    "von",
     "zur",
     "zum",
-    "für",
-    "mit",
-    "des",
+    "dem",
     "Der",
-    "Die",
     "Das",
     "Eine",
     "Zur",
     "Zum",
-    "Über",
-    "im",
     "f{\\\"u}r",
-    "{\\\"U}ber",
 ];
 
 /// Whether the full stop at `at` is inside something like `S.P.D.E.`.

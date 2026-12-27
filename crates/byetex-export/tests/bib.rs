@@ -107,6 +107,7 @@ fn characters_that_latex_trips_over() {
 fn names_keep_their_capitals_in_titles() {
     let out = bib("@article{a, title={Spin waves in the disordered Ising model with DeepSeek}, journal={J}, year={2000}}
 @article{b, title={{Own} choice of the Author}, journal={J}, year={2000}}
+@article{d, title={Über das Gedächtnis}, journal={J}, year={2000}}
 @article{c, title={Optimal Auctions with Ambiguity}, journal={J}, year={2000}}");
     has(
         &out,
@@ -114,6 +115,7 @@ fn names_keep_their_capitals_in_titles() {
             "Spin waves in the disordered {Ising} model with {DeepSeek}",
             "title = {{Own} choice of the Author}",
             "title = {Optimal Auctions with Ambiguity}",
+            "das {Ged{\\\"a}chtnis}",
         ],
     );
 }
