@@ -761,7 +761,7 @@ Text."#);
     let f = &p.front;
     assert!(f.thanks.is_empty(), "{:?}", f.thanks);
     assert_eq!(f.asides, ["Doctoral thesis, extended chapter"]);
-    let steps: Vec<&str> = f.history.iter().map(|(_, date)| date.as_str()).collect();
+    let steps: Vec<&str> = f.history.iter().map(|s| s.date.as_str()).collect();
     assert_eq!(steps, ["3 June 2025", "14 August 2025"]);
     let tex = |journal: &str| byetex_export::write::write(&p, find(journal).unwrap()).tex;
     for id in ["prl", "aas"] {
@@ -936,4 +936,15 @@ fn a_missing_title_is_told() {
     assert!(told(&p), "{:?}", p.warnings);
     let p = one("#set document(title: [A Title])\n#title()\n\nAnn Lee\n\n= One\nText.");
     assert!(!told(&p), "{:?}", p.warnings);
+}
+
+#[test]
+fn comments_keep_the_papers_own_words() {
+    let p = one("#set document(title: [Ein Titel])\n#set text(lang: \"de\")\n#title()\n\nAnn Lee\n\n\
+         ORIGINALARBEIT #h(1fr) Eingegangen: 3. Februar 2025\n\n*Zusammenfassung.* Kurz gesagt.\n\n= Eins\nText.");
+    let tex = byetex_export::write::write(&p, find("lncs").unwrap()).tex;
+    for line in ["ORIGINALARBEIT", "Eingegangen 3. Februar 2025"] {
+        let line = format!("% From the original title page: {line}\n");
+        assert!(tex.contains(&line), "{line}{tex}");
+    }
 }

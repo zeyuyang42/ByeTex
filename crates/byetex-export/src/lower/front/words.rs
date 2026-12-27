@@ -2,7 +2,7 @@
 //! few neighbours; and how names, dates, affiliations and addresses look.
 
 use super::text::{squeeze, tokens};
-use crate::ir::{Affiliation, Stage};
+use crate::ir::{Affiliation, Stage, Step};
 
 /// Role of a template argument or of a run-in heading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -690,20 +690,25 @@ pub const STAGES: &[(&str, Stage)] = &[
 
 /// `Received 3 June 2025; accepted 14 August 2025`, taken apart, and the few
 /// words that may stand before it.
-pub fn history(line: &str) -> Option<(String, Vec<(Stage, String)>)> {
+pub fn history(line: &str) -> Option<(String, Vec<Step>)> {
     if tokens(line).len() > 30 {
         return None;
     }
     let mut before = String::new();
-    let mut found: Vec<(Stage, String)> = Vec::new();
+    let mut found: Vec<Step> = Vec::new();
     for word in line.split_whitespace() {
         let bare = word.trim_matches(|c: char| !c.is_alphanumeric());
         let bare = bare.to_lowercase();
         if let Some((_, stage)) = STAGES.iter().find(|(w, _)| *w == bare) {
-            found.push((*stage, String::new()));
+            let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+            found.push(Step {
+                stage: *stage,
+                word: super::data::capital(word),
+                date: String::new(),
+            });
             continue;
         }
-        let slot = found.last_mut().map_or(&mut before, |(_, date)| date);
+        let slot = found.last_mut().map_or(&mut before, |step| &mut step.date);
         // `on 3 June`, `am 3. Juni`
         let small = ["on", "am", "le", "el", "il", "em", "and", "und", "et", "y"];
         if small.contains(&bare.as_str()) || bare.is_empty() {
@@ -715,10 +720,10 @@ pub fn history(line: &str) -> Option<(String, Vec<(Stage, String)>)> {
         slot.push_str(word);
     }
     let marks = |c: char| c.is_whitespace() || ":;,.()[]/·|–—-".contains(c);
-    for (_, date) in &mut found {
-        *date = date.trim_matches(marks).to_string();
+    for step in &mut found {
+        step.date = step.date.trim_matches(marks).to_string();
     }
-    let all = !found.is_empty() && found.iter().all(|(_, d)| date(d).is_some());
+    let all = !found.is_empty() && found.iter().all(|s| date(&s.date).is_some());
     let before = before.trim_matches(marks).to_string();
     (all && tokens(&before).len() <= 3).then_some((before, found))
 }
@@ -1308,7 +1313,7 @@ mod tests {
             history(line).map(|(before, found)| {
                 let found: Vec<String> = found
                     .iter()
-                    .map(|(stage, date)| format!("{stage:?} {date}"))
+                    .map(|s| format!("{:?} {}", s.stage, s.date))
                     .collect();
                 (before, found.join("|"))
             })

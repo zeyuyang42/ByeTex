@@ -63,7 +63,7 @@ pub struct Front {
     /// Title-page text whose role we could not tell. Printed, never dropped.
     pub unplaced: Vec<Inlines>,
     /// When the journal received, revised or accepted the paper.
-    pub history: Vec<(Stage, String)>,
+    pub history: Vec<Step>,
     /// What only the old layout needed, such as `Submission #142`. Kept as a
     /// comment.
     pub asides: Vec<String>,
@@ -71,7 +71,16 @@ pub struct Front {
     pub event: Option<Event>,
 }
 
-/// A step on a paper's way to print.
+/// `Received 3 June 2025`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    pub stage: Stage,
+    /// The paper's own word for it, such as `Eingegangen`.
+    pub word: String,
+    pub date: String,
+}
+
+/// A stage on a paper's way to print.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
     Received,

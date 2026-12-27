@@ -594,8 +594,8 @@ fn front_texts(front: &ir::Front) -> Vec<Vec<String>> {
             .map(|a| tokens(&people::describe(a))),
     );
     out.extend(front.asides.iter().map(|a| tokens(a)));
-    for (_, date) in &front.history {
-        out.push(tokens(date));
+    for step in &front.history {
+        out.push(tokens(&step.date));
         out.extend(words::STAGES.iter().map(|(w, _)| vec![w.to_string()]));
     }
     out.extend(front.abstract_.iter().map(text::block_words));

@@ -121,7 +121,7 @@ fn received(w: &mut Writer) -> Vec<String> {
     }
     let steps: Vec<String> = steps
         .iter()
-        .map(|(stage, date)| format!("{} {date}", format!("{stage:?}").to_lowercase()))
+        .map(|s| format!("{} {}", format!("{:?}", s.stage).to_lowercase(), s.date))
         .collect();
     vec![w.text(&format!("Manuscript {}.", steps.join("; ")))]
 }

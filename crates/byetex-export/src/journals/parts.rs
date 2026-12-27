@@ -790,9 +790,9 @@ pub fn history(w: &mut Writer) -> String {
     use crate::ir::Stage;
     let steps = &w.paper.front.history;
     let mut out = String::new();
-    for (stage, date) in steps {
-        let date = w.text(date);
-        out.push_str(&match (w.journal.class, stage) {
+    for step in steps {
+        let date = w.text(&step.date);
+        out.push_str(&match (w.journal.class, step.stage) {
             ("acmart", Stage::Received) => format!("\\received{{{date}}}\n"),
             ("acmart", Stage::Revised) => format!("\\received[revised]{{{date}}}\n"),
             ("acmart", Stage::Accepted) => format!("\\received[accepted]{{{date}}}\n"),
@@ -813,9 +813,9 @@ pub fn old_text(w: &mut Writer, printed: &str) -> String {
     if printed.contains("\\acmSubmissionID{") {
         lines.retain(|l| words::submission(l).is_none());
     }
-    for (stage, date) in &front.history {
-        if !printed.contains(&w.text(date)) {
-            lines.push(format!("{stage:?} {date}"));
+    for step in &front.history {
+        if !printed.contains(&w.text(&step.date)) {
+            lines.push(format!("{} {}", step.word, step.date));
         }
     }
     for author in &front.authors {

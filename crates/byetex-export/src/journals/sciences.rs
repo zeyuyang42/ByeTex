@@ -292,7 +292,7 @@ fn mnras(w: &mut Writer) -> String {
         // `Accepted XXX. Received YYY`, as the class asks for it.
         let mut steps = front.history.clone();
         steps.reverse();
-        let steps = steps.iter().map(|(stage, d)| format!("{stage:?} {d}"));
+        let steps = steps.iter().map(|s| format!("{:?} {}", s.stage, s.date));
         date = w.text(&steps.collect::<Vec<_>>().join(". "));
     }
     let todo = if date.trim().is_empty() {
