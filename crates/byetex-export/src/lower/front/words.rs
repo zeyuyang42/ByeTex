@@ -1581,7 +1581,9 @@ pub fn is_name(text: &str) -> bool {
     let text = match text.split_once(" (").or(text.split_once('（')) {
         Some((name, other)) if text.ends_with([')', '）']) => {
             let other = other.trim_end_matches([')', '）']);
-            if !other.chars().all(|c| c.is_alphabetic() || " .-'’\u{ad}".contains(c)) {
+            if !other.chars().all(|c| c.is_alphabetic() || " .-'’\u{ad}".contains(c))
+                || is_place(other)
+            {
                 return false;
             }
             name.trim()
