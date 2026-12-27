@@ -226,8 +226,18 @@ impl Layout {
                 .then(|| self.place(start, *cursor))
                 .flatten()
         })?;
+        let spot = self.look(found.clone())?;
+        // The running head may have the title, too, in small type.
+        if spot.size < self.usual && spot.page == 0 && all.len() >= 8 {
+            let again = self.place(&all, found.end).filter(|a| a.start >= found.end);
+            let again = again.and_then(|a| Some((a.end, self.look(a)?)));
+            if let Some((end, large)) = again.filter(|(_, l)| l.page == 0 && l.size > self.usual) {
+                *cursor = end;
+                return Some(large);
+            }
+        }
         *cursor = found.end;
-        self.look(found)
+        Some(spot)
     }
 
     fn look(&self, found: Range<usize>) -> Option<Spot> {

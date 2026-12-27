@@ -299,7 +299,9 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
     // `Student paper for the course Statics II, supervised by Eve Fox`.
     if let Some(first) = tags[..start].iter().position(|t| *t == Tag::Abstract) {
         let headed = (first..start).find(|&i| tags[i] == Tag::Abstract && opens(&items[i]));
-        let run = headed.map_or(first..first, |end| first..end);
+        let below = |i: &usize| tags[*i] == Tag::Abstract && !opens(&items[*i]);
+        let end = first + (first..start).take_while(below).count();
+        let run = headed.map_or(first..first, |_| first..end);
         let words: usize = run.clone().map(|i| looks[i].count).sum();
         let plain = run
             .clone()
@@ -343,6 +345,8 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
         }
     }
 
+    one_title(items, &mut tags[..start]);
+    small_print(items, &looks, &mut tags[..start]);
     let above = titles_above(items, &mut tags, start);
     let mut other_title = Inlines::new();
     let title: Vec<usize> = first_run(&tags, items, Tag::Title);
@@ -442,6 +446,50 @@ fn contact_lines(items: &[Item], looks: &[tags::Look]) -> Vec<bool> {
         }
     }
     out
+}
+
+/// Sentences in smaller type somewhere below the abstract are none of it.
+fn small_print(items: &[Item], looks: &[tags::Look], tags: &mut [Tag]) {
+    let size = |i: usize| items[i].line().map_or(0.0, |l| l.size);
+    let Some(first) = tags.iter().position(|t| *t == Tag::Abstract) else {
+        return;
+    };
+    let run = tags[first..].iter().take_while(|t| **t == Tag::Abstract);
+    let end = first + run.count();
+    let large = (first..end).map(size).fold(0.0, f64::max);
+    let mut at = end;
+    while at < tags.len() {
+        let alone = tags[at] == Tag::Abstract && looks[at].lead.is_none() && !looks[at].part;
+        let opened = tags[at - 1] == Tag::Abstract;
+        if alone && !opened && size(at) > 0.0 && size(at) < large - 0.3 {
+            tags[at] = Tag::Label;
+        }
+        at += 1;
+    }
+}
+
+/// The name of the journal over a page may look like a title until the real
+/// one comes: the largest is it.
+fn one_title(items: &[Item], tags: &mut [Tag]) {
+    let mut runs: Vec<Vec<usize>> = Vec::new();
+    let mut last = None;
+    for at in (0..tags.len()).filter(|&i| tags[i] == Tag::Title && items[i].line().is_some()) {
+        let on = last.is_some_and(|l: usize| tags[l..at].iter().all(|t| *t == Tag::Title));
+        match runs.last_mut().filter(|_| on) {
+            Some(run) => run.push(at),
+            None => runs.push(vec![at]),
+        }
+        last = Some(at);
+    }
+    let size = |run: &Vec<usize>| items[run[0]].line().map_or(0.0, |l| l.size);
+    let first = runs.first().map_or(0.0, size);
+    let best = runs.iter().map(size).fold(0.0, f64::max);
+    if best <= first * 1.15 {
+        return;
+    }
+    for run in runs.iter().take_while(|r| size(r) < best) {
+        run.iter().for_each(|&i| tags[i] = Tag::Label);
+    }
 }
 
 /// Lines from the first with this role to the end of its run.
@@ -1345,6 +1393,9 @@ fn place(
             line = rest.to_string();
         }
     }
+    if group.who.len() == 1 && works_at(people, &group.who, &line) {
+        return true;
+    }
     // `J. Doe is with X University`, as IEEE authors write it.
     if let Some((names, place)) = words::is_with(&line) {
         let a = people.affiliation(words::affiliation(place), Vec::new());
@@ -1398,6 +1449,16 @@ fn place(
         });
     }
     true
+}
+
+/// A sentence about one author: his place out of it, the whole as a note.
+fn works_at(people: &mut People, who: &Range<usize>, line: &str) -> bool {
+    let Some(place) = words::works_at(line) else {
+        return false;
+    };
+    let a = people.affiliation(words::affiliation(&place), Vec::new());
+    people.groups.push((who.clone(), a));
+    page::note(people, who, line)
 }
 
 /// A line with an e-mail, an ORCID or who to write to.
@@ -1470,6 +1531,29 @@ fn reach(
             return !corr || tokens(bare).len() <= 9;
         }
     }
+    let mut bare = bare.to_string();
+    if who.len() == 1 && !corr && words::is_place(&bare) {
+        if works_at(people, who, &bare) {
+            mails.push(Mails {
+                who: who.clone(),
+                list: found,
+            });
+            return true;
+        }
+        // `Assistant Professor, North College, Oslo, ORCID: 0000-…`
+        if let Some(id) = words::orcid(&bare) {
+            bare = bare.replace(&id, "").replace("https://orcid.org/", "");
+        }
+        let parts = bare.split(", ").map(str::trim);
+        let mut parts: Vec<&str> = parts
+            .filter(|p| p.contains(char::is_alphanumeric) && !people::only_filler(p))
+            .collect();
+        if parts.len() > 1 && words::is_post(parts[0]) && !words::is_place(parts[0]) {
+            page::note(people, who, parts.remove(0));
+        }
+        bare = parts.join(", ");
+    }
+    let bare = bare.as_str();
     let place = words::is_place(bare) && !corr && who.len() == 1;
     mails.push(Mails {
         who: who.clone(),

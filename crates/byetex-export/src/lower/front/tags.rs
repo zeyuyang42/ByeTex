@@ -317,7 +317,15 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
             }
         })
         .collect();
+    // `& Dai` goes on with the list.
+    for look in looks.iter_mut().filter(|l| l.count <= 4) {
+        let joins = ["& ", "and ", "und ", "et "].iter().any(|w| look.text.starts_with(w));
+        if joins && look.names > 0.3 {
+            look.names = look.names.max(0.95);
+        }
+    }
     beside(items, &mut looks);
+    roads(items, &mut looks);
     initials(&mut looks);
     looks
 }
@@ -348,6 +356,25 @@ fn initials(looks: &mut [Look]) {
             look.signed = true;
         } else if shouts(look) && !look.known_names && !look.marked && !look.byline {
             look.names = 0.0;
+        }
+    }
+}
+
+/// `Kisumu Road` below `The Old Brewery` is nobody.
+fn roads(items: &[Item], looks: &mut [Look]) {
+    const KINDS: &[&str] = &[
+        "road", "street", "avenue", "lane", "drive", "square", "court", "way", "boulevard",
+        "terrace", "crescent", "highway", "park", "hill", "gate",
+    ];
+    for at in 1..items.len() {
+        let above = &looks[at - 1];
+        let near = items[at].par == items[at - 1].par;
+        let lodged = above.place || above.street || above.country;
+        let last = tokens(&looks[at].text).pop().unwrap_or_default();
+        let look = &looks[at];
+        if near && lodged && look.count <= 4 && !look.marked && KINDS.contains(&last.as_str()) {
+            looks[at].names = 0.0;
+            looks[at].street = true;
         }
     }
 }
@@ -698,6 +725,7 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 + flag(look.byline && words < 45.0, 8.0)
                 - flag(look.talk, 9.0)
                 + flag(look.mail && !look.only_mail && look.names > 0.9, 4.0)
+                + flag(look.orcid && !look.only_mail && look.names > 0.9, 6.0)
                 - flag(look.post, 4.0)
                 - flag(look.place && look.names < 1.0 && !look.byline, 1.5)
                 - flag(look.country && !look.byline, 1.5)
@@ -922,7 +950,10 @@ fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 
             -9.0
         }
         (Title, Title) => {
-            if same_look {
+            // A rule parts the title from what follows.
+            if a.line().is_none() && b.line().is_some() {
+                -4.0
+            } else if same_look {
                 2.0
             } else {
                 -8.0

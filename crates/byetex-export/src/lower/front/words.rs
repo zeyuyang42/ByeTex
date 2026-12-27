@@ -529,6 +529,7 @@ const LEADS: &[(Lead, &[&str])] = &[
             "keyword",
             "key-words",
             "index terms",
+            "index words",
             "index-terms",
             "keywords and phrases",
             "key words and phrases",
@@ -2009,6 +2010,9 @@ pub fn is_post(text: &str) -> bool {
     const POSTS: &[&str] = &[
         "professor",
         "professorin",
+        "üyesi",
+        "gör",
+        "görevlisi",
         "profesor",
         "profesora",
         "professeur",
@@ -2946,6 +2950,39 @@ pub fn is_with(text: &str) -> Option<(&str, &str)> {
     (is_place(place) && names.len() < 200).then_some((names, place))
 }
 
+/// `is a botanist at the Wetland Trust and gardens badly`: the place in a
+/// sentence about somebody.
+pub fn works_at(text: &str) -> Option<String> {
+    let verb = text.split_whitespace().next()?;
+    const VERBS: &[&str] = &[
+        "is", "was", "are", "teaches", "works", "studies", "leads", "directs", "holds", "runs",
+        "researches", "writes",
+    ];
+    if !VERBS.contains(&verb) {
+        return None;
+    }
+    let (_, place) = [" at the ", " at ", " in the ", " of the "]
+        .iter()
+        .find_map(|w| text.split_once(w))?;
+    let mut out: Vec<&str> = Vec::new();
+    for word in place.split_whitespace() {
+        let small = ["of", "for", "the", "and", "de", "la", "der", "für", "in"].contains(&word);
+        if !small && !word.starts_with(char::is_uppercase) {
+            break;
+        }
+        out.push(word);
+        if word.ends_with(['.', ';']) {
+            break;
+        }
+    }
+    while out.last().is_some_and(|w| w.starts_with(char::is_lowercase)) {
+        out.pop();
+    }
+    let place = out.join(" ");
+    let place = place.trim_end_matches(['.', ',', ';']).to_string();
+    is_place(&place).then_some(place)
+}
+
 /// Whether a list of names, possibly shortened to `J. Doe`, has this person.
 pub fn mentions(names: &str, person: &str) -> bool {
     let all = [
@@ -3177,16 +3214,36 @@ pub fn emails(text: &str) -> (Vec<String>, String) {
             }
         }
         let mut end = i + 1;
+        let spaced = chars.get(end) == Some(&' ') && i > 0 && chars[i - 1] == ' ';
+        let begin = end + usize::from(spaced);
+        end = begin;
         while end < chars.len() && host(chars[end]) {
             end += 1;
         }
-        while end > i + 1 && matches!(chars[end - 1], '.' | '-') {
+        while end > begin && matches!(chars[end - 1], '.' | '-') {
             end -= 1;
         }
-        let domain: String = chars[i + 1..end].iter().collect();
+        let domain: String = chars[begin..end].iter().collect();
         let mut start = i;
         let mut names = Vec::new();
-        if start > kept && matches!(chars[start - 1], '}' | ']' | ')') {
+        // `ann.bee | c.dee @ x.org`
+        let gap = start > kept + 1 && chars[start - 1] == ' ' && !domain.is_empty();
+        let shared: Vec<String> = match gap || start > kept && local(chars[start - 1]) {
+            true => {
+                let list: String = chars[kept..start].iter().collect();
+                let list: Vec<&str> = list.split('|').map(str::trim).collect();
+                let fits = |p: &&str| !p.is_empty() && p.chars().all(local);
+                match list.len() > 1 && list.iter().all(fits) {
+                    true => list.into_iter().map(str::to_string).collect(),
+                    false => Vec::new(),
+                }
+            }
+            false => Vec::new(),
+        };
+        if !shared.is_empty() {
+            names = shared;
+            start = kept;
+        } else if start > kept && matches!(chars[start - 1], '}' | ']' | ')') {
             let open = match chars[start - 1] {
                 '}' => '{',
                 ']' => '[',
@@ -3209,6 +3266,14 @@ pub fn emails(text: &str) -> (Vec<String>, String) {
             if start < i {
                 names.push(chars[start..i].iter().collect());
             }
+        }
+        // `ann.bee @ x.org`
+        if names.is_empty() && spaced {
+            while start > kept && (local(chars[start - 1]) || start == i) {
+                start -= 1;
+            }
+            let name: String = chars[start..i].iter().collect();
+            names.extend(Some(name.trim().to_string()).filter(|n| n.len() > 1));
         }
         if names.is_empty() || !domain.contains('.') {
             i += 1;

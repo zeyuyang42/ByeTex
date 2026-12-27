@@ -871,7 +871,17 @@ fn cut(body: &[Inline], out: &mut Vec<Piece>) {
                     [Inline::Math(tex)] => math_mark(tex),
                     _ => text::plain(b),
                 };
+                let id = words::orcid(&mark);
                 match b.iter().find(|i| matches!(i, Inline::Footnote { .. })) {
+                    // `[0000-0002-…]` behind the name, as in LNCS.
+                    None if id.is_some() => {
+                        let id = id.unwrap_or_default();
+                        let more = mark.replace(&id, "").replace(['[', ']', '(', ')'], "");
+                        if !squeeze(&more).is_empty() {
+                            out.push(Piece::Mark(more));
+                        }
+                        out.push(Piece::Orcid(id));
+                    }
                     Some(note) => cut(std::slice::from_ref(note), out),
                     None => out.push(Piece::Mark(mark)),
                 }
