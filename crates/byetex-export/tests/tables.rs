@@ -188,3 +188,14 @@ fn long_headings_break_before_a_table_takes_the_page() {
     );
     lacks(&out, &["{table*}", "adjustbox"]);
 }
+
+#[test]
+fn any_block_can_stand_in_a_cell() {
+    let out = run(
+        "#figure(table(columns: 3, [#table(columns: 2, [n], [m])], \
+         [#figure(rect[in cell], caption: [Inner.])], [#table(columns: 1, [k])], \
+         [- a\n- b], [/ T: term], [#block(stroke: 1pt)[boxed]], \
+         [#quote(block: true)[said]], [```\ncode\n```], [$ x = y $]), caption: [Odd.])",
+    );
+    has(&out, &["n & m", "Inner.", "term", "boxed", "said", "x = y"]);
+}

@@ -132,16 +132,40 @@ pub fn cell(body: &[Block]) -> (f64, bool) {
                 .fold(0.0, f64::max),
             false,
         ),
+        [one] => (inside(one), true),
         many => (
             many.iter()
-                .map(|b| match b {
-                    Block::List(l) => {
-                        l.items.iter().map(|i| cell(&i.body).0).fold(0.0, f64::max) + 2.0
-                    }
-                    other => cell(std::slice::from_ref(other)).0,
-                })
+                .map(|b| cell(std::slice::from_ref(b)).0)
                 .fold(0.0, f64::max),
             true,
         ),
+    }
+}
+
+/// How wide a block made of other blocks would like to be.
+fn inside(block: &Block) -> f64 {
+    let widest = |bodies: &mut dyn Iterator<Item = &[Block]>| {
+        bodies.map(|body| cell(body).0).fold(0.0, f64::max)
+    };
+    match block {
+        Block::List(list) => widest(&mut list.items.iter().map(|i| i.body.as_slice())) + 2.0,
+        Block::Terms(terms) => terms
+            .iter()
+            .map(|(term, body)| inlines(term) + 1.0 + cell(body).0)
+            .fold(0.0, f64::max),
+        Block::Quote { body, .. } | Block::Boxed(body) => cell(body).0,
+        Block::Figure(figure) => cell(&figure.body).0,
+        Block::Theorem(theorem) => cell(&theorem.body).0,
+        Block::Table(table) => {
+            let mut columns = vec![0.0_f64; table.columns.len()];
+            for part in table.rows.iter().flat_map(|r| &r.cells) {
+                if let Some(width) = columns.get_mut(part.x) {
+                    *width = width.max(cell(&part.body).0 + 1.2);
+                }
+            }
+            columns.iter().sum()
+        }
+        Block::Heading { body, .. } => inlines(body),
+        _ => 8.0,
     }
 }
