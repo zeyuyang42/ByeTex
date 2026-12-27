@@ -67,13 +67,18 @@ fn aiaa(w: &mut Writer) -> String {
     let mut notes =
         parts::thanks_behind(w, parts::Say::ALL, before, "\\textsuperscript{,}").into_iter();
     for group in parts::groups(&front.authors) {
+        let mut used = 0;
         let names: Vec<String> = group
             .iter()
             .map(|a| {
+                let long = a.name.chars().count() + 2;
+                let next = used > 0 && used + long > 75;
+                used = if next { long } else { used + long };
+                let gap = if next { "\\\\\n  " } else { "" };
                 let thanks = notes.next().unwrap_or_default();
                 // The command would swallow the space after it.
                 let end = if thanks.is_empty() { "" } else { "{}" };
-                format!("{}{thanks}{end}", w.name(&a.name))
+                format!("{gap}{}{thanks}{end}", w.name(&a.name))
             })
             .collect();
         let mut block = parts::enumerate(w, &names);
