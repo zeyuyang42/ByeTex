@@ -5646,6 +5646,7 @@ impl<'a> Emitter<'a> {
         }
         if let Some(typst) = lookup_math_symbol(n) {
             self.push_math_symbol(typst);
+            self.emit_groups_after_symbol(node);
             return node.end_byte();
         }
         // Single-arg wrapper commands: open(arg)close. `wrap_for_command_name`
