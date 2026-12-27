@@ -19,7 +19,10 @@ impl Writer<'_> {
                 let ends = |b: &Block| {
                     matches!(
                         b,
-                        Block::Heading { .. } | Block::AppendixStart | Block::Bibliography { .. }
+                        Block::Heading { .. }
+                            | Block::AppendixStart
+                            | Block::Bibliography { .. }
+                            | Block::References(_)
                     )
                 };
                 let len = blocks[i + 1..].iter().position(ends);

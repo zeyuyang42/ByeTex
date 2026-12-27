@@ -683,7 +683,14 @@ fn with_breaks(text: &str) -> String {
     for word in text.split_inclusive([' ', '~', '\n']) {
         let long = word.trim_end().chars().count() >= 14;
         let strokes = word.matches('/').count();
-        let plain = !word.contains(['\\', '{', ':', '.']);
+        // Full stops are for numbers here: `Ru(0.8)/CoFeB(1.0)/MgO(1.1)`.
+        let number = |at: usize| word[..at].ends_with(|c: char| c.is_ascii_digit());
+        let plain = !word.contains(['\\', '{', ':'])
+            && word
+                .trim_end()
+                .trim_end_matches('.')
+                .match_indices('.')
+                .all(|(at, _)| number(at));
         if long && plain && strokes >= 2 {
             let head = word.trim_start_matches('/');
             out.push_str(&word[..word.len() - head.len()]);

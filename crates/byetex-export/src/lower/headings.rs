@@ -518,10 +518,7 @@ fn named_in(
         if foreign {
             continue;
         }
-        loop {
-            let Some(place) = named(&count) else {
-                break;
-            };
+        while let Some(place) = named(&count) {
             out.push(Inline::Text(text[done..start].to_string()));
             out.push(place);
             done = start + len;

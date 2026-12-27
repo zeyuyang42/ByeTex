@@ -697,11 +697,15 @@ fn very_long_words_can_break() {
     );
     let tex = text(
         "ieee",
-        "The 2-phenylcyclopropanecarboxylic acid, a well-known one--this.",
+        "The 2-phenylcyclopropanecarboxylic acid, a well-known one--this. A stack Ta(5)/Ru(0.8)/MgO(1.1)/W(2), as on example.org/a/b/c/d/e/f.",
     );
     has(
         &tex,
-        &["2-\\hspace{0pt}phenylcyclopropanecarboxylic acid, a well-known one--this"],
+        &[
+            "2-\\hspace{0pt}phenylcyclopropanecarboxylic acid, a well-known one--this",
+            "Ta(5)/\\allowbreak Ru(0.8)/\\allowbreak MgO(1.1)/",
+            "example.org/a/b/c",
+        ],
     );
 }
 
@@ -1288,4 +1292,16 @@ fn a_section_sign_may_be_the_law() {
     has(&tex, &["§~\\ref{sec-2}", "§~\\ref{sec-1}"]);
     let tex = text("elsevier", &paper("By § 2 it is so, and § 1 BGB too."));
     has(&tex, &["By § 2 it is so, and § 1 BGB"]);
+}
+
+#[test]
+fn a_typed_list_ends_the_acknowledgements() {
+    let tex = text(
+        "prl",
+        "= One\nBy [1].\n= Acknowledgments\nThanks.\n= References\n[1] A. Author, 2001.\n\n[2] B. Author, 2002.",
+    );
+    has(
+        &tex,
+        &["\\end{acknowledgments}\n\n\\begin{thebibliography}"],
+    );
 }
