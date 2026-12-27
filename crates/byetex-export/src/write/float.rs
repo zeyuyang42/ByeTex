@@ -596,8 +596,9 @@ impl Writer<'_> {
         let mut all = Vec::new();
         algorithms(&self.paper.body, &mut all);
         if !all.iter().any(|a| shows(a)) && all.iter().any(|a| !hides(a).is_empty()) {
-            self.need_with("algpseudocode", "noend");
+            self.load_pseudocode("[noend]");
         } else {
+            self.load_pseudocode("");
             let ends: std::collections::BTreeSet<_> =
                 hides(algorithm).into_iter().map(end_command).collect();
             for end in ends {
@@ -605,6 +606,20 @@ impl Writer<'_> {
             }
         }
         out
+    }
+
+    fn load_pseudocode(&mut self, options: &str) {
+        if self.journal.class != "jmlr" {
+            self.need_with("algpseudocode", options.trim_matches(['[', ']']));
+            return;
+        }
+        // The class loads algorithm2e, which has these names for its own.
+        self.define(&format!(
+            "\\let\\For\\relax\\let\\ForAll\\relax\\let\\While\\relax\\let\\Loop\\relax\\let\\Repeat\\relax\n\
+             \\let\\Until\\relax\\let\\If\\relax\\let\\ElsIf\\relax\\let\\Else\\relax\\let\\Return\\relax\n\
+             \\let\\Procedure\\relax\\let\\Function\\relax\\let\\Require\\relax\\let\\Ensure\\relax\n\
+             \\usepackage{options}{{algpseudocode}}"
+        ));
     }
 
     fn steps(&mut self, algorithm: &Algorithm) -> String {
@@ -658,7 +673,6 @@ impl Writer<'_> {
     }
 
     pub(super) fn algorithm(&mut self, algorithm: &Algorithm, out: &mut String) {
-        self.need("algpseudocode");
         let (env, own) = self.algorithm_float();
         let line = if own { "\\hrule\\smallskip\n" } else { "" };
         let boxed = self.in_box || self.in_float || self.in_table || self.in_argument;
