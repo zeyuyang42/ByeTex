@@ -75,6 +75,8 @@ pub static JOURNALS: &[Journal] = &[
             section: word("Section", "Section"),
             equation: word("equation", "Equation"),
         },
+        // The class sets captions of figures and tables only.
+        setup: &["\\makeatletter\\let\\@makecaption\\SFB@makefigurecaption\\makeatother"],
         front: mnras,
         ..BASE
     },
