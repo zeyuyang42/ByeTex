@@ -197,6 +197,11 @@ impl Writer<'_> {
         if !journal.first.is_empty() {
             out.push_str(&format!("{}\n", journal.first));
         }
+        if journal.class == "ecca" && self.packages.contains_key("amssymb") {
+            self.setup.push(
+                "\\let\\hbar\\relax\\DeclareMathSymbol{\\hbar}{\\mathord}{AMSb}{\"7E} % lost between mathptmx and amssymb".into(),
+            );
+        }
         if journal.class == "aastex631" {
             // The class loads or defines some of what these packages do.
             for (package, line) in [

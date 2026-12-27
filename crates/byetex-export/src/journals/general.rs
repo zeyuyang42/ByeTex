@@ -78,7 +78,9 @@ pub static JOURNALS: &[Journal] = &[
             "wrapfig",
             "xcolor",
         ],
-        setup: &[OUP_DESCRIPTION],
+        first: OUP_DESCRIPTION,
+        // The class has an environment for appendices instead of the command.
+        appendix: "\\setcounter{section}{0}\\renewcommand{\\thesection}{\\Alph{section}}",
         words: FIGURE,
         front: oup,
         ..BASE
@@ -126,7 +128,14 @@ pub fn article(w: &mut Writer) -> String {
             .iter()
             .map(|a| w.name(&a.name) + &parts::thanks(w, a, parts::Say::ALL))
             .collect();
-        out.push_str(&format!("\\author{{{}}}\n", names.join(" \\and\n")));
+        out.push_str(&format!("\\author{{{}}}\n", {
+            // Its sidenotes do not work in the table that `\and` starts.
+            if w.journal.class == "tufte-handout" {
+                parts::enumerate(w, &names)
+            } else {
+                names.join(" \\and\n")
+            }
+        }));
     } else {
         w.need("authblk");
         let several = front.affiliations.len() > 1;
@@ -231,6 +240,8 @@ fn oup(w: &mut Writer) -> String {
     }
     // The class wants one, even an empty one.
     let body = parts::abstract_text(w).unwrap_or_default();
+    // The command takes no `\par`.
+    let body = body.replace("\n\n", "\n\\endgraf\n");
     out.push_str(&format!("\\abstract{{{body}}}\n"));
     out.push_str(&parts::keywords_command(w, ", "));
     out.push_str("\\maketitle\n\n");
