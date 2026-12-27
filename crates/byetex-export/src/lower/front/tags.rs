@@ -623,6 +623,8 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 - flag(words > 30.0, (words - 30.0) * 0.3)
                 - flag(look.known_names, 6.0)
                 - flag(look.signed, 5.0)
+                // The university over the title of a report.
+                - flag(look.place && size < 0.5 && words <= 6.0, 3.0)
                 - flag(look.names > 0.9 && size < 1.0 && look.mark.is_none(), 2.0)
                 - flag(look.marked, 10.0)
                 - flag(contact, 5.0)

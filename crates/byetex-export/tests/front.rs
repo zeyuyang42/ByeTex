@@ -1408,3 +1408,34 @@ fn symbols_from_maths_as_marks() {
     assert_eq!(homes(&p, 0), ["North Labs"]);
     assert_eq!(homes(&p, 1), ["South University"]);
 }
+
+#[test]
+fn a_report_under_the_name_of_its_house() {
+    let p = one("#align(center)[UNIVERSITY OF NORTH HARBOUR\\\nDepartment of Economics\\\nWorking Paper Series\n\n\
+         *THE PRICE OF WAITING*\n\nAnn Bee\\\nCid Dee\n\nJuly 2026\n\nAbstract]\n\nPatients pay with time.\n\n= One\nText.");
+    assert_eq!(words(&p.front.title), "THE PRICE OF WAITING");
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+}
+
+#[test]
+fn marks_in_brackets_and_with_colons() {
+    let p = one("#align(center)[#text(16pt)[*A Fine Title*]\n\n*Ann Bee*#super[(1)], *Cid Dee*#super[(2)]\n\n\
+         (1) North University, Oslo\\\n(2) South College, Lyon]\n\n*Abstract.* Short.\n\n= One\nText.");
+    assert_eq!(homes(&p, 0), ["North University, Oslo"]);
+    assert_eq!(homes(&p, 1), ["South College, Lyon"]);
+    let p = one("#text(16pt)[*A Fine Title*]\n\n*Ann Bee* #super[1] \\@annbee, *Cid Dee* #super[2]\n\n\
+         1: North University, 2: South College\n\n*Abstract.* Short.\n\n= One\nText.");
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+    assert_eq!(homes(&p, 0), ["North University"]);
+    assert_eq!(homes(&p, 1), ["South College"]);
+}
+
+#[test]
+fn whose_address_it_is_in_brackets() {
+    let p = one("#text(8pt)[_Article_] #text(18pt)[*Moss on Roofs in Two Countries*]\n\n*Ann Bee #super[1,\\*], Cid Dee #super[1]*\n\n\
+         #super[1] North University, Oslo, Norway; ann\\@north.org (A.B.); cid\\@north.org (C.D.)\\\n\\* Correspondence: ann\\@north.org\n\n\
+         *Abstract:* Short.\n\n= One\nText.");
+    assert_eq!(words(&p.front.title), "Moss on Roofs in Two Countries");
+    assert_eq!(homes(&p, 1), ["North University, Oslo, Norway"]);
+    assert_eq!(p.front.authors[1].email.as_deref(), Some("cid@north.org"));
+}

@@ -634,7 +634,7 @@ fn without_pronouns(name: &str) -> (String, Option<String>) {
 /// The marks in a superscript: `1,2`, `a, *`, `1*`.
 pub fn marks_of(text: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for part in text.split([',', ';', ' ', '\u{a0}']) {
+    for part in text.split([',', ';', ' ', '\u{a0}', '(', ')']) {
         let mut word = String::new();
         for c in part.chars() {
             if is_symbol_char(c) {
@@ -919,8 +919,15 @@ fn cut_text(text: &str, out: &mut Vec<Piece>) {
         }
         None => text,
     };
+    // `Ann Bee @annbee`
+    let handle = |w: &&str| w.len() > 2 && w.starts_with('@') && !w.contains('.');
+    let handles: Vec<&str> = text.split_whitespace().filter(handle).collect();
+    for word in &handles {
+        out.push(Piece::Note(vec![Block::Par(vec![Inline::Text(word.to_string())])]));
+    }
+    let kept = handles.iter().fold(text.clone(), |t, w| t.replace(w, ""));
     // Set apart by commas, semicolons, dots, gaps or the word `and`.
-    let mut text = format!(" {text} ");
+    let mut text = format!(" {kept} ");
     for word in ["and", "AND", "und", "UND", "et", "ET", "with", "&"] {
         text = text.replace(&format!(" {word} "), &format!(" {GAP} "));
     }

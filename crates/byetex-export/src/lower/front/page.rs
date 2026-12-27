@@ -457,7 +457,8 @@ fn by_size(line: Inlines, runs: &[Run]) -> Vec<Inlines> {
         }
         None
     });
-    let Some(head) = head.filter(|h| !has_math && h.split_whitespace().count() > 1) else {
+    let word = |h: &String| h.split_whitespace().count() > 1 || words::is_kind_of_text(h);
+    let Some(head) = head.filter(|h| !has_math && word(h)) else {
         return vec![line];
     };
     cut_behind(line, count(&head))
@@ -595,7 +596,14 @@ fn look(line: &str, runs: &[Run]) -> (f64, bool) {
 fn split_leads(line: Inlines) -> Vec<Inlines> {
     let mut parts: Vec<Inlines> = vec![Vec::new()];
     for inline in line {
+        // `*Keywords* sleep, snow    *Word count* 3204`
+        let apart = matches!(inline, Inline::Strong(_))
+            && parts.last().is_some_and(|p| {
+                p.iter().any(|i| matches!(i, Inline::Strong(b) if words::lead(&plain(b)).is_some()))
+                    && matches!(p.last(), Some(Inline::Text(t)) if t.trim_end_matches(' ').ends_with(text::GAP))
+            });
         let starts = match &inline {
+            _ if apart => true,
             Inline::Strong(b) | Inline::Emph(b) | Inline::SmallCaps(b) => {
                 let text = plain(b);
                 words::lead(&text).is_some()
@@ -810,7 +818,8 @@ pub fn without_head(body: &mut Inlines) {
     });
     let first = two.unwrap_or_else(|| bare.split(' ').next().unwrap_or_default());
     let next = line.trim_start()[first.len()..].trim_start();
-    if (two.is_some() || ["by", "von", "par", "por"].contains(&first.to_lowercase().as_str()))
+    let small = ["di", "de", "av", "af", "door", "przez", "od", "van"].contains(&first);
+    if (two.is_some() || small || ["by", "von", "par", "por"].contains(&first.to_lowercase().as_str()))
         && next.starts_with(char::is_uppercase)
     {
         text::trim_start(body, &[]);
@@ -1030,6 +1039,17 @@ fn typed_marks(text: &str) -> Inlines {
 /// `1. North University; 2. South College`, or all in brackets, with the
 /// numbers raised.
 fn counted(body: &Inlines) -> Option<Inlines> {
+    // `(1) North College`, whatever comes behind.
+    if let [Inline::Text(line), rest @ ..] = body.as_slice() {
+        let mark = line.trim_start().strip_prefix('(').and_then(|l| l.split_once(") "));
+        let fits = |m: &str| m.parse::<u8>().is_ok() || m.len() == 1 && m.contains(char::is_alphabetic);
+        if let Some((mark, place)) = mark.filter(|(m, p)| fits(m) && p.trim().len() > 2) {
+            let mut out = vec![Inline::Super(vec![Inline::Text(mark.to_string())])];
+            out.push(Inline::Text(place.to_string()));
+            out.extend(rest.iter().cloned());
+            return Some(out);
+        }
+    }
     let [Inline::Text(line)] = body.as_slice() else {
         return None;
     };
@@ -1044,7 +1064,7 @@ fn counted(body: &Inlines) -> Option<Inlines> {
     let mut rest = line;
     let mut next = 1;
     while let Some(after) = rest.strip_prefix(&next.to_string()) {
-        let after = after.trim_start_matches(['.', ')', ' ', '\u{a0}']);
+        let after = after.trim_start_matches(['.', ')', ':', ' ', '\u{a0}']);
         next += 1;
         // The next number comes behind a mark.
         let end = [';', ',', '.', '；']
@@ -1257,7 +1277,11 @@ pub fn without_empty(line: &str) -> String {
         Some((before, inside, after))
     }) {
         out.push_str(before);
-        if !people::only_filler(inside) {
+        // `(A.B.)` behind an address says whose it is.
+        let initials = inside.len() <= 12
+            && inside.contains('.')
+            && inside.chars().all(|c| c.is_uppercase() || matches!(c, '.' | '-' | ' ' | ','));
+        if !initials && !people::only_filler(inside) {
             out.push_str(&format!("({inside})"));
         }
         rest = after;
@@ -1336,7 +1360,7 @@ pub fn marked(
     // `² South College. Correspondence to: Ann Bee <ann@x.org>`
     let whole = squeeze(&plain(&part));
     let more = whole.match_indices(". ").map(|(at, _)| at).find(|&at| {
-        words::is_place(&whole[..at])
+        (words::is_place(&whole[..at]) || words::is_plain_talk(&whole[..at]) && whole[at..].contains('@'))
             && !words::says_corresponding(&whole[..at])
             && words::says_corresponding(&whole[at..])
     });

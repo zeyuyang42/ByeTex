@@ -1001,7 +1001,12 @@ pub fn write_to(people: &mut People, body: &Inlines, mails: &mut Vec<Mails>) -> 
     if who.len() != 1 || found.len() != 1 {
         mails.push(Mails::anybody(found));
     }
-    tokens(&rest).len() <= 4 * who.len().max(1)
+    let named: Vec<String> = who
+        .iter()
+        .flat_map(|&i| tokens(&people.persons[i].author.name))
+        .collect();
+    let more = tokens(&rest).into_iter().filter(|w| !named.contains(w) && w.chars().count() > 1);
+    more.count() <= 4 * who.len().max(1)
 }
 
 /// `first.last@x.org`, where everybody has to put in his own name.
