@@ -30,8 +30,8 @@ impl Extent {
     }
 
     /// Reach on the taller side of the axis.
-    pub fn reach(&self) -> f32 {
-        (self.up - AXIS).max(self.down + AXIS)
+    pub fn reach(&self, unit: f32) -> f32 {
+        (self.up - AXIS * unit).max(self.down + AXIS * unit)
     }
 }
 
@@ -68,6 +68,8 @@ pub enum Body {
         tex: String,
         before: bool,
         after: bool,
+        /// Stands alone on the line: a word, not a name.
+        prose: bool,
     },
     /// `\operatorname`; starred only where limits are at stake.
     Operator {
@@ -158,7 +160,8 @@ impl Item {
                 tex,
                 before,
                 after,
-            } => words(*look, plain, tex, *before, *after),
+                prose,
+            } => words(*look, plain, tex, (*before, *after), *prose),
             Body::Operator { tex, star } => {
                 format!("\\operatorname{}{{{tex}}}", if *star { "*" } else { "" })
             }
@@ -166,9 +169,16 @@ impl Item {
     }
 }
 
-fn words(look: TextLook, plain: &str, tex: &str, before: bool, after: bool) -> String {
-    let word =
-        !before && !after && !plain.is_empty() && plain.chars().all(|c| c.is_ascii_alphanumeric());
+fn words(
+    look: TextLook,
+    plain: &str,
+    tex: &str,
+    (before, after): (bool, bool),
+    prose: bool,
+) -> String {
+    let word = !(before || after || prose)
+        && !plain.is_empty()
+        && plain.chars().all(|c| c.is_ascii_alphanumeric());
     let command = match (word, look) {
         (_, TextLook { mono: true, .. }) if word => "\\mathtt",
         (true, TextLook { sans: true, .. }) => "\\mathsf",
@@ -222,6 +232,8 @@ pub struct Group {
     pub extent: Extent,
     /// Number of visible pieces.
     pub len: usize,
+    /// Starts with a sign that wants something on its left.
+    pub dangling: bool,
     /// The piece, when there is just one.
     pub only: Option<Box<Item>>,
     pub breaks: Vec<Break>,
@@ -230,6 +242,10 @@ pub struct Group {
 impl Group {
     /// As the argument of `_` or `^`.
     pub fn script(&self) -> String {
+        // `90^\circ`: the degree sign is raised already.
+        if self.tex == "{}^\\circ" {
+            return "\\circ".to_string();
+        }
         let mut chars = self.tex.chars();
         let single = matches!((chars.next(), chars.next()), (Some(c), None)
             if c.is_ascii_alphanumeric() || c == '*' || c == '+' || c == '-');
@@ -310,6 +326,11 @@ pub fn finish(raw: Vec<Raw>, env: Env) -> Group {
     let mut out = Group::default();
     let visible: Vec<&Item> = tokens.iter().filter_map(|t| t.raw.item()).collect();
     out.len = visible.len();
+    out.dangling = visible.first().is_some_and(|i| {
+        i.class == MathClass::Relation
+            || i.class == MathClass::Binary
+            || matches!(i.symbol, Some('+' | '−' | '-'))
+    });
     if let [one] = visible.as_slice() {
         if tokens.len() == 1 {
             out.only = Some(Box::new((*one).clone()));
@@ -423,7 +444,8 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
     let mut out: Vec<Token> = Vec::with_capacity(raw.len());
     let mut last: Option<usize> = None;
     let mut space = false;
-    for piece in raw {
+    let mut raw = raw.into_iter().peekable();
+    while let Some(piece) = raw.next() {
         match piece {
             Raw::Space => space = last.is_some(),
             Raw::Break | Raw::Align | Raw::Label(_) | Raw::Marker => {}
@@ -471,6 +493,12 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                 last = Some(out.len() - 1);
             }
             Raw::Item(mut item) => {
+                if let Body::Text { prose, .. } = &mut item.body {
+                    let called = raw.peek().and_then(Raw::item).is_some_and(|next| {
+                        next.class == MathClass::Opening || next.class == MathClass::Fence
+                    });
+                    *prose = item.size >= MathSize::Text && !called;
+                }
                 let prev = last.and_then(|i| out[i].raw.item());
                 // `+` and `-` are infix when something precedes them.
                 let after_operand = prev.is_some_and(|p| {
@@ -585,7 +613,7 @@ fn gap(l: MathClass, r: MathClass) -> f32 {
     }
 }
 
-/// `\mathbf{A}` followed by `\mathbf{B}` is `\mathbf{AB}`.
+/// `\mathrm{R}` followed by `\mathrm{E}` is `\mathrm{RE}`.
 fn merge(out: &mut [Token], item: &Item, space: bool) -> bool {
     let Some(Token {
         raw: Raw::Item(prev),
@@ -612,12 +640,8 @@ fn merge(out: &mut [Token], item: &Item, space: bool) -> bool {
     else {
         return false;
     };
-    let words = matches!(a, Alphabet::Rm | Alphabet::It | Alphabet::Sf | Alphabet::Tt);
-    if *a != *b
-        || *ab != *bb
-        || (*a == Alphabet::Default && !*ab)
-        || (words && space)
-        || item.scripts != (false, false)
+    // Letters that belong together stand together in the source.
+    if *a != *b || *ab != *bb || *a == Alphabet::Default || space || item.scripts != (false, false)
     {
         return false;
     }
@@ -629,10 +653,14 @@ fn merge(out: &mut [Token], item: &Item, space: bool) -> bool {
 
 /// A degree sign is a superscript of what it follows, and so is a stray prime.
 fn degree(out: &mut [Token], item: &Item) -> bool {
-    let degree = item.symbol == Some('°');
-    if !degree && item.primes == 0 {
+    let raised = match &item.body {
+        Body::Tex(tex) if item.symbol.is_some() => tex.strip_prefix("{}"),
+        _ => None,
+    };
+    if raised.is_none() && item.primes == 0 {
         return false;
     }
+    let low = raised.is_some_and(|r| r.starts_with('_'));
     let Some(Token {
         raw: Raw::Item(prev),
         ..
@@ -640,7 +668,7 @@ fn degree(out: &mut [Token], item: &Item) -> bool {
     else {
         return false;
     };
-    if prev.scripts.0
+    if (if low { prev.scripts.1 } else { prev.scripts.0 })
         || matches!(
             prev.rclass,
             MathClass::Relation | MathClass::Binary | MathClass::Opening | MathClass::Punctuation
@@ -650,13 +678,16 @@ fn degree(out: &mut [Token], item: &Item) -> bool {
         return false;
     }
     let mut tex = prev.tex();
-    if degree {
-        tex.push_str("^\\circ");
-    } else {
-        tex.push_str(&"'".repeat(item.primes));
+    match raised {
+        Some(raised) => tex.push_str(raised),
+        None => tex.push_str(&"'".repeat(item.primes)),
     }
     prev.body = Body::Tex(tex);
-    prev.scripts.0 = true;
+    if low {
+        prev.scripts.1 = true;
+    } else {
+        prev.scripts.0 = true;
+    }
     prev.symbol = None;
     prev.extent.width += 0.3;
     true
@@ -702,6 +733,10 @@ fn pretty(prev: &Item, item: &Item, space: bool) -> bool {
     let compact = item.size <= MathSize::Script;
     let (l, r) = (prev.rclass, item.class);
     let short = |i: &Item| matches!(&i.body, Body::Tex(t) if t.len() == 1);
+    let command = |i: &Item| matches!(&i.body, Body::Tex(t) if t.starts_with('\\') && t.len() > 2);
+    if r == Punctuation {
+        return false;
+    }
     if matches!(l, Relation | Binary) || matches!(r, Relation | Binary) {
         let sign = if matches!(r, Relation | Binary) {
             item
@@ -713,11 +748,23 @@ fn pretty(prev: &Item, item: &Item, space: bool) -> bool {
     if l == Punctuation {
         return !compact;
     }
-    if r == Punctuation || l == Opening || r == Closing {
+    if l == Opening {
+        return !compact && command(prev);
+    }
+    if r == Closing {
+        return !compact && command(item) && item.scripts == (false, false)
+            || matches!(&item.body, Body::Tex(t) if t.starts_with("\\r") && !compact);
+    }
+    if matches!(&prev.body, Body::Letters { alphabet: Alphabet::Rm, tex, .. } if tex == "d")
+        && !item.tex().starts_with('\\')
+    {
         return false;
     }
     if l == Large || r == Large {
         return !(l == Large && matches!(r, Opening | Fence));
+    }
+    if matches!(&item.body, Body::Tex(t) if t == "(" || t == "[") && !prev.spaced {
+        return false;
     }
     let plain = |i: &Item| {
         matches!(&i.body, Body::Tex(t) | Body::Letters { alphabet: Alphabet::Default, bold: false, tex: t }
@@ -741,6 +788,7 @@ fn write(out: &mut Group, token: &Token, compact: bool, depth: &mut usize) {
             out.extent.width += em;
         }
         Raw::Item(item) => {
+            let mut comma = false;
             if item.class == MathClass::Closing {
                 *depth = depth.saturating_sub(1);
             }
@@ -759,11 +807,21 @@ fn write(out: &mut Group, token: &Token, compact: bool, depth: &mut usize) {
                     });
                 }
             }
+            if item.class == MathClass::Punctuation && !compact && *depth == 0 {
+                comma = true;
+            }
             let after_skip = out.tex.ends_with("quad") || out.tex.ends_with("\\enspace");
             glue(&mut out.tex, &tex, token.space || after_skip);
             out.extent.beside(item.extent);
             if item.rclass == MathClass::Opening {
                 *depth += 1;
+            }
+            if comma {
+                out.breaks.push(Break {
+                    at: out.tex.len(),
+                    width: milli(out.extent.width),
+                    kind: BreakKind::Comma,
+                });
             }
         }
         _ => {}

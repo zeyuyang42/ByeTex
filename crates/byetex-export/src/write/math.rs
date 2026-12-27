@@ -438,8 +438,8 @@ fn broken_aligned(row: &EquationRow, limit: u32) -> Option<Vec<String>> {
     let mut out = Vec::new();
     for (i, (kind, line)) in lines.into_iter().enumerate() {
         out.push(match (i, kind) {
-            (0, _) => format!("{}& {line}", &row.tex[..point]),
-            (_, BreakKind::Relation) => format!("& {line}"),
+            (0, _) => format!("{}&{line}", &row.tex[..point]),
+            (_, BreakKind::Relation | BreakKind::Comma) => format!("&{line}"),
             _ => format!("&\\quad {line}"),
         });
     }
@@ -472,7 +472,7 @@ fn broken(row: &EquationRow, limit: u32) -> Option<Vec<String>> {
                 .enumerate()
                 .map(|(i, (kind, line))| match (i, kind) {
                     (0, _) => format!("{} &{line}", row.tex[..first.at].trim()),
-                    (_, BreakKind::Relation) => format!("&{line}"),
+                    (_, BreakKind::Relation | BreakKind::Comma) => format!("&{line}"),
                     _ => format!("&\\quad {line}"),
                 })
                 .collect()
@@ -481,7 +481,7 @@ fn broken(row: &EquationRow, limit: u32) -> Option<Vec<String>> {
             .into_iter()
             .enumerate()
             .map(|(i, (kind, line))| match (i, kind) {
-                (0, _) | (_, BreakKind::Clause) => format!("& {line}"),
+                (0, _) | (_, BreakKind::Clause | BreakKind::Comma) => format!("& {line}"),
                 _ => format!("&\\quad {line}"),
             })
             .collect(),
@@ -498,6 +498,27 @@ fn fold(
     breaks: &[Break],
     room: u32,
 ) -> Vec<(BreakKind, String)> {
+    let (lines, last) = fill(row, start, offset, breaks, room);
+    if last < room / 4 {
+        // A lone word on the last line: spread the text more evenly.
+        for part in [17, 14, 11] {
+            let (even, last) = fill(row, start, offset, breaks, room * part / 20);
+            if even.len() == lines.len() && last >= room / 4 {
+                return even;
+            }
+        }
+    }
+    lines
+}
+
+/// The lines, and the width of the last one.
+fn fill(
+    row: &EquationRow,
+    start: usize,
+    offset: u32,
+    breaks: &[Break],
+    room: u32,
+) -> (Vec<(BreakKind, String)>, u32) {
     let mut lines = Vec::new();
     let mut from = start;
     let mut done = offset;
@@ -514,6 +535,7 @@ fn fold(
         // Outer places first; if nothing fits, the nearest place after.
         let next = [
             BreakKind::Clause,
+            BreakKind::Comma,
             BreakKind::Relation,
             BreakKind::Binary,
             BreakKind::Inner,
@@ -537,7 +559,7 @@ fn fold(
             *line = unspaced(line).to_string();
         }
     }
-    lines
+    (lines, row.width.saturating_sub(done))
 }
 
 /// Without the wide space that set it apart on the line.

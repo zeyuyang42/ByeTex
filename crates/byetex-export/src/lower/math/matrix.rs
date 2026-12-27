@@ -90,12 +90,16 @@ fn extent(cells: &[Vec<Vec<Group>>], unit: f32) -> Extent {
 }
 
 fn lines(cells: &[Vec<Vec<Group>>]) -> Vec<String> {
+    // After an alignment point, `=` needs something to stand next to.
+    let text = |(i, g): (usize, &Group)| match i % 2 == 1 && g.dangling {
+        true => format!("{{}}{}", g.tex),
+        false => g.tex.clone(),
+    };
     cells
         .iter()
         .map(|row| {
             row.iter()
-                .flatten()
-                .map(|g| g.tex.as_str())
+                .flat_map(|cell| cell.iter().enumerate().map(text))
                 .collect::<Vec<_>>()
                 .join(" & ")
                 .trim_end()
@@ -340,6 +344,13 @@ pub fn cases(
         }
     }
     let columns = branches.iter().map(Vec::len).max().unwrap_or(1);
+    // `a &= b`: aligned at the sign, without a gap.
+    let equations = columns == 2
+        && cells.iter().flatten().any(|b| b.len() == 2)
+        && cells
+            .iter()
+            .flatten()
+            .all(|b| b.get(1).is_none_or(|g| g.dangling));
     let text: Vec<String> = branches
         .iter()
         .map(|b| b.join(" & ").trim_end().to_string())
@@ -351,7 +362,15 @@ pub fn cases(
     } else {
         (delim.open(), None)
     };
-    let tex = if open == Some('{') && columns <= 2 {
+    let tex = if equations {
+        let text: Vec<String> = text.iter().map(|t| t.replacen(" & ", " &", 1)).collect();
+        format!(
+            "\\left{} \\begin{{aligned}} {} \\end{{aligned}} \\right{}",
+            side(open),
+            rows(&text),
+            side(close)
+        )
+    } else if open == Some('{') && columns <= 2 {
         let body = text.join(" \\\\\n");
         format!("\\begin{{cases}}\n{body}\n\\end{{cases}}")
     } else {
