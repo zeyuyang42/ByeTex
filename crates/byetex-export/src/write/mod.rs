@@ -3,6 +3,7 @@
 mod block;
 mod float;
 mod inline;
+mod math;
 mod preamble;
 mod table;
 
@@ -29,6 +30,7 @@ pub struct Writer<'a> {
     /// How deep we are in lists, floats and the like.
     in_float: bool,
     in_table: bool,
+    equation_numbers: math::Numbering,
 }
 
 pub fn write(paper: &Paper, journal: &Journal) -> Export {
@@ -43,8 +45,10 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
         warnings: paper.warnings.clone(),
         in_float: false,
         in_table: false,
+        equation_numbers: Default::default(),
     };
     w.name_labels();
+    w.number_equations();
     let front = (journal.front)(&mut w);
     let body = w.blocks(&paper.body);
     let has_bib = paper
