@@ -285,10 +285,13 @@ impl Writer<'_> {
     }
 
     /// The word `Keywords` in the paper's language.
-    pub(crate) fn keywords_word(&self) -> &'static str {
+    pub(crate) fn keywords_word(&self) -> String {
+        if let (true, Some(own)) = (self.lang() != "en", &self.paper.front.wording.keywords) {
+            return own.clone();
+        }
         match self.lang() {
             "de" => "Schlagwörter",
-            "fr" => "Mots clés",
+            "fr" => "Mots-clés",
             "es" => "Palabras clave",
             "it" => "Parole chiave",
             "pt" => "Palavras-chave",
@@ -306,6 +309,7 @@ impl Writer<'_> {
             "ja" => "キーワード",
             _ => "Keywords",
         }
+        .to_string()
     }
 
     /// Whether the class sets some section titles in capitals.

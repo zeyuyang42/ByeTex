@@ -46,6 +46,7 @@ fn paper() -> Paper {
             date: text("3 May 1843"),
             thanks: vec![text("Paid by the Crown.")],
             unplaced: vec![text("MSC codes: 11A05"), text("Draft of a memoir")],
+            ..Default::default()
         },
         ..Default::default()
     }
@@ -99,7 +100,7 @@ fn every_journal_prints_everything_the_title_page_has() {
             "Now at home.",
             "On leave.",
             "ada.example.org",
-            "ontributed equally",
+            "Equal contribution",
         ] {
             if !tex.contains(needle) {
                 lost.push(format!("{}: {needle}", journal.id));
@@ -228,7 +229,7 @@ fn asce_theses_have_an_address() {
 fn ams_titles_can_have_accents() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("paper.typ");
-    let mut run = |title: &str| {
+    let run = |title: &str| {
         std::fs::write(
             &path,
             format!("#set document(title: [{title}])\n#title()\n= One\nText."),
@@ -242,4 +243,48 @@ fn ams_titles_can_have_accents() {
     };
     assert!(run("Le « corps »").contains("\\usepackage{textcase}"));
     assert!(!run("The body").contains("textcase"));
+}
+
+/// The paper of [`paper`] in French, with its own words.
+fn french() -> Paper {
+    let mut paper = paper();
+    paper.lang = "fr".into();
+    paper.front.wording = byetex_export::ir::Wording {
+        keywords: Some("Mots-clefs".into()),
+        corresponding: Some("Autrice correspondante".into()),
+        equal: Some("Contribution égale des deux.".into()),
+    };
+    paper
+}
+
+#[test]
+fn fixed_phrases_are_the_papers_own() {
+    let paper = french();
+    for journal in all() {
+        let tex = print(journal.id, &paper);
+        let head = tex.split("\\section").next().unwrap();
+        for english in ["is with", "are with", "Contributed", "Manuscript dated"] {
+            assert!(!head.contains(english), "{}: {english}\n{head}", journal.id);
+        }
+        // These classes print equal notes once, or with each name in one list.
+        let own_way = ["revtex4-2", "aastex631", "achemso", "quantumarticle"];
+        let times = if own_way.contains(&journal.class) {
+            2
+        } else {
+            1
+        };
+        assert_eq!(
+            head.matches("Contribution égale").count(),
+            times,
+            "{}:\n{head}",
+            journal.id
+        );
+        if head.contains("orresponding author") || head.contains("Contact author") {
+            panic!("{}: English\n{head}", journal.id);
+        }
+    }
+    for id in ["ieee", "acm-sigconf", "prb", "elsevier", "lncs"] {
+        let tex = print(id, &paper);
+        has(&tex, &["Autrice correspondante", "Mots-clefs"]);
+    }
 }

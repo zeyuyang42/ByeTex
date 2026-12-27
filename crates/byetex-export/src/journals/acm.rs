@@ -1,6 +1,7 @@
 //! acmart. The `nonacm` option leaves out everything only ACM can fill in
 //! (rights, DOI, conference), so the paper compiles before acceptance.
 
+use super::parts::Note;
 use super::{parts, word, Citations, Journal, Words, BASE};
 use crate::write::Writer;
 
@@ -107,11 +108,15 @@ fn front(w: &mut Writer) -> String {
         url: true,
         ..Default::default()
     };
-    for author in &front.authors {
+    let notes = parts::notes_behind(w, say, 0, false);
+    for (author, notes) in front.authors.iter().zip(notes) {
         let name = w.name(&author.name);
         out.push_str(&format!("\\author{{{}}}\n", name));
-        for note in parts::remarks(w, author, say) {
-            out.push_str(&format!("\\authornote{{{note}}}\n"));
+        for note in notes {
+            out.push_str(&match note {
+                Note::New(_, text) => format!("\\authornote{{{text}}}\n"),
+                Note::Again(n) => format!("\\authornotemark[{n}]\n"),
+            });
         }
         if let Some(orcid) = &author.orcid {
             out.push_str(&format!("\\orcid{{{}}}\n", w.text(orcid)));

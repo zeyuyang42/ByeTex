@@ -56,6 +56,18 @@ pub struct Front {
     pub thanks: Vec<Inlines>,
     /// Title-page text whose role we could not tell. Printed, never dropped.
     pub unplaced: Vec<Inlines>,
+    pub wording: Wording,
+}
+
+/// What the paper itself calls things on its title page, where it says so.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Wording {
+    /// The word before the keywords.
+    pub keywords: Option<String>,
+    /// `Autrice correspondante`.
+    pub corresponding: Option<String>,
+    /// The sentence about equal contributions.
+    pub equal: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]

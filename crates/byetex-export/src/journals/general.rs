@@ -122,11 +122,14 @@ pub fn article(w: &mut Writer) -> String {
     let title = parts::title(w);
     let funding = parts::funding_thanks(w);
     let mut out = format!("\\title{{{title}{funding}}}\n");
+    let before = front.thanks.len();
+    let notes = parts::thanks_behind(w, parts::Say::ALL, before, "\\textsuperscript{,}");
     if front.affiliations.is_empty() {
         let names: Vec<String> = front
             .authors
             .iter()
-            .map(|a| w.name(&a.name) + &parts::thanks(w, a, parts::Say::ALL))
+            .zip(notes)
+            .map(|(a, note)| w.name(&a.name) + &note)
             .collect();
         out.push_str(&format!("\\author{{{}}}\n", {
             // Its sidenotes do not work in the table that `\and` starts.
@@ -139,7 +142,7 @@ pub fn article(w: &mut Writer) -> String {
     } else {
         w.need("authblk");
         let several = front.affiliations.len() > 1;
-        for author in &front.authors {
+        for (author, note) in front.authors.iter().zip(notes) {
             let marks = parts::marks(author);
             let marks = if marks.is_empty() || !several {
                 String::new()
@@ -147,7 +150,6 @@ pub fn article(w: &mut Writer) -> String {
                 format!("[{marks}]")
             };
             let name = w.name(&author.name);
-            let note = parts::thanks(w, author, parts::Say::ALL);
             out.push_str(&format!("\\author{marks}{{{name}{note}}}\n"));
         }
         for i in 0..front.affiliations.len() {
@@ -176,6 +178,11 @@ fn oup(w: &mut Writer) -> String {
     let short = parts::short_title(w, 50).map_or(String::new(), |s| format!("[{s}]"));
     out.push_str(&format!("\\title{short}{{{}}}\n", parts::title(w)));
     let mut notes = parts::notes(w);
+    let say = parts::Say {
+        corresponding: false,
+        ..parts::Say::ALL
+    };
+    notes.extend(parts::all_named_notes(w, say));
     for author in &front.authors {
         let mut marks = parts::marks(author);
         if author.corresponding {
@@ -191,17 +198,6 @@ fn oup(w: &mut Writer) -> String {
         };
         let name = w.name(&author.name);
         out.push_str(&format!("\\author{marks}{{{name}}}\n"));
-        let say = parts::Say {
-            orcid: true,
-            url: true,
-            email: !author.corresponding,
-            corresponding: false,
-        };
-        let rest = parts::remarks(w, author, say);
-        if !rest.is_empty() {
-            let name = w.text(&parts::initials(&author.name));
-            notes.push(format!("{name}: {}", rest.join(" ")));
-        }
     }
     let short = parts::short_authors(w);
     out.push_str(&format!("\\authormark{{{short}}}\n"));
@@ -233,8 +229,9 @@ fn oup(w: &mut Writer) -> String {
         .map(|m| format!("\\href{{mailto:{}}}{{{}}}", crate::tex::url(m), w.text(m)))
         .collect();
     if front.authors.iter().any(|a| a.corresponding) {
+        let word = parts::corresponding(w);
         out.push_str(&format!(
-            "\\corresp[$\\ast$]{{Corresponding author. {}}}\n",
+            "\\corresp[$\\ast$]{{{word}. {}}}\n",
             mails.join(", ")
         ));
     }
@@ -259,6 +256,11 @@ fn tugboat(w: &mut Writer) -> String {
     let mut out = String::new();
     out.push_str(&format!("\\title{short}{{{}}}\n", parts::title(w)));
     let mut notes = parts::notes(w);
+    let say = parts::Say {
+        corresponding: true,
+        ..Default::default()
+    };
+    notes.extend(parts::all_named_notes(w, say));
     for author in &front.authors {
         out.push_str(&format!("\\author{{{}}}\n", w.name(&author.name)));
         let mut lines = Vec::new();
@@ -278,15 +280,6 @@ fn tugboat(w: &mut Writer) -> String {
         }
         if let Some(orcid) = &author.orcid {
             out.push_str(&format!("\\ORCID{{{}}}\n", w.text(orcid)));
-        }
-        let say = parts::Say {
-            corresponding: true,
-            ..Default::default()
-        };
-        let rest = parts::remarks(w, author, say);
-        if !rest.is_empty() {
-            let name = w.text(&parts::initials(&author.name));
-            notes.push(format!("{name}: {}", rest.join(" ")));
         }
     }
     out.push_str("\\maketitle\n\n");

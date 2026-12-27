@@ -164,28 +164,26 @@ fn apa(w: &mut Writer) -> String {
     }
     top.push_str(&parts::keywords_command(w, ", "));
     let mut notes = Vec::new();
+    let own = front.wording.corresponding.is_some() || w.lang() != "en";
     for author in &front.authors {
         let name = w.name(&author.name);
         if let Some(orcid) = &author.orcid {
             notes.push(format!("\\addORCIDlink{{{name}}}{{{}}}", w.text(orcid)));
         }
-        if author.corresponding && author.note.is_none() {
+        if author.corresponding && !own {
             let mail = author.email.as_deref();
             let mail = mail.map_or(String::new(), |m| format!(" E-mail: {}", w.text(m)));
             notes.push(format!(
                 "Correspondence concerning this article should be addressed to {name}.{mail}"
             ));
-        } else {
-            let say = parts::Say {
-                orcid: false,
-                ..parts::Say::ALL
-            };
-            let rest = parts::remarks(w, author, say);
-            if !rest.is_empty() {
-                notes.push(format!("{name}: {}", rest.join(" ")));
-            }
         }
     }
+    let say = parts::Say {
+        orcid: false,
+        corresponding: own,
+        ..parts::Say::ALL
+    };
+    notes.extend(parts::all_named_notes(w, say));
     notes.extend(parts::notes(w));
     if !notes.is_empty() {
         top.push_str(&format!("\\authornote{{{}}}\n", notes.join("\n\n")));

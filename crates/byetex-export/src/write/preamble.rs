@@ -262,7 +262,7 @@ impl Writer<'_> {
             return;
         }
         let word = self.keywords_word();
-        let word = self.keep_case(word.to_string());
+        let word = self.keep_case(crate::tex::escape(&word));
         let mut lines = Vec::new();
         match self.journal.class {
             "IEEEtran" => lines.push(format!("\\def\\IEEEkeywordsname{{{word}}}")),
@@ -276,11 +276,20 @@ impl Writer<'_> {
                     lines.push("\\abstracttitle{\\abstractname}".into());
                 }
             }
-            // The class has its words in French, but for an older babel.
-            "llncs" if lang == "fr" => lines.push(
-                "\\makeatletter\\addto\\extrasfrench{\\switcht@francais}\\makeatother".into(),
-            ),
-            "llncs" if lang != "de" => {
+            // The class has its words in French, but for an older babel. It sets
+            // them when the document starts, so ours has to come later.
+            "llncs" if lang == "fr" || lang == "de" => {
+                if lang == "fr" {
+                    lines.push(
+                        "\\makeatletter\\addto\\extrasfrench{\\switcht@francais}\\makeatother"
+                            .into(),
+                    );
+                }
+                lines.push(format!(
+                    "\\AddToHook{{begindocument/end}}{{\\def\\keywordname{{\\textbf{{{word}:}}}}}}"
+                ));
+            }
+            "llncs" => {
                 lines.push(format!("\\def\\keywordname{{\\textbf{{{word}:}}}}"));
                 let mut seen = HashSet::new();
                 for block in &self.paper.body {

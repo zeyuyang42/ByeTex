@@ -160,21 +160,28 @@ fn front(w: &mut Writer) -> String {
     }
     let mut out = format!("\\title{{{}}}\n\n", parts::title(w));
     let mut funding = parts::funding_thanks(w);
+    // The words of the journals themselves, where the paper has none.
+    let contact = match (w.lang(), &front.wording.corresponding) {
+        ("en", None) => "Contact author".to_string(),
+        _ => parts::corresponding(w),
+    };
+    let colon = parts::colon(w);
     for author in &front.authors {
         out.push_str(&format!("\\author{{{}}}\n", w.name(&author.name)));
+        // The class prints a note that two authors share once, with one mark.
         let say = parts::Say::default();
         for note in parts::remarks(w, author, say) {
             out.push_str(&format!("\\altaffiliation{{{note}}}\n"));
         }
         if let Some(email) = &author.email {
             let word = if author.corresponding {
-                "[Contact author: ]"
+                format!("[{contact}{colon} ]")
             } else {
-                ""
+                String::new()
             };
             out.push_str(&format!("\\email{word}{{{}}}\n", w.text(email)));
         } else if author.corresponding {
-            out.push_str("\\altaffiliation{Contact author.}\n");
+            out.push_str(&format!("\\altaffiliation{{{contact}.}}\n"));
         }
         if let Some(url) = &author.url {
             out.push_str(&format!("\\homepage{{{}}}\n", crate::tex::url(url)));

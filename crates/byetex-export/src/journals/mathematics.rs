@@ -1,5 +1,6 @@
 //! Mathematics and theoretical computer science.
 
+use super::parts::Note;
 use super::{parts, word, Citations, Journal, Words, BASE};
 use crate::write::Writer;
 
@@ -127,7 +128,7 @@ fn ams_authors(w: &mut Writer, orcid: bool) -> String {
             if owners.len() > 1 {
                 let names: Vec<String> = owners
                     .iter()
-                    .map(|&k| w.text(&parts::initials(&front.authors[k].name)))
+                    .map(|&k| parts::short_name(w, &front.authors[k]))
                     .collect();
                 out.push_str(&format!("\\address[{}]{{{place}}}\n", names.join(", ")));
             } else {
@@ -143,16 +144,14 @@ fn ams_authors(w: &mut Writer, orcid: bool) -> String {
         if let (Some(id), true) = (&author.orcid, orcid) {
             out.push_str(&format!("\\orcid{{{}}}\n", w.text(id)));
         }
-        let say = parts::Say {
-            orcid: !orcid,
-            corresponding: true,
-            ..Default::default()
-        };
-        let notes = parts::remarks(w, author, say);
-        if !notes.is_empty() {
-            let name = w.text(&parts::initials(&author.name));
-            out.push_str(&format!("\\thanks{{{name}: {}}}\n", notes.join(" ")));
-        }
+    }
+    let say = parts::Say {
+        orcid: !orcid,
+        corresponding: true,
+        ..Default::default()
+    };
+    for note in parts::all_named_notes(w, say) {
+        out.push_str(&format!("\\thanks{{{note}}}\n"));
     }
     out
 }
@@ -245,21 +244,23 @@ fn jmlr(w: &mut Writer) -> String {
     top.push_str("\\jmlrvolume{}\n\\jmlryear{}\n");
     top.push_str(&format!("\\title{short}{{{title}{tag}}}\n"));
     let mut blocks = Vec::new();
+    let say = parts::Say {
+        email: false,
+        ..parts::Say::ALL
+    };
+    let before = parts::notes(w).len();
+    let mut behind = parts::notes_behind(w, say, before, true).into_iter();
     for group in parts::groups(&front.authors) {
         let mut lines = Vec::new();
         for author in &group {
-            let say = parts::Say {
-                email: false,
-                url: false,
-                ..parts::Say::ALL
-            };
-            let mut notes = parts::remarks(w, author, say);
-            // The class cannot take commands such as `\url` here.
-            notes.extend(author.url.as_deref().map(|u| w.text(u) + "."));
-            let note = match notes.join(" ") {
-                note if note.is_empty() => note,
-                note => whole_thanks(&note),
-            };
+            let notes = behind.next().unwrap_or_default();
+            let note: String = notes
+                .iter()
+                .map(|note| match note {
+                    Note::New(_, text) => whole_thanks(text),
+                    Note::Again(n) => format!("\\footnotemark[{n}]"),
+                })
+                .collect();
             let note = if note.is_empty() {
                 note
             } else {

@@ -243,7 +243,9 @@ fn mnras(w: &mut Writer) -> String {
     let mut out = format!("\\title{short}{{{title}{funding}}}\n");
     let count = front.authors.len();
     let mut names = Vec::new();
-    for (i, author) in front.authors.iter().enumerate() {
+    let before = front.thanks.len();
+    let notes = parts::thanks_behind(w, parts::Say::ALL, before, "$^{,}$");
+    for (i, (author, note)) in front.authors.iter().zip(notes).enumerate() {
         let mut name = w.name(&author.name);
         if i + 1 < count && count > 2 {
             name.push(',');
@@ -252,7 +254,7 @@ fn mnras(w: &mut Writer) -> String {
         if !marks.is_empty() && front.affiliations.len() > 1 {
             name.push_str(&format!("$^{{{marks}}}$"));
         }
-        name.push_str(&parts::thanks(w, author, parts::Say::ALL));
+        name.push_str(&note);
         if i + 1 == count && count > 1 {
             name = format!("{} {name}", parts::and(w));
         }
@@ -360,15 +362,8 @@ fn nature(w: &mut Writer) -> String {
     let mut places: Vec<String> = (0..front.affiliations.len())
         .map(|i| w.affiliation(i))
         .collect();
-    for author in &front.authors {
-        let notes = parts::remarks(w, author, parts::Say::ALL);
-        if !notes.is_empty() {
-            places.push(format!(
-                "[] {}: {}",
-                w.text(&parts::initials(&author.name)),
-                notes.join(" ")
-            ));
-        }
+    for note in parts::all_named_notes(w, parts::Say::ALL) {
+        places.push(format!("[] {note}"));
     }
     if !places.is_empty() {
         let items: String = places
@@ -421,8 +416,11 @@ fn quantum(w: &mut Writer) -> String {
             corresponding: true,
             ..Default::default()
         };
-        let notes = parts::thanks(w, author, say);
-        out.push_str(&notes);
+        // The class prints each author's notes behind the name, in one place.
+        let notes = parts::remarks(w, author, say);
+        if !notes.is_empty() {
+            out.push_str(&format!("\\thanks{{{}}}", notes.join(" ")));
+        }
         out.push_str(&std::mem::take(&mut funding));
         if !out.ends_with('\n') {
             out.push('\n');

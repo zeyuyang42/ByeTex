@@ -278,7 +278,7 @@ fn abstracts(
     })
 }
 
-fn capital(word: &str) -> String {
+pub fn capital(word: &str) -> String {
     let word = word.replace(['-', '_'], " ");
     let mut chars = word.chars();
     match chars.next() {

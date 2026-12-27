@@ -11,6 +11,7 @@ mod data;
 mod page;
 mod people;
 pub mod text;
+mod wording;
 mod words;
 
 use typst::diag::SourceResult;
@@ -127,6 +128,11 @@ pub fn resolve(
         end
     };
 
+    let mut printed = wording::lines(&before);
+    if !(by_template && !front.abstract_.is_empty()) {
+        printed.extend(wording::lines(&body[..end]));
+    }
+
     let known = Known {
         title: info.title.as_deref().unwrap_or_default().to_string(),
         authors: split_names(&info.author),
@@ -154,6 +160,7 @@ pub fn resolve(
         }
     }
     settle(&mut front);
+    front.wording = wording::read(&front, &printed);
 
     for note in thanks {
         // Printed below the paper, it is already in the body.

@@ -1,5 +1,6 @@
 //! elsarticle and the CAS classes.
 
+use super::parts::Note;
 use super::{parts, word, Citations, Journal, Words, BASE};
 use crate::ir::Affiliation;
 use crate::write::Writer;
@@ -131,20 +132,25 @@ fn elsarticle(w: &mut Writer) -> String {
     }
     out.push('\n');
     let mut notes = String::new();
-    let mut count = 0;
-    for author in &front.authors {
+    let say = parts::Say {
+        orcid: true,
+        ..Default::default()
+    };
+    let behind = parts::notes_behind(w, say, 0, false);
+    for (author, behind) in front.authors.iter().zip(behind) {
         let mut name = w.name(&author.name);
         if author.corresponding {
             name.push_str("\\corref{cor1}");
         }
-        let say = parts::Say {
-            orcid: true,
-            ..Default::default()
-        };
-        for note in parts::remarks(w, author, say) {
-            count += 1;
-            name.push_str(&format!("\\fnref{{fn{count}}}"));
-            notes.push_str(&format!("\\fntext[fn{count}]{{{note}}}\n"));
+        for note in behind {
+            let n = match note {
+                Note::New(n, text) => {
+                    notes.push_str(&format!("\\fntext[fn{n}]{{{text}}}\n"));
+                    n
+                }
+                Note::Again(n) => n,
+            };
+            name.push_str(&format!("\\fnref{{fn{n}}}"));
         }
         let marks = parts::marks(author);
         let marks = if marks.is_empty() {
@@ -161,7 +167,8 @@ fn elsarticle(w: &mut Writer) -> String {
         }
     }
     if front.authors.iter().any(|a| a.corresponding) {
-        out.push_str("\\cortext[cor1]{Corresponding author}\n");
+        let word = parts::corresponding(w);
+        out.push_str(&format!("\\cortext[cor1]{{{word}}}\n"));
     }
     out.push_str(&notes);
     out.push('\n');
@@ -199,9 +206,9 @@ fn cas(w: &mut Writer) -> String {
     }
     out.push('\n');
     let mut notes = String::new();
-    let mut count = 0;
     let mut placed = Vec::new();
-    for author in &front.authors {
+    let behind = parts::notes_behind(w, parts::Say::default(), 0, false);
+    for (author, behind) in front.authors.iter().zip(behind) {
         let marks = parts::marks(author);
         let marks = if marks.is_empty() {
             marks
@@ -224,10 +231,15 @@ fn cas(w: &mut Writer) -> String {
         if author.corresponding {
             out.push_str("\\cormark[1]\n");
         }
-        for note in parts::remarks(w, author, parts::Say::default()) {
-            count += 1;
-            out.push_str(&format!("\\fnmark[{count}]\n"));
-            notes.push_str(&format!("\\fntext[{count}]{{{note}}}\n"));
+        for note in behind {
+            let n = match note {
+                Note::New(n, text) => {
+                    notes.push_str(&format!("\\fntext[{n}]{{{text}}}\n"));
+                    n
+                }
+                Note::Again(n) => n,
+            };
+            out.push_str(&format!("\\fnmark[{n}]\n"));
         }
         if let Some(email) = &author.email {
             out.push_str(&format!("\\ead{{{}}}\n", crate::tex::url(email)));
@@ -252,7 +264,8 @@ fn cas(w: &mut Writer) -> String {
         out.push_str("\\let\\printorcid\\relax\n");
     }
     if front.authors.iter().any(|a| a.corresponding) {
-        out.push_str("\\cortext[1]{Corresponding author}\n");
+        let word = parts::corresponding(w);
+        out.push_str(&format!("\\cortext[1]{{{word}}}\n"));
     }
     out.push_str(&notes);
     out.push('\n');
