@@ -290,6 +290,7 @@ pub fn resolve(
             let place = tokens(place);
             front.affiliations.iter().any(|a| contains(&tokens(&people::describe(a)), &place))
         });
+        let known = known || coverage(&words, &front_texts(&front)) >= words.len();
         if on_page && !known && !own && !words.is_empty() {
             front.thanks.push(text::one_line(note));
         }
@@ -312,6 +313,9 @@ pub fn resolve(
         let line = furniture(&line);
         let words = tokens(&line);
         if words.is_empty() || coverage(&words, &printed) >= words.len() {
+            continue;
+        }
+        if old_text(&mut front, &vec![Inline::Text(line.clone())]) {
             continue;
         }
         if words::says_thanks(&line) && words.len() > 4 {
@@ -618,6 +622,12 @@ fn settle(front: &mut ir::Front) {
         let subtitle = std::mem::take(&mut front.subtitle);
         text::one_line(text::unstyled(uncolored(subtitle)))
     };
+    // A line below the title that turned out to be the subtitle.
+    let above = [text::words(&front.title), text::words(&front.subtitle)];
+    front.thanks.retain(|note| {
+        let words = text::words(note);
+        words.len() < 3 || !above.iter().any(|t| contains(t, &words))
+    });
 }
 
 /// Colours are up to the class; without them, the words join again.
@@ -826,6 +836,18 @@ fn leftovers(
         let run: Vec<Item> = items[from..end].iter().filter(|i| !i.used).cloned().collect();
         if tag == Tag::Extra {
             at = end;
+            // `Article history:` and its dates
+            let lines = || run.iter().filter_map(Item::line);
+            let named = lines().next().and_then(page::lead);
+            let dates = named.is_some_and(|(_, rest)| text::is_blank(&rest)) && run.len() > 1
+                && lines().count() == run.len()
+                && lines().skip(1).all(|l| words::history(&squeeze(&plain(&l.body))).is_some());
+            if dates {
+                for line in lines().skip(1) {
+                    old_text(front, &line.body);
+                }
+                continue;
+            }
             extra(&mut out, &run, &printed);
             continue;
         }
@@ -860,10 +882,18 @@ fn leftovers(
         {
             continue;
         }
+        // `Funding information`, whose text has found its place.
+        let line = plain(&body);
+        let below = items.get(end).is_some_and(|i| i.used && reading.tags.get(end) == Some(&tag));
+        if below && (words::lead(&line).is_some() || words::head(&line).is_some()) {
+            continue;
+        }
         printed.push(words.clone());
         match tag {
             Tag::Codes | Tag::Keywords => front.unplaced.push(body),
             _ if old_text(front, &body) => {}
+            // `[Author names removed for peer review]`
+            _ if words::says_removed(&line) => aside(front, &squeeze(&line)),
             Tag::Date if front.date.is_empty() && words::date(&plain(&body)).is_some() => {
                 front.date = text::one_line(body);
             }

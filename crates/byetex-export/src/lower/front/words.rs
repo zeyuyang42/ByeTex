@@ -970,6 +970,7 @@ pub const STAGES: &[(&str, Stage)] = &[
     ("accettato", Stage::Accepted),
     ("aceito", Stage::Accepted),
     ("published", Stage::Published),
+    ("available", Stage::Published),
     ("veröffentlicht", Stage::Published),
     ("publié", Stage::Published),
     ("publicado", Stage::Published),
@@ -1012,6 +1013,25 @@ pub fn history(line: &str) -> Option<(String, Vec<HistoryDate>)> {
     for word in spaced.split_whitespace() {
         let bare = word.trim_matches(|c: char| !c.is_alphanumeric());
         let bare = bare.to_lowercase();
+        // `Received in revised form 9 January`, `Revised manuscript, 6 June`,
+        // `originally submitted 3 May`
+        if let Some(step) = found.last_mut() {
+            let open = step.date.is_empty();
+            if open && bare == "revised" {
+                step.stage = Stage::Revised;
+                step.word.push_str(" in revised");
+                continue;
+            }
+            if open && matches!(bare.as_str(), "in" | "form" | "manuscript" | "version") {
+                if bare == "form" {
+                    step.word.push_str(" form");
+                }
+                continue;
+            }
+            if matches!(bare.as_str(), "originally" | "first" | "finally") {
+                continue;
+            }
+        }
         if let Some((_, stage)) = STAGES.iter().find(|(w, _)| *w == bare) {
             let word = word.trim_matches(|c: char| !c.is_alphanumeric());
             found.push(HistoryDate {
@@ -1713,6 +1733,21 @@ pub fn is_group(text: &str) -> bool {
     (2..=9).contains(&words.len())
         && words.last().is_some_and(|w| GROUPS.contains(&w.as_str()))
         && text.contains(char::is_uppercase)
+}
+
+/// Whether a note tells that something was taken out for the reviewers.
+pub fn says_removed(text: &str) -> bool {
+    let words = tokens(text);
+    let has = |list: &[&str]| words.iter().any(|w| list.iter().any(|l| w.starts_with(l)));
+    words.len() <= 16
+        && has(&["removed", "omitted", "withheld", "hidden", "suppressed", "blinded"])
+        && has(&["review", "anonym", "blind"])
+}
+
+/// Han, kana and hangul.
+pub fn is_east_asian(c: char) -> bool {
+    matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}'
+        | '\u{ac00}'..='\u{d7af}')
 }
 
 /// The language of a title or a sentence, by its small words or its script.

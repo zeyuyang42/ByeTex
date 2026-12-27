@@ -62,7 +62,7 @@ fn corresponding(front: &Front, line: &str) -> Option<String> {
     }
     let (_, rest) = words::emails(line);
     let phrase = rest
-        .split([':', ';', ',', '.', '('])
+        .split(|c| matches!(c, ':' | ';' | ',' | '.' | '(') || people::is_symbol_char(c))
         .map(trimmed)
         .find(|p| words::says_corresponding(p))?;
     let named = front

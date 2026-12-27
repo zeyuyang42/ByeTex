@@ -323,7 +323,7 @@ fn abstracts(
                 let mut blocks = abstracts(ctx, part, locator, styles)?;
                 // `(background: …, methods: …)` keeps its headings.
                 if !matches!(key.as_str(), "body" | "content" | "text" | "title" | "lang")
-                    && key.chars().count() > 3
+                    && (key.chars().count() > 3 || words::is_part(key.as_str()))
                 {
                     if let Some(ir::Block::Par(body)) = blocks.first_mut() {
                         body.insert(0, Inline::Strong(vec![Inline::Text(capital(key) + ".")]));

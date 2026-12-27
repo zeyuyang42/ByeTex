@@ -1,5 +1,6 @@
 //! Title-page pieces that many classes share.
 
+use crate::lower::front::words as names;
 use crate::ir::{Affiliation, Author, Inline, Inlines};
 use crate::lower::front::words;
 use crate::write::Writer;
@@ -166,22 +167,36 @@ pub fn split_name(name: &str) -> (String, String) {
         "van", "von", "de", "der", "den", "del", "della", "di", "da", "dos", "du", "la", "le",
         "ten", "ter", "zu", "bin", "al", "el", "af", "av", "ould", "ibn", "Van", "Von", "De", "Del",
         "Della", "Di", "La", "El", "Al", "Ó", "Ní", "Mac",
+        "'t", "‘t", "’t", "op", "Du", "Le", "Den", "Der", "Ten", "Ter", "Dos", "Da", "St.",
     ];
+    if names::is_group(name) {
+        return (String::new(), name.trim().into());
+    }
+    let name = names::without_title(name);
     // `Ann Bee, MD, PhD`, `Lin Yucheng (林宇澄)`
     let name = match name.split_once(" (") {
         Some((name, rest)) if rest.ends_with(')') => name,
         _ => name,
     };
     if let Some((family, given)) = name.split_once(',') {
-        if given.split(',').all(|d| is_degree(d.trim())) {
-            return split_name(family);
+        let (juniors, given): (Vec<&str>, Vec<&str>) =
+            given.split(',').map(str::trim).partition(|d| is_junior(d));
+        if given.iter().all(|d| is_degree(d)) {
+            let (given, family) = split_name(family);
+            let family = [family.as_str()].into_iter().chain(juniors);
+            return (given, family.collect::<Vec<_>>().join(" "));
         }
+        let given = given.join(", ");
         return (given.trim().into(), family.trim().into());
     }
     let parts: Vec<&str> = name.split_whitespace().collect();
     let mut at = parts.len().saturating_sub(1);
-    if at > 0 && matches!(parts[at], "Jr." | "Jr" | "Sr." | "II" | "III" | "IV") {
+    if at > 0 && is_junior(parts[at]) {
         at -= 1;
+    }
+    // `Agüero y Sáenz`
+    if at > 2 && matches!(parts[at - 1], "y" | "i" | "e") {
+        at -= 2;
     }
     while at > 1 && PARTICLES.contains(&parts[at - 1]) {
         at -= 1;
@@ -212,6 +227,12 @@ pub fn initials(name: &str) -> String {
 /// The same, where `i.echegoyen@…` tells that `Íñigo Echegoyen Larrañaga`
 /// has two family names.
 fn initials_with(name: &str, mail: Option<&str>) -> String {
+    // Names in these scripts are short and have no initials.
+    let bare = name.split([' ', '\u{a0}']).take_while(|w| !w.starts_with(['(', '（']));
+    let bare: Vec<&str> = bare.collect();
+    if bare.iter().any(|w| w.chars().any(crate::lower::front::words::is_east_asian)) {
+        return bare.concat();
+    }
     let (mut given, mut family) = split_name(name);
     let mail = mail.and_then(|m| m.split_once('@')).map(|(m, _)| crate::lower::front::text::fold(m));
     if let Some((first, second)) = given.clone().rsplit_once(' ') {
@@ -624,6 +645,10 @@ pub fn all_named_notes(w: &mut Writer, say: Say) -> Vec<String> {
 /// `A. Turing`.
 pub fn short_name(w: &mut Writer, author: &Author) -> String {
     w.name(&initials_with(&author.name, author.email.as_deref()))
+}
+
+fn is_junior(text: &str) -> bool {
+    matches!(text, "Jr." | "Jr" | "Sr." | "Sr" | "II" | "III" | "IV")
 }
 
 /// `MD`, `PhD, MPH`: no sentence.
