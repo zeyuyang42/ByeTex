@@ -60,11 +60,27 @@ Calibration on `2605.22549` (688 equations, 2 algorithms):
 | Output | `word_recall` | `math_recall` | `algorithm_recall` |
 |---|---|---|---|
 | the four pilot agents | 0.997–0.998 | 0.999–1.000 | 1.000 |
-| raw v0.7.4, untouched | 0.990 | 0.913 | 0.600 |
+| raw v0.7.4, untouched | 0.990 | 0.916 | 0.600 |
 
 So the raw converter output nearly passes on words and clearly fails on equations and
 algorithms. Damaging a good output on purpose is caught too: swapped `φ`/`ϕ` 0.983, `^2`
 turned into `_2` 0.943, a dropped factor 0.975, `∑` turned into `∏` 0.949.
+
+Raw v0.7.4 on ten papers (nine picked at random), before and after three converter fixes the
+metric led to (Greek variants, deleted arguments, accidental calls and fractions):
+
+| Paper | Equations | v0.7.4 | With fixes |
+|---|---|---|---|
+| 2605.22159 | 877 | 0.719 | 0.747 |
+| 2605.22549 | 688 | 0.916 | 0.985 |
+| 2605.22736 | 1406 | 0.850 | 0.925 |
+| 2605.22817 | 291 | 0.962 | 0.986 |
+| 2605.22821 | 231 | 0.965 | 0.965 |
+| 2605.31011 | 585 | 0.990 | 0.997 |
+| 2605.31072 | 1306 | 0.933 | 0.995 |
+| 2605.31345 | 66 | 0.985 | 1.000 |
+| 2605.31394 | 217 | 0.912 | 0.912 |
+| 2605.31579 | 832 | 0.673 | 0.752 |
 
 ## Isolation
 
@@ -82,6 +98,8 @@ arm marks the run invalid, and invalid runs are excluded from comparisons.
   delimiters, punctuation, primes, dots, accents, equation numbers.
 - **`a/b` set as a stacked fraction.** Usually the same maths, but `1/2n` can regroup and the
   glyphs alone cannot tell. Counted in `math_slash_restyled`, not as wrong: raw v0.7.4 has 54.
+- **Equations LaTeX cannot typeset on their own**, counted in `math_untestable`. Usually none,
+  but 88 of 319 in `2605.22821`; check the count before trusting a score.
 - **Algorithm nesting and line numbers**, and any package other than `algorithmic` /
   `algpseudocode`, which score `None`.
 - **Looks.** By design, page layout is not scored. Typst readability is not scored either.

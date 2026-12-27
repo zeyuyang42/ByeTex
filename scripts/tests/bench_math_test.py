@@ -32,6 +32,12 @@ check(r"\begin{aligned}" in got[2]["tex"], "align becomes aligned, legal inside 
 check("split" not in got[5]["tex"], "split becomes aligned")
 check(all("\n" not in e["tex"] for e in got), "one source line per equation, so log line numbers identify it")
 
+body = r"See $a$. \newcommand{\tok}[1]{\mathsf{T}_{$#1$}} \DeclareMathOperator*{\argmin}{arg\,min} \def\x#1{y{z}} Then $\tok{b}$."
+defs, rest = bm.hoist_macros(body)
+check(defs == [r"\newcommand{\tok}[1]{\mathsf{T}_{$#1$}}", r"\DeclareMathOperator*{\argmin}{arg\,min}", r"\def\x#1{y{z}}"],
+      "macros defined in the body are found whole")
+check([e["tex"] for e in bm.extract_math(rest)] == ["a", r"\tok{b}"], "and a definition is not an equation")
+
 # ── glyphs ───────────────────────────────────────────────────────────────────
 check(bm.normalize("𝜙") == bm.normalize("ϕ") != bm.normalize("φ") == bm.normalize("𝜑"), "phi and varphi stay distinct")
 check(bm.normalize("𝜖") == bm.normalize("ϵ") != bm.normalize("ε"), "epsilon and varepsilon stay distinct")
@@ -42,6 +48,8 @@ check(bm.normalize("⋯") == bm.normalize("·") * 3 and bm.normalize("⋅") == b
 check(bm.normalize("⟶") == bm.normalize("→") == "→", "long arrows are arrows")
 check(bm.normalize("X", "CMEX10") == "∑" and bm.normalize("O", "ABCDEF+CMEX10") == "⨂", "display operators are read by font slot")
 check(bm.normalize("b", "CMEX10") == "" and bm.normalize("X", "CMMI10") == "X", "wide accents are not letters, and other fonts are untouched")
+check(bm.normalize("\\", "CMSY10") == bm.normalize("∖") == "∖", "setminus agrees")
+check(bm.normalize("↦") == bm.normalize("→") and bm.normalize("7", "CMSY10") == "", "mapsto is an arrow plus a tail piece")
 check(bm.normalize("(") == "" and bm.normalize(",") == "", "delimiters and punctuation are not compared")
 
 
@@ -78,6 +86,19 @@ check(bm.match([sig("cdef")], [sig("cd"), sig("ef")]) == [None], "nor is splitti
 check(bm.match(want, [sig("ef"), sig("ab"), fnx, sig("cd")]) == [None] * 4, "nor is moving one")
 check(bm.match(want, []) == ["missing"] * 4, "nothing out means everything missing")
 check(bm.match([sig("ab")] * 3, [sig("ab")]).count("missing") == 2, "one copy cannot stand in for three")
+
+check(bm.match([None, sig("ab")], [sig("ab")]) == ["missing", None], "an equation without a variant does not disturb the rest")
+r = bm.summarize([{"tex": r"\tfrac ab"}], [sig("ab", 1)], [sig("ab", 0)], [sig("ab", 0)])
+check(r["math_recall"] == 1.0, "a small fraction set at full size is the same maths")
+r = bm.summarize([{"tex": r"\tfrac ab"}], [sig("ab", 1)], [sig("ac", 0)], [sig("ab", 0)])
+check(r["math_recall"] == 0.0, "but a wrong one is still wrong")
+check(bm.split_marker(sig("QQ12QQ") + sig("x", 0, 0, 60)) == (12, sig("x", 0, 0, 60)), "each page says which equation it holds")
+check(bm.split_marker(sig("pageXYZQQ3QQx")) == (3, sig("pageXYZQQ3QQx")[12:]), "whatever a package stamps before the marker is dropped")
+check(bm.split_marker(sig("xy")) is None, "a page without a marker holds none")
+LOG = """error: bench-eqs.tex:12: Missing $ inserted
+error: hyperref.sty:99: Undefined control sequence
+error: bench-eqs.tex:40: LaTeX Error: \\begin{aligned} on input line 15 ended by \\end{document}."""
+check(bm.error_lines(LOG, "bench-eqs.tex") == {12, 15, 40}, "a package's own errors are not blamed on an equation; unclosed environments are traced to where they open")
 
 s = bm.summarize([{"tex": "a"}, {"tex": "b"}, {"tex": "7"}, {"tex": r"\bad"}],
                  [sig("a"), sig("b"), sig("7"), None], [sig("a")])

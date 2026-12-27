@@ -66,6 +66,24 @@ def extract_math(tex: str) -> list[dict]:
     return out
 
 
+_DEFINES = re.compile(r"\\(?:(?:re)?newcommand|providecommand|DeclareMathOperator)\*?\s*(?:\{\\[^{}]+\}|\\[a-zA-Z]+)"
+                      r"\s*(?:\[[^\]]*\]\s*)*(?=\{)|\\def\s*\\[a-zA-Z]+[^{}\n]*(?=\{)")
+
+
+def hoist_macros(body: str) -> tuple[list[str], str]:
+    """Pull macro definitions out of the document body: each equation is typeset away
+    from its surroundings, so it needs them up front."""
+    defs, rest, last = [], [], 0
+    for m in _DEFINES.finditer(body):
+        if m.start() < last:
+            continue
+        end = m.end() + len(_braced(body, m.end())) + 2
+        defs.append(body[m.start():end])
+        rest.append(body[last:m.start()])
+        last = end
+    return defs, "".join(rest) + body[last:]
+
+
 # ── glyph signatures: [(char, script level, x, y)] ───────────────────────────
 
 # NFKC folds these onto their variant (phi and varphi are different symbols).
@@ -75,7 +93,7 @@ _NAMED = {"ϕ": "PHI SYMBOL", "ϵ": "EPSILON SYMBOL", "ϑ": "THETA SYMBOL",
           "ϱ": "RHO SYMBOL", "ϖ": "PI SYMBOL", "ϰ": "KAPPA SYMBOL"}
 _ALIAS = {"−": "-", "⫫": "⊥⊥", "⟂": "⊥", "∗": "*", "⋆": "*", "∕": "/", "⁄": "/", "ℓ": "ℓ",
           "∆": "Δ", "Ω": "Ω", "µ": "μ", "ı": "i", "ȷ": "j", "≔": "=",
-          "⋅": "·", "∙": "·", "⋯": "···", "⟶": "→", "⟵": "←", "⟹": "⇒", "⟸": "⇐", "⟺": "⇔", "⟷": "↔"}
+          "⋅": "·", "∙": "·", "⋯": "···", "⟶": "→", "⟵": "←", "⟹": "⇒", "⟸": "⇐", "⟺": "⇔", "⟷": "↔", "↦": "→"}
 # CMEX slots that carry no Unicode name: (text size, display size) of each operator.
 # Everything else in that font is a delimiter piece, a radical or a wide accent.
 _CMEX = {chr(slot): op for op, slots in {
@@ -84,7 +102,7 @@ _CMEX = {chr(slot): op for op, slots in {
     "⋂": (0x54, 0x5C), "⨄": (0x55, 0x5D), "⋀": (0x56, 0x5E), "⋁": (0x57, 0x5F),
     "∐": (0x60, 0x61)}.items() for slot in slots}
 # Drawn from pieces, or drawn as accents, differently by each engine.
-_SKIP = set("|∣∥‖~∼˜ˆ^¯ˉ√⏞⏟⏠⏡⎵⎴¬↦")
+_SKIP = set("|∣∥‖~∼˜ˆ^¯ˉ√⏞⏟⏠⏡⎵⎴¬")
 
 
 def normalize(ch: str, font: str = "") -> str:
@@ -92,6 +110,11 @@ def normalize(ch: str, font: str = "") -> str:
         ch = {"⊗": "⨂", "⊕": "⨁", "⊙": "⨀"}.get(ch, ch)
         if ch.isascii():
             return _CMEX.get(ch, "")
+    if "CMSY" in font and ch.isascii():
+        if ch == "\\":
+            return "∖"
+        if not ch.isalpha():  # unnamed slots: the tail of ↦, the stroke of ≠
+            return ""
     name = unicodedata.name(ch, "")
     for suffix, sym in _VARIANTS.items():
         if name.endswith(suffix) and (ch in _NAMED or name.startswith("MATHEMATICAL")):
@@ -128,7 +151,7 @@ def join_arrows(s: list) -> list:
 
 
 def _glyphs(s) -> str:
-    return "".join(sorted(c for c, *_ in s if c != "/"))
+    return "".join(sorted(c for c, *_ in s or () if c != "/"))
 
 
 def _levels(s) -> Counter:
@@ -173,6 +196,7 @@ def diff(a: list, b: list) -> str | None:
 def match(want: list, have: list) -> list[str | None]:
     """A verdict per wanted equation. Merging, splitting or moving equations is an
     editing choice and passes; each output equation is used at most once."""
+    want = [s or [] for s in want]
     kw, kh = [_glyphs(s) for s in want], [_glyphs(s) for s in have]
     verdict: list = ["missing"] * len(want)
     free = set(range(len(have)))
@@ -218,11 +242,16 @@ def match(want: list, have: list) -> list[str | None]:
     return verdict
 
 
-def summarize(equations: list[dict], want: list, have: list) -> dict:
-    """`want[i]` is None where LaTeX could not typeset equation i on its own."""
+def summarize(equations: list[dict], want: list, have: list, full: list | None = None) -> dict:
+    """`want[i]` is None where LaTeX could not typeset equation i on its own. `full` is
+    `want` again with \\tfrac and \\dfrac as \\frac: fraction size is not maths."""
     keep = [i for i, s in enumerate(want)
             if s is not None and any(c[0].isalpha() for c in s)]  # `$100$` may be plain text
     verdicts = match([want[i] for i in keep], have)
+    if full:
+        again = match([full[i] for i in keep], have)
+        verdicts = [None if v and full[i] is not None and w is None else v
+                    for i, v, w in zip(keep, verdicts, again)]
     wrong = [{"tex": equations[i]["tex"][:200], "why": v}
              for i, v in zip(keep, verdicts) if v not in (None, "slash")]
     return {
@@ -254,15 +283,40 @@ def _signature(page) -> list:
     return join_arrows(out)
 
 
-def latex_signatures(tex: str, src: Path, scratch: Path) -> tuple[list[dict], list]:
+_MARK = re.compile(r"QQ(\d+)QQ")
+
+
+def split_marker(s: list) -> tuple[int, list] | None:
+    """A page opens with `QQ<n>QQ` on its own line, far above equation n."""
+    m = _MARK.search("".join(c[0] for c in s))
+    if not m:
+        return None
+    return int(m.group(1)), [c for c in s[m.end():]]
+
+
+def error_lines(stderr: str, main: str) -> set[int]:
+    """Lines of `main` that tectonic reports errors for, or that open what never closes."""
+    return {int(n) for pair in re.findall(
+        rf"^error: {re.escape(main)}:(\d+):|on input line (\d+)\s+ended by", stderr, re.M)
+        for n in pair if n}
+
+
+def latex_signatures(tex: str, src: Path, scratch: Path, extra: str = "") -> tuple[list[dict], list]:
     """Render each equation of `tex` (comment-free, inputs inlined) on its own page."""
     import pymupdf
 
     preamble, _, body = tex.partition(r"\begin{document}")
-    eqs = extract_math(body.partition(r"\end{document}")[0])
+    defs, body = hoist_macros(body.partition(r"\end{document}")[0])
+    eqs = extract_math(body)
     if not eqs:
         return [], []
-    head = (preamble + "\\begin{document}\n"
+    # Bitmap-only fonts cannot be embedded here; the alphabet is not compared anyway.
+    preamble = re.sub(r"\\usepackage(\[[^\]]*\])?\{(bbm|dsfont)\}",
+                      r"\\providecommand{\\mathbbm}[1]{\\mathbb{#1}}\\providecommand{\\mathds}[1]{\\mathbb{#1}}", preamble)
+    # Runs external programs; irrelevant to equations.
+    preamble = re.sub(r"\\(usepackage|RequirePackage)(\[[^\]]*\])?\{(minted|svg)\}|\\pdfoutput\s*=\s*\d", "", preamble)
+    head = (preamble + "\\begin{document}\n" + "\n".join([*defs, extra]) + "\n"
+            "\\shipout\\hbox{}\n"  # first-page hooks (hyperref, …) may fail here harmlessly
             f"\\pdfpagewidth={_PAGE_IN}in \\pdfpageheight=20in \\fontsize{{10}}{{12}}\\selectfont\n")
     first = head.count("\n") + 1
     bad: set[int] = set()
@@ -271,15 +325,13 @@ def latex_signatures(tex: str, src: Path, scratch: Path) -> tuple[list[dict], li
     shutil.copytree(src, work)
     main = work / "bench-eqs.tex"
     for _ in range(12):
-        lines = [r"\shipout\vbox{\hbox{%s}}" % (
-            "" if i in bad else f"${chr(92) + 'displaystyle ' if e['display'] else ''}{e['tex']}$")
+        lines = [r"\shipout\vbox{\hbox{\rmfamily QQ%dQQ}\vskip 100pt\hbox{%s}}" % (
+            i, "" if i in bad else f"${chr(92) + 'displaystyle ' if e['display'] else ''}{e['tex']}$")
             for i, e in enumerate(eqs)]
         main.write_text(head + "\n".join(lines) + "\n\\end{document}\n")
-        r = subprocess.run(["tectonic", "-Z", "continue-on-errors", "--keep-logs", main.name],
+        r = subprocess.run(["tectonic", "-Z", "continue-on-errors", main.name],
                            cwd=work, capture_output=True, text=True)
-        log = main.with_suffix(".log")
-        text = log.read_text(errors="replace") if log.exists() else ""
-        new = {int(n) - first for n in re.findall(r"^l\.(\d+) ", text, re.M)}
+        new = {n - first for n in error_lines(r.stderr, main.name)}
         new = {n for n in new if 0 <= n < len(eqs)} - bad
         if not new:
             break
@@ -287,10 +339,10 @@ def latex_signatures(tex: str, src: Path, scratch: Path) -> tuple[list[dict], li
     pdf = main.with_suffix(".pdf")
     if not pdf.exists():
         raise RuntimeError(f"LaTeX equations did not render:\n{r.stderr[-1500:]}")
-    pages = [p for p in pymupdf.open(pdf) if p.rect.width > 4000]
-    if len(pages) != len(eqs):
+    pages = dict(m for p in pymupdf.open(pdf) if (m := split_marker(_signature(p))))
+    if set(pages) != set(range(len(eqs))):
         raise RuntimeError(f"{len(pages)} pages for {len(eqs)} LaTeX equations")
-    return eqs, [None if i in bad else _signature(p) for i, p in enumerate(pages)]
+    return eqs, [None if i in bad else pages[i] for i in range(len(eqs))]
 
 
 # Styling set inside an included file stays there, so equations print in the default
@@ -322,7 +374,10 @@ def typst_signatures(out: Path, main: str, scratch: Path) -> list:
 
 def score_math(tex: str, src: Path, out: Path, scratch: Path, main: str = "main.typ") -> dict:
     eqs, want = latex_signatures(tex, src, scratch)
-    return summarize(eqs, want, typst_signatures(out, main, scratch))
+    full = None
+    if re.search(r"\\[td]frac", tex):
+        _, full = latex_signatures(tex, src, scratch / "full", r"\let\tfrac\frac\let\dfrac\frac")
+    return summarize(eqs, want, typst_signatures(out, main, scratch), full)
 
 
 # ── algorithms ───────────────────────────────────────────────────────────────
