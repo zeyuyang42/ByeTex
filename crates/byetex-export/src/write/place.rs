@@ -63,28 +63,29 @@ impl Writer<'_> {
                 None => return,
             },
         };
-        let Some(mut to) = (first..at).find(|&i| starts[i] >= goal && is_gap(blocks, i)) else {
+        let Some(to) = (first..at).find(|&i| starts[i] >= goal && is_gap(blocks, i)) else {
             return;
         };
-        // The numbers of the others of its kind stay as they are: they come
-        // along, or it waits for one that is close.
+        // The others of its kind come along, so that they keep their numbers.
         let mut others: Vec<usize> = (to..at)
             .filter(|&i| matches!(blocks[i], Block::Figure(f) if same_kind(f, figure)))
             .collect();
-        if let Some(&near) = others
-            .iter()
-            .rev()
-            .find(|&&i| starts[i] - starts[to] < 0.3 * PAGE)
-        {
-            to = near + 1;
-            others.retain(|i| *i > near);
-        }
         others.push(at);
         let moved: Vec<&Block> = others.iter().map(|&i| blocks[i]).collect();
         for i in others.into_iter().rev() {
             blocks.remove(i);
         }
         blocks.splice(to..to, moved);
+    }
+
+    /// Not much more than a page of text.
+    fn is_short(&self) -> bool {
+        let text = self.paper.body.iter().map(|b| match b {
+            Block::Figure(_) => 0.0,
+            other => self.lines(other),
+        });
+        let lines = self.title_lines() + text.sum::<f64>();
+        (0.5 * PAGE..1.4 * PAGE).contains(&lines)
     }
 
     /// Height of the title and the abstract in lines of a column.
@@ -193,9 +194,9 @@ impl Writer<'_> {
     }
 
     /// Small pictures that a letter sets in one column: it may have no later
-    /// page to take a wide figure.
+    /// page to take a wide figure. Nor has any other paper that short.
     fn fits_column(&self, figure: &Figure) -> bool {
-        if !matches!(self.journal.id, "prl" | "apl") {
+        if !matches!(self.journal.id, "prl" | "apl") && !self.is_short() {
             return false;
         }
         // Shares of the page say nothing about the size.

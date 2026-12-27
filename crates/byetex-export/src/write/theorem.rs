@@ -504,6 +504,11 @@ impl Writer<'_> {
                 out.push_str(&format!("\\theoremstyle{{{name}}}\n"));
                 current = style;
             }
+            if style != current && self.journal.class == "jmlr" {
+                let font = if style == 0 { "it" } else { "up" };
+                out.push_str(&format!("\\theorembodyfont{{\\{font}shape}}\n"));
+                current = style;
+            }
             let (name, word) = (&env.name, crate::tex::escape(&env.word));
             let base = plan.base(env);
             if self.journal.class == "llncs" {

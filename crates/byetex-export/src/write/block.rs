@@ -101,7 +101,8 @@ impl Writer<'_> {
         if !sign || before.is_empty() || self.in_table || self.in_argument {
             return None;
         }
-        let loaded = self.packages.contains_key("amsthm");
+        let loaded =
+            self.packages.contains_key("amsthm") || self.journal.provides.contains(&"amsthm");
         let sign = self.inlines(std::slice::from_ref(last));
         Some(match sign.trim() {
             "$\\square$" if loaded => "\\qed".into(),
