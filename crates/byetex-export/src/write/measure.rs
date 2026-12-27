@@ -106,6 +106,7 @@ fn inline_width(inline: &Inline) -> f64 {
         Inline::NoBreakSpace => 0.3,
         Inline::Footnote { .. } | Inline::FootnoteRef(_) => 0.4,
         // A picture knows its size better than we do.
+        Inline::Held(_) => 0.0,
         Inline::Graphic(g) => match g.width {
             Some(crate::ir::Size::Points(p)) => p / 10.0,
             _ => 8.0,

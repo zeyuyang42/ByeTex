@@ -144,3 +144,9 @@ fn a_proof_after_a_displayed_claim() {
     let out = run("*Lemma 1.* _Let $a = 1$. Then_\n$ b = 2 $\n\n_Proof._ By hand. $square$\n\nMore text.");
     has(&out, &["Let $a = 1$. Then\n", "\\end{lemma}\n\n\\begin{proof}\nBy hand.\n\\end{proof}"]);
 }
+
+#[test]
+fn a_display_inside_emphasis_stays_a_display() {
+    let out = run("#let thm(n, body) = block[*#n.* #emph(body)]\n#set math.equation(numbering: \"(1)\")\n#thm[Theorem 1][Let $a = 1$. Then $ b = 2 $ <bb> as claimed.]\n\nBy @bb we are done.");
+    has(&out, &["\\begin{theorem}\nLet $a = 1$. Then\n\\begin{equation}\\label{bb}", "as claimed.\n\\end{theorem}", "\\eqref{bb}"]);
+}

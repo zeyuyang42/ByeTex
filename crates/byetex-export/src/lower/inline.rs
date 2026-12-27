@@ -205,7 +205,9 @@ pub fn element(
         let body = ctx.inlines(&elem.body, locator, styles)?;
         out.push(Inline::Quoted(body));
     } else if let Some(elem) = child.to_packed::<EquationElem>() {
-        if elem.block.get(styles) {
+        if elem.block.get(styles) && ctx.hold {
+            hold(ctx, child, styles, locator, out)?;
+        } else if elem.block.get(styles) {
             let eq = super::math::display(ctx, elem, locator, styles)?;
             let rows: Vec<_> = eq.rows.into_iter().map(|r| r.tex).collect();
             out.push(Inline::Math(format!(
@@ -268,9 +270,32 @@ pub fn element(
             out.push(Inline::Graphic(graphic));
         }
     } else {
-        // Block content inside a line: keep its words.
-        let mut blocks = Vec::new();
-        super::block::block(ctx, child, styles, locator, &mut blocks)?;
+        hold(ctx, child, styles, locator, out)?;
+    }
+    Ok(())
+}
+
+/// Block content inside a line: splits the paragraph, or where only a line
+/// fits, leaves its words.
+fn hold(
+    ctx: &mut Ctx,
+    child: &Content,
+    styles: StyleChain,
+    locator: &mut SplitLocator,
+    out: &mut Inlines,
+) -> SourceResult<()> {
+    let hold = std::mem::replace(&mut ctx.hold, false);
+    let mut blocks = Vec::new();
+    let result = super::block::block(ctx, child, styles, locator, &mut blocks);
+    ctx.hold = hold;
+    result?;
+    let small = |b: &crate::ir::Block| {
+        use crate::ir::Block;
+        matches!(b, Block::Par(_) | Block::Graphic(_) | Block::Align(..))
+    };
+    if hold && !blocks.iter().all(small) {
+        out.push(Inline::Held(blocks));
+    } else {
         out.extend(flatten(blocks));
     }
     Ok(())
@@ -293,6 +318,41 @@ pub fn flatten(blocks: Vec<crate::ir::Block>) -> Inlines {
                 .map(|r| Inline::Math(r.tex.replace('&', "")))
                 .collect(),
             Block::Code { text, .. } => vec![Inline::Code(text)],
+            Block::Figure(figure) => {
+                let mut inner = figure.body;
+                inner.extend(figure.panels.into_iter().flat_map(|p| p.body));
+                let mut inner = flatten(inner);
+                if let Some(caption) = figure.caption {
+                    inner.push(Inline::Break);
+                    inner.extend(caption);
+                }
+                inner
+            }
+            Block::Table(table) => table
+                .rows
+                .into_iter()
+                .flat_map(|r| r.cells)
+                .flat_map(|c| flatten(c.body).into_iter().chain([Inline::Text(" ".into())]))
+                .collect(),
+            Block::Terms(items) => items
+                .into_iter()
+                .flat_map(|(term, body)| {
+                    [Inline::Strong(term), Inline::Text(" ".into())]
+                        .into_iter()
+                        .chain(flatten(body))
+                        .chain([Inline::Break])
+                })
+                .collect(),
+            Block::Quote { body, attribution } => {
+                let mut inner = flatten(body);
+                inner.extend(attribution.unwrap_or_default());
+                inner
+            }
+            Block::Algorithm(algorithm) => algorithm
+                .lines
+                .into_iter()
+                .flat_map(|l| l.body.into_iter().chain([Inline::Break]))
+                .collect(),
             Block::List(list) => list
                 .items
                 .into_iter()

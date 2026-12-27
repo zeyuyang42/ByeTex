@@ -366,6 +366,9 @@ pub enum Inline {
     /// A second mark for an earlier footnote.
     FootnoteRef(String),
     Graphic(Graphic),
+    /// Blocks met inside a line, such as a display in an emphasized
+    /// statement. Only while lowering: the paragraph is split there.
+    Held(Vec<Block>),
 }
 
 /// A live cross-reference.

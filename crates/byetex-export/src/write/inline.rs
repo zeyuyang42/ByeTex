@@ -111,6 +111,10 @@ impl Writer<'_> {
             Inline::FootnoteRef(label) => {
                 out.push_str(&format!("\\footnotemark[\\ref{{{}}}]", self.label(label)));
             }
+            Inline::Held(blocks) => {
+                let blocks = self.blocks(blocks);
+                out.push_str(blocks.trim());
+            }
             Inline::Graphic(graphic) => {
                 let graphic = self.graphic(graphic);
                 out.push_str(&graphic);

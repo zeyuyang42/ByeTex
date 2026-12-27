@@ -469,6 +469,7 @@ pub fn words_inline(body: &[Inline]) -> usize {
             | Inline::Quoted(b)
             | Inline::Colored(_, b)
             | Inline::Link { body: b, .. } => words_inline(b),
+            Inline::Held(b) => words(b),
             _ => 0,
         })
         .sum()
