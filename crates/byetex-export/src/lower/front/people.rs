@@ -573,6 +573,10 @@ pub fn is_symbol_char(c: char) -> bool {
             | '†'
             | '‡'
             | '§'
+            | '◇'
+            | '♣'
+            | '♠'
+            | '♥'
             | '¶'
             | '‖'
             | '#'
@@ -813,7 +817,10 @@ fn cut(body: &[Inline], out: &mut Vec<Piece>) {
             | Inline::Colored(_, b)
             | Inline::Highlight(_, b) => cut(b, out),
             Inline::Super(b) => {
-                let mark = text::plain(b);
+                let mark = match b.as_slice() {
+                    [Inline::Math(tex)] => math_mark(tex),
+                    _ => text::plain(b),
+                };
                 match b.iter().find(|i| matches!(i, Inline::Footnote { .. })) {
                     Some(note) => cut(std::slice::from_ref(note), out),
                     None => out.push(Piece::Mark(mark)),
@@ -879,10 +886,18 @@ pub fn raised(tex: &str) -> Option<String> {
 }
 
 /// `^{1}`, `{}^{*}`, `^\dagger` as a plain mark.
-fn math_mark(tex: &str) -> String {
+pub fn math_mark(tex: &str) -> String {
     let tex = tex
         .replace("\\dagger", "†")
         .replace("\\ddagger", "‡")
+        .replace("\\Diamond", "◇")
+        .replace("\\diamond", "◇")
+        .replace("\\bigstar", "★")
+        .replace("\\clubsuit", "♣")
+        .replace("\\spadesuit", "♠")
+        .replace("\\heartsuit", "♥")
+        .replace("\\S", "§")
+        .replace("\\P", "¶")
         .replace("\\ast", "*")
         .replace("\\star", "*");
     tex.chars()
@@ -909,7 +924,7 @@ fn cut_text(text: &str, out: &mut Vec<Piece>) {
     for word in ["and", "AND", "und", "UND", "et", "ET", "with", "&"] {
         text = text.replace(&format!(" {word} "), &format!(" {GAP} "));
     }
-    for word in ["y", "e", "og", "och", "en", "a", "i", "és", "ja", "ve", "și", "и", "і", "та"] {
+    for word in ["y", "e", "og", "och", "en", "a", "i", "és", "ja", "ve", "și", "и", "і", "та", "И", "Y"] {
         // These also stand inside names, as in `Ortega y Gasset`.
         let at = format!(" {word} ");
         if let Some((before, after)) = text.clone().split_once(&at) {

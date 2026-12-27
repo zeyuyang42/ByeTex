@@ -184,7 +184,8 @@ impl Lines {
                 self.boxes.pop();
             }
             Block::Table(table) => {
-                let Some(groups) = people_cells(table).or_else(|| pairs(table)) else {
+                let groups = people_cells(table).or_else(|| pairs(table));
+                let Some(groups) = groups.or_else(|| summaries(table)) else {
                     self.push(What::Block(block.clone()), top, from_body, centered);
                     return;
                 };
@@ -316,6 +317,24 @@ fn cell_lines(blocks: &[Block]) -> Option<Vec<Inlines>> {
     }
     lines.retain(|l| !text::is_blank(l));
     Some(lines)
+}
+
+/// A summary and its keywords in every cell, in two languages.
+fn summaries(table: &ir::Table) -> Option<Vec<Vec<Inlines>>> {
+    let cells = table.rows.iter().flat_map(|r| &r.cells);
+    let cells: Vec<_> = cells.map(|c| cell_lines(&c.body)).collect::<Option<_>>()?;
+    let opens = |cell: &Vec<Inlines>| {
+        let mut line = cell.first().cloned().unwrap_or_default();
+        text::trim_start(&mut line, &[]);
+        let word = match line.first() {
+            Some(Inline::Strong(b) | Inline::Emph(b) | Inline::SmallCaps(b)) => words::lead(&plain(b)),
+            _ => None,
+        };
+        word.or(words::lead(&plain(&line))) == Some(Lead::Abstract)
+    };
+    let filled = || cells.iter().filter(|c| !c.is_empty());
+    let good = filled().count() > 0 && filled().all(opens);
+    good.then(|| filled().map(|c| c.iter().cloned().flat_map(split_leads).collect()).collect())
 }
 
 /// A table of the authors, one by one: each in a cell, a row or a column of
@@ -1076,7 +1095,19 @@ pub fn marked_parts(body: &Inlines) -> Vec<(Option<String>, Inlines)> {
     let set = body.iter().any(|i| matches!(i, Inline::Strong(b) if is_bare_mark(&plain(b))));
     let body = if set { body.clone() } else { text::unstyled(text::trim(body.clone(), &[])) };
     let body = counted(&body).unwrap_or(body);
-    let body = body.into_iter().flat_map(|inline| match inline {
+    // `#super[$dagger$]`, `$""^dagger$`
+    let body = body.into_iter().map(|inline| match &inline {
+        Inline::Super(b) => match b.as_slice() {
+            [Inline::Math(tex)] => Inline::Super(vec![Inline::Text(people::math_mark(tex))]),
+            _ => inline,
+        },
+        Inline::Math(tex) => match people::raised(tex) {
+            Some(mark) => Inline::Super(vec![Inline::Text(mark)]),
+            None => inline,
+        },
+        _ => inline,
+    });
+    let body = body.flat_map(|inline| match inline {
         Inline::Text(t) => typed_marks(&t),
         other => vec![other],
     });
@@ -1329,6 +1360,25 @@ pub fn marked(
     let who: Vec<usize> = (0..people.persons.len())
         .filter(|&i| carries(&people.persons[i]))
         .collect();
+    // `¹ North College. ORCID: 0000-…`
+    let (rest, bare) = match (words::orcid(&bare), who.as_slice()) {
+        (Some(id), &[one]) => {
+            let mut left = bare.replace(&id, "");
+            for word in ["https://orcid.org/", "orcid.org/", "ORCID iD", "ORCID", "ORCiD", "Orcid"] {
+                left = left.replace(word, "");
+            }
+            let left = without_empty(&left);
+            let left = left
+                .trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ':' | '.'))
+                .to_string();
+            people.persons[one].author.orcid.get_or_insert(id);
+            if left.is_empty() {
+                return true;
+            }
+            (left.clone(), left)
+        }
+        _ => (rest, bare),
+    };
     let equal = words::says_equal(&bare);
     let only = !found.is_empty() && (bare.is_empty() || people::only_filler(&bare));
     // A mark that only leads to an address says whom to write to.

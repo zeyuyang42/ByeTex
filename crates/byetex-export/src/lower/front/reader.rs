@@ -220,7 +220,8 @@ pub fn read(
     let sure_title = sure.as_ref().is_some_and(|r| !r.is_empty());
     let mut looks = tags::looks(items, known);
     let mut tags = tags::read(items, &looks, known, sure.clone(), false);
-    let above = !tags.contains(&Tag::Names) && front.authors.is_empty();
+    let untitled = sure.is_none() && front.title.is_empty() && !tags.contains(&Tag::Title);
+    let above = (!tags.contains(&Tag::Names) || untitled) && front.authors.is_empty();
     if above {
         // Then they may stand over the title.
         tags = tags::read(items, &looks, known, sure.clone(), true);
@@ -232,7 +233,13 @@ pub fn read(
             let text = fold_words(&look.text);
             look.known_names = tags[at] != Tag::Names && named.iter().any(|n| text.contains(n));
         }
-        tags = tags::read(items, &looks, known, sure, above);
+        tags = tags::read(items, &looks, known, sure.clone(), above);
+    }
+    // One line far larger than all others is the title, whatever it says.
+    if sure.is_none() && front.title.is_empty() && !tags.contains(&Tag::Title) {
+        if let Some(at) = tags::by_far(items, &looks) {
+            tags = tags::read(items, &looks, known, Some(at..at + 1), true);
+        }
     }
     let certain = sure_title || !front.title.is_empty() || !front.authors.is_empty();
     if !tags::is_title_page(items, &looks, &tags, certain) {

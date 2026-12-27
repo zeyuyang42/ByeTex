@@ -950,6 +950,13 @@ fn leftovers(
                 }
                 continue;
             }
+            // `ACM Reference Format:` tells how the old layout wants to be
+            // cited.
+            if lines().next().is_some_and(|l| words::is_citation(&plain(&l.body))) {
+                let line = run.iter().map(Item::text).collect::<Vec<_>>().join(" ");
+                aside(front, &squeeze(&line));
+                continue;
+            }
             extra(&mut out, &run, &printed);
             continue;
         }

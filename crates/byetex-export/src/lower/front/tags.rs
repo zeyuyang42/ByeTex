@@ -78,6 +78,8 @@ pub struct Look {
     pub places: usize,
     /// The paragraph before `Introduction.` typed in bold.
     pub summary: bool,
+    /// Every name in it has initials.
+    pub signed: bool,
     /// Set like the text of the paper, and how many paragraphs are.
     pub plain: usize,
     /// `plants | offices | random walk`: keywords without the word.
@@ -255,6 +257,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 marked,
                 places: own.count(),
                 summary,
+                signed: false,
                 reference: words::is_reference(&text),
                 status: words::is_status(&super::page::leading_mark(&text).1),
                 orcid,
@@ -297,7 +300,34 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
         })
         .collect();
     beside(items, &mut looks);
+    initials(&mut looks);
     looks
+}
+
+/// `А. В. Крылова, П. С. Дорохов` can only be people, and then a line in
+/// capitals without initials is not.
+fn initials(looks: &mut [Look]) {
+    let initial = |w: &str| {
+        let letters: Vec<char> = w.chars().filter(|c| c.is_alphabetic()).collect();
+        w.ends_with('.') && w.contains('.') && letters.len() <= 3 && letters.iter().all(|c| c.is_uppercase())
+    };
+    let signed = |look: &Look| {
+        let who = look.text.split([',', ';']).filter(|p| !p.trim().is_empty());
+        let who: Vec<&str> = who.collect();
+        look.names > 0.9 && who.iter().all(|p| p.split_whitespace().any(initial))
+    };
+    let shouts = |l: &Look| l.count >= 3 && is_shouted(&l.text) && !l.text.split_whitespace().any(initial);
+    if !looks.iter().any(signed) {
+        return;
+    }
+    let certain: Vec<bool> = looks.iter().map(signed).collect();
+    for (look, signed) in looks.iter_mut().zip(certain) {
+        if signed && look.count <= 60 {
+            look.signed = true;
+        } else if shouts(look) && !look.known_names && !look.marked && !look.byline {
+            look.names = 0.0;
+        }
+    }
 }
 
 /// Cells next to each other are built alike: where the others have their
@@ -592,6 +622,7 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 - flag(heading && known.heading_title.is_none() && line.heading != Some(0), 12.0)
                 - flag(words > 30.0, (words - 30.0) * 0.3)
                 - flag(look.known_names, 6.0)
+                - flag(look.signed, 5.0)
                 - flag(look.names > 0.9 && size < 1.0 && look.mark.is_none(), 2.0)
                 - flag(look.marked, 10.0)
                 - flag(contact, 5.0)
@@ -607,6 +638,7 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
         Subtitle => {
             1.0 + flag(size > 0.1, 1.5) + flag(line.bold || line_italic(item), 0.5)
                 - flag(look.names > 0.9, 2.5)
+                - flag(look.signed, 3.0)
                 - flag(look.known_names, 8.0)
                 - flag(look.place, 2.0)
                 - flag(look.country, 2.0)
@@ -621,7 +653,7 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 - flag(known.template, 2.0)
         }
         Names => {
-            look.names * 6.0 - 3.0
+            look.names * 6.0 - 3.0 + flag(look.signed, 4.0)
                 + flag(look.known_names, 7.0)
                 // The template told who they are.
                 - flag(!look.known_names && !known.told.is_empty(), 5.0)
@@ -713,6 +745,7 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 - flag(size > 1.0 && (look.largest || words > 6.0), 2.0 * size)
                 - flag(look.prose && !look.licence && !look.old && !look.reference, 4.0)
                 - flag(look.names > 0.9, 1.0)
+                - flag(look.signed && !look.old, 5.0)
                 // Two or three words that can only be a person.
                 - flag(look.names > 0.9 && !look.old && (2.0..5.0).contains(&words) && !line.bold, 4.0)
                 - flag(look.mark.is_some() && !look.old, 2.0)
@@ -1024,6 +1057,16 @@ fn alike(a: &Item, b: &Item) -> bool {
 /// Whether a paragraph is set apart as abstracts are.
 fn set_off(item: &Item) -> bool {
     item.set_off
+}
+
+/// The line that is clearly larger than all others.
+pub fn by_far(items: &[Item], looks: &[Look]) -> Option<usize> {
+    let size = |i: usize| items[i].line().map_or(0.0, |l| l.size);
+    let fits = |&i: &usize| looks[i].count <= 45 && looks[i].count >= 2 && looks[i].lead.is_none();
+    let best = (0..items.len()).filter(fits).max_by(|&a, &b| size(a).total_cmp(&size(b)))?;
+    let second = (0..items.len()).filter(|&i| i != best).map(size).fold(0.0, f64::max);
+    let sure = size(best) > second * 1.15 && !looks[best].section && !looks[best].known_names;
+    sure.then_some(best)
 }
 
 /// The best reading of the page. `sure` holds the pieces of a title that is

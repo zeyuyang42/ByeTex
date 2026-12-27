@@ -1222,6 +1222,14 @@ pub fn is_about_text(word: &str) -> bool {
     ABOUT.contains(&tokens(word).join(" ").as_str())
 }
 
+/// `ACM Reference Format:`, `How to cite`: how this very paper is cited.
+pub fn is_citation(line: &str) -> bool {
+    let line = tokens(line).join(" ");
+    ["acm reference format", "acm citation format", "how to cite", "cite this", "to cite this", "recommended citation", "suggested citation"]
+        .iter()
+        .any(|w| line.starts_with(w))
+}
+
 /// `Received` and the like alone.
 pub fn is_stage(word: &str) -> bool {
     let word = tokens(word).join(" ");
@@ -1422,6 +1430,10 @@ const HEADS: &[(Head, &[&str])] = &[
         &[
             "author", "authors", "by", "autor", "autores", "autora", "autoras", "auteur",
             "auteurs", "autoren", "autorin", "autorinnen", "verfasser", "autore", "autori",
+            "verfasserin", "verfasserinnen", "autor innen", "autor:innen", "autor*innen",
+            "verfasser*innen", "författare", "forfatter", "forfattere", "tekijä", "tekijät",
+            "yazar", "yazarlar", "autorzy", "autoři", "szerző", "szerzők", "autrice",
+            "autrices", "autrici", "автори", "συγγραφείς", "tác giả", "저자", "penulis",
             "автор", "авторы", "выполнил", "выполнили", "作者", "著者", "name", "names",
             "candidato", "candidata", "candidate", "laureando", "laureanda", "student", "studente",
             "студент", "студентка", "étudiant", "étudiante", "submitted by the student",
@@ -1449,6 +1461,15 @@ const HEADS: &[(Head, &[&str])] = &[
             "zugehörigkeit",
             "afiliación",
             "afiliaciones",
+            "afiliação",
+            "affiliazione",
+            "afiliacja",
+            "место работы",
+            "đơn vị",
+            "소속",
+            "单位",
+            "作者单位",
+            "所属",
         ],
     ),
     (
@@ -1489,13 +1510,22 @@ const HEADS: &[(Head, &[&str])] = &[
             "korrespondenzautor",
             "orcid",
             "contacto",
+            "contato",
+            "contatto",
+            "contatti",
+            "yhteystiedot",
+            "контакт",
+            "контакты",
+            "для связи",
+            "联系方式",
+            "連絡先",
         ],
     ),
     (
         Head::Date,
         &[
             "date", "dates", "released", "release date", "date of issue", "issued", "datum",
-            "fecha", "дата", "status", "version", "revision", "published", "last updated",
+            "fecha", "дата", "päiväys", "日期", "日付", "status", "version", "revision", "published", "last updated",
         ],
     ),
 ];
@@ -1518,7 +1548,22 @@ pub fn head(text: &str) -> Option<Head> {
 pub fn head_prefix(line: &str) -> Option<(Head, usize)> {
     let start = line.len() - line.trim_start().len();
     let (at, mark) = line.char_indices().take(30).find(|(_, c)| *c == ':')?;
-    Some((head(&line[start..at])?, at + mark.len_utf8()))
+    let word = &line[start..at];
+    // Words that say it only with a colon: `Data` is also a section.
+    let weak = || {
+        const PLACES: &[&str] = &[
+            "einrichtung", "institut", "institute", "department", "faculty", "university",
+            "hochschule", "universität", "institución", "instituição", "istituto",
+            "établissement", "instelling", "организация", "учреждение", "kurum",
+        ];
+        let word = squeeze(word).to_lowercase();
+        match word.trim_matches(|c: char| !c.is_alphanumeric()) {
+            "stand" | "data" | "dato" => Some(Head::Date),
+            w if PLACES.contains(&w) => Some(Head::Place),
+            _ => None,
+        }
+    };
+    Some((head(word).or_else(weak)?, at + mark.len_utf8()))
 }
 
 /// Degrees and memberships behind a name.
@@ -1740,7 +1785,7 @@ pub fn is_name(text: &str) -> bool {
         return false;
     }
     // `TRAM VIBRATIONS IN CURVES`
-    const SMALL: &[&str] = &["IN", "OF", "THE", "ON", "FOR", "WITH", "AND", "TO", "AT", "FROM", "BY"];
+    const SMALL: &[&str] = &["IN", "OF", "THE", "ON", "FOR", "WITH", "AND", "TO", "AT", "FROM", "BY", "В", "НА", "О", "С", "У", "ДЛЯ", "ПО", "UND", "DAS", "ZU", "NEL"];
     if words.iter().any(|w| SMALL.contains(w)) {
         return false;
     }

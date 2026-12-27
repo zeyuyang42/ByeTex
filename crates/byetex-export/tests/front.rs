@@ -1374,3 +1374,37 @@ fn a_note_ends_with_whose_address_it_is() {
     assert!(p.front.authors[0].corresponding);
     assert!(p.front.authors[0].note.is_none());
 }
+
+#[test]
+fn labels_in_front_of_everything() {
+    let p = one("#set text(lang: \"de\")\n#text(20pt)[Wie laut ist es?]\n\n\
+         *Verfasserinnen:* Dr. Ulrike Bee, Prof. Dr. Maren Dee\\\n*Einrichtung:* Hochschule Seeburg, Fachbereich Bauphysik\\\n\
+         *Kontakt:* bee\\@hs.org\n\n*Kurzfassung.* Es ist laut.\n\n= Eins\nText.");
+    assert_eq!(p.front.authors.len(), 2);
+    assert_eq!(homes(&p, 1), ["Hochschule Seeburg, Fachbereich Bauphysik"]);
+    assert_eq!(p.front.authors[0].email.as_deref(), Some("bee@hs.org"));
+}
+
+#[test]
+fn two_summaries_side_by_side() {
+    let p = one("#align(center)[#text(16pt)[*A Fine Title*]\n\nAnn Bee]\n\n#table(columns: 2, stroke: none,\n\
+         [*Resumen* \\ Algo corto. \\ *Palabras clave:* pan, té], [*Abstract* \\ Something short. \\ *Keywords:* toast, tea])\n\n= One\nText.");
+    assert!(said(&p.front.abstract_).starts_with("Algo corto."), "{}", said(&p.front.abstract_));
+    assert_eq!(p.front.keywords.len(), 2);
+}
+
+#[test]
+fn initials_can_only_be_people() {
+    let p = one("#align(center)[*A. V. Krylova, P. S. Dorokhov*\n\n*CREAK DOORS AND WET AIR*\n\n_Northern Technical University_]\n\n\
+         _Abstract._ Doors creak in winter.\n\n= One\nText.");
+    assert_eq!(names(&p.front), ["A. V. Krylova", "P. S. Dorokhov"]);
+    assert_eq!(words(&p.front.title), "CREAK DOORS AND WET AIR");
+}
+
+#[test]
+fn symbols_from_maths_as_marks() {
+    let p = one("#align(center)[#text(16pt)[*A Fine Title*]\n\n*Ann Bee*#super[$dagger$] #h(1cm) *Cid Dee*#super[$diamond$]\\\n\
+         #super[$dagger$]North Labs #h(5mm) #super[$diamond$]South University]\n\n*Abstract.* Short.\n\n= One\nText.");
+    assert_eq!(homes(&p, 0), ["North Labs"]);
+    assert_eq!(homes(&p, 1), ["South University"]);
+}
