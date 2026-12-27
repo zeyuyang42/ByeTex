@@ -39,6 +39,11 @@ struct Env {
     numbered: bool,
     /// Environment whose counter this one uses.
     base: usize,
+    /// Environment that it is counted within, as in "Claim 3.1" in Theorem 3.
+    under: Option<usize>,
+    /// Some statement of this kind is in italics.
+    italic: bool,
+    style: usize,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -103,11 +108,22 @@ impl Plan {
         };
         let mut events = Vec::new();
         plan.collect(body, &mut events);
+        let italics = plan.envs.iter().any(|e| style(&e.kind) == 0 && e.italic);
+        for env in &mut plan.envs {
+            env.style = match style(&env.kind) {
+                // Upright only where the author makes the difference.
+                0 if italics && !env.italic => 1,
+                style => style,
+            };
+        }
         // These two classes can count as the paper does.
         let flexible = matches!(class, "acmart" | "llncs");
         let find = |plan: &Self, theirs: &[&str]| {
             let counted: Vec<usize> = (0..plan.envs.len())
-                .filter(|&e| plan.envs[e].numbered && !theirs.contains(&plan.envs[e].name.as_str()))
+                .filter(|&e| {
+                    let env = &plan.envs[e];
+                    env.numbered && env.under.is_none() && !theirs.contains(&env.name.as_str())
+                })
                 .collect();
             let simple = class == "llncs";
             let mut best = (usize::MAX, 0, vec![0; plan.envs.len()]);
@@ -123,8 +139,18 @@ impl Plan {
             }
             (counted, best)
         };
-        let (counted, (wrong, within, groups)) =
-            find(&plan, if flexible { &[] } else { plan.theirs });
+        let theirs: &[&str] = if flexible { &[] } else { plan.theirs };
+        let (mut counted, mut best) = find(&plan, theirs);
+        if best.0 > 0 {
+            let under = nested(&events, &best.2, plan.envs.len());
+            if under.iter().any(Option::is_some) {
+                for (env, under) in plan.envs.iter_mut().zip(under) {
+                    env.under = under.filter(|_| env.numbered);
+                }
+                (counted, best) = find(&plan, theirs);
+            }
+        }
+        let (wrong, within, groups) = best;
         let shared = counted.windows(2).all(|p| groups[p[0]] == groups[p[1]]);
         match class {
             // The class counts all of them together by section, and leaves
@@ -161,8 +187,11 @@ impl Plan {
         {
             // Where the class counts lemmas its own way, a claim that goes on
             // with the paper's joint number stands alone with it.
-            let joint =
-                (0..plan.envs.len()).any(|e| plan.envs[e].numbered && !counted.contains(&e));
+            let joint = plan
+                .envs
+                .iter()
+                .enumerate()
+                .any(|(e, env)| env.numbered && env.under.is_none() && !counted.contains(&e));
             used.fix = match fix {
                 Fix::Set(_) if joint => Fix::None,
                 fix => fix,
@@ -174,7 +203,7 @@ impl Plan {
                 .iter()
                 .copied()
                 .filter(|&o| groups[o] == groups[e])
-                .min_by_key(|&o| (style(&plan.envs[o].kind), plan.envs[o].kind != "theorem", o))
+                .min_by_key(|&o| (plan.envs[o].style, plan.envs[o].kind != "theorem", o))
                 .filter(|_| counted.contains(&e))
                 .unwrap_or(e);
         }
@@ -187,7 +216,7 @@ impl Plan {
 
     fn base(&self, env: &Env) -> &str {
         match self.base {
-            Some(base) if env.numbered => base,
+            Some(base) if env.numbered && env.under.is_none() => base,
             _ => &self.envs[env.base].name,
         }
     }
@@ -253,6 +282,7 @@ impl Plan {
     fn env(&mut self, t: &Theorem) -> usize {
         let same = |e: &Env| e.word == t.word && e.numbered == t.numbered;
         if let Some(found) = self.envs.iter().position(same) {
+            self.envs[found].italic |= t.italic;
             return found;
         }
         // Two words of one family need two names.
@@ -281,6 +311,9 @@ impl Plan {
             kind: t.kind.clone(),
             numbered: t.numbered,
             base: 0,
+            under: None,
+            italic: t.italic,
+            style: 0,
         });
         self.envs.len() - 1
     }
@@ -319,6 +352,46 @@ fn groupings(counted: &[usize], total: usize) -> Vec<Vec<usize>> {
         out.extend(partial);
     }
     out
+}
+
+/// The environments that are counted within another one: "Claim 3.1" is the
+/// first after Theorem 3. The counters are those that `groups` share.
+fn nested(events: &[Event], groups: &[usize], total: usize) -> Vec<Option<usize>> {
+    let mut found: Vec<Option<Option<usize>>> = vec![None; total];
+    // The last number of each group, and how many of each kind came since.
+    let mut last: BTreeMap<usize, (&str, BTreeMap<usize, u64>)> = BTreeMap::new();
+    for event in events {
+        let Event::Theorem {
+            env,
+            number: Some(shown),
+        } = event
+        else {
+            continue;
+        };
+        let mut host = None;
+        for (group, (number, since)) in &mut last {
+            if *group == groups[*env]
+                && total > 1
+                && groups.iter().filter(|g| *g == group).count() == 1
+            {
+                continue;
+            }
+            let count = since.entry(*env).or_default();
+            if *shown == format!("{number}.{}", *count + 1) {
+                *count += 1;
+                host = Some(*group);
+            }
+        }
+        found[*env] = match found[*env] {
+            None => Some(host),
+            Some(before) if before == host => Some(host),
+            _ => Some(None),
+        };
+        if host.is_none() {
+            last.insert(groups[*env], (shown, BTreeMap::new()));
+        }
+    }
+    found.into_iter().map(Option::flatten).collect()
 }
 
 /// What a scheme leaves to correct. A number it cannot print at all says
@@ -416,11 +489,11 @@ impl Writer<'_> {
             .iter()
             .filter(|e| !class.contains(&e.name.as_str()))
             .collect();
-        order.sort_by_key(|e| (style(&e.kind), plan.base(e) != e.name));
+        order.sort_by_key(|e| (e.under.is_some(), e.style, plan.base(e) != e.name));
         let mut out = String::new();
         let mut current = 0;
         for env in order {
-            let style = style(&env.kind);
+            let style = env.style;
             let loaded =
                 self.packages.contains_key("amsthm") || self.journal.provides.contains(&"amsthm");
             if style != current && loaded {
@@ -431,10 +504,16 @@ impl Writer<'_> {
                 out.push_str(&format!("\\theoremstyle{{{name}}}\n"));
                 current = style;
             }
+            if style != current && self.journal.class == "jmlr" {
+                let font = if style == 0 { "it" } else { "up" };
+                out.push_str(&format!("\\theorembodyfont{{\\{font}shape}}\n"));
+                current = style;
+            }
             let (name, word) = (&env.name, crate::tex::escape(&env.word));
             let base = plan.base(env);
             if self.journal.class == "llncs" {
-                out.push_str(&springer(env, base, plan.within, style));
+                let host = env.under.map(|host| plan.base(&plan.envs[host]));
+                out.push_str(&springer(env, base, host, plan.within));
             } else if !env.numbered && !self.takes_amsthm() {
                 out.push_str(&format!(
                     "\\newenvironment{{{name}}}[1][]{{\\par\\medskip\\noindent\\textbf{{{word}}}%\n  \
@@ -442,6 +521,9 @@ impl Writer<'_> {
                 ));
             } else if !env.numbered {
                 out.push_str(&format!("\\newtheorem*{{{name}}}{{{word}}}\n"));
+            } else if let Some(host) = env.under {
+                let host = plan.base(&plan.envs[host]);
+                out.push_str(&format!("\\newtheorem{{{name}}}{{{word}}}[{host}]\n"));
             } else if base != name {
                 out.push_str(&format!("\\newtheorem{{{name}}}[{base}]{{{word}}}\n"));
             } else if plan.within > 0 {
@@ -467,6 +549,7 @@ impl Writer<'_> {
             .filter(|(i, e)| {
                 plan.class != "llncs"
                     && e.numbered
+                    && e.under.is_none()
                     && e.base == *i
                     && !plan.theirs.contains(&e.name.as_str())
             })
@@ -500,12 +583,21 @@ impl Writer<'_> {
             }
             None => String::new(),
         };
+        // The class's proof takes no other heading.
+        let titled = self.journal.class == "jmlr" && theorem.kind == "proof";
+        let titled = titled && !name.is_empty();
+        if titled {
+            self.define(
+                "\\newenvironment{proofof}[1]{\\renewcommand{\\proofname}{#1}\\begin{proof}}{\\end{proof}}",
+            );
+        }
         let label = match &theorem.label {
             Some(label) => format!("\\label{{{}}}", self.label(label)),
             None => String::new(),
         };
         // `\newtheorem{a}[b]` prints `\theb`; llncs makes a `\thea`.
         let mut printed = None;
+        let mut looks = style(&theorem.kind);
         let (env, fix) = if theorem.kind == "proof" {
             ("proof".to_string(), Fix::None)
         } else {
@@ -514,6 +606,7 @@ impl Writer<'_> {
             plan.next += 1;
             match plan.envs.get(used.env) {
                 Some(env) => {
+                    looks = env.style;
                     let base = plan.base(env).to_string();
                     printed = (plan.class != "llncs").then(|| base.clone());
                     let fix = match used.fix {
@@ -532,7 +625,7 @@ impl Writer<'_> {
             }
         };
         let kind = theorem.kind.as_str();
-        let italic = kind != "proof" && style(kind) < if ams { 1 } else { 2 };
+        let italic = kind != "proof" && looks < if ams { 1 } else { 2 };
         let around = std::mem::replace(&mut self.italic, italic);
         let mut body = self.blocks(&theorem.body);
         self.italic = around;
@@ -555,6 +648,16 @@ impl Writer<'_> {
             "\\leavevmode"
         } else {
             ""
+        };
+        let (env, name) = match titled {
+            true => {
+                let heading = theorem.name.as_deref().unwrap_or_default();
+                (
+                    "proofof".to_string(),
+                    format!("{{{}}}", self.inlines(heading)),
+                )
+            }
+            false => (env, name),
         };
         let text = format!(
             "\\begin{{{env}}}{name}{label}{gap}\n{}\n\\end{{{env}}}\n",
@@ -595,15 +698,17 @@ fn after_proof(name: &[Inline]) -> Vec<Inline> {
 }
 
 /// A definition for llncs, in the looks of its own ones.
-fn springer(env: &Env, base: &str, within: usize, style: usize) -> String {
+fn springer(env: &Env, base: &str, host: Option<&str>, within: usize) -> String {
     let (name, word) = (&env.name, crate::tex::escape(&env.word));
     let looks = [
         "{\\bfseries}{\\itshape}",
         "{\\bfseries}{\\rmfamily}",
         "{\\itshape}{\\rmfamily}",
-    ][style.min(2)];
+    ][env.style.min(2)];
     if !env.numbered {
         format!("\\spnewtheorem*{{{name}}}{{{word}}}{looks}\n")
+    } else if let Some(host) = host {
+        format!("\\spnewtheorem{{{name}}}{{{word}}}[{host}]{looks}\n")
     } else if base != name {
         format!("\\spnewtheorem{{{name}}}[{base}]{{{word}}}{looks}\n")
     } else if within > 0 {

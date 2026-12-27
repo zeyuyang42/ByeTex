@@ -287,7 +287,7 @@ pub fn figure(
                     return Ok(());
                 }
                 if let Some(head) = theorem::take_head(&mut body, Some(&printed)) {
-                    theorem::upright(&mut body);
+                    let italic = theorem::upright(&mut body);
                     out.push(Block::Theorem(ir::Theorem {
                         kind: theorem::slug(&head.word),
                         word: head.word,
@@ -295,6 +295,7 @@ pub fn figure(
                         label,
                         numbered,
                         number: head.number.or(printed_number(ctx, elem, styles)),
+                        italic,
                         body,
                     }));
                     return Ok(());
@@ -354,10 +355,9 @@ fn statement(
         };
     }
     let head = theorem::take_head(&mut body, Some(&word)).unwrap_or_default();
+    let italic = kind != "proof" && theorem::upright(&mut body);
     if kind == "proof" {
         theorem::strip_qed(&mut body);
-    } else {
-        theorem::upright(&mut body);
     }
     ir::Theorem {
         kind,
@@ -367,6 +367,7 @@ fn statement(
         numbered: true,
         // What the reader sees counts; packages keep counters of their own.
         number: head.number.or(number),
+        italic,
         body,
     }
 }

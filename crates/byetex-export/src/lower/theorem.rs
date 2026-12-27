@@ -458,13 +458,14 @@ fn proof(name: Option<Inlines>, body: Vec<Block>) -> Theorem {
         label: None,
         numbered: false,
         number: None,
+        italic: false,
         body,
     }
 }
 
 fn statement(head: Head, mut body: Vec<Block>) -> Theorem {
     let kind = family(&head.word).map_or_else(|| slug(&head.word), str::to_string);
-    upright(&mut body);
+    let italic = upright(&mut body);
     Theorem {
         kind,
         word: head.word,
@@ -472,6 +473,7 @@ fn statement(head: Head, mut body: Vec<Block>) -> Theorem {
         label: None,
         numbered: head.number.is_some(),
         number: head.number,
+        italic,
         body,
     }
 }
@@ -545,8 +547,9 @@ fn is_emph(blocks: &[Block]) -> bool {
 }
 
 /// The class sets the body in its own style, so italics that cover all of it
-/// go.
-pub fn upright(blocks: &mut [Block]) {
+/// go. Says whether the author's own style was italic; without any words it is
+/// taken to be.
+pub fn upright(blocks: &mut [Block]) -> bool {
     let all = blocks.iter().all(|b| match b {
         Block::Par(p) => p.iter().all(|i| match i {
             Inline::Text(t) => t.trim().is_empty() || !t.chars().any(char::is_alphabetic),
@@ -556,7 +559,7 @@ pub fn upright(blocks: &mut [Block]) {
         _ => true,
     });
     if !all {
-        return;
+        return false;
     }
     for block in blocks {
         if let Block::Par(p) = block {
@@ -570,6 +573,7 @@ pub fn upright(blocks: &mut [Block]) {
             *p = super::inline::tidy(out);
         }
     }
+    true
 }
 
 const QED: &[&str] = &[
@@ -591,7 +595,7 @@ const QED_TEX: &[&str] = &[
     "whitesquare",
 ];
 
-fn is_qed(inline: &Inline) -> bool {
+pub fn is_qed(inline: &Inline) -> bool {
     match inline {
         // A sign that had to be drawn stands in the formula as a part of it.
         Inline::Math(tex) if tex.contains(crate::ir::MATH_PART) => tex

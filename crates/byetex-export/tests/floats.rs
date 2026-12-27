@@ -11,13 +11,22 @@ const PIXEL: &[u8] = &[
 const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40" fill="#336699"/></svg>"##;
 
 fn run(source: &str) -> Export {
+    run_for(source, "ieee")
+}
+
+fn run_for(source: &str, journal: &str) -> Export {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.png"), PIXEL).unwrap();
     std::fs::write(dir.path().join("b.png"), [PIXEL, b"x"].concat()).unwrap();
+    std::fs::write(dir.path().join("c.png"), [PIXEL, b"y"].concat()).unwrap();
     std::fs::write(dir.path().join("plot.svg"), SVG).unwrap();
     let paper = dir.path().join("paper.typ");
     std::fs::write(&paper, source).unwrap();
-    export(&paper, &Options::default()).unwrap()
+    let options = Options {
+        journal: journal.into(),
+        ..Options::default()
+    };
+    export(&paper, &options).unwrap()
 }
 
 #[track_caller]
@@ -234,10 +243,9 @@ fn algorithm_from_numbered_lines() {
             "\\begin{algorithm}",
             "\\caption{Main loop}\n\\label{alg}",
             "\\begin{algorithmic}[1]",
-            "\\Statex \\textbf{Input:} threshold",
-            "\\State \\textbf{loop}\n",
-            "\\State \\hspace{1.5em}send",
-            "\\State stop",
+            "\\renewcommand{\\algorithmicrequire}{\\textbf{Input:}}",
+            "\\Require threshold $h$\n\\Loop\n  \\State send\n\\EndLoop\n\\State stop\n",
+            "\\usepackage[noend]{algpseudocode}",
             "Algorithm~\\ref{alg}",
         ],
     );
@@ -261,9 +269,8 @@ fn algorithm_from_a_grid_with_printed_title() {
         &[
             "\\caption{Routing step}\n\\label{r}",
             "\\begin{algorithmic}[1]",
-            "\\State \\textbf{for} all",
-            "\\State \\hspace{1.5em}send \\hfill",
-            "\\State \\textbf{end for}",
+            "\\For{all $e$}\n  \\State send \\Comment{note}\n\\EndFor\n",
+            "\\usepackage{algpseudocode}",
         ],
     );
     lacks(&out, &["Algorithm 1", "1:"]);
@@ -277,7 +284,7 @@ fn algorithm_from_a_nested_list() {
     );
     has(
         &out,
-        &["[1]\n\\State \\textbf{for} each item \\textbf{do}\n\\State \\hspace{1.5em}add it\n\\State return"],
+        &["[1]\n\\For{each item}\n  \\State add it\n\\EndFor\n\\State \\Return\n"],
     );
 }
 
@@ -493,8 +500,7 @@ fn numbers_in_a_column_of_their_own_go() {
     has(
         &out,
         &[
-            "\\begin{algorithmic}[1]\n\\State \\textbf{while}",
-            "\\State \\hspace{1.5em}halve $b$\n\\end{algorithmic}",
+            "\\begin{algorithmic}[1]\n\\While{$b \\neq 0$}\n  \\State halve $b$\n\\EndWhile\n\\end{algorithmic}",
         ],
     );
 }
@@ -538,10 +544,8 @@ fn pseudocode_in_a_table_with_line_numbers() {
         &out,
         &[
             "\\begin{algorithmic}[1]",
-            "\\State \\textbf{while} $a$ \\textbf{do}",
-            "\\State \\hspace{1.5em}$b$ \\hfill $\\triangleright$ side",
-            "\\State \\hspace{3em}c",
-            "\\State \\textbf{return} $m$",
+            "\\While{$a$}\n  \\State $b$ \\Comment{side}\n  \\State \\hspace{1.5em}c\n\\EndWhile\n",
+            "\\State \\Return $m$",
         ],
     );
     lacks(&out, &["tabular", "1:"]);
@@ -602,8 +606,159 @@ fn pseudocode_with_columns_for_indents() {
     has(
         &run(source),
         &[
-            "\\begin{algorithmic}[1]\n\\State \\textbf{while} $a$\n\\State \\hspace{1.5em}\\textbf{if} $b$\n\
-             \\State \\hspace{3em}stop\n\\State \\textbf{return} $m$",
+            "\\begin{algorithmic}[1]\n\\While{$a$}\n  \\If{$b$}\n    \\State stop\n  \\EndIf\n\\EndWhile\n\\State \\Return $m$",
         ],
     );
+}
+
+fn pseudocode(lines: &str) -> String {
+    format!(
+        "#figure(kind: \"algorithm\", supplement: [Algorithm], caption: [Cast], align(left)[\n{lines}\n])\n"
+    )
+}
+
+#[test]
+fn keywords_become_commands() {
+    let out = run(&pseudocode(
+        "+ *input* $v$\n+ *procedure* #smallcaps[Cast]\\($v$, $k$)\n  + *for* $k = 1$ *to* 3 *do* #h(1fr) $triangle.r$ thrice\n\
+         \u{20}   + *if* $v > k$ *then*\n      + $v <- v - k$ #h(1fr) $triangle.r$ shrink\n\
+         \u{20}   + *else if* $v = k$ *then*\n      + stop\n    + *else*\n      + go on\n  + *return* $v$",
+    ));
+    has(
+        &out,
+        &[
+            "\\renewcommand{\\algorithmicrequire}{\\textbf{Input:}}\n",
+            "\\Require $v$\n\
+             \\Procedure{Cast}{$v$, $k$}\n  \
+               \\For{$k = 1$ \\textbf{to} 3} \\Comment{thrice}\n    \
+                 \\If{$v > k$}\n      \
+                   \\State $v \\leftarrow v - k$ \\Comment{shrink}\n    \
+                 \\ElsIf{$v = k$}\n      \
+                   \\State stop\n    \
+                 \\Else\n      \
+                   \\State go on\n    \
+                 \\EndIf\n  \
+               \\EndFor\n  \
+               \\State \\Return $v$\n\
+             \\EndProcedure\n",
+        ],
+    );
+}
+
+#[test]
+fn keywords_that_do_not_fit_stay_text() {
+    // One `end` for two loops, and a step on one line.
+    let out = run(&pseudocode(
+        "+ *for* $k$ *do*\n  + *while* $a$ *do*\n    + go\n+ *end*\n+ *if* $a$ *then* stop",
+    ));
+    has(
+        &out,
+        &[
+            "\\State \\textbf{for} $k$ \\textbf{do}\n\\State \\hspace{1.5em}\\textbf{while}",
+            "\\State \\textbf{if} $a$ \\textbf{then} stop",
+        ],
+    );
+    let out = run(&pseudocode("+ If this is so, wait.\n+ For now, go on."));
+    has(
+        &out,
+        &["\\State If this is so, wait.\n\\State For now, go on."],
+    );
+}
+
+#[test]
+fn cited_line_numbers_stay() {
+    let lines = "+ *input* $v$\n+ *repeat*\n  + go\n+ *until* $v = 0$";
+    let out = run(&pseudocode(lines));
+    has(
+        &out,
+        &["\\Require $v$\n\\Repeat\n  \\State go\n\\Until{$v = 0$}\n"],
+    );
+    let out = run(&(pseudocode(lines) + "\nSee line 3."));
+    has(&out, &["\\State \\textbf{input} $v$\n\\Repeat"]);
+}
+
+#[test]
+fn parts_go_by_their_letters_in_the_caption() {
+    let source = "#let part(body, label: none) = [#figure(body, caption: [], numbering: \"(a)\", kind: \"sub\", supplement: none) #label]\n\
+        #figure(grid(columns: 2, part(image(\"a.png\"), label: <a>), part(image(\"a.png\"), label: <b>)),\n\
+        caption: [@a: load. Panel (@b): mean.]) <ab>\n\nIt is small (@b).";
+    let out = run(source);
+    has(
+        &out,
+        &[
+            "\\caption{(a): load. Panel (b): mean.}",
+            "small (Fig.~\\ref{b})",
+        ],
+    );
+}
+
+fn two_columns(body: &str) -> String {
+    format!("#set page(columns: 2)\n{body}")
+}
+
+fn at(out: &Export, needle: &str) -> usize {
+    let found = out.tex.find(needle);
+    found.unwrap_or_else(|| panic!("missing {needle}\n{}", out.tex))
+}
+
+const WIDE: &str = "#figure(placement: top, scope: \"parent\", caption: [All.], table(columns: 6, ..range(24).map(str))) <t>\n\n";
+
+#[test]
+fn a_float_across_the_page_comes_a_page_early() {
+    let text = "#for i in range(12) [Start #i. #lorem(150)\n\n]\n\n";
+    let source = format!("= Introduction\n{text}= Results\nSee @t.\n\n{WIDE}= End\nBye.");
+    let out = run(&two_columns(&source));
+    let table = at(&out, "\\begin{table*}");
+    assert!(table > at(&out, "Start 2."), "{}", out.tex);
+    assert!(table < at(&out, "Start 9."), "{}", out.tex);
+    // One column: it stays.
+    let out = run_for(&source, "lncs");
+    assert!(
+        at(&out, "\\begin{table}") > at(&out, "Results"),
+        "{}",
+        out.tex
+    );
+}
+
+#[test]
+fn tables_keep_their_order() {
+    let text = "#for i in range(6) [Start #i. #lorem(150)\n\n]\n\n";
+    let small = "#figure(caption: [Few.], table(columns: 2, [a], [b]))\n\n";
+    let out = run(&two_columns(&format!(
+        "= Introduction\n{text}{small}{text}See @t.\n\n{WIDE}"
+    )));
+    assert!(at(&out, "Few.") < at(&out, "All."), "{}", out.tex);
+}
+
+#[test]
+fn no_figure_above_the_title() {
+    let source = two_columns(
+        "= Introduction\n#lorem(60)\n#figure(image(\"a.png\"), placement: top, caption: [O.])\n#lorem(90)",
+    );
+    has(&run(&source), &["\\suppressfloats[t]"]);
+    lacks(&run_for(&source, "prl"), &["suppressfloats"]);
+    lacks(&run("= Introduction\n#lorem(60)"), &["suppressfloats"]);
+}
+
+#[test]
+fn panels_stay_large_enough_to_read() {
+    let source = "#set page(width: 21cm, margin: 2cm)\nWords.\n\n\
+        #figure(grid(columns: 2, image(\"a.png\", width: 100%), image(\"b.png\", width: 100%)), caption: [Two.])";
+    let out = run_for(source, "mnras");
+    has(&out, &["[width=\\linewidth]{figures/a.png}\n\\\\[1ex]\n"]);
+    has(&run_for(source, "lncs"), &["\\hfill"]);
+    let three = source.replace("columns: 2", "columns: 3").replace(
+        "image(\"a.png\", width: 100%)",
+        "image(\"a.png\", width: 100%), image(\"c.png\", width: 100%)",
+    );
+    has(&run_for(&three, "mnras"), &["\\begin{figure*}"]);
+}
+
+#[test]
+fn small_pictures_fit_one_column_of_a_letter() {
+    let source = two_columns(
+        "#figure(placement: top, scope: \"parent\", caption: [Two.],\n\
+         grid(columns: (1fr, 1fr), rect(width: 5cm, height: 2cm), rect(width: 5cm, height: 2cm)))",
+    );
+    has(&run_for(&source, "prl"), &["\\begin{figure}["]);
 }

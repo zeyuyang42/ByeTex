@@ -8,6 +8,7 @@ mod float;
 mod inline;
 mod math;
 mod measure;
+mod place;
 mod preamble;
 mod table;
 mod theorem;
@@ -286,9 +287,10 @@ impl<'a> Writer<'a> {
             body = &body[1..];
         }
         let old = crate::journals::parts::old_text(self, &front);
-        let front = old + &front;
+        let blocks = self.arrange(body);
+        let front = old + &front + self.below_title(&blocks);
         self.roman = !matches!(self.journal.class, "IEEEtran" | "nature");
-        let body = self.blocks(body);
+        let body = self.blocks(&blocks);
         self.roman = false;
         let has_bib = paper
             .body

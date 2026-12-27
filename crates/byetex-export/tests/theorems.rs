@@ -460,3 +460,84 @@ fn springer_prints_the_word_proof_itself() {
         ],
     );
 }
+
+const HEADED: &str = "#let thm(name, it: true) = body => figure(kind: \"thm\", supplement: name, numbering: \"1\", outlined: false, \
+     [*#name.* #if it { emph(body) } else { body }])\n\
+     #show figure.where(kind: \"thm\"): it => align(left, it.body)\n\
+     #let theorem = thm(\"Theorem\")\n#let loose = thm(\"Theorem\", it: false)\n\
+     #let hypothesis = thm(\"Hypothesis\", it: false)\n";
+
+#[test]
+fn a_kind_that_the_author_sets_upright_is_a_definition() {
+    let out = run_for(
+        &format!(
+            "{HEADED}#hypothesis[The measure is tempered.]\n\n\
+             #theorem[All is well.]\n"
+        ),
+        "ams",
+    );
+    let (plain, definitions) = out.tex.split_once("\\theoremstyle{definition}").unwrap();
+    assert!(plain.contains("{theorem}"), "{}", out.tex);
+    assert!(definitions.contains("{hypothesis}"), "{}", out.tex);
+}
+
+#[test]
+fn where_all_statements_are_upright_the_journal_decides() {
+    let out = run_for(&format!("{HEADED}#loose[All is well.]\n"), "ams");
+    assert!(
+        !out.tex.contains("\\theoremstyle{definition}"),
+        "{}",
+        out.tex
+    );
+}
+
+#[test]
+fn jmlr_proofs_have_their_own_heading() {
+    let out = run_for(
+        &format!(
+            "{HEADED}#theorem[All is well.] <t>\n\n\
+             #block[_Proof of #ref(<t>)._ Trivial. #h(1fr) $square$]\n"
+        ),
+        "jmlr",
+    );
+    assert!(
+        out.tex
+            .contains("\\begin{proofof}{Proof of Theorem~\\ref{t}}\nTrivial.\n\\end{proofof}"),
+        "{}",
+        out.tex
+    );
+}
+
+#[test]
+fn an_end_mark_without_a_proof_stands_at_the_margin() {
+    let out = run_for("Finite moments follow. #h(1fr) $square$\n\nNext.", "ieee");
+    assert!(
+        out.tex.contains("follow.\\hspace*{\\fill}$\\square$\n"),
+        "{}",
+        out.tex
+    );
+}
+
+#[test]
+fn claims_are_counted_within_their_theorem() {
+    let source = "*Theorem 1.* _All is well._\n\n*Claim 1.1.* _One._\n\n*Claim 1.2.* _Two._\n\n\
+                  *Theorem 2.* _More._\n\n*Claim 2.1.* _Three._\n";
+    let out = run_for(source, "lncs");
+    assert!(
+        out.tex.contains("\\spnewtheorem{claimenv}{Claim}[theorem]"),
+        "{}",
+        out.tex
+    );
+    assert!(!out.tex.contains("\\renewcommand{\\the"), "{}", out.tex);
+    let out = run_for(source, "ams");
+    assert!(
+        out.tex.contains("\\newtheorem{claim}{Claim}[theorem]"),
+        "{}",
+        out.tex
+    );
+    assert!(
+        !out.tex.contains("\\renewcommand{\\theclaim"),
+        "{}",
+        out.tex
+    );
+}

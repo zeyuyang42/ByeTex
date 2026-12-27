@@ -2,7 +2,7 @@
 //! few neighbours; and how names, dates, affiliations and addresses look.
 
 use super::text::{squeeze, tokens};
-use crate::ir::{Affiliation, Stage, Step};
+use crate::ir::{Affiliation, HistoryDate, Stage};
 
 /// Role of a template argument or of a run-in heading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -690,18 +690,18 @@ pub const STAGES: &[(&str, Stage)] = &[
 
 /// `Received 3 June 2025; accepted 14 August 2025`, taken apart, and the few
 /// words that may stand before it.
-pub fn history(line: &str) -> Option<(String, Vec<Step>)> {
+pub fn history(line: &str) -> Option<(String, Vec<HistoryDate>)> {
     if tokens(line).len() > 30 {
         return None;
     }
     let mut before = String::new();
-    let mut found: Vec<Step> = Vec::new();
+    let mut found: Vec<HistoryDate> = Vec::new();
     for word in line.split_whitespace() {
         let bare = word.trim_matches(|c: char| !c.is_alphanumeric());
         let bare = bare.to_lowercase();
         if let Some((_, stage)) = STAGES.iter().find(|(w, _)| *w == bare) {
             let word = word.trim_matches(|c: char| !c.is_alphanumeric());
-            found.push(Step {
+            found.push(HistoryDate {
                 stage: *stage,
                 word: super::data::capital(word),
                 date: String::new(),

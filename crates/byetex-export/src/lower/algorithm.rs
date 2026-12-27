@@ -7,7 +7,7 @@
 //!
 //! [`Ctx::pseudocode`]: super::Ctx::pseudocode
 
-use crate::ir::{AlgorithmLine, Block, Inline, Inlines};
+use crate::ir::{AlgorithmLine, Block, Inline, Inlines, Step};
 
 /// A tenth of an em of indent.
 pub const INDENT: char = '\u{e000}';
@@ -84,6 +84,7 @@ pub fn read(blocks: &[Block]) -> Option<(Vec<AlgorithmLine>, bool)> {
         .map(|line| {
             let (body, aside) = split_aside(line.body);
             AlgorithmLine {
+                step: Step::Plain,
                 depth: depth(line.indent),
                 numbered: line.numbered,
                 body,

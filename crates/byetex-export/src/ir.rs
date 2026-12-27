@@ -63,7 +63,7 @@ pub struct Front {
     /// Title-page text whose role we could not tell. Printed, never dropped.
     pub unplaced: Vec<Inlines>,
     /// When the journal received, revised or accepted the paper.
-    pub history: Vec<Step>,
+    pub history: Vec<HistoryDate>,
     /// What only the old layout needed, such as `Submission #142`. Kept as a
     /// comment.
     pub asides: Vec<String>,
@@ -73,7 +73,7 @@ pub struct Front {
 
 /// `Received 3 June 2025`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Step {
+pub struct HistoryDate {
     pub stage: Stage,
     /// The paper's own word for it, such as `Eingegangen`.
     pub word: String,
@@ -436,6 +436,8 @@ pub struct Theorem {
     pub numbered: bool,
     /// The number as the author's PDF prints it, e.g. `2.3`.
     pub number: Option<String>,
+    /// The author set the statement in italics as a whole.
+    pub italic: bool,
     pub body: Vec<Block>,
 }
 
@@ -451,12 +453,48 @@ pub struct Algorithm {
 
 #[derive(Debug, Clone, Default)]
 pub struct AlgorithmLine {
+    pub step: Step,
+    /// How far the line is set in, beyond what its blocks do.
     pub depth: usize,
     /// Has a number, when the algorithm has them.
     pub numbered: bool,
     pub body: Inlines,
     /// Set at the right margin, usually a comment.
     pub aside: Option<Inlines>,
+}
+
+/// What a line of pseudocode does. The body holds what follows the keyword.
+#[derive(Debug, Clone, Default)]
+pub enum Step {
+    #[default]
+    Plain,
+    /// What goes in and what comes out, with the author's word for it.
+    Input(String),
+    Output(String),
+    Open(Loop),
+    /// A procedure or function: its name; the body has the arguments.
+    Routine(Loop, Inlines),
+    ElseIf,
+    Else,
+    Until,
+    Return,
+    /// `shown` when the author prints a line for it.
+    Close {
+        of: Loop,
+        shown: bool,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Loop {
+    For,
+    ForAll,
+    While,
+    Endless,
+    Repeat,
+    If,
+    Procedure,
+    Function,
 }
 
 /// Text-level content.

@@ -93,6 +93,23 @@ impl Writer<'_> {
         Some(env)
     }
 
+    /// The sign after a proof that the author did not head as one. It stands at
+    /// the right margin.
+    fn end_mark(&mut self, body: &[Inline]) -> Option<String> {
+        let (last, before) = body.split_last()?;
+        let sign = !matches!(last, Inline::Graphic(_)) && crate::lower::theorem::is_qed(last);
+        if !sign || before.is_empty() || self.in_table || self.in_argument {
+            return None;
+        }
+        let loaded =
+            self.packages.contains_key("amsthm") || self.journal.provides.contains(&"amsthm");
+        let sign = self.inlines(std::slice::from_ref(last));
+        Some(match sign.trim() {
+            "$\\square$" if loaded => "\\qed".into(),
+            sign => format!("\\hspace*{{\\fill}}{sign}"),
+        })
+    }
+
     fn block(&mut self, block: &Block, out: &mut String) {
         match block {
             Block::Heading {
@@ -127,8 +144,10 @@ impl Writer<'_> {
                 out.push_str("\n\n");
             }
             Block::Par(body) => {
-                let body = self.inlines(body);
+                let mark = self.end_mark(body);
+                let body = self.inlines(&body[..body.len() - usize::from(mark.is_some())]);
                 out.push_str(body.trim());
+                out.push_str(&mark.unwrap_or_default());
                 out.push_str("\n\n");
             }
             Block::List(list) => self.list(list, out),

@@ -840,8 +840,17 @@ impl Writer<'_> {
         // An equation number alone looks like a list item at the start of a
         // sentence.
         let lonely = start && r.target == RefTarget::Equation && !r.page;
+        // A bare `(1b)` looks like the number of an equation.
+        let bare = supplement.is_empty() && !r.custom && context.ends_with('(') && !r.page;
+        let bare =
+            bare && (r.target == RefTarget::Figure(FigureKind::Image) || self.is_part(&r.label));
         let word = if typed && !r.custom {
             String::new()
+        } else if bare && self.lang() == "en" {
+            house
+                .or(words.figure.map(|w| w.mid))
+                .unwrap_or("Figure")
+                .to_string()
         } else if r.custom && !(supplement.is_empty() && lonely) {
             supplement
         } else if supplement.is_empty() && !lonely {
