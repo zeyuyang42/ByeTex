@@ -52,10 +52,7 @@ impl ExportWorld {
             project: Root::Disk(root),
             packages: packages.into_iter().map(Root::Disk).collect(),
         };
-        let mut fonts = FontStore::new();
-        #[cfg(not(target_arch = "wasm32"))]
-        fonts.extend(fonts::system());
-        Ok(Self::with(files, path, fonts, utc_today()))
+        Ok(Self::with(files, path, system_fonts(), utc_today()))
     }
 
     /// A paper in memory. There are no system fonts here, but fonts that come
@@ -223,9 +220,22 @@ impl World for ExportWorld {
     }
 }
 
+// A web page has no fonts or clock to ask: the caller gives what is needed.
+#[cfg(target_arch = "wasm32")]
+fn system_fonts() -> FontStore {
+    FontStore::new()
+}
+
 #[cfg(target_arch = "wasm32")]
 fn utc_today() -> Option<Datetime> {
-    None // No clock here: the caller gives the date.
+    None
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn system_fonts() -> FontStore {
+    let mut fonts = FontStore::new();
+    fonts.extend(fonts::system());
+    fonts
 }
 
 #[cfg(not(target_arch = "wasm32"))]
