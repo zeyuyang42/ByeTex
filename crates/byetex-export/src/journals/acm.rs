@@ -1,5 +1,5 @@
-//! acmart. Without a conference in the paper, the `nonacm` option leaves out
-//! everything only ACM can fill in (rights, DOI, conference).
+//! acmart. What only ACM can fill in (rights, DOI, conference) and the paper
+//! does not say stays visible, with a TODO.
 
 use super::parts::Note;
 use super::{parts, word, Citations, Journal, Words, BASE};
@@ -149,44 +149,36 @@ fn front(w: &mut Writer) -> String {
         w.option("anonymous");
     }
     let (concepts, mut rest) = concepts(&front.unplaced);
-    // The journals' own formats print no conference.
-    let conference = ["sigconf", "sigplan", "manuscript"];
-    let conference = conference.iter().any(|o| w.journal.options.contains(o));
-    let event = front.event.as_ref();
     // A paper that was in this class before brings such lines along.
     let own = w.paper.own.as_ref();
     let brings = |command: &str| {
         own.is_some_and(|own| own.lines(w.journal).any(|line| line.contains(command)))
     };
-    let has_event = brings("\\acmConference") || brings("\\acmJournal");
     let has_concepts = brings("\\ccsdesc");
-    match event.filter(|e| conference && !e.name.is_empty()) {
-        Some(event) => {
-            out.push_str(&rights(w, event));
-            // The class prints these lines itself.
-            rest.retain(|line| {
-                let line = parts::text_of(line);
-                ![&event.name, &event.short, &event.doi]
-                    .iter()
-                    .any(|e| !e.is_empty() && line.contains(e.as_str()))
-                    && !line.starts_with("ACM Reference Format")
-                    && !line.starts_with("Permission to make digital")
-            });
-        }
-        None if has_event => {}
-        None => {
-            w.option("nonacm");
-            if has_concepts || !concepts.is_empty() {
-                out.push_str("\\settopmatter{printccs=true}\n");
-            }
-        }
+    if !(brings("\\acmConference") || brings("\\acmJournal")) {
+        let event = front.event.clone().unwrap_or_default();
+        out.push_str(&rights(w, &event));
+        // The class prints these lines itself.
+        rest.retain(|line| {
+            let line = parts::text_of(line).replace(['‘', '’'], "'");
+            ![&event.name, &event.short, &event.doi, &event.isbn]
+                .iter()
+                .any(|e| !e.is_empty() && line.contains(&e.replace(['‘', '’'], "'")))
+                && !line.starts_with("ACM Reference Format")
+                && !line.starts_with("Permission to make digital")
+        });
     }
     out.push_str(&parts::abstract_env(w));
-    if concepts.is_empty() && !has_concepts {
-        out.push_str(
-            "% TODO: ACM asks for concepts from https://dl.acm.org/ccs, for example\n\
-             % \\ccsdesc[500]{Software and its engineering~Compilers}\n",
-        );
+    if !has_concepts {
+        out.push_str(if concepts.is_empty() {
+            "% TODO: ACM asks for concepts. Choose them at https://dl.acm.org/ccs and paste the\n\
+             % code from there, which looks like this:\n\
+             % \\begin{CCSXML} ... \\end{CCSXML}\n\
+             % \\ccsdesc[500]{Software and its engineering~Compilers}\n"
+        } else {
+            "% TODO: ACM also wants the CCSXML block of these concepts. Choose them again at\n\
+             % https://dl.acm.org/ccs and paste the code from there in place of these lines.\n"
+        });
     }
     for (weight, general, special) in concepts {
         let concept = [general, special].map(|c| w.text(&c));
@@ -213,28 +205,55 @@ fn no_country(w: &mut Writer) {
 fn rights(w: &mut Writer, event: &Event) -> String {
     let mut out =
         String::from("\\setcopyright{acmlicensed} % TODO: ACM's rights form says which\n");
-    if !event.year.is_empty() {
+    if event.year.is_empty() {
+        out.push_str("% \\copyrightyear{} \\acmYear{} % TODO: the year, unless it is this one\n");
+    } else {
         let year = w.text(&event.year);
         out.push_str(&format!("\\copyrightyear{{{year}}}\n\\acmYear{{{year}}}\n"));
     }
-    let mut date = event.date.clone();
-    if !date.contains(&event.year) {
-        date = format!("{date}, {}", event.year);
+    let journal = ["acmsmall", "acmlarge", "acmtog"]
+        .iter()
+        .any(|o| w.journal.options.contains(o));
+    if journal {
+        out.push_str(
+            "% \\acmJournal{TODS} % TODO: the journal's short name, then \\acmVolume{}, \\acmNumber{},\n\
+             % \\acmArticle{}, \\acmMonth{} and \\received{}\n",
+        );
     }
     // The class says `In Proceedings of` itself.
     let name = event.name.trim_start_matches("Proceedings of ").to_string();
-    let [name, short, date, place, isbn] =
-        [&name, &event.short, &date, &event.place, &event.isbn].map(|f| w.text(f));
-    let short = if short.is_empty() {
-        name.clone()
-    } else {
-        short
-    };
-    out.push_str(&format!(
-        "\\acmConference[{short}]{{{name}}}{{{date}}}{{{place}}}\n\\acmISBN{{{isbn}}}\n"
-    ));
-    let doi = event.doi.trim_start_matches("https://doi.org/");
-    out.push_str(&format!("\\acmDOI{{{}}}\n\n", w.text(doi)));
+    let known = !name.is_empty() || !event.short.is_empty();
+    if known || !journal {
+        let mut date = event.date.clone();
+        if !date.is_empty() && !date.contains(&event.year) {
+            date = format!("{date}, {}", event.year);
+        }
+        let mut gap = false;
+        let mut field = |w: &mut Writer, value: &str, sample: &str| {
+            gap |= value.is_empty();
+            w.text(if value.is_empty() { sample } else { value })
+        };
+        // The class's own samples stand in for what is missing.
+        let short = match (event.short.is_empty(), name.is_empty()) {
+            (true, false) => w.text(&name),
+            _ => field(w, &event.short, "Conference acronym 'XX"),
+        };
+        let name = field(w, &name, "Conference title");
+        let date = field(w, &date, "Month 00–00, 0000");
+        let place = field(w, &event.place, "City, Country");
+        let todo = if gap { " % TODO: fill the gaps" } else { "" };
+        out.push_str(&format!(
+            "\\acmConference[{short}]{{{name}}}{{{date}}}{{{place}}}{todo}\n"
+        ));
+        out.push_str(&match event.isbn.as_str() {
+            "" => "\\acmISBN{978-x-xxxx-xxxx-x/YY/MM} % TODO: from ACM's rights form\n".to_string(),
+            isbn => format!("\\acmISBN{{{}}}\n", w.text(isbn)),
+        });
+    }
+    out.push_str(&match event.doi.trim_start_matches("https://doi.org/") {
+        "" => "\\acmDOI{10.1145/nnnnnnn.nnnnnnn} % TODO: from ACM's rights form\n\n".to_string(),
+        doi => format!("\\acmDOI{{{}}}\n\n", w.text(doi)),
+    });
     out
 }
 

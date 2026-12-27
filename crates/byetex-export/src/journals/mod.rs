@@ -65,6 +65,8 @@ pub struct Journal {
     pub section_numbers: Option<&'static str>,
     /// Starts the appendices.
     pub appendix: &'static str,
+    /// The appendices come before the list of references.
+    pub references_last: bool,
     /// `\ref` to an appendix already prints the word `Appendix`.
     pub appendix_word: bool,
     /// babel may translate the class's fixed words.
@@ -96,6 +98,7 @@ const BASE: Journal = Journal {
     caption_above_table: true,
     section_numbers: None,
     appendix: "\\appendix",
+    references_last: false,
     appendix_word: false,
     babel: true,
     first: "",

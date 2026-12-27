@@ -118,6 +118,18 @@ impl Writer<'_> {
         self.in_float = false;
 
         let alt = alt_text(figure);
+        if alt.is_none() && self.journal.class == "acmart" && env == "figure" && !self.in_box {
+            // ACM wants words for readers who cannot see the picture.
+            let caption = figure.caption.as_ref().map(first_sentence);
+            let line = match caption.filter(|c| c.split(' ').count() > 1) {
+                Some(caption) => format!(
+                    "\\Description{{{}}} % TODO: this is the caption; say what the picture shows\n",
+                    self.text(&caption)
+                ),
+                None => "\\Description{} % TODO: say what the picture shows\n".to_string(),
+            };
+            body.push_str(&line);
+        }
         if let Some(alt) = alt {
             if self.journal.class == "acmart" {
                 let alt = self.text(&alt);
@@ -662,6 +674,14 @@ fn minipage(width: f64, body: &str) -> String {
 
 fn has_picture(body: &[Inline]) -> bool {
     body.iter().any(|i| matches!(i, Inline::Graphic(_)))
+}
+
+fn first_sentence(caption: &Inlines) -> String {
+    let text = crate::journals::parts::text_of(caption);
+    match text.split_once(". ") {
+        Some((first, _)) if first.len() > 15 => format!("{first}."),
+        _ => text,
+    }
 }
 
 /// The author's descriptions of the pictures.

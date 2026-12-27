@@ -451,6 +451,123 @@ pub fn foreign_words(text: &str, main: Option<Script>) -> (String, Vec<&'static 
     (out, used)
 }
 
+const FOREIGN: &str = "\\foreignlanguage{";
+
+/// Number of words in other scripts.
+pub fn count_foreign(text: &str) -> usize {
+    text.split(FOREIGN)
+        .skip(1)
+        .filter_map(|part| part.split_once("}{")?.1.split_once('}'))
+        .map(|(words, _)| words.split_whitespace().count())
+        .sum()
+}
+
+/// `\foreignlanguage` as a mere change of the font's encoding.
+pub fn foreign_by_encoding(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for (i, part) in text.split(FOREIGN).enumerate() {
+        match part.split_once("}{") {
+            Some((language, rest)) if i > 0 => {
+                let encoding = if language == "greek" { "LGR" } else { "T2A" };
+                out.push_str(&format!(
+                    "{{\\fontencoding{{{encoding}}}\\selectfont {rest}"
+                ));
+            }
+            _ => out.push_str(part),
+        }
+    }
+    out
+}
+
+pub fn has_cjk(text: &str, family: &str) -> bool {
+    text.chars().any(|c| in_cjk(family, c))
+}
+
+/// Puts each stretch of Chinese or Japanese in an environment of its own;
+/// `None` where one stands in an argument that LaTeX moves or in code.
+pub fn scoped_cjk(text: &str, family: &str) -> Option<String> {
+    const STAYS: &[&str] = &[
+        "textbf",
+        "textit",
+        "emph",
+        "textsf",
+        "textsc",
+        "underline",
+        "footnote",
+        "footnotetext",
+        "textcolor",
+        "thanks",
+        "begin",
+        "mbox",
+        "parbox",
+        "minipage",
+        "multicolumn",
+        "",
+    ];
+    let mut out = String::with_capacity(text.len());
+    // The open brackets, each with the command that it belongs to.
+    let mut open: Vec<(char, String)> = Vec::new();
+    let mut last = String::new();
+    let mut rest = text;
+    let mut verbatim = false;
+    while let Some(c) = rest.chars().next() {
+        if in_cjk(family, c) {
+            if verbatim || !open.iter().all(|(_, o)| STAYS.contains(&o.as_str())) {
+                return None;
+            }
+            let mut end = 0;
+            for (i, c) in rest.char_indices() {
+                if in_cjk(family, c) {
+                    end = i + c.len_utf8();
+                } else if c != ' ' {
+                    break;
+                }
+            }
+            out.push_str(&format!(
+                "\\begin{{CJK}}{{UTF8}}{{{family}}}{}\\end{{CJK}}",
+                &rest[..end]
+            ));
+            rest = &rest[end..];
+            last.clear();
+            continue;
+        }
+        let mut len = c.len_utf8();
+        match c {
+            '\\' => {
+                let name: String = rest[1..]
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphabetic())
+                    .collect();
+                len = 1 + name
+                    .len()
+                    .max(rest[1..].chars().next().map_or(0, char::len_utf8));
+                for (what, is) in [("\\begin{", true), ("\\end{", false)] {
+                    let env = rest.strip_prefix(what).map(|r| r.trim_start_matches('B'));
+                    if env.is_some_and(|e| {
+                        e.starts_with("Verbatim")
+                            || e.starts_with("verbatim")
+                            || e.starts_with("lstlisting")
+                    }) {
+                        verbatim = is;
+                    }
+                }
+                last = name;
+            }
+            _ if verbatim => {}
+            '{' => open.push((c, std::mem::take(&mut last))),
+            '[' if !last.is_empty() => open.push((c, std::mem::take(&mut last))),
+            '}' => last = open.pop().map(|(_, name)| name).unwrap_or_default(),
+            ']' if open.last().is_some_and(|(o, _)| *o == '[') => {
+                last = open.pop().map(|(_, name)| name).unwrap_or_default();
+            }
+            _ => last.clear(),
+        }
+        out.push_str(&rest[..len]);
+        rest = &rest[len..];
+    }
+    Some(out)
+}
+
 /// The letters of other scripts that are not inside `\foreignlanguage`.
 fn strays(texts: &[&str]) -> BTreeSet<char> {
     let mut out = BTreeSet::new();

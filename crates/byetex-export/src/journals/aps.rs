@@ -17,6 +17,7 @@ const REVTEX: Journal = Journal {
     bib_style: "",
     provides: &["natbib", "url"],
     clashes: &["caption", "subcaption", "cite"],
+    references_last: true,
     front,
     ..BASE
 };

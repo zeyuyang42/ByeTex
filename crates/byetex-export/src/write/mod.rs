@@ -78,6 +78,8 @@ pub struct Writer<'a> {
     colors: Vec<crate::ir::Color>,
     /// Languages of foreign words, by babel's names.
     languages: BTreeSet<&'static str>,
+    /// So few of them that switching the font will do.
+    few_foreign: bool,
 }
 
 /// What a first pass over the paper found out, for decisions that depend on
@@ -261,6 +263,7 @@ impl<'a> Writer<'a> {
             known,
             colors: Vec::new(),
             languages: BTreeSet::new(),
+            few_foreign: false,
         }
     }
 
@@ -271,8 +274,14 @@ impl<'a> Writer<'a> {
         for option in self.theorem_plan.options.clone() {
             self.option(option);
         }
-        let front = (self.journal.front)(self);
-        let body = self.blocks(&paper.body);
+        let mut front = (self.journal.front)(self);
+        let ordered = order(&paper.body, self.journal);
+        let mut body = ordered.as_slice();
+        if let Some(teaser) = self.teaser(body) {
+            front = front.replacen("\\maketitle\n", &format!("{teaser}\\maketitle\n"), 1);
+            body = &body[1..];
+        }
+        let body = self.blocks(body);
         let has_bib = paper
             .body
             .iter()
@@ -295,17 +304,86 @@ impl<'a> Writer<'a> {
                     "\\AddToHook{{begindocument/before}}{{\\CJK{{UTF8}}{{{family}}}}}"
                 ));
             } else {
-                text = format!(
-                "\\CJK{{UTF8}}{{{family}}} % sets the Chinese and Japanese characters\n\n{text}"
-            );
+                let elsewhere = paper.bib.iter().any(|b| tex::has_cjk(&b.text, family))
+                    || matches!(self.lang(), "zh" | "ja" | "ko");
+                let scoped = (!elsewhere).then(|| tex::scoped_cjk(&text, family));
+                text = scoped.flatten().unwrap_or_else(|| {
+                    format!(
+                        "\\begin{{CJK}}{{UTF8}}{{{family}}} % sets the Chinese and Japanese characters\n\n\
+                         {text}\\clearpage\n\\end{{CJK}}\n"
+                    )
+                });
             }
         }
+        // A few words do without babel, which would bring its own words for
+        // figures and tables into the class.
+        let foreign = tex::count_foreign(&text) + tex::count_foreign(&self.title_block);
+        self.few_foreign = self.lang() == "en" && (1..=30).contains(&foreign);
         let preamble = self.finish_preamble(&text);
-        format!("{preamble}\n\\begin{{document}}\n\n{text}\\end{{document}}\n")
+        let whole = format!("{preamble}\n\\begin{{document}}\n\n{text}\\end{{document}}\n");
+        if self.few_foreign {
+            tex::foreign_by_encoding(&whole)
+        } else {
+            whole
+        }
     }
 }
 
+/// The appendices before the references, where the journal wants that, and
+/// IEEE's acknowledgment between the two.
+fn order(body: &[ir::Block], journal: &Journal) -> Vec<ir::Block> {
+    use ir::Block;
+    let mut body = body.to_vec();
+    let list = |b: &Block| matches!(b, Block::Bibliography { .. } | Block::References(_));
+    let Some(at) = body.iter().position(list) else {
+        return body;
+    };
+    let appendix = body[at..].iter().any(|b| matches!(b, Block::AppendixStart));
+    if !journal.references_last || !appendix {
+        return body;
+    }
+    let mut from = at;
+    if journal.class == "IEEEtran" {
+        let last = body[..at]
+            .iter()
+            .rposition(|b| matches!(b, Block::Heading { .. }));
+        if let Some(Block::Heading {
+            body: title,
+            numbered: false,
+            ..
+        }) = last.map(|i| &body[i])
+        {
+            let title = crate::journals::parts::text_of(title).to_lowercase();
+            if title.starts_with("acknowledg") {
+                from = last.unwrap_or(at);
+            }
+        }
+    }
+    let moved: Vec<Block> = body.drain(from..=at).collect();
+    body.extend(moved);
+    body
+}
+
 impl Writer<'_> {
+    /// ACM's picture across the page between the authors and the abstract.
+    fn teaser(&mut self, body: &[ir::Block]) -> Option<String> {
+        if self.journal.class != "acmart" || self.journal.columns < 2 {
+            return None;
+        }
+        let Some(ir::Block::Figure(figure)) = body.first() else {
+            return None;
+        };
+        if !figure.wide || figure.kind != ir::FigureKind::Image || figure.caption.is_none() {
+            return None;
+        }
+        let text = self.blocks(&body[..1]);
+        let (_, inside) = text.trim_end().split_once("\\centering\n")?;
+        let inside = inside.strip_suffix("\\end{figure*}")?;
+        Some(format!(
+            "\\begin{{teaserfigure}}\n\\centering\n{inside}\\end{{teaserfigure}}\n"
+        ))
+    }
+
     /// Loads a package, unless the class does. False when the class cannot
     /// live with it; the caller then has to do without.
     pub fn need(&mut self, package: &str) -> bool {

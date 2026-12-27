@@ -242,7 +242,7 @@ fn ams_titles_can_have_accents() {
         byetex_export::export(&path, &options).unwrap().tex
     };
     assert!(run("ams", "Le « corps »").contains("\\usepackage{textcase}"));
-    assert!(run("mnras", "Le « corps »").contains("MakeTextUppercase"));
+    assert!(run("asce", "Le « corps »").contains("MakeTextUppercase"));
     assert!(!run("mnras", "The body").contains("textcase"));
     assert!(!run("ams", "The body").contains("textcase"));
 }
@@ -332,8 +332,8 @@ fn acm_prints_its_own_conference_data() {
     has(
         &tex,
         &[
-            "[sigconf,pbalance,nonacm]",
-            "\\settopmatter{printccs=true}",
+            "[sigconf,pbalance]",
+            "% TODO: ACM also wants the CCSXML block",
             "\\ccsdesc[300]{Human-centered computing~Touch screens}",
             "\\ccsdesc[500]{Human-centered computing~Field studies}",
         ],
@@ -424,4 +424,26 @@ fn apa_counts_an_author_without_an_address() {
     let mut paper = paper();
     paper.front.authors[1].affiliations.clear();
     has(&print("apa", &paper), &["\\authorsnames[{1,2},~]"]);
+}
+
+#[test]
+fn acm_marks_what_only_acm_knows() {
+    for id in ["acm", "acm-sigconf", "acm-review", "acm-tog"] {
+        let tex = print(id, &paper());
+        assert!(!tex.contains("nonacm"), "{tex}");
+        has(
+            &tex,
+            &[
+                "\\setcopyright{acmlicensed} % TODO",
+                "\\acmDOI{10.1145/nnnnnnn.nnnnnnn} % TODO",
+                "% TODO: ACM asks for concepts",
+                "% \\begin{CCSXML}",
+            ],
+        );
+    }
+    has(
+        &print("acm-sigconf", &paper()),
+        &["\\acmConference[", "} % TODO"],
+    );
+    has(&print("acm", &paper()), &["% \\acmJournal{TODS} % TODO"]);
 }
