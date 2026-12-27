@@ -48,6 +48,7 @@ fn push_plain(body: &[Inline], out: &mut String, marks: bool) {
             | Inline::Cite(_)
             | Inline::Anchor(_)
             | Inline::Graphic(_) => {}
+            Inline::Held(b) => out.push_str(&b.iter().map(block_text).collect::<String>()),
         }
     }
 }
