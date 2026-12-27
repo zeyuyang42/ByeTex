@@ -121,6 +121,7 @@ pub fn take(source: &str) -> (String, Option<Front>, Origin) {
         origin,
         blank: Vec::new(),
         open_authors: 0,
+        group: 0,
         corrs: Vec::new(),
         footnotes: Vec::new(),
         author_notes: Vec::new(),
@@ -574,6 +575,8 @@ struct Reader<'a> {
     blank: Vec<Range<usize>>,
     /// Authors before this one have their affiliation.
     open_authors: usize,
+    /// The first of the authors who shared the last affiliation.
+    group: usize,
     /// `\cortext[mark]{text}`.
     corrs: Vec<(String, String)>,
     /// `\fntext[mark]{text}`.
@@ -988,23 +991,12 @@ impl Reader<'_> {
         }
         let authors = &mut self.front.authors;
         let count = authors.len();
-        let from = match self.family {
-            // Each author has their own.
-            Family::Acm => count.saturating_sub(1),
-            // Everyone since the last affiliation shares this one, too.
-            _ if self.open_authors >= count => {
-                let mut from = count.saturating_sub(1);
-                while from > 0
-                    && !authors[from].places.is_empty()
-                    && authors[from - 1].places == authors[from].places
-                {
-                    from -= 1;
-                }
-                from
-            }
-            _ => self.open_authors,
-        };
-        for author in &mut authors[from..] {
+        // Everyone since the last affiliation shares this one, and the next
+        // ones until another author comes.
+        if self.open_authors < count {
+            self.group = self.open_authors;
+        }
+        for author in authors.iter_mut().skip(self.group) {
             if !author.places.contains(&index) {
                 author.places.push(index);
             }

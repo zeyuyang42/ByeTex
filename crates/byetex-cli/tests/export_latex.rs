@@ -444,3 +444,41 @@ Text.
         }
     }
 }
+
+#[test]
+fn acm_authors_share_the_next_affiliation() {
+    let source = r"\documentclass[acmsmall]{acmart}
+\acmJournal{TOPLAS}
+\begin{document}
+\title{Kiosks}
+\author{Aino Salmela}
+\authornote{Both authors contributed equally to this research.}
+\author{Ben Oduya}
+\authornotemark[1]
+\affiliation{\institution{Lakeside University}\city{Tampere}\country{Finland}}
+\author{Cleo Park}
+\affiliation{\institution{Lakeside University}\city{Tampere}\country{Finland}}
+\affiliation{\institution{Hilltop College}\city{Turku}\country{Finland}}
+\begin{abstract}
+People whisper.
+\end{abstract}
+\maketitle
+\section{Introduction}
+Text.
+\end{document}
+";
+    let (tex, said) = moved(source, "acm");
+    has(
+        &tex,
+        &[
+            "\\documentclass[acmsmall]{acmart}",
+            "\\acmJournal{TOPLAS}",
+            "\\authornote{Both authors contributed equally to this research.}",
+        ],
+    );
+    assert_eq!(tex.matches("contributed equally").count(), 1, "{tex}");
+    assert_eq!(tex.matches("Lakeside University").count(), 3, "{tex}");
+    assert_eq!(tex.matches("Hilltop College").count(), 1, "{tex}");
+    assert!(!tex.contains("nocountry"), "{tex}");
+    assert_eq!(said, "");
+}

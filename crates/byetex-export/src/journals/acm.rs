@@ -158,7 +158,8 @@ fn front(w: &mut Writer) -> String {
     let brings = |command: &str| {
         own.is_some_and(|own| own.lines(w.journal).any(|line| line.contains(command)))
     };
-    let (has_event, has_concepts) = (brings("\\acmConference"), brings("\\ccsdesc"));
+    let has_event = brings("\\acmConference") || brings("\\acmJournal");
+    let has_concepts = brings("\\ccsdesc");
     match event.filter(|e| conference && !e.name.is_empty()) {
         Some(event) => {
             out.push_str(&rights(w, event));

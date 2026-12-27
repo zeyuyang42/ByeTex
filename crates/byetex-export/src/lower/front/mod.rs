@@ -99,6 +99,7 @@ pub fn resolve(
 
     let mut thanks = Vec::new();
     let mut told = Vec::new();
+    let mut said = Vec::new();
     for call in &captured.calls {
         // The best call decides; others only fill what it left open.
         let before = (front.title.is_empty(), front.authors.is_empty());
@@ -106,7 +107,10 @@ pub fn resolve(
         let more = data::fill(ctx, call, locator, styles, &mut next)?;
         if before == (true, true) || before.0 && !next.title.is_empty() {
             thanks = more;
-            told = arguments(call);
+            let texts = arguments(call);
+            told = texts.iter().map(|t| tokens(t)).collect();
+            told.retain(|words: &Vec<String>| !words.is_empty());
+            said = texts;
             let old = std::mem::replace(&mut front, next);
             if front.authors.is_empty() {
                 front.authors = old.authors;
@@ -137,6 +141,12 @@ pub fn resolve(
     let mut printed = wording::lines(&before);
     if !(by_template && !front.abstract_.is_empty()) {
         printed.extend(wording::lines(&body[..end]));
+    }
+
+    if trusted {
+        // Nothing is printed here, but these are the paper's own words.
+        said.retain(|t| words::says_equal(t) && t.split_whitespace().count() <= 40);
+        printed.append(&mut said);
     }
 
     let shown = Shown::new(
@@ -488,8 +498,8 @@ fn take_notes(inline: Inline, kept: &mut Inlines, notes: &mut Vec<Inlines>) {
 }
 
 /// Every text among the arguments of a call.
-fn arguments(call: &Call) -> Vec<Vec<String>> {
-    fn walk(value: &Value, out: &mut Vec<Vec<String>>) {
+fn arguments(call: &Call) -> Vec<String> {
+    fn walk(value: &Value, out: &mut Vec<String>) {
         let text = match value {
             Value::Str(s) => s.to_string(),
             Value::Content(c) => c.plain_text().to_string(),
@@ -504,10 +514,7 @@ fn arguments(call: &Call) -> Vec<Vec<String>> {
             }
             _ => return,
         };
-        let words = tokens(&text);
-        if !words.is_empty() {
-            out.push(words);
-        }
+        out.push(text);
     }
     let mut out = Vec::new();
     for (_, value) in &call.args {
