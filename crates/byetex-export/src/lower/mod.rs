@@ -166,7 +166,8 @@ pub fn document(
     let parts = block::split_document(&mut ctx, &pairs, &mut locator)?;
     let (front, body) = front::resolve(&mut ctx, captured, &info, parts, &mut locator, styles)?;
 
-    let (cjk, glyphs) = graphic::glyphs(&mut ctx, &front, &body, &mut locator, styles)?;
+    let lang = info.locale.unwrap_or_default().rfc_3066().to_string();
+    let (cjk, glyphs) = graphic::glyphs(&mut ctx, &front, &body, &lang, &mut locator, styles)?;
     let paper = ir::Paper {
         front,
         body,
@@ -178,7 +179,7 @@ pub fn document(
             .iter()
             .find(|(child, _)| child.is::<typst::model::ParElem>())
             .map_or(0.0, |(_, styles)| graphic::column_width(*styles)),
-        lang: info.locale.unwrap_or_default().rfc_3066().to_string(),
+        lang,
         warnings: std::mem::take(&mut ctx.warnings),
         math_parts: std::mem::take(&mut ctx.math_parts),
     };

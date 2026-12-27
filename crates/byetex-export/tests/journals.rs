@@ -46,6 +46,7 @@ fn paper() -> Paper {
             date: text("3 May 1843"),
             thanks: vec![text("Paid by the Crown.")],
             unplaced: vec![text("MSC codes: 11A05"), text("Draft of a memoir")],
+            ..Default::default()
         },
         ..Default::default()
     }
@@ -94,12 +95,12 @@ fn every_journal_prints_everything_the_title_page_has() {
             "eneath the title",
             "3 May 1843",
             "Paid by the Crown",
-            "MSC codes: 11A05",
+            "11A05",
             "Draft of a memoir",
             "Now at home.",
             "On leave.",
             "ada.example.org",
-            "ontributed equally",
+            "Equal contribution",
         ] {
             if !tex.contains(needle) {
                 lost.push(format!("{}: {needle}", journal.id));
@@ -228,18 +229,192 @@ fn asce_theses_have_an_address() {
 fn ams_titles_can_have_accents() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("paper.typ");
-    let run = |title: &str| {
+    let run = |journal: &str, title: &str| {
         std::fs::write(
             &path,
             format!("#set document(title: [{title}])\n#title()\n= One\nText."),
         )
         .unwrap();
         let options = byetex_export::Options {
-            journal: "ams".into(),
+            journal: journal.into(),
             ..Default::default()
         };
         byetex_export::export(&path, &options).unwrap().tex
     };
-    assert!(run("Le « corps »").contains("\\usepackage{textcase}"));
-    assert!(!run("The body").contains("textcase"));
+    assert!(run("ams", "Le « corps »").contains("\\usepackage{textcase}"));
+    assert!(run("mnras", "Le « corps »").contains("MakeTextUppercase"));
+    assert!(!run("mnras", "The body").contains("textcase"));
+    assert!(!run("ams", "The body").contains("textcase"));
+}
+
+/// The paper of [`paper`] in French, with its own words.
+fn french() -> Paper {
+    let mut paper = paper();
+    paper.lang = "fr".into();
+    paper.front.wording = byetex_export::ir::Wording {
+        keywords: Some("Mots-clefs".into()),
+        corresponding: Some("Autrice correspondante".into()),
+        equal: Some("Contribution égale des deux.".into()),
+    };
+    paper
+}
+
+#[test]
+fn fixed_phrases_are_the_papers_own() {
+    let paper = french();
+    for journal in all() {
+        let tex = print(journal.id, &paper);
+        let head = tex.split("\\section").next().unwrap();
+        assert!(tex.contains("Mots-clefs"), "{}", journal.id);
+        for english in [
+            "is with",
+            "are with",
+            "Equal contribution",
+            "Manuscript dated",
+            "Correspondence",
+        ] {
+            assert!(!head.contains(english), "{}: {english}\n{head}", journal.id);
+        }
+        // These classes print equal notes once, or with each name in one list.
+        let own_way = ["revtex4-2", "aastex631", "achemso", "quantumarticle"];
+        let times = if own_way.contains(&journal.class) {
+            2
+        } else {
+            1
+        };
+        assert_eq!(
+            head.matches("Contribution égale").count(),
+            times,
+            "{}:\n{head}",
+            journal.id
+        );
+        if head.contains("orresponding author") || head.contains("Contact author") {
+            panic!("{}: English\n{head}", journal.id);
+        }
+    }
+    for id in ["ieee", "acm-sigconf", "prb", "elsevier", "lncs"] {
+        let tex = print(id, &paper);
+        has(&tex, &["Autrice correspondante"]);
+    }
+}
+
+#[test]
+fn mnras_floats_take_no_placement() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("paper.typ");
+    let body =
+        "= One\n#figure(rect(), caption: [A]) <a>\n#figure(table([b]), caption: [B]) <b>\n@a @b";
+    std::fs::write(&path, body).unwrap();
+    let options = Options {
+        journal: "mnras".into(),
+        ..Default::default()
+    };
+    let tex = export(&path, &options).unwrap().tex;
+    has(&tex, &["\\begin{figure}\n", "\\begin{table}\n"]);
+}
+
+#[test]
+fn acm_prints_its_own_conference_data() {
+    let mut paper = paper();
+    let line = |t: &str| vec![Inline::Text(t.into())];
+    paper.front.unplaced = vec![
+        vec![
+            Inline::Text("CCS Concepts: • ".into()),
+            Inline::Strong(line("Human-centered computing")),
+            Inline::Text(" → ".into()),
+            Inline::Emph(line("Touch screens")),
+            Inline::Text("; Field studies.".into()),
+        ],
+        line("Ada B. Lovelace. 1843. A title. In Proceedings of Engines (ENG '43)."),
+        line("Draft of a memoir"),
+    ];
+    let tex = print("acm-sigconf", &paper);
+    has(
+        &tex,
+        &[
+            "[sigconf,pbalance,nonacm]",
+            "\\settopmatter{printccs=true}",
+            "\\ccsdesc[300]{Human-centered computing~Touch screens}",
+            "\\ccsdesc[500]{Human-centered computing~Field studies}",
+        ],
+    );
+    paper.front.event = Some(byetex_export::ir::Event {
+        name: "Proceedings of Engines".into(),
+        short: "ENG '43".into(),
+        date: "June 2–5".into(),
+        place: "London".into(),
+        year: "1843".into(),
+        doi: "10.1/x".into(),
+        ..Default::default()
+    });
+    let tex = print("acm-sigconf", &paper);
+    has(
+        &tex,
+        &[
+            "[sigconf,pbalance]",
+            "\\acmConference[ENG '43]{Engines}{June 2--5, 1843}{London}",
+            "\\acmDOI{10.1/x}",
+            "Draft of a memoir",
+        ],
+    );
+    assert!(!tex.contains("1843. A title"), "{tex}");
+    // Elsewhere all of it stays text.
+    has(&print("ieee", &paper), &["1843. A title"]);
+}
+
+#[test]
+fn codes_go_into_their_command() {
+    let paper = paper();
+    has(
+        &print("ams", &paper),
+        &["\\subjclass[2020]{11A05}", "\\noindent Draft of a memoir"],
+    );
+    has(&print("ieee", &paper), &["\\noindent MSC codes: 11A05"]);
+}
+
+#[test]
+fn a_running_title_ends_before_a_preposition() {
+    let mut paper = paper();
+    let title = "Clustered horseshoe priors for treatment effects in multi-site trials";
+    paper.front.title = vec![Inline::Text(title.into())];
+    has(
+        &print("mnras", &paper),
+        &["\\title[Clustered horseshoe priors]{Clustered"],
+    );
+}
+
+#[test]
+fn running_heads_of_ams_classes_fit() {
+    let mut paper = paper();
+    paper.front.title = vec![Inline::Text("Moving Targets to Thumbs".into())];
+    let sub = "Comparing Shifted and Fan-Shaped Home Screens for One-Handed Use";
+    paper.front.subtitle = vec![Inline::Text(sub.into())];
+    let first = paper.front.authors[0].clone();
+    let named = |name: &str| byetex_export::ir::Author {
+        name: name.into(),
+        ..first.clone()
+    };
+    paper.front.authors = ["Radoslava Minkova", "Haruto Blackwood", "Tensaye Lindqvist"]
+        .map(named)
+        .to_vec();
+    let short = print("ams", &paper);
+    has(
+        &short,
+        &[
+            "\\title[Moving Targets to Thumbs]{Moving",
+            "\\author{Haruto Blackwood}",
+        ],
+    );
+    paper.front.authors.push(named("Marguerite Osei-Tutu"));
+    has(
+        &print("ams", &paper),
+        &["\\author[H. Blackwood]{Haruto Blackwood}"],
+    );
+    for name in ["Ann Alphabetical", "Bea Alphabetical"] {
+        paper.front.authors.push(named(name));
+    }
+    has(
+        &print("annals", &paper),
+        &["\\renewcommand{\\shortauthors}{R. Minkova et al.}"],
+    );
 }

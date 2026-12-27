@@ -46,7 +46,14 @@ fn llncs(w: &mut Writer) -> String {
     let front = &paper.front;
     let mut out = String::new();
     let title = w.inlines(&parts::plain(&front.title));
-    let funding = parts::notes_thanks(w);
+    let funding: Vec<String> = parts::notes(w)
+        .iter()
+        .map(|t| format!("\\thanks{{{t}}}"))
+        .collect();
+    // The stars of two notes would run together.
+    let between = "\\fnmsep";
+    let before = funding.len();
+    let funding = funding.join(between);
     out.push_str(&format!("\\title{{{title}{funding}}}\n"));
     let subtitle = w.inlines(&parts::plain(&front.subtitle));
     if !subtitle.is_empty() {
@@ -57,7 +64,13 @@ fn llncs(w: &mut Writer) -> String {
     }
     let one_place = front.affiliations.len() < 2;
     let mut names = Vec::new();
-    for author in &front.authors {
+    let say = parts::Say {
+        url: true,
+        corresponding: true,
+        ..Default::default()
+    };
+    let notes = parts::thanks_behind(w, say, before, between);
+    for (author, note) in front.authors.iter().zip(notes) {
         let mut name = w.name(&author.name);
         let marks = parts::marks(author);
         if !marks.is_empty() && !one_place {
@@ -66,12 +79,14 @@ fn llncs(w: &mut Writer) -> String {
         if let Some(orcid) = &author.orcid {
             name.push_str(&format!("\\orcidID{{{}}}", w.text(orcid)));
         }
-        let say = parts::Say {
-            url: true,
-            corresponding: true,
-            ..Default::default()
+        let sep = if name.ends_with('}') && !note.is_empty() {
+            // Or the star touches the number of the address.
+            between
+        } else {
+            ""
         };
-        name.push_str(&parts::thanks(w, author, say));
+        name.push_str(sep);
+        name.push_str(&note);
         names.push(name);
     }
     out.push_str(&format!("\\author{{{}}}\n", names.join(" \\and\n")));

@@ -420,3 +420,77 @@ fn a_description_serves_as_the_abstract() {
     let p = one("#set document(title: \"T\", description: \"A paper on pages.\")\n= A\nB");
     assert!(p.front.abstract_.is_empty());
 }
+
+#[test]
+fn the_papers_own_words_on_the_title_page() {
+    let p = one(r#"#set text(lang: "fr")
+#align(center)[
+  #text(18pt)[*Une minoration*]
+
+  Zoé Thiébaut#super[1,\*], Aurélie Morvan#super[2]
+
+  #super[1] Université de Lyon, France \
+  #super[2] Institut Le Goff, Brest, France
+
+  #super[\*] Autrice correspondante : #link("mailto:zoe@lyon.example.org")
+]
+*Résumé.* Un texte.
+
+*Mots-clés :* courbes, hauteurs.
+
+= Introduction
+Le texte."#);
+    let w = &p.front.wording;
+    assert_eq!(w.corresponding.as_deref(), Some("Autrice correspondante"));
+    assert_eq!(w.keywords.as_deref(), Some("Mots-clés"));
+    assert_eq!(w.equal, None);
+}
+
+#[test]
+fn words_that_only_the_template_prints() {
+    let p = with_template(
+        r#"#let paper(title: none, authors: (), keys: (), body) = {
+  align(center)[
+    #text(20pt)[#title]
+
+    #for a in authors [#a.name#if a.equal [#super[\*]] #a.email \ ]
+  ]
+  place(bottom, float: true)[#super[\*]Equal contribution.]
+  [*Schlüsselwörter* #h(1em) #keys.join(" · ")]
+  body
+}
+"#,
+        r#"#import "template.typ": paper
+#set text(lang: "de")
+#show: paper.with(
+  title: [Über Dinge],
+  authors: (
+    (name: "Ada One", email: "ada@a.org", equal: true),
+    (name: "Bo Two", email: "bo@b.org", equal: true),
+    (name: "Cy Three", email: "cy@b.org", equal: false),
+  ),
+  keys: ("Eins", "Zwei"),
+)
+= Einleitung
+Text."#,
+    );
+    let w = &p.front.wording;
+    assert_eq!(w.equal.as_deref(), Some("Equal contribution."));
+    assert_eq!(w.keywords.as_deref(), Some("Schlüsselwörter"));
+    assert_eq!(w.corresponding, None);
+}
+
+#[test]
+fn a_name_is_no_wording() {
+    let p = one(r#"#align(center)[
+  #text(18pt)[*A bound*]
+
+  Ada One#footnote[Corresponding author. Email: ada\@a.org], Bo Two#footnote[Corresponding author Bo Two.]
+]
+*Abstract.* The corresponding bound.
+
+= Introduction
+Text."#);
+    let w = &p.front.wording;
+    assert_eq!(w.corresponding.as_deref(), Some("Corresponding author"));
+}

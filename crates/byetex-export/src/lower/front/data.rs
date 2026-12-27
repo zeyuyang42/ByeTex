@@ -151,6 +151,11 @@ pub fn fill(
     let mut args: Vec<&(String, Value)> = call.args.iter().collect();
     args.sort_by_key(|(name, _)| words::is_translation(name));
     for (name, value) in args {
+        if let Some(place) = event_field(name) {
+            let data = Data::read(ctx, value, locator, styles)?;
+            event(front, place, data);
+            continue;
+        }
         let Some(role) = words::role(name) else {
             continue;
         };
@@ -234,6 +239,50 @@ pub fn fill(
     Ok(thanks)
 }
 
+/// The conference and what belongs to it, by the name of the argument.
+fn event_field(name: &str) -> Option<&'static str> {
+    let name = name.to_lowercase().replace('_', "-");
+    let name = name.strip_prefix("acm-").unwrap_or(&name);
+    match name {
+        "conference" | "event" => Some("name"),
+        "doi" => Some("doi"),
+        "isbn" => Some("isbn"),
+        "journal" | "journal-name" => Some("journal"),
+        "year" | "copyright-year" => Some("year"),
+        _ => None,
+    }
+}
+
+fn event(front: &mut ir::Front, field: &str, data: Data) {
+    let slot = front.event.get_or_insert_with(ir::Event::default);
+    match (field, data) {
+        ("name", Data::Map(parts)) => {
+            for (key, value) in parts {
+                let value = value.plain();
+                match key.as_str() {
+                    "name" | "title" | "long" | "full" => slot.name = value,
+                    "short" | "abbreviation" | "acronym" => slot.short = value,
+                    "date" | "dates" => slot.date = value,
+                    "venue" | "location" | "place" | "city" => slot.place = value,
+                    "year" => slot.year = value,
+                    "doi" => slot.doi = value,
+                    "isbn" => slot.isbn = value,
+                    _ => {}
+                }
+            }
+        }
+        ("journal", data) => slot.journal = data.plain(),
+        ("doi", data) => slot.doi = data.plain(),
+        ("isbn", data) => slot.isbn = data.plain(),
+        ("year", data) if slot.year.is_empty() => slot.year = data.plain(),
+        ("name", data) => slot.name = data.plain(),
+        _ => {}
+    }
+    if *slot == ir::Event::default() {
+        front.event = None;
+    }
+}
+
 /// The abstract as blocks. Several, by language or part, follow each other.
 fn abstracts(
     ctx: &mut Ctx,
@@ -278,7 +327,7 @@ fn abstracts(
     })
 }
 
-fn capital(word: &str) -> String {
+pub fn capital(word: &str) -> String {
     let word = word.replace(['-', '_'], " ");
     let mut chars = word.chars();
     match chars.next() {

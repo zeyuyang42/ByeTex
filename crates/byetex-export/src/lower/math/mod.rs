@@ -38,14 +38,14 @@ pub fn inline(
         size: MathSize::Text,
         color: ctx.base.color,
     };
-    let tex = walk::close(raw, env).tex;
+    let group = walk::close(raw, env);
     let WeightDelta(delta) = styles.get(TextElem::delta);
     let weight = i64::from(styles.get(TextElem::weight).to_number()) + delta;
     // In `*strong*` text.
-    Ok(if weight >= 600 && !tex.is_empty() {
-        format!("\\boldsymbol{{{tex}}}")
+    Ok(if weight >= 600 && !group.tex.is_empty() {
+        format!("\\boldsymbol{{{}}}", group.tex)
     } else {
-        tex
+        group.breakable()
     })
 }
 

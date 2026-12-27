@@ -58,9 +58,10 @@ pub fn math(tex: &str) -> f64 {
                         }
                         "quad" => 1.0,
                         "qquad" => 2.0,
-                        "text" | "mathrm" | "mathbf" | "mathcal" | "mathbb" | "operatorname"
-                        | "left" | "right" | "bm" | "boldsymbol" | "mathit" | "mathsf" | "frac"
-                        | "displaystyle" | "hat" | "bar" | "tilde" | "overline" => 0.0,
+                        "text" | "textup" | "allowbreak" | "mathrm" | "mathbf" | "mathcal"
+                        | "mathbb" | "operatorname" | "left" | "right" | "bm" | "boldsymbol"
+                        | "mathit" | "mathsf" | "frac" | "displaystyle" | "hat" | "bar"
+                        | "tilde" | "overline" => 0.0,
                         "times" | "pm" | "leq" | "geq" | "approx" | "le" | "ge" | "to"
                         | "rightarrow" | "in" | "cdot" => 1.2,
                         "log" | "exp" | "max" | "min" | "sin" | "cos" | "lim" => 1.4,

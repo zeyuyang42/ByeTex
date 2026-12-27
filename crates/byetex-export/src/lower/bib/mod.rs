@@ -125,7 +125,9 @@ fn initials(names: &str) -> String {
     let mut depth = 0i32;
     for c in names.chars() {
         depth += i32::from(c == '{') - i32::from(c == '}');
-        if depth == 0 && !c.is_ascii() && c.is_alphabetic() && !before.is_alphanumeric() {
+        // Words from right to left become groups of their own later.
+        let first = c.is_alphabetic() && !before.is_alphanumeric() && !crate::rtl::is_rtl(c);
+        if depth == 0 && !c.is_ascii() && first {
             out.push_str(&format!("{{\\relax {c}}}"));
         } else {
             out.push(c);

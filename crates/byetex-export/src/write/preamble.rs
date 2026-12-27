@@ -134,9 +134,21 @@ impl Writer<'_> {
             self.need("textcase");
             if journal.class == "smfart" {
                 self.setup.push(
-                    "\\makeatletter\\AtBeginDocument{\\def\\uppercasenonmath#1{\\MakeTextUppercase{\\toks@{#1}}\\edef#1{\\the\\toks@}}\\let\\MakeUppercase\\MakeTextUppercase}\\makeatother".into(),
+                    "\\makeatletter\\AtBeginDocument{\\def\\uppercasenonmath#1{\\MakeTextUppercase{\\toks@{#1}}\\edef#1{\\the\\toks@}}\\let\\MakeUppercase\\MakeTextUppercase}\\makeatother % capitals with accents".into(),
                 );
             }
+        }
+        if matches!(journal.class, "mnras" | "ascelike")
+            && !(text.is_ascii() && block.is_ascii())
+            && self.paper.cjk.is_none()
+        {
+            // TeX's own way to capitals leaves letters outside ASCII as they
+            // are, or breaks them.
+            self.need("textcase");
+            self.setup.push(
+                "\\AtBeginDocument{\\let\\uppercase\\MakeTextUppercase} % capitals with accents"
+                    .into(),
+            );
         }
         if let Some(family) = self.paper.cjk {
             for (name, word) in own_words(self.lang()) {
@@ -175,7 +187,16 @@ impl Writer<'_> {
 
         // Characters that need a definition, wherever they ended up.
         let mut texts = vec![text, block.as_str()];
-        texts.extend(self.paper.bib.iter().map(|b| b.text.as_str()));
+        let bibs: Vec<String> = self
+            .paper
+            .bib
+            .iter()
+            .map(|b| self.bib_text(&b.text))
+            .collect();
+        texts.extend(bibs.iter().map(String::as_str));
+        let has_words = texts.iter().any(|t| t.contains("\\rtlword{"));
+        let texts: Vec<String> = texts.iter().map(|t| crate::rtl::without_words(t)).collect();
+        let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
         let glyphs = self.paper.glyphs.as_ref();
         let chars = glyphs.map_or(&[][..], |g| &g.chars);
         let path = glyphs
@@ -186,6 +207,24 @@ impl Writer<'_> {
         self.languages_and_encodings(&extras.encodings);
         for package in &extras.packages {
             self.need(package);
+        }
+        if has_words {
+            self.used_assets.extend(glyphs.map(|g| g.asset));
+            self.need("graphicx");
+            self.setup.push(format!(
+                "% Arabic, Persian or Hebrew words, drawn one per page of a PDF because\n\
+                 % pdfLaTeX has no fonts for them. For XeLaTeX, let \\rtlword print \\textarabic{{#2}}.\n\
+                 \\TeXXeTstate=1\n\
+                 \\DeclareRobustCommand{{\\rtlword}}[2]{{\\leavevmode\\raisebox{{-0.25em}}\
+                 {{\\beginL\\includegraphics[page=#1,height=1.25em]{{{path}}}\\endL}}}}\n\
+                 \\DeclareRobustCommand{{\\rtltext}}[1]{{\\leavevmode\\beginR#1\\endR}}\n\
+                 \\makeatletter\\AtBeginDocument{{\\ifdefined\\pdfstringdefDisableCommands\\pdfstringdefDisableCommands\
+                 {{\\let\\rtlword\\@secondoftwo\\let\\rtltext\\@firstofone}}\\fi}}\\makeatother % for bookmarks"
+            ));
+            self.warn(
+                "Arabic, Persian and Hebrew words are set as pictures, because pdfLaTeX has no \
+                 fonts for them. A journal will want such a paper in XeLaTeX or LuaLaTeX.",
+            );
         }
         if extras.lines.iter().any(|l| l.contains("\\glyphpicture{")) {
             self.used_assets.extend(glyphs.map(|g| g.asset));
@@ -233,8 +272,10 @@ impl Writer<'_> {
                 }
             }
             if self.packages.contains_key("algorithm") {
-                self.setup
-                    .push("\\makeatletter\\def\\ftype@algorithm{4}\\makeatother".into());
+                self.setup.push(
+                    "\\makeatletter\\def\\ftype@algorithm{4}\\makeatother % keeps floats in order"
+                        .into(),
+                );
             }
         }
         for (name, options) in self.packages_in_order() {
@@ -279,30 +320,95 @@ impl Writer<'_> {
 
     /// Fixed words of the class that babel leaves in English.
     fn class_words(&mut self) {
-        let lang = self.lang();
+        let lang = self.lang().to_string();
         if lang == "en" {
             return;
         }
         let word = self.keywords_word();
-        let word = self.keep_case(word.to_string());
+        let word = self.keep_case(crate::tex::escape(&word));
         let mut lines = Vec::new();
+        let and = crate::journals::parts::and(self);
+        let colon = crate::journals::parts::colon(self);
+        if and != "and" && self.packages.contains_key("authblk") {
+            lines.push(format!(
+                "\\renewcommand{{\\Authand}}{{ {and} }}\\renewcommand{{\\Authands}}{{ {and} }}"
+            ));
+        }
+        // Words that a class has no command for.
+        let mut patch = |command: &str, from: &str, to: &str| {
+            lines.push(format!(
+                "\\makeatletter\\patchcmd{{\\{command}}}{{{from}}}{{{to}}}{{}}{{}}\\makeatother % the paper's own word"
+            ));
+        };
+        let abstract_ = if babel_name(&lang).is_some() || self.paper.cjk.is_some() {
+            "\\abstractname"
+        } else {
+            "Abstract"
+        };
+        match self.journal.class {
+            "mnras" => {
+                patch("@abstract", "ABSTRACT", abstract_);
+                patch("@keywords", "Key words", &word);
+            }
+            "jmlr" => {
+                patch("abstract", "Abstract", abstract_);
+                patch("keywords", "Keywords", &word);
+            }
+            "spie" => {
+                patch("abstract", "ABSTRACT", abstract_);
+                patch("keywords", "Keywords", &word);
+            }
+            "itaxpf" | "worlddev" | "ecca" => patch("endabstract", "Key words", &word),
+            "oup-authoring-template" => patch("keywords", "Key words", &word),
+            "aomart" => patch("@setkeywords", "Keywords", &word),
+            "achemso" => patch("acs@keywords@print", "Keywords", &word),
+            _ => {}
+        }
+        if lines.last().is_some_and(|l| l.contains("\\patchcmd")) {
+            self.need("etoolbox");
+        }
         match self.journal.class {
             "IEEEtran" => lines.push(format!("\\def\\IEEEkeywordsname{{{word}}}")),
             "acmart" => lines.push(format!("\\def\\keywordsname{{{word}}}")),
-            "revtex4-2" => lines.push(format!(
-                "\\makeatletter\\def\\@keys@name{{{word}: }}\\makeatother"
+            "revtex4-2" => {
+                lines.push(format!(
+                    "\\makeatletter\\def\\@keys@name{{{word}{colon} }}\\makeatother % heading of the keywords"
+                ));
+                if and != "and" {
+                    lines.push(format!("\\def\\andname{{{and}}}"));
+                }
+            }
+            "aastex631" => lines.push(format!(
+                "\\makeatletter\\def\\@keys@name{{\\textit{{{word}:}}~}}\\makeatother % heading of the keywords"
             )),
+            // babel sets the English word again when the document starts.
+            "amsart" | "amsproc" | "ijmart" | "smfart" => lines.push(format!(
+                "\\AddToHook{{begindocument/end}}{{\\def\\keywordsname{{{word}}}}}"
+            )),
+            "apa7" => lines.push(format!(
+                "\\AddToHook{{begindocument/end}}{{\\def\\keywordname{{{word}}}}}"
+            )),
+            "ascelike" => lines.push(format!("\\def\\KeyWordName{{{word}}}")),
             "elsarticle" => {
                 lines.push(format!("\\keywordtitle{{{word}}}"));
                 if self.paper.cjk.is_some() || babel_name(self.lang()).is_some() {
                     lines.push("\\abstracttitle{\\abstractname}".into());
                 }
             }
-            // The class has its words in French, but for an older babel.
-            "llncs" if lang == "fr" => lines.push(
-                "\\makeatletter\\addto\\extrasfrench{\\switcht@francais}\\makeatother".into(),
-            ),
-            "llncs" if lang != "de" => {
+            // The class has its words in French, but for an older babel. It sets
+            // them when the document starts, so ours has to come later.
+            "llncs" if lang == "fr" || lang == "de" => {
+                if lang == "fr" {
+                    lines.push(
+                        "\\makeatletter\\addto\\extrasfrench{\\switcht@francais}\\makeatother % the class's French words"
+                            .into(),
+                    );
+                }
+                lines.push(format!(
+                    "\\AddToHook{{begindocument/end}}{{\\def\\keywordname{{\\textbf{{{word}:}}}}}}"
+                ));
+            }
+            "llncs" => {
                 lines.push(format!("\\def\\keywordname{{\\textbf{{{word}:}}}}"));
                 let mut seen = HashSet::new();
                 for block in &self.paper.body {
@@ -365,14 +471,14 @@ impl Writer<'_> {
         if self.journal.class == "achemso" && languages.contains(&"greek") {
             // The class builds command names from such numbers.
             self.setup
-                .push("\\makeatletter\\def\\@roman#1{\\romannumeral#1}\\makeatother".into());
+                .push("\\makeatletter\\def\\@roman#1{\\romannumeral#1}\\makeatother % else babel makes them Greek".into());
         }
         if let Some(main @ ("greek" | "ukrainian")) = main {
             // The language's own letters would number lists, appendices and
             // the class's addresses, where the author has a, b, c.
             self.setup.push(format!(
                 "\\makeatletter\\let\\latinalph\\@alph\\let\\latinAlph\\@Alph\\let\\latinroman\\@roman\n\
-                 \\addto\\extras{main}{{\\let\\@alph\\latinalph\\let\\@Alph\\latinAlph\\let\\@roman\\latinroman}}\\makeatother"
+                 \\addto\\extras{main}{{\\let\\@alph\\latinalph\\let\\@Alph\\latinAlph\\let\\@roman\\latinroman}}\\makeatother % lists with Latin letters"
             ));
         }
         if script == Some(Script::Greek) {

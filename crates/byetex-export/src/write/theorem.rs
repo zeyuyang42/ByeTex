@@ -161,7 +161,14 @@ impl Plan {
             .iter_mut()
             .zip(simulate(&events, &groups, &counted, within))
         {
-            used.fix = fix;
+            // Where the class counts lemmas its own way, a claim that goes on
+            // with the paper's joint number stands alone with it.
+            let joint =
+                (0..plan.envs.len()).any(|e| plan.envs[e].numbered && !counted.contains(&e));
+            used.fix = match fix {
+                Fix::Set(_) if joint => Fix::None,
+                fix => fix,
+            };
         }
         // The counter belongs to the environment that is declared first.
         for e in 0..plan.envs.len() {
@@ -255,6 +262,7 @@ impl Plan {
         if !t.numbered && self.envs.iter().any(|e| e.name == name) {
             name.push('*');
         }
+        // llncs prints no numbers for claims.
         let class_numbers = !(self.class == "llncs" && name == "claim");
         if self.theirs.contains(&name.as_str()) && t.numbered != class_numbers {
             name.push_str(if t.numbered { "env" } else { "*" });
@@ -491,7 +499,11 @@ impl Writer<'_> {
                 None => (theorem.kind.clone(), Fix::None),
             }
         };
+        let kind = theorem.kind.as_str();
+        let italic = kind != "proof" && style(kind) < if ams { 1 } else { 2 };
+        let around = std::mem::replace(&mut self.italic, italic);
         let mut body = self.blocks(&theorem.body);
+        self.italic = around;
         body.truncate(body.trim_end().len());
         if env == "proof" && !ams {
             match self.journal.class {

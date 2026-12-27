@@ -63,11 +63,14 @@ fn aiaa(w: &mut Writer) -> String {
     let funding = parts::notes_thanks(w);
     out.push_str(&format!("\\title{{{title}{funding}}}\n"));
     let mut blocks = Vec::new();
+    let before = parts::notes(w).len();
+    let mut notes =
+        parts::thanks_behind(w, parts::Say::ALL, before, "\\textsuperscript{,}").into_iter();
     for group in parts::groups(&front.authors) {
         let names: Vec<String> = group
             .iter()
             .map(|a| {
-                let thanks = parts::thanks(w, a, parts::Say::ALL);
+                let thanks = notes.next().unwrap_or_default();
                 // The command would swallow the space after it.
                 let end = if thanks.is_empty() { "" } else { "{}" };
                 format!("{}{thanks}{end}", w.name(&a.name))
@@ -107,18 +110,20 @@ fn asce(w: &mut Writer) -> String {
     let title = parts::title(w);
     out.push_str(&format!("\\title{{{title}}}\n"));
     let mut names = Vec::new();
-    let notes = parts::notes(w);
+    let authors: Vec<_> = front.authors.iter().collect();
+    let (single, mut notes) = parts::own_and_shared(w, &authors, parts::Say::ALL);
+    notes.extend(parts::notes(w));
     let funding: String = notes
         .iter()
         .map(|n| format!("\\textsuperscript{{,}}\\thanks{{{n}}}"))
         .collect();
-    for author in &front.authors {
+    for (author, single) in front.authors.iter().zip(single) {
         let mut say: Vec<String> = author
             .affiliations
             .iter()
             .map(|&i| parts::stop(&w.affiliation(i)))
             .collect();
-        say.extend(parts::remarks(w, author, parts::Say::ALL));
+        say.extend(single);
         let note = if say.is_empty() {
             String::new()
         } else {
@@ -171,14 +176,7 @@ fn spie(w: &mut Writer) -> String {
         block.push_str(&format!("\n\\skiplinehalf\n{}", places.join("; \\\\\n")));
     }
     out.push_str(&format!("\\author{{{block}}}\n"));
-    let mut info = Vec::new();
-    for author in &front.authors {
-        let notes = parts::remarks(w, author, parts::Say::ALL);
-        if !notes.is_empty() {
-            let name = w.text(&parts::initials(&author.name));
-            info.push(format!("{name}: {}", notes.join(" ")));
-        }
-    }
+    let mut info = parts::all_named_notes(w, parts::Say::ALL);
     info.extend(parts::notes(w));
     if !info.is_empty() {
         out.push_str(&format!("\\authorinfo{{{}}}\n", info.join("\\\\\n")));

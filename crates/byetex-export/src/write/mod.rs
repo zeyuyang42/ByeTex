@@ -54,6 +54,8 @@ pub struct Writer<'a> {
     /// Footnotes waiting for the end of the float or table they stand in.
     held_notes: Vec<String>,
     equation_numbers: math::Numbering,
+    /// The text around is in italics, as in most theorems.
+    italic: bool,
     /// Some reference prints a section number.
     refers_to_sections: bool,
     /// The lowest level of heading among them.
@@ -70,6 +72,8 @@ pub struct Writer<'a> {
     /// The work now cited is cited again in the same paragraph.
     cited_later: bool,
     known: Known,
+    /// Colours of text, in the order of their names.
+    colors: Vec<crate::ir::Color>,
     /// Languages of foreign words, by babel's names.
     languages: BTreeSet<&'static str>,
 }
@@ -111,20 +115,21 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
         })
         .collect();
     assets.extend(paper.bib.iter().map(|b| {
+        let text = w.bib_text(&b.text);
         Asset {
             path: b.name.clone(),
             data: match journal.class {
                 "ascelike" => with_fields(
-                    &b.text,
+                    &text,
                     &[("phdthesis", "address"), ("mastersthesis", "address")],
                 )
                 .into_bytes(),
                 _ if journal.bib_style == "rsc" => with_fields(
-                    &b.text,
+                    &text,
                     &[("article", "pages"), ("techreport", "institution")],
                 )
                 .into_bytes(),
-                _ => b.text.clone().into_bytes(),
+                _ => text.into_bytes(),
             },
         }
     }));
@@ -182,6 +187,7 @@ impl<'a> Writer<'a> {
             panel: None,
             held_notes: Vec::new(),
             equation_numbers: Default::default(),
+            italic: false,
             refers_to_sections: false,
             deepest_section: 0,
             counts: [0; 3],
@@ -190,6 +196,7 @@ impl<'a> Writer<'a> {
             before: None,
             cited_later: false,
             known,
+            colors: Vec::new(),
             languages: BTreeSet::new(),
         }
     }
@@ -294,10 +301,13 @@ impl Writer<'_> {
     }
 
     /// The word `Keywords` in the paper's language.
-    pub(crate) fn keywords_word(&self) -> &'static str {
+    pub(crate) fn keywords_word(&self) -> String {
+        if let (true, Some(own)) = (self.lang() != "en", &self.paper.front.wording.keywords) {
+            return own.clone();
+        }
         match self.lang() {
             "de" => "Schlagwörter",
-            "fr" => "Mots clés",
+            "fr" => "Mots-clés",
             "es" => "Palabras clave",
             "it" => "Parole chiave",
             "pt" => "Palavras-chave",
@@ -315,6 +325,7 @@ impl Writer<'_> {
             "ja" => "キーワード",
             _ => "Keywords",
         }
+        .to_string()
     }
 
     /// Whether the class sets some section titles in capitals.
@@ -363,6 +374,49 @@ impl Writer<'_> {
 
     /// Escapes plain text.
     pub fn text(&mut self, text: &str) -> String {
+        // Words from right to left are pictures; a sign holds their place.
+        const PLACE: char = '\u{e002}';
+        let mut drawn = Vec::new();
+        let main = crate::rtl::is_language(self.lang());
+        let text = crate::rtl::replace(text, main, |run| {
+            drawn.push(self.drawn_words(run)?);
+            Some(PLACE.to_string())
+        });
+        let mut text = self.escaped(&text);
+        for run in drawn {
+            text = text.replacen(PLACE, &run, 1);
+        }
+        text
+    }
+
+    /// A stretch of text from right to left, if all its words were drawn.
+    fn drawn_words(&self, run: &str) -> Option<String> {
+        let glyphs = self.paper.glyphs.as_ref()?;
+        let mut words = Vec::new();
+        for word in crate::rtl::words(run) {
+            let at = glyphs.words.iter().position(|w| w == word)?;
+            let page = glyphs.chars.len() + at + 1;
+            // The words themselves are for whoever edits the paper.
+            words.push(format!(
+                "\\rtlword{{{page}}}{{{}}}",
+                word.replace(['%', '#', '&'], "")
+            ));
+        }
+        Some(match words.as_slice() {
+            [word] => word.clone(),
+            _ => format!("\\rtltext{{{}}}", words.join(" ")),
+        })
+    }
+
+    /// A bibliography file with words from right to left as in the text.
+    fn bib_text(&self, text: &str) -> String {
+        // A comma behind a name belongs to BibTeX.
+        crate::rtl::replace(text, false, |run| {
+            Some(format!("{{{}}}", self.drawn_words(run)?))
+        })
+    }
+
+    fn escaped(&mut self, text: &str) -> String {
         let mut text = tex::escape(text);
         if self.journal.babel && self.can("babel") {
             let (marked, used) = tex::foreign_words(&text, self.script());

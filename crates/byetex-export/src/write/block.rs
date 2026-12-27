@@ -1,14 +1,35 @@
 //! Block-level printing.
 
 use super::Writer;
-use crate::ir::{Align, Block, Inlines, List};
+use crate::ir::{Align, Block, Inline, Inlines, List};
 use crate::journals::Citations;
 
 impl Writer<'_> {
     pub fn blocks(&mut self, blocks: &[Block]) -> String {
         let mut out = String::new();
         let runs = super::math::lettered_runs(blocks);
+        // The class's own environment for the acknowledgements.
+        let mut thanks: Option<(usize, &str)> = None;
         for (i, block) in blocks.iter().enumerate() {
+            if let Some((_, env)) = thanks.take_if(|(end, _)| *end == i) {
+                out.truncate(out.trim_end().len());
+                out.push_str(&format!("\n\\end{{{env}}}\n\n"));
+            }
+            if let Some(env) = self.thanks_env(block) {
+                let ends = |b: &Block| {
+                    matches!(
+                        b,
+                        Block::Heading { .. } | Block::AppendixStart | Block::Bibliography { .. }
+                    )
+                };
+                let len = blocks[i + 1..].iter().position(ends);
+                let end = len.map_or(blocks.len(), |n| i + 1 + n);
+                if end > i + 1 {
+                    out.push_str(&format!("\\begin{{{env}}}\n"));
+                    thanks = Some((end, env));
+                    continue;
+                }
+            }
             if runs.iter().any(|r| r.0 == i) {
                 while out.ends_with("\n\n") {
                     out.pop();
@@ -29,7 +50,47 @@ impl Writer<'_> {
                 }
             }
         }
+        if let Some((_, env)) = thanks {
+            out.truncate(out.trim_end().len());
+            out.push_str(&format!("\n\\end{{{env}}}\n\n"));
+        }
         out
+    }
+
+    /// The environment that stands for this heading in the class.
+    fn thanks_env(&mut self, block: &Block) -> Option<&'static str> {
+        let (env, name) = match self.journal.class {
+            "acmart" => ("acks", "acksname"),
+            "revtex4-2" => ("acknowledgments", "acknowledgmentsname"),
+            "achemso" => ("acknowledgement", "acknowledgementname"),
+            _ => return None,
+        };
+        let Block::Heading {
+            body,
+            numbered: false,
+            label: None,
+            ..
+        } = block
+        else {
+            return None;
+        };
+        let [Inline::Text(word)] = body.as_slice() else {
+            return None;
+        };
+        let known = ["Acknowledgment", "Acknowledgement"];
+        let word = word.trim();
+        if self.lang() != "en" || !known.contains(&word.trim_end_matches('s')) {
+            return None;
+        }
+        let own = if env == "acknowledgement" {
+            "Acknowledgement"
+        } else {
+            "Acknowledgments"
+        };
+        if word != own {
+            self.define(&format!("\\renewcommand{{\\{name}}}{{{word}}}"));
+        }
+        Some(env)
     }
 
     fn block(&mut self, block: &Block, out: &mut String) {
@@ -61,8 +122,9 @@ impl Writer<'_> {
                 out.push_str(self.journal.appendix);
                 out.push('\n');
                 out.push_str(&self.theorems_in_appendix());
-                out.push_str(self.appendix_numbers());
-                out.push('\n');
+                out.push_str(self.appendix_numbers().trim_end());
+                out.truncate(out.trim_end().len());
+                out.push_str("\n\n");
             }
             Block::Par(body) => {
                 let body = self.inlines(body);
@@ -327,7 +389,13 @@ impl Writer<'_> {
         }
         let mut options = Vec::new();
         if let Some((before, command, after)) = shown {
-            options.push(format!("label={{{before}\\{command}*{after}}}"));
+            let label = format!("{before}\\{command}*{after}");
+            let braces = label.contains(['[', ']', ',', '=', '%', ' ']);
+            options.push(if braces {
+                format!("label={{{label}}}")
+            } else {
+                format!("label={label}")
+            });
         }
         if start != 1 {
             options.push(format!("start={start}"));

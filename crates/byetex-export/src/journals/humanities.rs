@@ -164,28 +164,26 @@ fn apa(w: &mut Writer) -> String {
     }
     top.push_str(&parts::keywords_command(w, ", "));
     let mut notes = Vec::new();
+    let own = front.wording.corresponding.is_some() || w.lang() != "en";
     for author in &front.authors {
         let name = w.name(&author.name);
         if let Some(orcid) = &author.orcid {
             notes.push(format!("\\addORCIDlink{{{name}}}{{{}}}", w.text(orcid)));
         }
-        if author.corresponding && author.note.is_none() {
+        if author.corresponding && !own {
             let mail = author.email.as_deref();
             let mail = mail.map_or(String::new(), |m| format!(" E-mail: {}", w.text(m)));
             notes.push(format!(
                 "Correspondence concerning this article should be addressed to {name}.{mail}"
             ));
-        } else {
-            let say = parts::Say {
-                orcid: false,
-                ..parts::Say::ALL
-            };
-            let rest = parts::remarks(w, author, say);
-            if !rest.is_empty() {
-                notes.push(format!("{name}: {}", rest.join(" ")));
-            }
         }
     }
+    let say = parts::Say {
+        orcid: false,
+        corresponding: own,
+        ..parts::Say::ALL
+    };
+    notes.extend(parts::all_named_notes(w, say));
     notes.extend(parts::notes(w));
     if !notes.is_empty() {
         top.push_str(&format!("\\authornote{{{}}}\n", notes.join("\n\n")));
@@ -237,6 +235,11 @@ fn econ(w: &mut Writer) -> String {
     let date = if date.is_empty() { "~" } else { &date };
     out.push_str(&format!("\\date{{{date}}}\n"));
     out.push_str(&parts::keywords_command(w, ", "));
+    let heads = ["jel", "jel codes", "jel classification", "jel code"];
+    let (codes, rest) = parts::codes(w, &heads);
+    if let Some(codes) = codes {
+        out.push_str(&format!("\\jelclass{{{codes}}}\n"));
+    }
     out.push_str("\\maketitle\n\n");
     out.push_str(&parts::abstract_env(w));
     // The classes print no notes, and one no date, on the title page.
@@ -246,7 +249,7 @@ fn econ(w: &mut Writer) -> String {
         parts::funding(w)
     };
     out.push_str(&parts::spelled_notes(w, notes, parts::Say::ALL));
-    out.push_str(&parts::unplaced(w));
+    out.push_str(&rest);
     out
 }
 

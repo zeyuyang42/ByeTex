@@ -30,6 +30,8 @@ pub const MATH_PART_END: char = '\u{e001}';
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Glyphs {
     pub chars: Vec<char>,
+    /// Words from right to left, on the pages after those.
+    pub words: Vec<String>,
     /// Index into [`Paper::assets`].
     pub asset: usize,
 }
@@ -56,6 +58,33 @@ pub struct Front {
     pub thanks: Vec<Inlines>,
     /// Title-page text whose role we could not tell. Printed, never dropped.
     pub unplaced: Vec<Inlines>,
+    pub wording: Wording,
+    pub event: Option<Event>,
+}
+
+/// The conference or journal a paper goes to, as templates ask for it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Event {
+    pub name: String,
+    /// `CHI '25`.
+    pub short: String,
+    pub date: String,
+    pub place: String,
+    pub year: String,
+    pub doi: String,
+    pub isbn: String,
+    pub journal: String,
+}
+
+/// What the paper itself calls things on its title page, where it says so.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Wording {
+    /// The word before the keywords.
+    pub keywords: Option<String>,
+    /// `Autrice correspondante`.
+    pub corresponding: Option<String>,
+    /// The sentence about equal contributions.
+    pub equal: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]

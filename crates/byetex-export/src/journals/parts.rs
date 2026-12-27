@@ -44,12 +44,40 @@ pub fn short_title(w: &mut Writer, max: usize) -> Option<String> {
     words(&w.paper.front.title, &mut plain);
     let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
     if plain.chars().count() <= max {
-        return None;
+        // acmart keeps the subtitle out of the running head.
+        let mut sub = String::new();
+        words(&w.paper.front.subtitle, &mut sub);
+        let whole = plain.chars().count() + 2 + sub.trim().chars().count();
+        if sub.trim().is_empty() || whole <= max || w.journal.class == "acmart" {
+            return None;
+        }
+        let head = w.text(plain.trim_end_matches(':'));
+        return Some(w.keep_case(head));
     }
     if let Some((head, _)) = plain.split_once(": ") {
         if head.contains(' ') && head.chars().count() <= max {
             let head = w.text(head);
             return Some(w.keep_case(head));
+        }
+    }
+    // `Shrinkage in multi-site trials` can end before `in`.
+    const JOINTS: &[&str] = &[
+        "for", "in", "with", "under", "from", "on", "by", "via", "using", "through", "at",
+        "between", "after", "against", "without", "during", "within", "für", "nach", "ohne", "im",
+        "mit", "bei", "unter", "von", "auf", "zur", "zum", "durch", "pour", "dans", "avec", "sur",
+        "sous", "par", "para", "con", "en", "per", "nel", "nella",
+    ];
+    let list: Vec<&str> = plain.split(' ').collect();
+    for joints in [JOINTS, &["and", "und", "et", "y", "e"]] {
+        for (i, word) in list.iter().enumerate().rev().filter(|(i, _)| *i >= 2) {
+            let head = list[..i].join(" ");
+            let whole = !head.ends_with([',', ':', ';', '-', '–', '—']);
+            // `Learning` alone says too little.
+            let len = head.chars().count();
+            if joints.contains(word) && whole && len <= max && len * 5 >= max * 2 {
+                let head = w.text(&head);
+                return Some(w.keep_case(head));
+            }
         }
     }
     let mut short = String::new();
@@ -70,11 +98,34 @@ pub fn short_title(w: &mut Writer, max: usize) -> Option<String> {
     Some(format!("{}\\ldots", w.keep_case(short)))
 }
 
+/// The bare text of a line.
+pub fn text_of(line: &Inlines) -> String {
+    let mut out = String::new();
+    words(line, &mut out);
+    // Arrows between concepts are formulas in some templates.
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Everything in italics in a line.
+pub fn emphasised(line: &Inlines, out: &mut String) {
+    for inline in line {
+        match inline {
+            Inline::Emph(b) => {
+                words(b, out);
+                out.push(';');
+            }
+            Inline::Strong(b) | Inline::Colored(_, b) => emphasised(b, out),
+            _ => {}
+        }
+    }
+}
+
 fn words(body: &Inlines, out: &mut String) {
     for inline in body {
         match inline {
             Inline::Text(t) | Inline::Code(t) => out.push_str(t),
             Inline::Break | Inline::NoBreakSpace => out.push(' '),
+            Inline::Math(math) if math.contains("arrow") => out.push('→'),
             Inline::Strong(b)
             | Inline::Emph(b)
             | Inline::SmallCaps(b)
@@ -107,6 +158,21 @@ pub fn split_name(name: &str) -> (String, String) {
         at -= 1;
     }
     (parts[..at].join(" "), parts[at..].join(" "))
+}
+
+/// For classes that take the first byte of each name for its initial.
+pub fn whole_initials(name: &str) -> String {
+    let mut out = String::new();
+    let mut start = true;
+    for c in name.chars() {
+        if start && !c.is_ascii() {
+            out.push_str(&format!("{{{c}}}"));
+        } else {
+            out.push(c);
+        }
+        start = c.is_whitespace();
+    }
+    out
 }
 
 /// `A. M. Turing`.
@@ -145,6 +211,19 @@ pub fn short_authors(w: &mut Writer) -> String {
     w.keep_case(line)
 }
 
+/// Family names for a running head: `Turing and Hopper`, `Turing et al.`
+pub fn surnames(w: &mut Writer) -> String {
+    let and = and(w);
+    let authors = &w.paper.front.authors;
+    let names: Vec<String> = authors.iter().map(|a| split_name(&a.name).1).collect();
+    let line = match names.as_slice() {
+        [one, two] => format!("{one} {and} {two}"),
+        [one, _, ..] => format!("{one} et al."),
+        names => names.concat(),
+    };
+    w.name(&line)
+}
+
 /// The word `and` in the paper's language.
 pub fn and(w: &Writer) -> &'static str {
     match w.lang() {
@@ -152,7 +231,17 @@ pub fn and(w: &Writer) -> &'static str {
         "fr" => "et",
         "es" => "y",
         "it" | "pt" => "e",
+        "ca" | "pl" => "i",
         "nl" => "en",
+        "cs" => "a",
+        "sv" => "och",
+        "da" => "og",
+        "tr" => "ve",
+        "ru" => "и",
+        "uk" => "і",
+        "el" => "και",
+        "zh" => "和",
+        "ja" => "と",
         _ => "and",
     }
 }
@@ -210,6 +299,93 @@ pub fn keywords_env(w: &mut Writer, env: &str, sep: &str) -> String {
     })
 }
 
+/// A word of ours, for papers that do not bring their own; `None` in a
+/// language we have no word for.
+fn phrase(w: &Writer, words: &[(&str, &'static str)]) -> Option<&'static str> {
+    let lang = w.lang();
+    words
+        .iter()
+        .find(|(l, _)| *l == lang)
+        .map(|(_, word)| *word)
+}
+
+/// What the paper calls its corresponding author.
+pub fn corresponding(w: &mut Writer) -> String {
+    let paper = w.paper;
+    let ours = phrase(
+        w,
+        &[
+            ("en", "Corresponding author"),
+            ("de", "Korrespondenz"),
+            ("fr", "Auteur correspondant"),
+            ("es", "Autor de correspondencia"),
+            ("it", "Autore corrispondente"),
+            ("pt", "Autor correspondente"),
+            ("ca", "Autor de correspondència"),
+            ("nl", "Corresponderend auteur"),
+            ("pl", "Autor korespondencyjny"),
+            ("cs", "Korespondenční autor"),
+            ("sv", "Korresponderande författare"),
+            ("da", "Korresponderende forfatter"),
+            ("tr", "Sorumlu yazar"),
+            ("ru", "Автор для переписки"),
+            ("uk", "Автор для листування"),
+            ("el", "Υπεύθυνος αλληλογραφίας"),
+            ("zh", "通讯作者"),
+            ("ja", "責任著者"),
+        ],
+    );
+    let own = paper.front.wording.corresponding.as_deref();
+    w.text(own.or(ours).unwrap_or("E-mail"))
+}
+
+/// What the authors who contributed equally are said to have done.
+fn equal(w: &mut Writer) -> Option<String> {
+    let paper = w.paper;
+    let ours = phrase(
+        w,
+        &[
+            ("en", "Equal contribution"),
+            ("de", "Gleicher Beitrag"),
+            ("fr", "Contribution égale"),
+            ("es", "Contribución equivalente"),
+            ("it", "Contributo paritario"),
+            ("pt", "Contribuição igual"),
+            ("ca", "Contribució igual"),
+            ("nl", "Gelijke bijdrage"),
+            ("pl", "Równy wkład"),
+            ("cs", "Rovný podíl"),
+            ("sv", "Lika bidrag"),
+            ("da", "Lige bidrag"),
+            ("tr", "Eşit katkı"),
+            ("ru", "Равный вклад"),
+            ("uk", "Рівний внесок"),
+            ("el", "Ισότιμη συνεισφορά"),
+            ("zh", "同等贡献"),
+            ("ja", "同等の貢献"),
+        ],
+    );
+    let own = paper.front.wording.equal.as_deref();
+    own.or(ours).map(|text| stop(&w.text(text)))
+}
+
+/// `E-mail: ` before an address, where the language says it like that.
+pub fn mail_word(w: &Writer) -> &'static str {
+    match w.lang() {
+        "en" | "it" | "pl" | "cs" => "E-mail: ",
+        "de" => "E-Mail: ",
+        _ => "",
+    }
+}
+
+/// A colon as the paper's language sets it.
+pub fn colon(w: &Writer) -> &'static str {
+    match w.lang() {
+        "fr" => "~:",
+        _ => ":",
+    }
+}
+
 /// What is left to say about an author after the class's own commands.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Say {
@@ -236,27 +412,33 @@ pub fn remarks(w: &mut Writer, author: &Author, say: Say) -> Vec<String> {
     if let Some(note) = note.filter(|n| !n.is_empty()) {
         out.push(stop(&note));
     }
-    let known = ["correspond", "korrespond"]
-        .iter()
-        .any(|k| noted.contains(k));
-    let mail = author.email.as_deref().filter(|_| say.email);
+    // An author's own note may say all this in full.
+    let says = |phrase: &str| {
+        let phrase = phrase.trim_end_matches('.').to_lowercase();
+        !phrase.is_empty() && noted.contains(&phrase)
+    };
+    // A class that names the corresponding author gives the address there.
+    let mail = say.email && (say.corresponding || !author.corresponding);
+    let mail = author.email.as_deref().filter(|_| mail);
     let mail = mail.map(email).filter(|m| !noted.contains(m));
+    let word = corresponding(w);
+    let known = noted.contains("correspond") || noted.contains("korrespond") || says(&word);
     if author.corresponding && say.corresponding && !known {
-        let word = match w.lang() {
-            "de" => "Korrespondenz",
-            "fr" => "Auteur correspondant",
-            "es" => "Autor de correspondencia",
-            _ => "Corresponding author",
-        };
         out.push(match mail {
-            Some(mail) => format!("{word}: {mail}."),
+            Some(mail) => format!("{word}{} {mail}.", colon(w)),
             None => format!("{word}."),
         });
     } else if let Some(mail) = mail {
-        out.push(format!("E-mail: {mail}."));
+        out.push(format!("{}{mail}.", mail_word(w)));
     }
     if author.equal_contribution && !noted.contains("equal") {
-        out.push("Contributed equally.".into());
+        match equal(w) {
+            Some(text) if !says(&text) => out.push(text),
+            Some(_) => {}
+            None => w.warn(
+                "The mark for equal contributions is left out: the paper has no words for it.",
+            ),
+        }
     }
     if let Some(orcid) = author.orcid.as_deref().filter(|_| say.orcid) {
         out.push(format!("ORCID: {}.", w.text(orcid)));
@@ -267,29 +449,166 @@ pub fn remarks(w: &mut Writer, author: &Author, say: Say) -> Vec<String> {
     out
 }
 
+/// A note behind an author's name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Note {
+    /// The `n`th note of the title page.
+    New(usize, String),
+    /// The `n`th note, which stands behind another name as well.
+    Again(usize),
+}
+
+/// Whether another author than the `i`th says the same.
+fn is_shared(all: &[Vec<String>], i: usize, text: &String) -> bool {
+    let mut others = all.iter().enumerate().filter(|(k, _)| *k != i);
+    others.any(|(_, own)| own.contains(text))
+}
+
+/// Notes behind the names of all authors. What several authors share is one
+/// note with one mark. `before` notes stand in front of them; with `one`,
+/// everything about a single author goes into a single note.
+pub fn notes_behind(w: &mut Writer, say: Say, before: usize, one: bool) -> Vec<Vec<Note>> {
+    let authors = &w.paper.front.authors;
+    let all: Vec<Vec<String>> = authors.iter().map(|a| remarks(w, a, say)).collect();
+    let mut count = before;
+    let mut seen: Vec<(&String, usize)> = Vec::new();
+    let mut out = Vec::new();
+    for (i, own) in all.iter().enumerate() {
+        let (shared, single): (Vec<_>, Vec<_>) =
+            own.iter().partition(|text| is_shared(&all, i, text));
+        let mut single: Vec<String> = single.into_iter().cloned().collect();
+        if one && !single.is_empty() {
+            single = vec![single.join(" ")];
+        }
+        let mut notes = Vec::new();
+        for text in single {
+            count += 1;
+            notes.push(Note::New(count, text));
+        }
+        for text in shared {
+            match seen.iter().find(|(t, _)| *t == text) {
+                Some((_, n)) => notes.push(Note::Again(*n)),
+                None => {
+                    count += 1;
+                    seen.push((text, count));
+                    notes.push(Note::New(count, text.clone()));
+                }
+            }
+        }
+        out.push(notes);
+    }
+    out
+}
+
+/// [`notes_behind`] as `\thanks{…}` and `\footnotemark[n]`, with `between`
+/// to keep two marks apart.
+pub fn thanks_behind(w: &mut Writer, say: Say, before: usize, between: &str) -> Vec<String> {
+    let commands = |notes: &Vec<Note>| {
+        let notes: Vec<String> = notes
+            .iter()
+            .map(|note| match note {
+                Note::New(_, text) => format!("\\thanks{{{text}}}"),
+                Note::Again(n) => format!("\\protect\\footnotemark[{n}]"),
+            })
+            .collect();
+        notes.join(between)
+    };
+    let notes = notes_behind(w, say, before, true);
+    notes.iter().map(commands).collect()
+}
+
+/// What each author has to say alone, and what several say together, with
+/// their names: `A. Turing and G. Hopper: …`
+pub fn own_and_shared(
+    w: &mut Writer,
+    authors: &[&Author],
+    say: Say,
+) -> (Vec<Vec<String>>, Vec<String>) {
+    let all: Vec<Vec<String>> = authors.iter().map(|a| remarks(w, a, say)).collect();
+    let mut shared: Vec<&String> = Vec::new();
+    let mut single = vec![Vec::new(); all.len()];
+    for (i, own) in all.iter().enumerate() {
+        for text in own {
+            if !is_shared(&all, i, text) {
+                single[i].push(text.clone());
+            } else if !shared.contains(&text) {
+                shared.push(text);
+            }
+        }
+    }
+    let mut together = Vec::new();
+    for text in shared {
+        let mut names = Vec::new();
+        for (author, own) in authors.iter().zip(&all) {
+            if own.contains(text) {
+                names.push(short_name(w, author));
+            }
+        }
+        together.push(format!("{}{} {text}", enumerate(w, &names), colon(w)));
+    }
+    (single, together)
+}
+
+/// Both of [`own_and_shared`] with names, for classes without marks.
+pub fn named_notes(w: &mut Writer, authors: &[&Author], say: Say) -> Vec<String> {
+    let (single, shared) = own_and_shared(w, authors, say);
+    let mut out = Vec::new();
+    for (author, single) in authors.iter().zip(single) {
+        if !single.is_empty() {
+            let name = short_name(w, author);
+            // `Corresponding author: A. Turing, …`, not a colon after a colon.
+            let word = format!("{}{} ", corresponding(w), colon(w));
+            let single = single.join(" ");
+            out.push(match single.strip_prefix(&word) {
+                Some(rest) => format!("{word}{name}, {rest}"),
+                None => format!("{name}{} {single}", colon(w)),
+            });
+        }
+    }
+    out.extend(shared);
+    out
+}
+
+/// [`named_notes`] about every author of the paper.
+pub fn all_named_notes(w: &mut Writer, say: Say) -> Vec<String> {
+    let authors: Vec<&Author> = w.paper.front.authors.iter().collect();
+    named_notes(w, &authors, say)
+}
+
+/// `A. Turing`.
+pub fn short_name(w: &mut Writer, author: &Author) -> String {
+    w.name(&initials(&author.name))
+}
+
+/// `MD`, `PhD, MPH`: no sentence.
+fn is_degree(text: &str) -> bool {
+    let mut words = text.split([' ', ',']).filter(|w| !w.is_empty());
+    let degree = |w: &str| {
+        w.len() <= 6
+            && w.chars().all(|c| c.is_ascii_alphabetic() || c == '.')
+            && w.chars().filter(char::is_ascii_uppercase).count() >= 2
+    };
+    !text.is_empty() && words.all(degree)
+}
+
 /// Ends a sentence that lacks its full stop.
 pub fn stop(text: &str) -> String {
     let text = text.trim();
-    if text.ends_with(['.', '!', '?']) {
+    if text.ends_with(['.', '!', '?']) || is_degree(text) {
         text.to_string()
     } else {
         format!("{text}.")
     }
 }
 
-/// An address in typewriter type that may break. It is not a link, because
-/// some classes read author commands before hyperref is ready.
+/// An address in typewriter type; a long one may break. It is not a link,
+/// because some classes read author commands before hyperref is ready.
 pub fn email(address: &str) -> String {
-    format!("\\texttt{{{}}}", crate::tex::code(address.trim()))
-}
-
-/// `\thanks{…}` with everything in [`remarks`], or nothing.
-pub fn thanks(w: &mut Writer, author: &Author, say: Say) -> String {
-    let remarks = remarks(w, author, say);
-    if remarks.is_empty() {
-        String::new()
+    let address = address.trim();
+    if address.chars().count() <= 32 {
+        format!("\\texttt{{{}}}", crate::tex::escape(address))
     } else {
-        format!("\\thanks{{{}}}", remarks.join(" "))
+        format!("\\texttt{{{}}}", crate::tex::code(address))
     }
 }
 
@@ -324,13 +643,7 @@ pub fn keywords_line(w: &mut Writer) -> String {
 /// `notes` and what there is to say about each author as paragraphs, for
 /// classes without footnotes on the title page.
 pub fn spelled_notes(w: &mut Writer, mut notes: Vec<String>, say: Say) -> String {
-    for author in &w.paper.front.authors {
-        let rest = remarks(w, author, say);
-        if !rest.is_empty() {
-            let name = w.name(&author.name);
-            notes.push(format!("{name}: {}", rest.join(" ")));
-        }
-    }
+    notes.extend(all_named_notes(w, say));
     notes
         .iter()
         .map(|n| format!("\\noindent {n}\n\n"))
@@ -340,9 +653,112 @@ pub fn spelled_notes(w: &mut Writer, mut notes: Vec<String>, say: Say) -> String
 /// Title-page text without a role, as paragraphs.
 pub fn unplaced(w: &mut Writer) -> String {
     let paper = w.paper;
+    spelled(w, &paper.front.unplaced)
+}
+
+/// Codes that a class has a command for, such as `MSC codes: 11A05`, and the
+/// rest of [`unplaced`]. `heads` are in lower case.
+pub fn codes(w: &mut Writer, heads: &[&str]) -> (Option<String>, String) {
+    let paper = w.paper;
+    let mut found = None;
+    let mut rest = Vec::new();
+    for line in &paper.front.unplaced {
+        let text = text_of(line);
+        // `2020 Mathematics Subject Classification. 11A05`
+        let bare = text.trim_start_matches(|c: char| c.is_ascii_digit() || c == ' ');
+        let lower = bare.to_ascii_lowercase();
+        let after = |h: &&&str| {
+            let rest = lower.strip_prefix(**h);
+            rest.is_some_and(|r| !r.starts_with(char::is_alphabetic))
+        };
+        let head = heads.iter().filter(after).map(|h| h.len()).max();
+        let code = head.and_then(|len| bare.get(len..));
+        let code = code.map(|c| c.trim_matches([' ', ':', '.', '—', '–', '-']));
+        match code {
+            Some(code) if found.is_none() && !code.is_empty() => {
+                found = Some(w.text(code));
+            }
+            _ => rest.push(line.clone()),
+        }
+    }
+    (found, spelled(w, &rest))
+}
+
+/// A line without the template's colours.
+fn uncolored(line: &Inlines) -> Inlines {
+    let mut out = Vec::new();
+    for inline in line {
+        match inline {
+            Inline::Colored(_, body) => out.extend(uncolored(body)),
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
+/// The points of a line that is headed `Highlights`.
+pub fn highlights(line: &Inlines) -> Option<Vec<Inlines>> {
+    let (Inline::Strong(head), rest) = line.split_first()? else {
+        return None;
+    };
+    let head = text_of(head).to_lowercase();
+    if !matches!(
+        head.trim_end_matches([':', '.']),
+        "highlights" | "key points"
+    ) {
+        return None;
+    }
+    let items: Vec<Inlines> = rest
+        .split(|i| matches!(i, Inline::Break))
+        .map(<[Inline]>::to_vec)
+        .filter(|item| !text_of(item).is_empty())
+        .collect();
+    (items.len() > 1).then_some(items)
+}
+
+/// Lines as a list.
+pub fn items_env(w: &mut Writer, env: &str, items: &[Inlines]) -> String {
+    let items: Vec<String> = items
+        .iter()
+        .map(|item| format!("\\item {}\n", w.inlines(item).trim()))
+        .collect();
+    format!("\\begin{{{env}}}\n{}\\end{{{env}}}\n", items.concat())
+}
+
+/// Elsevier's highlights, and the other lines without a role.
+pub fn elsevier_highlights(w: &mut Writer) -> (String, Vec<Inlines>) {
+    let paper = w.paper;
     let mut out = String::new();
-    for text in &paper.front.unplaced {
-        let text = w.inlines(text);
+    let mut rest = Vec::new();
+    for line in &paper.front.unplaced {
+        match highlights(line) {
+            Some(items) if out.is_empty() => {
+                out = items_env(w, "highlights", &items);
+                out.push('\n');
+            }
+            _ => rest.push(line.clone()),
+        }
+    }
+    if out.is_empty() {
+        out.push_str(
+            "% TODO: Elsevier asks for \\begin{highlights} \\item ... \\end{highlights} here\n\n",
+        );
+    }
+    (out, rest)
+}
+
+/// Lines as paragraphs.
+pub fn spelled(w: &mut Writer, lines: &[Inlines]) -> String {
+    let mut out = String::new();
+    for text in lines {
+        if let (Some(items), Some(head)) = (highlights(text), text.first()) {
+            let word = w.inlines(std::slice::from_ref(head));
+            out.push_str(&format!("\\noindent {}\n", word.trim()));
+            out.push_str(&items_env(w, "itemize", &items));
+            out.push('\n');
+            continue;
+        }
+        let text = w.inlines(&uncolored(text));
         if !text.trim().is_empty() {
             out.push_str(&format!("\\noindent {}\n\n", text.trim()));
         }

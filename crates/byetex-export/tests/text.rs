@@ -370,3 +370,99 @@ fn a_line_over_text_stays() {
     let out = run("ieee", "The mean #overline[AB] of both.");
     has(&out.tex, &["$\\overline{\\mbox{AB}}$"]);
 }
+
+#[test]
+fn an_equation_number_has_one_pair_of_parentheses() {
+    let body = "As the model (@eq) says (@eq, @two), see (by @eq).";
+    has(
+        &refs("ieee", body),
+        &["model \\eqref{eq} says (Equation~\\eqref{eq}, Table~\\ref{two}), see (by \\eqref{eq})."],
+    );
+    has(&refs("elsevier", body), &["model (Eq.~\\eqref{eq}) says"]);
+}
+
+#[test]
+fn author_year_styles_need_no_reference_word() {
+    let body = "See Ref. @knuth for this, and Ref. @knuth.\n#bibliography(\"refs.bib\")";
+    let tex = text("jmlr", body);
+    has(&tex, &["See \\citet{knuth} for this, and \\citet{knuth}."]);
+    has(&text("prl", body), &["See Ref.~\\cite{knuth} for"]);
+}
+
+#[test]
+fn colours_have_names() {
+    let body =
+        "#text(fill: rgb(\"#1a7f37\"))[a] #text(fill: rgb(\"#1a7f37\"))[b] #text(fill: red)[c]";
+    let tex = text("ieee", body);
+    has(
+        &tex,
+        &[
+            "\\textcolor{textgreen}{a} \\textcolor{textgreen}{b}",
+            "\\textcolor{textred}{c}",
+        ],
+    );
+    let whole = run("ieee", body).tex;
+    assert_eq!(
+        whole
+            .matches("\\definecolor{textgreen}{HTML}{1A7F37}")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn acknowledgements_in_the_class_environment() {
+    let body = "= One\nText.\n#heading(numbering: none)[Acknowledgements]\nThanks to all.\n\nAnd more.\n= Two\nEnd.";
+    let tex = text("acm-sigconf", body);
+    has(
+        &tex,
+        &["\\begin{acks}\nThanks to all.\n\nAnd more.\n\\end{acks}\n\n\\section*{Two}"],
+    );
+    has(
+        &run("acm-sigconf", body).tex,
+        &["\\renewcommand{\\acksname}{Acknowledgements}"],
+    );
+    has(&text("ieee", body), &["\\section*{Acknowledgements}"]);
+}
+
+#[test]
+fn words_from_right_to_left_are_drawn_whole() {
+    let export = run(
+        "ieee",
+        "The word שלום, and שלום עולם here, see @knuth.\n#bibliography(\"refs.bib\")",
+    );
+    let tex = &export.tex;
+    let word = tex.split("The word \\rtlword{").nth(1).unwrap();
+    assert!(word.contains("{שלום}, and \\rtltext{\\rtlword{"), "{tex}");
+    has(tex, &["{עולם}} here", "\\TeXXeTstate=1"]);
+    // No letter on its own is needed.
+    assert!(!tex.contains("\\DeclareUnicodeCharacter{05"), "{tex}");
+    assert!(export
+        .assets
+        .iter()
+        .any(|a| a.path == "figures/letters.pdf"));
+    assert!(export.warnings.iter().any(|w| w.contains("XeLaTeX")));
+}
+
+#[test]
+fn numbered_claims_keep_their_number_in_lncs() {
+    let body =
+        "#let t(n, body) = block[*Claim #n.* #emph(body)]\n#t(1)[A is small.]\n#t(2)[B is not.]";
+    let tex = run("lncs", body).tex;
+    has(
+        &tex,
+        &[
+            "\\spnewtheorem{claimenv}{Claim}{\\itshape}{\\rmfamily}",
+            "\\begin{claimenv}\nA is small.",
+        ],
+    );
+}
+
+#[test]
+fn no_joint_numbers_where_lncs_counts_lemmas_alone() {
+    let body = "#let t(k, n, body) = block[*#k #n.* #emph(body)]\n\
+                #t([Lemma], 1)[A is small.]\n#t([Claim], 2)[B is not.]";
+    let tex = run("lncs", body).tex;
+    has(&tex, &["\\begin{lemma}", "\\begin{claimenv}"]);
+    assert!(!tex.contains("\\setcounter"), "{tex}");
+}

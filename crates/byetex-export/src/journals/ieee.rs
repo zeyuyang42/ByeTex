@@ -57,10 +57,7 @@ pub static JOURNALS: &[Journal] = &[
 fn whereabouts(w: &mut Writer, authors: &[Author]) -> Vec<String> {
     let mut out = Vec::new();
     for group in parts::groups(authors) {
-        let names: Vec<String> = group
-            .iter()
-            .map(|a| w.text(&parts::initials(&a.name)))
-            .collect();
+        let names: Vec<String> = group.iter().map(|a| parts::short_name(w, a)).collect();
         let names = parts::enumerate(w, &names);
         let places: Vec<String> = group[0]
             .affiliations
@@ -74,34 +71,44 @@ fn whereabouts(w: &mut Writer, authors: &[Author]) -> Vec<String> {
             .collect();
         let mails = match mails.as_slice() {
             [] => String::new(),
-            mails => format!(" (e-mail: {})", mails.join("; ")),
+            mails => format!(
+                " ({}{})",
+                parts::mail_word(w).to_lowercase(),
+                mails.join("; ")
+            ),
         };
         if !places.is_empty() {
-            let is = if group.len() > 1 { "are" } else { "is" };
-            let places = places.join(", and also with ");
-            out.push(format!(
-                "{names} {is} with {}{mails}.",
-                places.trim_end_matches('.')
-            ));
+            out.push(if w.lang() == "en" {
+                let is = if group.len() > 1 { "are" } else { "is" };
+                let places = places.join(", and also with ");
+                let places = places.trim_end_matches('.');
+                format!("{names} {is} with {places}{mails}.")
+            } else {
+                let places = places.join("; ");
+                let places = places.trim_end_matches('.');
+                format!("{names}{} {places}{mails}.", parts::colon(w))
+            });
         } else if !mails.is_empty() {
             out.push(format!("{names}{mails}."));
         }
-        for author in group {
-            let say = parts::Say {
-                email: false,
-                corresponding: false,
-                ..parts::Say::ALL
-            };
-            let name = w.text(&parts::initials(&author.name));
-            let rest = parts::remarks(w, author, say);
-            if author.corresponding {
-                out.push(format!("Corresponding author: {name}."));
-            }
-            if !rest.is_empty() {
-                out.push(format!("{name}: {}", rest.join(" ")));
-            }
-        }
     }
+    let to: Vec<String> = authors
+        .iter()
+        .filter(|a| a.corresponding)
+        .map(|a| parts::short_name(w, a))
+        .collect();
+    if !to.is_empty() {
+        let word = parts::corresponding(w);
+        let names = parts::enumerate(w, &to);
+        let names = names.trim_end_matches('.');
+        out.push(format!("{word}{} {names}.", parts::colon(w)));
+    }
+    let say = parts::Say {
+        email: false,
+        corresponding: false,
+        ..parts::Say::ALL
+    };
+    out.extend(parts::all_named_notes(w, say));
     out
 }
 
@@ -188,13 +195,7 @@ fn conference(w: &mut Writer) -> String {
         email: false,
         ..parts::Say::ALL
     };
-    for author in authors {
-        let rest = parts::remarks(w, author, say);
-        if !rest.is_empty() {
-            let name = w.text(&parts::initials(&author.name));
-            notes.push(format!("{name}: {}", rest.join(" ")));
-        }
-    }
+    notes.extend(parts::all_named_notes(w, say));
     if parts::shares(authors) || groups.iter().any(|g| g[0].affiliations.len() > 1) {
         // One block with marks, so that a shared address is printed once.
         let names: Vec<String> = authors
@@ -223,7 +224,7 @@ fn conference(w: &mut Writer) -> String {
             .map(parts::email)
             .collect();
         if !mails.is_empty() {
-            lines.push(format!("E-mail: {}", mails.join(", ")));
+            lines.push(format!("{}{}", parts::mail_word(w), mails.join(", ")));
         }
         blocks.push(format!(
             "\\IEEEauthorblockN{{{}}}\n\\IEEEauthorblockA{{{}}}",
@@ -282,7 +283,21 @@ fn with_article(place: String) -> String {
         "School of",
         "University of",
     ];
-    if NEEDS_ARTICLE.iter().any(|w| place.starts_with(w)) {
+    // `Machine Learning Group`, `Paul Scherrer Institute`.
+    const ENDS: &[&str] = &[
+        "Centre",
+        "Center",
+        "Department",
+        "Division",
+        "Group",
+        "Institute",
+        "Lab",
+        "Laboratory",
+        "Unit",
+    ];
+    let first = place.split(',').next().unwrap_or_default();
+    let last = first.rsplit(' ').next().unwrap_or_default();
+    if NEEDS_ARTICLE.iter().any(|w| place.starts_with(w)) || ENDS.contains(&last) && first != last {
         format!("the {place}")
     } else {
         place

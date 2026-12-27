@@ -1,5 +1,6 @@
 //! Mathematics and theoretical computer science.
 
+use super::parts::Note;
 use super::{parts, word, Citations, Journal, Words, BASE};
 use crate::write::Writer;
 
@@ -109,8 +110,24 @@ fn ams_authors(w: &mut Writer, orcid: bool) -> String {
     let paper = w.paper;
     let front = &paper.front;
     let mut out = String::new();
+    // The names share one line above the left pages.
+    let room = 60;
+    let width = |names: Vec<String>| -> usize { names.iter().map(|n| n.chars().count() + 2).sum() };
+    let full = width(front.authors.iter().map(|a| a.name.clone()).collect());
+    let short = width(
+        front
+            .authors
+            .iter()
+            .map(|a| parts::initials(&a.name))
+            .collect(),
+    );
     for (n, author) in front.authors.iter().enumerate() {
-        out.push_str(&format!("\\author{{{}}}\n", w.name(&author.name)));
+        let name = w.name(&author.name);
+        out.push_str(&if full > room && short <= room {
+            format!("\\author[{}]{{{name}}}\n", parts::short_name(w, author))
+        } else {
+            format!("\\author{{{name}}}\n")
+        });
         for &i in &author.affiliations {
             // A shared address is printed once, with the names it belongs to.
             let owners: Vec<usize> = front
@@ -127,7 +144,7 @@ fn ams_authors(w: &mut Writer, orcid: bool) -> String {
             if owners.len() > 1 {
                 let names: Vec<String> = owners
                     .iter()
-                    .map(|&k| w.text(&parts::initials(&front.authors[k].name)))
+                    .map(|&k| parts::short_name(w, &front.authors[k]))
                     .collect();
                 out.push_str(&format!("\\address[{}]{{{place}}}\n", names.join(", ")));
             } else {
@@ -143,16 +160,18 @@ fn ams_authors(w: &mut Writer, orcid: bool) -> String {
         if let (Some(id), true) = (&author.orcid, orcid) {
             out.push_str(&format!("\\orcid{{{}}}\n", w.text(id)));
         }
-        let say = parts::Say {
-            orcid: !orcid,
-            corresponding: true,
-            ..Default::default()
-        };
-        let notes = parts::remarks(w, author, say);
-        if !notes.is_empty() {
-            let name = w.text(&parts::initials(&author.name));
-            out.push_str(&format!("\\thanks{{{name}: {}}}\n", notes.join(" ")));
-        }
+    }
+    if full > room && short > room {
+        let short = parts::short_authors(w);
+        out.push_str(&format!("\\renewcommand{{\\shortauthors}}{{{short}}}\n"));
+    }
+    let say = parts::Say {
+        orcid: !orcid,
+        corresponding: true,
+        ..Default::default()
+    };
+    for note in parts::all_named_notes(w, say) {
+        out.push_str(&format!("\\thanks{{{note}}}\n"));
     }
     out
 }
@@ -171,7 +190,8 @@ fn ams_title(w: &mut Writer) -> String {
     format!("\\title{short}{{{}}}\n", parts::title(w))
 }
 
-fn ams_end(w: &mut Writer) -> String {
+/// The end of the title page, and what the class has no place for.
+fn ams_end(w: &mut Writer) -> (String, String) {
     let mut out = String::new();
     let date = parts::date(w);
     let notes = if w.journal.class == "amsproc" {
@@ -186,21 +206,38 @@ fn ams_end(w: &mut Writer) -> String {
     for note in notes {
         out.push_str(&format!("\\thanks{{{note}}}\n"));
     }
+    let heads = [
+        "msc",
+        "msc codes",
+        "msc 2020",
+        "msc2020",
+        "mathematics subject classification",
+        "mathematics subject classifications",
+        "mathematics subject classification (2020)",
+        "ams subject classification",
+        "ams subject classifications",
+    ];
+    let (codes, rest) = parts::codes(w, &heads);
+    out.push_str(&match codes {
+        Some(codes) => format!("\\subjclass[2020]{{{codes}}}\n"),
+        None => "% \\subjclass[2020]{} % TODO: AMS subject codes, https://msc2020.org\n".into(),
+    });
     out.push_str(&parts::keywords_command(w, ", "));
     out.push('\n');
-    out
+    (out, rest)
 }
 
 fn ams(w: &mut Writer) -> String {
     let mut out = ams_title(w);
     out.push_str(&ams_authors(w, false));
-    out.push_str(&ams_end(w));
+    let (end, rest) = ams_end(w);
+    out.push_str(&end);
     out.push_str(&parts::abstract_env(w));
     out.push_str("\\maketitle\n\n");
     if w.journal.class == "ijmart" {
         out.push_str(&parts::keywords_line(w));
     }
-    out.push_str(&parts::unplaced(w));
+    out.push_str(&rest);
     out
 }
 
@@ -208,11 +245,12 @@ fn annals(w: &mut Writer) -> String {
     // The class takes authors only in the preamble.
     let mut top = ams_title(w);
     top.push_str(&ams_authors(w, true));
-    top.push_str(&ams_end(w));
+    let (end, rest) = ams_end(w);
+    top.push_str(&end);
     w.title_block(top.trim_end());
     let mut out = parts::abstract_env(w);
     out.push_str("\\maketitle\n\n");
-    out.push_str(&parts::unplaced(w));
+    out.push_str(&rest);
     out
 }
 
@@ -223,10 +261,11 @@ fn smf(w: &mut Writer) -> String {
     }
     let mut out = ams_title(w);
     out.push_str(&ams_authors(w, false));
-    out.push_str(&ams_end(w));
+    let (end, rest) = ams_end(w);
+    out.push_str(&end);
     out.push_str(&parts::abstract_env(w));
     out.push_str("\\maketitle\n\n");
-    out.push_str(&parts::unplaced(w));
+    out.push_str(&rest);
     out
 }
 
@@ -242,24 +281,30 @@ fn jmlr(w: &mut Writer) -> String {
         format!("\\titletag{{{funding}}}")
     };
     let mut top = String::new();
-    top.push_str("\\jmlrvolume{}\n\\jmlryear{}\n");
+    if front.authors.iter().any(|a| !a.name.trim().contains(' ')) {
+        // The class trips over a name that is one word.
+        top.push_str("\\makeatletter\\def\\@initials{}\\makeatother % names of one word\n");
+    }
+    top.push_str("\\jmlrvolume{} % TODO: set by the editors\n\\jmlryear{}\n");
     top.push_str(&format!("\\title{short}{{{title}{tag}}}\n"));
     let mut blocks = Vec::new();
+    let say = parts::Say {
+        email: false,
+        ..parts::Say::ALL
+    };
+    let before = parts::notes(w).len();
+    let mut behind = parts::notes_behind(w, say, before, true).into_iter();
     for group in parts::groups(&front.authors) {
         let mut lines = Vec::new();
         for author in &group {
-            let say = parts::Say {
-                email: false,
-                url: false,
-                ..parts::Say::ALL
-            };
-            let mut notes = parts::remarks(w, author, say);
-            // The class cannot take commands such as `\url` here.
-            notes.extend(author.url.as_deref().map(|u| w.text(u) + "."));
-            let note = match notes.join(" ") {
-                note if note.is_empty() => note,
-                note => whole_thanks(&note),
-            };
+            let notes = behind.next().unwrap_or_default();
+            let note: String = notes
+                .iter()
+                .map(|note| match note {
+                    Note::New(_, text) => whole_thanks(text),
+                    Note::Again(n) => format!("\\protect\\footnotemark[{n}]"),
+                })
+                .collect();
             let note = if note.is_empty() {
                 note
             } else {
@@ -269,11 +314,7 @@ fn jmlr(w: &mut Writer) -> String {
                 .email
                 .as_deref()
                 .map_or(String::new(), |m| format!(" \\Email{{{}}}", w.text(m)));
-            // The class takes the first byte of a name for its initial.
-            let mut name = w.name(&author.name);
-            if let Some(first) = name.chars().next().filter(|c| !c.is_ascii()) {
-                name.replace_range(..first.len_utf8(), &format!("{{{first}}}"));
-            }
+            let name = parts::whole_initials(&w.name(&author.name));
             lines.push(format!("\\Name{{{name}{note}}}{mail}"));
         }
         for &i in &group[0].affiliations {

@@ -122,11 +122,14 @@ pub fn article(w: &mut Writer) -> String {
     let title = parts::title(w);
     let funding = parts::funding_thanks(w);
     let mut out = format!("\\title{{{title}{funding}}}\n");
+    let before = front.thanks.len();
+    let notes = parts::thanks_behind(w, parts::Say::ALL, before, "\\textsuperscript{,}");
     if front.affiliations.is_empty() {
         let names: Vec<String> = front
             .authors
             .iter()
-            .map(|a| w.name(&a.name) + &parts::thanks(w, a, parts::Say::ALL))
+            .zip(notes)
+            .map(|(a, note)| w.name(&a.name) + &note)
             .collect();
         out.push_str(&format!("\\author{{{}}}\n", {
             // Its sidenotes do not work in the table that `\and` starts.
@@ -139,7 +142,7 @@ pub fn article(w: &mut Writer) -> String {
     } else {
         w.need("authblk");
         let several = front.affiliations.len() > 1;
-        for author in &front.authors {
+        for (author, note) in front.authors.iter().zip(notes) {
             let marks = parts::marks(author);
             let marks = if marks.is_empty() || !several {
                 String::new()
@@ -147,7 +150,6 @@ pub fn article(w: &mut Writer) -> String {
                 format!("[{marks}]")
             };
             let name = w.name(&author.name);
-            let note = parts::thanks(w, author, parts::Say::ALL);
             out.push_str(&format!("\\author{marks}{{{name}{note}}}\n"));
         }
         for i in 0..front.affiliations.len() {
@@ -176,6 +178,12 @@ fn oup(w: &mut Writer) -> String {
     let short = parts::short_title(w, 50).map_or(String::new(), |s| format!("[{s}]"));
     out.push_str(&format!("\\title{short}{{{}}}\n", parts::title(w)));
     let mut notes = parts::notes(w);
+    let say = parts::Say {
+        email: false,
+        corresponding: false,
+        ..parts::Say::ALL
+    };
+    notes.extend(parts::all_named_notes(w, say));
     for author in &front.authors {
         let mut marks = parts::marks(author);
         if author.corresponding {
@@ -191,17 +199,6 @@ fn oup(w: &mut Writer) -> String {
         };
         let name = w.name(&author.name);
         out.push_str(&format!("\\author{marks}{{{name}}}\n"));
-        let say = parts::Say {
-            orcid: true,
-            url: true,
-            email: !author.corresponding,
-            corresponding: false,
-        };
-        let rest = parts::remarks(w, author, say);
-        if !rest.is_empty() {
-            let name = w.text(&parts::initials(&author.name));
-            notes.push(format!("{name}: {}", rest.join(" ")));
-        }
     }
     let short = parts::short_authors(w);
     out.push_str(&format!("\\authormark{{{short}}}\n"));
@@ -212,31 +209,44 @@ fn oup(w: &mut Writer) -> String {
         }
         fields.push(format!("\\orgname{{{}}}", w.text(&a.institution)));
         let place: Vec<String> = [
-            ("street", a.address.as_ref().or(a.city.as_ref())),
+            ("street", a.address.as_ref()),
+            ("", a.city.as_ref()),
             ("postcode", a.postcode.as_ref()),
             ("state", a.region.as_ref()),
             ("country", a.country.as_ref()),
         ]
         .into_iter()
-        .filter_map(|(k, v)| Some(format!("\\{k}{{{}}}", w.text(v?))))
+        .filter_map(|(k, v)| {
+            let v = w.text(v?);
+            // The class has no command for a city.
+            Some(if k.is_empty() {
+                v
+            } else {
+                format!("\\{k}{{{v}}}")
+            })
+        })
         .collect();
         if !place.is_empty() {
             fields.push(format!("\\orgaddress{{{}}}", place.join(", ")));
         }
         out.push_str(&format!("\\address[{}]{{{}}}\n", i + 1, fields.join(", ")));
     }
-    let mails: Vec<String> = front
-        .authors
-        .iter()
-        .filter(|a| a.corresponding)
-        .filter_map(|a| a.email.as_deref())
-        .map(|m| format!("\\href{{mailto:{}}}{{{}}}", crate::tex::url(m), w.text(m)))
-        .collect();
+    let mails = |w: &mut Writer, to: bool| -> Vec<String> {
+        let authors = front.authors.iter().filter(|a| a.corresponding == to);
+        authors
+            .filter_map(|a| a.email.as_deref())
+            .map(|m| format!("\\href{{mailto:{}}}{{{}}}", crate::tex::url(m), w.text(m)))
+            .collect()
+    };
     if front.authors.iter().any(|a| a.corresponding) {
-        out.push_str(&format!(
-            "\\corresp[$\\ast$]{{Corresponding author. {}}}\n",
-            mails.join(", ")
-        ));
+        let word = parts::corresponding(w);
+        let mails = mails(w, true).join(", ");
+        out.push_str(&format!("\\corresp[$\\ast$]{{{word}. {mails}}}\n"));
+    }
+    let others = mails(w, false).join(", ");
+    if !others.is_empty() {
+        let word = parts::mail_word(w);
+        out.push_str(&format!("\\corresp{{{word}{others}}}\n"));
     }
     // The class wants one, even an empty one.
     let body = parts::abstract_text(w).unwrap_or_default();
@@ -259,6 +269,11 @@ fn tugboat(w: &mut Writer) -> String {
     let mut out = String::new();
     out.push_str(&format!("\\title{short}{{{}}}\n", parts::title(w)));
     let mut notes = parts::notes(w);
+    let say = parts::Say {
+        corresponding: true,
+        ..Default::default()
+    };
+    notes.extend(parts::all_named_notes(w, say));
     for author in &front.authors {
         out.push_str(&format!("\\author{{{}}}\n", w.name(&author.name)));
         let mut lines = Vec::new();
@@ -278,15 +293,6 @@ fn tugboat(w: &mut Writer) -> String {
         }
         if let Some(orcid) = &author.orcid {
             out.push_str(&format!("\\ORCID{{{}}}\n", w.text(orcid)));
-        }
-        let say = parts::Say {
-            corresponding: true,
-            ..Default::default()
-        };
-        let rest = parts::remarks(w, author, say);
-        if !rest.is_empty() {
-            let name = w.text(&parts::initials(&author.name));
-            notes.push(format!("{name}: {}", rest.join(" ")));
         }
     }
     out.push_str("\\maketitle\n\n");

@@ -1,0 +1,86 @@
+//! What a paper calls things on its title page. A class prints fixed phrases
+//! in English; an author who wrote `Autrice correspondante` said more.
+
+use super::text::{self, plain, squeeze};
+use super::{data, page, people, words};
+use crate::ir::{Block, Front, Wording};
+
+/// Every line of the title page with its footnotes, inside out.
+pub fn lines(blocks: &[Block]) -> Vec<String> {
+    let mut out = Vec::new();
+    text::visit(&mut blocks.to_vec(), &mut |body| {
+        for line in text::split(body, &|c| c == text::GAP, true) {
+            let line = squeeze(&plain(&line));
+            if !line.is_empty() && !out.contains(&line) {
+                out.push(line);
+            }
+        }
+    });
+    out
+}
+
+/// Picks the phrases out of the printed `lines`.
+pub fn read(front: &Front, lines: &[String]) -> Wording {
+    let mut found = Wording::default();
+    for line in lines {
+        if found.keywords.is_none() {
+            found.keywords = keywords(line);
+        }
+        if found.corresponding.is_none() {
+            found.corresponding = corresponding(front, line);
+        }
+        if found.equal.is_none() {
+            found.equal = equal(line);
+        }
+    }
+    if !front.authors.iter().any(|a| a.equal_contribution) {
+        found.equal = None;
+    }
+    found
+}
+
+fn keywords(line: &str) -> Option<String> {
+    if words::lead(line) == Some(words::Lead::Keywords) {
+        return Some(trimmed(line).to_string());
+    }
+    let (lead, len) = words::lead_prefix(line)?;
+    (lead == words::Lead::Keywords).then(|| trimmed(&line[..len]).to_string())
+}
+
+/// `Autrice correspondante` out of `* Autrice correspondante : a@b.org`.
+fn corresponding(front: &Front, line: &str) -> Option<String> {
+    if !words::says_corresponding(line) {
+        return None;
+    }
+    let (_, rest) = words::emails(line);
+    let phrase = rest
+        .split([':', ';', ',', '.', '('])
+        .map(trimmed)
+        .find(|p| words::says_corresponding(p))?;
+    let named = front
+        .authors
+        .iter()
+        .any(|a| words::mentions(phrase, &a.name));
+    let short = phrase.split_whitespace().count() <= 4;
+    // `Correspondence to` waits for a name.
+    let open = [" to", " an", " à", " a"]
+        .iter()
+        .any(|w| phrase.ends_with(w));
+    (short && !named && !open).then(|| data::capital(phrase))
+}
+
+/// The whole sentence, because it may name what was equal.
+fn equal(line: &str) -> Option<String> {
+    let line = page::leading_mark(line).1;
+    let sentence = line.split(". ").find(|s| words::says_equal(s))?.trim();
+    let sentence = sentence.trim_start_matches(|c: char| !c.is_alphanumeric());
+    let short = sentence.split_whitespace().count() <= 20;
+    short.then(|| match sentence.ends_with(['.', '!']) {
+        true => sentence.to_string(),
+        false => format!("{sentence}."),
+    })
+}
+
+fn trimmed(text: &str) -> &str {
+    text.trim_matches(|c: char| !c.is_alphanumeric() || people::is_symbol_char(c))
+}
