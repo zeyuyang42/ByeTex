@@ -151,7 +151,19 @@ fn proceedings(event: &mut Event, text: &str) -> bool {
     let told = told.or_else(|| rest.split([' ', ',', '.']).find(year));
     let place = place.join(", ");
     let known = event.name.is_empty() && event.short.is_empty();
-    if !known || !(place.is_empty() || words::is_place(&place)) {
+    // `Proceedings of the Royal Society` is a journal.
+    let meets = name.to_lowercase();
+    let meets = [
+        "conference",
+        "workshop",
+        "symposium",
+        "congress",
+        "meeting",
+        "colloquium",
+    ]
+    .iter()
+    .any(|w| meets.contains(w));
+    if !known || !meets || told.is_none() || !(place.is_empty() || words::is_place(&place)) {
         return false;
     }
     event.name = name.to_string();

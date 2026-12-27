@@ -2480,4 +2480,8 @@ fn proceedings_name_the_conference() {
     assert!(own.contains("{the Workshop Series on Naps}"), "{own}");
     assert!(own.contains("\\acmYear{2025}"), "{own}");
     assert!(!tex("acm").contains("\\acmConference"));
+    let p = one(&format!(
+        "{TOP}Ann Bee \\\nNorth College, Oslo, Norway\n\nProceedings of the Quiet Society, 2025{BELOW}"
+    ));
+    assert_eq!(p.front.event, None);
 }
