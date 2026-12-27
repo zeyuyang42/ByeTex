@@ -339,3 +339,124 @@ fn springer_counts_as_the_author_does() {
         ],
     );
 }
+
+const BAR: &str = "#set heading(numbering: \"1\")\n\
+    #let theorem(title: none, body) = figure(kind: \"theorem\", supplement: [Theorem], numbering: \"1\",\n\
+      block(width: 100%, stroke: (left: 2pt + red), inset: 1em, {\n\
+        block(below: .8em, text(fill: red, weight: \"bold\")[Theorem #context counter(figure.where(kind: \"theorem\")).display()#if title != none [ (#title)]])\n\
+        body\n\
+      }))\n\
+    #show figure.where(kind: \"theorem\"): it => it.body\n= One\n";
+
+#[test]
+fn a_heading_in_its_own_block_makes_one_theorem() {
+    let out = run_for(
+        &format!("{BAR}#theorem(title: \"Main\")[Even is even.] <thm>\n#theorem[Odd is odd.]"),
+        "elsevier",
+    );
+    has(
+        &out,
+        &[
+            "\\begin{theorem}[Main]\\label{thm}\nEven is even.\n\\end{theorem}",
+            "\\begin{theorem}\nOdd is odd.\n\\end{theorem}",
+        ],
+    );
+    lacks(&out, &["\\setcounter", "textcolor"]);
+    let flow = run_for(
+        "= One\n#block(text(blue)[*Definition 1.*])\n#block(inset: 1em)[A monitor is a machine.]",
+        "elsevier",
+    );
+    has(
+        &flow,
+        &["\\begin{definition}\nA monitor is a machine.\n\\end{definition}"],
+    );
+}
+
+#[test]
+fn a_title_bar_is_the_heading() {
+    let bar = |title: &str, text: &str| {
+        format!(
+            "= One\n#block(width: 100%, stroke: 1pt, {{\n\
+             block(width: 100%, fill: navy, text(fill: white, weight: \"bold\")[{title}])\n\
+             block(width: 100%, fill: silver, inset: 1em)[{text}]\n}})"
+        )
+    };
+    let out = run_for(&bar("Lemma 1 (Small)", "The set is small."), "elsevier");
+    has(
+        &out,
+        &["\\begin{lemma}[Small]\nThe set is small.\n\\end{lemma}"],
+    );
+    // Not white on white, and one frame.
+    let out = run_for(&bar("Convention", "Never wrong."), "elsevier");
+    has(
+        &out,
+        &["\\begin{framed}\n\\textbf{Convention}\n\nNever wrong.\n\\end{framed}"],
+    );
+    lacks(&out, &["white", "\\fbox"]);
+}
+
+#[test]
+fn the_printed_number_counts() {
+    // Packages keep one state for all, and a figure kind for all.
+    let source = "#let n = state(\"n\", (:))\n\
+        #let thm(id, word, body) = figure(kind: \"thmenv\", supplement: word, numbering: \"1\",\n\
+          context { let at = here(); n.update(d => { d.insert(id, d.at(id, default: 0) + 1); d }) }\n\
+          + block[*#word #context n.get().at(id, default: 0).* #body])\n\
+        #show figure.where(kind: \"thmenv\"): it => it.body\n= One\n\
+        #thm(\"d\", \"Definition\")[A.]\n#thm(\"t\", \"Theorem\")[B.]\n#thm(\"t\", \"Theorem\")[C.]\n#thm(\"d\", \"Definition\")[D.]";
+    let out = run_for(source, "elsevier");
+    has(
+        &out,
+        &[
+            "\\newtheorem{theorem}{Theorem}\n",
+            "\\newtheorem{definition}{Definition}\n",
+        ],
+    );
+    lacks(&out, &["\\setcounter", "\\renewcommand{\\the"]);
+}
+
+#[test]
+fn counters_reset_inside_the_block_of_a_heading() {
+    let source = "#set heading(numbering: \"1\")\n#let c = counter(\"x\")\n\
+        #show heading.where(level: 1): it => block({ c.update(0); it })\n\
+        #let thm(body) = block[#c.step()*Theorem #context counter(heading).get().first().#context c.display().* #body]\n\
+        = One\n#thm[A.]\n#thm[B.]\n= Two\n#thm[C.]";
+    let out = run_for(source, "elsevier");
+    has(&out, &["\\newtheorem{theorem}{Theorem}[section]"]);
+    lacks(&out, &["\\setcounter"]);
+}
+
+#[test]
+fn a_number_of_another_form_is_printed_for_the_shared_counter() {
+    let source = "#set heading(numbering: \"1.1\")\n= Zero\n= One\n== Sub\n\
+        *Theorem 2.1.1.* _A._\n\n*Lemma 2.1.2.* _B._\n\n*Lemma 7b.* _C._";
+    let out = run_for(source, "elsevier");
+    has(
+        &out,
+        &[
+            "\\newtheorem{lemma}[theorem]{Lemma}",
+            "{\\renewcommand{\\thetheorem}{7b}%\n\\begin{lemma}",
+        ],
+    );
+}
+
+#[test]
+fn springer_prints_the_word_proof_itself() {
+    let source = "= One\n#block[_Proof (sketch)._ Easy. #h(1fr) $square$]\n\
+        #block[_Proof sketch._ Easy. #h(1fr) $square$]\n#block[_Proof of Lemma 2._ Easy. #h(1fr) $square$]";
+    let out = run_for(source, "lncs");
+    assert_eq!(
+        out.tex.matches("\\begin{proof}[sketch]").count(),
+        2,
+        "{}",
+        out.tex
+    );
+    has(&out, &["\\begin{proof}[of Lemma 2]"]);
+    has(
+        &run_for(source, "ieee"),
+        &[
+            "\\begin{proof}[Proof (sketch)]",
+            "\\begin{proof}[Proof of Lemma 2]",
+        ],
+    );
+}

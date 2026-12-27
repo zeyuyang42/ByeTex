@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use super::Writer;
-use crate::ir::{Block, Theorem};
+use crate::ir::{Block, Inline, Theorem};
 
 /// What the whole paper needs, worked out before anything is printed.
 #[derive(Debug, Default)]
@@ -114,10 +114,8 @@ impl Plan {
             for within in 0..if simple { 2 } else { 3 } {
                 let groups = groupings(&counted, plan.envs.len());
                 for groups in groups.into_iter().take(if simple { 2 } else { usize::MAX }) {
-                    let wrong = simulate(&events, &groups, &counted, within)
-                        .iter()
-                        .filter(|f| **f != Fix::None)
-                        .count();
+                    let fixes = simulate(&events, &groups, &counted, within);
+                    let wrong = cost(&events, &fixes, &groups, &counted);
                     if wrong < best.0 {
                         best = (wrong, within, groups);
                     }
@@ -262,6 +260,7 @@ impl Plan {
         if !t.numbered && self.envs.iter().any(|e| e.name == name) {
             name.push('*');
         }
+        // llncs prints no numbers for claims.
         let class_numbers = !(self.class == "llncs" && name == "claim");
         if self.theirs.contains(&name.as_str()) && t.numbered != class_numbers {
             name.push_str(if t.numbered { "env" } else { "*" });
@@ -320,6 +319,27 @@ fn groupings(counted: &[usize], total: usize) -> Vec<Vec<usize>> {
         out.extend(partial);
     }
     out
+}
+
+/// What a scheme leaves to correct. A number it cannot print at all says
+/// nothing about whose counter it shares.
+fn cost(events: &[Event], fixes: &[Fix], groups: &[usize], counted: &[usize]) -> usize {
+    let used = events.iter().filter_map(|e| match e {
+        Event::Theorem { env, .. } => Some(*env),
+        _ => None,
+    });
+    used.zip(fixes)
+        .map(|(env, fix)| match fix {
+            Fix::None => 0,
+            Fix::Set(_) => 2,
+            Fix::Tag(_) => {
+                let shares = counted
+                    .iter()
+                    .any(|&o| o != env && groups[o] == groups[env]);
+                2 + usize::from(shares)
+            }
+        })
+        .sum()
 }
 
 /// Counts through the paper as LaTeX would and says what to correct.
@@ -459,7 +479,17 @@ impl Writer<'_> {
         if ams {
             self.need("amsthm");
         }
-        let name = match &theorem.name {
+        let spare = (theorem.kind == "proof" && self.journal.class == "llncs")
+            .then(|| theorem.name.as_deref().map(after_proof))
+            .flatten();
+        let own_word = spare.as_ref().is_some_and(|rest| rest.is_empty());
+        let name = match spare
+            .as_ref()
+            .filter(|_| !own_word)
+            .or(theorem.name.as_ref())
+        {
+            // The class prints its word in front of what is in the brackets.
+            _ if own_word => String::new(),
             Some(name) => {
                 let name = self.inlines(name);
                 if name.contains(']') {
@@ -470,16 +500,12 @@ impl Writer<'_> {
             }
             None => String::new(),
         };
-        let name = if self.journal.class == "llncs" && theorem.kind == "proof" {
-            // The class prints `Proof (name)`; the name repeats its word.
-            bare_proof_name(name, &theorem.word)
-        } else {
-            name
-        };
         let label = match &theorem.label {
             Some(label) => format!("\\label{{{}}}", self.label(label)),
             None => String::new(),
         };
+        // `\newtheorem{a}[b]` prints `\theb`; llncs makes a `\thea`.
+        let mut printed = None;
         let (env, fix) = if theorem.kind == "proof" {
             ("proof".to_string(), Fix::None)
         } else {
@@ -489,6 +515,7 @@ impl Writer<'_> {
             match plan.envs.get(used.env) {
                 Some(env) => {
                     let base = plan.base(env).to_string();
+                    printed = (plan.class != "llncs").then(|| base.clone());
                     let fix = match used.fix {
                         Fix::Set(n) => {
                             out.push_str(&format!(
@@ -536,8 +563,9 @@ impl Writer<'_> {
         match fix {
             Fix::Tag(tag) => {
                 let tag = self.text(&tag);
+                let counter = printed.as_deref().unwrap_or(&env);
                 out.push_str(&format!(
-                    "{{\\renewcommand{{\\the{env}}}{{{tag}}}%\n{text}}}\n\n"
+                    "{{\\renewcommand{{\\the{counter}}}{{{tag}}}%\n{text}}}\n\n"
                 ));
             }
             _ => {
@@ -548,25 +576,22 @@ impl Writer<'_> {
     }
 }
 
-/// `[sketch]` from `[Proof (sketch)]`, `[of Theorem 1]` from
-/// `[Proof of Theorem 1]`.
-fn bare_proof_name(name: String, word: &str) -> String {
-    let inner = name.trim_start_matches('[').trim_end_matches(']');
-    let words = [word, "Proof", "Beweis", "Démonstration", "Preuve"];
-    let rest = words
-        .iter()
-        .filter(|w| !w.is_empty())
-        .find_map(|w| inner.strip_prefix(*w).filter(|r| r.starts_with([' ', '~'])));
-    let Some(rest) = rest else {
-        return name;
-    };
-    let rest = rest.trim_start_matches([' ', '~']);
-    let once = rest.matches('(').count() == 1;
-    let rest = match rest.strip_prefix('(').and_then(|r| r.strip_suffix(')')) {
-        Some(inside) if once => inside,
-        _ => rest,
-    };
-    format!("[{rest}]")
+/// What stands after the first word of "Proof (sketch)" or "Proof of Lemma 2".
+fn after_proof(name: &[Inline]) -> Vec<Inline> {
+    let mut rest = name.to_vec();
+    if let Some(Inline::Text(text)) = rest.first_mut() {
+        let word = text.find(|c: char| !c.is_alphabetic());
+        let after = text.split_off(word.unwrap_or(text.len()));
+        *text = after.trim_start().to_string();
+        if let [Inline::Text(all)] = rest.as_mut_slice() {
+            let inner = all.trim().strip_prefix('(');
+            if let Some(inner) = inner.and_then(|t| t.strip_suffix(')')) {
+                *all = inner.to_string();
+            }
+        }
+        rest.retain(|i| !matches!(i, Inline::Text(t) if t.is_empty()));
+    }
+    rest
 }
 
 /// A definition for llncs, in the looks of its own ones.

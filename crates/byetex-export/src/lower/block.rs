@@ -3,7 +3,7 @@
 use comemo::Track;
 use typst::diag::SourceResult;
 use typst::foundations::{Content, Context, Smart, StyleChain};
-use typst::introspection::{MetadataElem, SplitLocator, TagElem};
+use typst::introspection::{Locator, MetadataElem, SplitLocator, TagElem};
 use typst::layout::{
     AlignElem, BlockBody, BlockElem, BoxElem, ColbreakElem, ColumnsElem, FixAlignment,
     FixedAlignment, GridElem, HElem, HideElem, MoveElem, PadElem, PagebreakElem, PlaceElem,
@@ -174,11 +174,23 @@ pub fn blocks(
                                 )?;
                             }
                             // Lower the element itself; keep the tags inside.
+                            let from = ctx.nodes.len();
+                            if elem.is::<FigureElem>() {
+                                let shown =
+                                    pairs[i + 1..end].iter().find(|(c, _)| !c.is::<TagElem>());
+                                ctx.place = shown.map(|(_, s)| s.get(AlignElem::alignment));
+                            }
                             block(ctx, elem, styles, locator, &mut out)?;
-                            for (inner, _) in &pairs[i + 1..=end] {
-                                if let Some(tag) = inner.to_packed::<TagElem>() {
-                                    ctx.tag(&tag.tag);
-                                }
+                            if let (Some(raw), Some(Block::Code { numbered, text, .. })) =
+                                (elem.to_packed::<RawElem>(), out.last_mut())
+                            {
+                                *numbered = *numbered
+                                    || raw.block.get(styles)
+                                        && prints_numbers(ctx, elem, &pairs[i + 1..end], text)?;
+                            }
+                            ctx.tags_once(from, &pairs[i + 1..=end]);
+                            if elem.is::<HeadingElem>() {
+                                resets(ctx, elem, &pairs[i + 1..end])?;
                             }
                             i = end + 1;
                             continue;
@@ -194,6 +206,7 @@ pub fn blocks(
         block(ctx, child, styles, locator, &mut out)?;
         i += 1;
     }
+    super::table::rejoin(&mut out);
     Ok(out)
 }
 
@@ -288,7 +301,12 @@ pub fn block(
         ctx.seen = seen;
         ctx.seen.text += 1;
     } else if let Some(elem) = child.to_packed::<TableElem>() {
-        out.extend(super::table::table(ctx, elem, styles, locator)?.map(Block::Table));
+        match super::table::table(ctx, elem, styles, locator)? {
+            Some(table) if ctx.pseudocode && super::table::is_plain(&table) => {
+                super::table::pseudocode_rows(table, out);
+            }
+            table => out.extend(table.map(Block::Table)),
+        }
     } else if let Some(elem) = child.to_packed::<GridElem>() {
         whole_or(ctx, child, styles, locator, out, |ctx, locator, out| {
             super::table::grid(ctx, elem, styles, locator, out)
@@ -404,7 +422,9 @@ pub fn block(
             }
         }
     } else if let Some(elem) = child.to_packed::<AlignElem>() {
-        let inner = ctx.blocks(&elem.body, locator, styles)?;
+        let place = elem.alignment.get(styles);
+        let body = elem.body.clone().set(AlignElem::alignment, place);
+        let inner = ctx.blocks(&body, locator, styles)?;
         let align = match elem.alignment.get(styles).x() {
             Some(x) => match x.fix(typst::layout::Dir::LTR) {
                 FixedAlignment::Start => ir::Align::Left,
@@ -610,7 +630,13 @@ fn container(ctx: &Ctx, inner: Vec<Block>, framed: bool, out: &mut Vec<Block>) {
                         | Block::Boxed(_)]
                 ) =>
         {
-            out.push(Block::Boxed(inner));
+            // One frame is enough for a title bar and the text under it.
+            let boxes = inner.iter().all(|b| matches!(b, Block::Boxed(_)));
+            out.push(Block::Boxed(if boxes || theorem::has_title_bar(&inner) {
+                theorem::unbox(inner)
+            } else {
+                inner
+            }));
         }
         Err(inner) => out.extend(inner),
     }
@@ -702,6 +728,71 @@ fn line_numbers(
     }
     ctx.seen = seen;
     Ok(true)
+}
+
+/// Counters that a show rule for headings sets inside a block of its own.
+fn resets(ctx: &mut Ctx, elem: &Content, shown: &[Pair]) -> SourceResult<()> {
+    use typst::introspection::{CounterUpdateElem, StateUpdateElem, Tag};
+    let nested: Vec<Pair> = shown
+        .iter()
+        .filter(|(c, _)| c.is::<BlockElem>() || c.is::<AlignElem>() || c.is::<PadElem>())
+        .copied()
+        .collect();
+    let (Some(at), false) = (elem.location(), nested.is_empty()) else {
+        return Ok(());
+    };
+    let nodes = figure::aside(ctx, |ctx| {
+        let from = ctx.nodes.len();
+        blocks(ctx, &nested, &mut Locator::synthesize(at).split())?;
+        Ok(ctx.nodes.split_off(from))
+    })?;
+    let mut inside = Vec::new();
+    for node in nodes {
+        let typst_html::HtmlNode::Tag(tag) = &node else {
+            continue;
+        };
+        let keep = match tag {
+            Tag::Start(c, _) if c.is::<CounterUpdateElem>() || c.is::<StateUpdateElem>() => {
+                inside.extend(c.location());
+                true
+            }
+            Tag::Start(..) => false,
+            Tag::End(at, ..) => inside.contains(at),
+        };
+        if keep {
+            ctx.nodes.push(node);
+        }
+    }
+    Ok(())
+}
+
+/// Whether a show rule for the whole of the code set numbers beside it.
+fn prints_numbers(ctx: &mut Ctx, elem: &Content, shown: &[Pair], text: &str) -> SourceResult<bool> {
+    let first = text.lines().next().unwrap_or_default();
+    let (Some(at), false) = (elem.location(), first.trim_start().starts_with('1')) else {
+        return Ok(false);
+    };
+    // Our own rule shows the code as it is.
+    let own = |c: &Content| match c
+        .to_packed::<BlockElem>()
+        .map(|b| b.body.get_cloned(StyleChain::default()))
+    {
+        Some(Some(BlockBody::Content(body))) => body.is::<RawElem>(),
+        _ => c.is::<TagElem>() || c.is::<RawElem>(),
+    };
+    if shown.iter().all(|(c, _)| own(c)) {
+        return Ok(false);
+    }
+    let mut shown = figure::aside(ctx, |ctx| {
+        let mut locator = Locator::synthesize(at).split();
+        blocks(ctx, shown, &mut locator)
+    })?;
+    let mut seen = String::new();
+    super::front::text::visit_lines(&mut shown, &mut |line| {
+        seen.extend(super::front::text::plain(line).split_whitespace());
+    });
+    let first: String = first.split_whitespace().collect();
+    Ok(seen.starts_with(&format!("1{first}")))
 }
 
 fn stack(

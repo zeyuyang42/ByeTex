@@ -64,6 +64,8 @@ pub struct Ctx<'a, 'e> {
     pub seen: figure::Seen,
     /// How many figures we are inside of.
     pub figures: usize,
+    /// Where the figure that comes next puts its content.
+    pub place: Option<typst::layout::Alignment>,
     /// Lowering a paragraph, which can be split at a block inside it.
     pub hold: bool,
     /// Inside pseudocode, where indents carry meaning.
@@ -183,6 +185,7 @@ pub fn document(
         pseudocode: false,
         sections: 0,
         share: 1.0,
+        place: None,
         math_parts: Vec::new(),
         watch: front::Watch::default(),
         bare: false,
@@ -340,6 +343,43 @@ impl Ctx<'_, '_> {
     pub fn mark(&self, out: &mut Vec<ir::Block>, name: &str) {
         if self.figures == 0 && !self.pseudocode {
             self.watch.mark(out, name);
+        }
+    }
+
+    /// Records the tags among `pairs`, except for elements that were recorded
+    /// since `from` already: a counter must not step twice.
+    pub fn tags_once(&mut self, from: usize, pairs: &[Pair]) {
+        let mut known: Vec<Content> = self.nodes[from.min(self.nodes.len())..]
+            .iter()
+            .filter_map(|node| match node {
+                HtmlNode::Tag(Tag::Start(elem, _)) => Some(elem.clone()),
+                _ => None,
+            })
+            .collect();
+        let mut skipped = Vec::new();
+        for (inner, _) in pairs {
+            let Some(tag) = inner.to_packed::<TagElem>() else {
+                continue;
+            };
+            match &tag.tag {
+                Tag::Start(elem, _) => {
+                    // An update that looked at its place is not quite equal.
+                    let same = |k: &Content| {
+                        k == elem
+                            || k.func() == elem.func()
+                                && k.span() == elem.span()
+                                && !k.span().is_detached()
+                    };
+                    if let Some(at) = known.iter().position(same) {
+                        known.swap_remove(at);
+                        skipped.extend(elem.location());
+                        continue;
+                    }
+                }
+                Tag::End(location, ..) if skipped.contains(location) => continue,
+                Tag::End(..) => {}
+            }
+            self.tag(&tag.tag);
         }
     }
 

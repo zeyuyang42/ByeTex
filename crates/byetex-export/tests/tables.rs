@@ -183,7 +183,7 @@ fn long_headings_break_before_a_table_takes_the_page() {
         &out,
         &[
             "\\begin{table}[htbp]",
-            "\\makecell[l]{\\textbf{Threshold} \\\\ \\textbf{value}}",
+            "\\makecell[c]{\\textbf{Threshold} \\\\ \\textbf{value}}",
         ],
     );
     lacks(&out, &["{table*}", "adjustbox"]);
@@ -254,4 +254,41 @@ fn upright_names_stay_upright() {
             "\\multirow{2}{*}{\\rotatebox[origin=c]{90}{\\textbf{Seen}}}",
         ],
     );
+}
+
+#[test]
+fn cells_stand_where_a_figure_puts_them() {
+    let cells = "[Site], [n], [A], [1], [B], [3]";
+    let one = |text: &str| run(text);
+    has(
+        &one(&format!(
+            "#figure(table(columns: 2, stroke: none, {cells}), caption: [T.])"
+        )),
+        &["\\begin{tabular}{cc}"],
+    );
+    has(
+        &one(&format!(
+            "#show figure: set align(left)\n#figure(table(columns: 2, stroke: none, {cells}), caption: [T.])"
+        )),
+        &["\\begin{tabular}{ll}"],
+    );
+    has(
+        &one(&format!(
+            "#figure(table(columns: 2, align: (left, auto), stroke: none, {cells}), caption: [T.])"
+        )),
+        &["\\begin{tabular}{lc}"],
+    );
+    has(
+        &one(&format!("#table(columns: 2, stroke: none, {cells})")),
+        &["\\begin{tabular}{ll}"],
+    );
+}
+
+#[test]
+fn empty_cells_of_a_figure_stay() {
+    let out = run(
+        "#figure(grid(columns: 3, align: (left, center, right), [*Voter*], [], [*Booth*], \
+         [picks $v$], [to], [], [], [], [draws $r$], [checks], [], []), caption: [A protocol.])",
+    );
+    has(&out, &["\\begin{tabular}{lcr}", " &  & draws $r$ \\\\"]);
 }

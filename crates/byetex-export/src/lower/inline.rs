@@ -102,12 +102,9 @@ pub fn inlines(ctx: &mut Ctx, pairs: &[Pair], locator: &mut SplitLocator) -> Sou
                         let styles = super::math::styles_inside(&pairs[i + 1..end])
                             .filter(|_| elem.is::<EquationElem>())
                             .unwrap_or(styles);
+                        let from = ctx.nodes.len();
                         semantic(ctx, elem, &pairs[i + 1..end], styles, locator, &mut out)?;
-                        for (inner, _) in &pairs[i + 1..=end] {
-                            if let Some(tag) = inner.to_packed::<TagElem>() {
-                                ctx.tag(&tag.tag);
-                            }
-                        }
+                        ctx.tags_once(from, &pairs[i + 1..=end]);
                         i = end + 1;
                         continue;
                     }

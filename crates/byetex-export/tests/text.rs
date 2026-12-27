@@ -654,3 +654,32 @@ fn hyphens_without_a_break_let_words_be_divided() {
         ],
     );
 }
+
+#[test]
+fn very_long_words_can_break() {
+    let tex = text(
+        "ieee",
+        "Cells of glass/ITO/SnO/perovskite/Au, and/or a cluster\u{2011}randomised trial, non\u{2011}zero.",
+    );
+    has(
+        &tex,
+        &[
+            "glass/\\allowbreak ITO/\\allowbreak SnO/\\allowbreak perovskite/\\allowbreak Au, and/or",
+            "cluster\u{2011}\\nobreak\\hspace{0pt}randomised trial, non\u{2011}zero",
+        ],
+    );
+}
+
+#[test]
+fn mnras_keeps_notes_out_of_the_running_head() {
+    let source = "#align(center)[#text(17pt)[*A Short Title*#footnote[Supported by grant 7.]]\n\nAnn Bee]\n\n*Abstract.* We show it.\n\n= One\nText.";
+    let dir = tempfile::tempdir().unwrap();
+    let paper = dir.path().join("paper.typ");
+    std::fs::write(&paper, source).unwrap();
+    let options = Options {
+        journal: "mnras".into(),
+        ..Options::default()
+    };
+    let tex = export(&paper, &options).unwrap().tex;
+    has(&tex, &["\\title[A Short Title]{A Short Title"]);
+}

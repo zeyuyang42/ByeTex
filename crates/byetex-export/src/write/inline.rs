@@ -310,6 +310,10 @@ impl Writer<'_> {
             Inline::Super(b) => self.wrap("textsuperscript", b, before, out),
             Inline::Colored(c, b) => {
                 let body = self.nested(b, before, out);
+                if !self.on_fill && is_light(*c) {
+                    out.push_str(&body);
+                    return;
+                }
                 let color = self.color(*c);
                 out.push_str(&format!("\\textcolor{{{color}}}{{{body}}}"));
             }
@@ -936,4 +940,10 @@ fn looks_like_url(text: &str) -> bool {
 fn is_long_formula(out: &str) -> bool {
     let word = out.rsplit([' ', '\n']).next().unwrap_or_default();
     word.len() > 40 && word.ends_with('}') && word.matches("\\textsubscript").count() > 1
+}
+
+/// White and its neighbours, which were meant for a dark background.
+fn is_light(c: Color) -> bool {
+    let sum = 299 * u32::from(c.r) + 587 * u32::from(c.g) + 114 * u32::from(c.b);
+    sum > 225_000
 }
