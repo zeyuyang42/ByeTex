@@ -244,6 +244,10 @@ fn cas(w: &mut Writer) -> String {
         }
         out.push('\n');
     }
+    if front.authors.iter().all(|a| a.orcid.is_none()) {
+        // Or the class prints "ORCID(s):" with nothing after it.
+        out.push_str("\\let\\printorcid\\relax\n");
+    }
     if front.authors.iter().any(|a| a.corresponding) {
         out.push_str("\\cortext[1]{Corresponding author}\n");
     }
