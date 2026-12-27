@@ -401,7 +401,7 @@ fn cut(body: &[Inline], out: &mut Vec<Piece>) {
             | Inline::SmallCaps(b)
             | Inline::Underline(b)
             | Inline::Colored(_, b)
-            | Inline::Highlight(b) => cut(b, out),
+            | Inline::Highlight(_, b) => cut(b, out),
             Inline::Super(b) => {
                 let mark = text::plain(b);
                 match b.iter().find(|i| matches!(i, Inline::Footnote { .. })) {
