@@ -1260,6 +1260,7 @@ pub const STAGES: &[(&str, Stage)] = &[
     ("acceptation", Stage::Accepted),
     ("aceitação", Stage::Accepted),
     ("aprobado", Stage::Accepted),
+    ("aprovado", Stage::Accepted),
     ("aprobación", Stage::Accepted),
     ("publicación", Stage::Published),
     ("recebido", Stage::Received),

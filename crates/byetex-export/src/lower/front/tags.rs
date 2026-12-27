@@ -1059,6 +1059,8 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 - flag(look.date && words < 8.0, 3.0)
                 - flag(look.old && size < 1.0, 3.0)
                 - flag(look.old && words < 4.0, 5.0)
+                // `Working Paper No. 77`, even in the largest type.
+                - flag(look.old && words < 8.0 && look.text.contains(|c: char| c.is_ascii_digit()), 9.0)
                 - flag(look.reference, 5.0)
                 - flag(look.licence, 5.0)
                 - flag(look.prose, 3.0)

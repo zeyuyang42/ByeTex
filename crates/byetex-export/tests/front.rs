@@ -2876,3 +2876,13 @@ fn lines_below_the_abstract_are_none_of_it() {
     let ieee = tex_of(&group, "ieee");
     assert!(ieee.contains("Bee and Bo Ek, on behalf of the"), "{ieee}");
 }
+
+#[test]
+fn a_series_in_large_type_is_no_title() {
+    let p = one("#text(20pt, weight: \"bold\")[Working Paper No. 77]\n#v(1em)\n#text(17pt)[The Price of a Quiet Street]\n#v(1em)\nAnn Bee and Bo Ek\n\nNorth College, Oslo, Norway\n\n*Abstract.* Quiet streets cost more, and we estimate how much more people pay for them.\n\n= One\nSnails are slow, and this text says so at some length for a whole paragraph.");
+    assert_eq!(words(&p.front.title), "The Price of a Quiet Street");
+    assert!(tex_of(&p, "ieee").contains("page: Working Paper No. 77"));
+    let p = one("#text(17pt)[*Os caracóis*]\n\nAna Lima\n\n*Resumo.* Os caracóis dormem muito, e contamos as horas do seu sono.\n\n#align(right)[Recebido em 3 maio 2025. Aprovado em 4 jun. 2025.]\n\n= Um\nOs caracóis são lentos, e este texto diz isso durante um parágrafo inteiro.");
+    let tex = tex_of(&p, "lncs");
+    assert_eq!(tex.matches("Recebido").count(), 1, "{tex}");
+}
