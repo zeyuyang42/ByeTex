@@ -1171,7 +1171,7 @@ pub fn history(line: &str) -> Option<(String, Vec<HistoryDate>)> {
                 continue;
             }
             // `Submitted to Journal of Sleep, 3 May` tells of the old journal.
-            if open && matches!(bare.as_str(), "to" | "à" | "bei" | "an" | "a" | "в") {
+            if open && matches!(bare.as_str(), "to" | "à" | "bei" | "an" | "a") {
                 return None;
             }
         }
@@ -1200,6 +1200,7 @@ pub fn history(line: &str) -> Option<(String, Vec<HistoryDate>)> {
             "редакцию",
             "к",
             "печати",
+            "публикации",
             "после",
             "online",
             "tarihi",
@@ -1211,6 +1212,10 @@ pub fn history(line: &str) -> Option<(String, Vec<HistoryDate>)> {
                 step.word.push_str(word.trim_end_matches([':', ',']));
                 continue;
             }
+        }
+        // `Поступила 12.01.2026 г. После доработки …`
+        if bare == "после" || bare == "після" {
+            continue;
         }
         let slot = found.last_mut().map_or(&mut before, |step| &mut step.date);
         if !slot.is_empty() {

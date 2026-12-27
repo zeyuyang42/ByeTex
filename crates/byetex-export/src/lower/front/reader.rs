@@ -520,7 +520,7 @@ fn names(items: &[Item], looks: &[tags::Look], tags: &[Tag]) -> Vec<String> {
 }
 
 /// Lines that belong to a word like `Correspondence` over them.
-fn contact_lines(items: &[Item], looks: &[tags::Look]) -> Vec<bool> {
+fn contact_lines(items: &[Item], looks: &[tags::Look], tags: &[Tag]) -> Vec<bool> {
     let mut out = vec![false; items.len()];
     for at in 0..items.len() {
         if !matches!(looks[at].head, Some((words::Head::Contact, true))) {
@@ -529,7 +529,13 @@ fn contact_lines(items: &[Item], looks: &[tags::Look]) -> Vec<bool> {
         let heading = items[at].line().is_some_and(|l| l.heading.is_some());
         let par = items[at].par;
         for next in at + 1..items.len() {
-            let head = looks[next].head.is_some_and(|(_, bare)| bare)
+            // `Received: 2 May`, `Citation: …` in the same column.
+            let other = matches!(
+                tags[next],
+                Tag::Date | Tag::Label | Tag::Codes | Tag::Keywords
+            );
+            let head = other
+                || looks[next].head.is_some_and(|(_, bare)| bare)
                 || looks[next].lead.is_some()
                 || items[next].line().is_none_or(|l| l.heading.is_some());
             if head || !heading && items[next].par != par || next > at + 6 {
@@ -893,7 +899,7 @@ fn crowd(
     let mut open: Option<Open> = None;
     let mut last: Option<usize> = None;
 
-    let writes = contact_lines(items, looks);
+    let writes = contact_lines(items, looks, tags);
     // All names first: an address may stand above, or in another column.
     for at in 0..items.len() {
         if tags[at] != Tag::Names || items[at].used || writes[at] {

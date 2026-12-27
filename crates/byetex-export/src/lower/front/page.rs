@@ -77,6 +77,20 @@ impl Item {
     }
 }
 
+/// `_¹Institute of Rest_`: the mark in front is no part of the italics.
+fn lift_mark(body: &mut Inlines) {
+    let Some(Inline::Emph(b) | Inline::Strong(b) | Inline::SmallCaps(b)) = body.first_mut() else {
+        return;
+    };
+    lift_mark(b);
+    // More of them take the whole line apart, in `marked_parts`.
+    let marks = b.iter().filter(|i| matches!(i, Inline::Super(_))).count();
+    if b.len() > 1 && marks == 1 && matches!(b.first(), Some(Inline::Super(_))) {
+        let mark = b.remove(0);
+        body.insert(0, mark);
+    }
+}
+
 /// Lays blocks out as lines.
 #[derive(Default)]
 pub struct Lines {
@@ -278,6 +292,7 @@ impl Lines {
         let (size, bold) = look(&plain(&body), runs);
         // `*A Title*` is bold without a style of its own.
         let bold = bold || text::is_bold(&body);
+        lift_mark(&mut body);
         let line = Line {
             body,
             size,

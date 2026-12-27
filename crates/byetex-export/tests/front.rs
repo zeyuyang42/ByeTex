@@ -1861,3 +1861,44 @@ fn submitted_to_a_journal_is_no_date() {
     let tex = byetex_export::write::write(&p, find("ieee").unwrap()).tex;
     assert!(!tex.contains("M. A. Bee"), "{tex}");
 }
+
+#[test]
+fn dates_and_marks_as_russian_journals_have_them() {
+    let p = one("#align(center)[*СНЕГ НА КРЫШАХ ТРАМВАЕВ*\n\n*© 2026 г. А. П. Лебяжьева#super[1], И. С. Громов#super[2]*\n\n_#super[1]Институт метеорологии, Верхнеозёрск, Россия_ \\\n_#super[2]Верхнеозёрский трамвайный парк, Верхнеозёрск, Россия_\n\nПоступила в редакцию 12.01.2026 г. \\ После доработки 03.03.2026 г. \\ Принята к публикации 15.03.2026 г.]\n\n*Аннотация.* Измерена скорость таяния снега на крышах 40 трамваев.\n\n= Введение\nСнег падает.");
+    assert_eq!(names(&p.front), ["А. П. Лебяжьева", "И. С. Громов"]);
+    assert_eq!(
+        homes(&p, 0),
+        ["Институт метеорологии, Верхнеозёрск, Россия"]
+    );
+    assert_eq!(
+        homes(&p, 1),
+        ["Верхнеозёрский трамвайный парк, Верхнеозёрск, Россия"]
+    );
+    assert_eq!(p.front.history.len(), 3, "{:?}", p.front.history);
+}
+
+#[test]
+fn sections_that_run_into_their_text_are_the_paper() {
+    let p = one("#align(center)[#text(16pt)[*Folding Umbrellas*]\n\nby\n\n#smallcaps[Ingeborg Bee] (Graz) and #smallcaps[Rashid Dee] (Kuwait City)]\n\n*Summary.* An umbrella with ribs can be folded in two ways, and the bound is sharp.\n\n*1. Introduction.* Umbrellas have ribs.\n\n*2. Proof.* By induction.\n\nIngeborg Bee \\\nInstitut für Geometrie, Technische Hochschule Graz, 8010 Graz, Austria \\\nbee\\@geo.org\n\nRashid Dee \\\nDepartment of Mathematics, Gulf College, Kuwait City, Kuwait \\\nrashid\\@gulf.org");
+    assert_eq!(names(&p.front), ["Ingeborg Bee", "Rashid Dee"]);
+    assert!(
+        homes(&p, 1).iter().any(|a| a.contains("Gulf College")),
+        "{:?}",
+        p.front
+    );
+    assert_eq!(p.front.authors[0].email.as_deref(), Some("bee@geo.org"));
+    let body: String = p.body.iter().map(|b| format!("{b:?}")).collect();
+    assert!(
+        body.contains("Umbrellas have ribs") && body.contains("By induction"),
+        "{body}"
+    );
+}
+
+#[test]
+fn what_follows_the_contact_in_a_column() {
+    let p = one(&format!(
+        "#place(left, dx: -2cm)[#block(width: 3cm)[#text(7pt)[*\\*Correspondence:* \\ Ann Bee \\ ann\\@x.org \\ \\ *Received:* 2 May 2026 \\ \\ *Citation:* \\ Bee A and Dee C (2026) Blue buses. Front. Bus. 3:77.]]]\n#text(20pt)[*Blue buses*]\n\n*Ann Bee#super[1]\\* and Cid Dee#super[1]*\n\n#text(8pt)[#super[1] Department of Zoology, North College, Oslo, Norway]{BELOW}"
+    ));
+    assert!(p.front.authors[0].corresponding && !p.front.authors[1].corresponding);
+    assert_eq!(p.front.history.len(), 1);
+}

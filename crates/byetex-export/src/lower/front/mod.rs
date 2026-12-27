@@ -235,13 +235,36 @@ pub fn resolve(
         front.thanks.extend(notes);
         item.used = true;
     }
+    // `Ingeborg Bee (Graz)` above, the whole address below the text.
+    let towns = front.affiliations.iter().all(|a| {
+        let line = people::describe(a);
+        !words::is_place(&line) && !words::is_house(&line) && tokens(&line).len() <= 3
+    });
+    let above = match towns {
+        true => std::mem::take(&mut front.affiliations),
+        false => Vec::new(),
+    };
+    let whose: Vec<Vec<usize>> = front
+        .authors
+        .iter()
+        .map(|a| a.affiliations.clone())
+        .collect();
     if front.affiliations.is_empty() && !front.anonymous {
+        for author in &mut front.authors {
+            author.affiliations.clear();
+        }
         let from = items
             .get(start)
             .filter(|i| i.from_body)
             .map_or(end, |i| i.top);
         if !below_text(&mut front, &mut body, from, &reading.marks) {
             signature(&mut front, &mut body, from, &known, layout, &runs);
+        }
+    }
+    if front.affiliations.is_empty() && !above.is_empty() {
+        front.affiliations = above;
+        for (author, ids) in front.authors.iter_mut().zip(whose) {
+            author.affiliations = ids;
         }
     }
     contacts(&mut front, &mut items[..start]);
@@ -469,6 +492,28 @@ fn usual_size(runs: &[Run]) -> Option<f64> {
 }
 
 /// Index of the first section heading; words like `Abstract` do not count.
+/// `*1. Introduction.* Umbrellas have ribs.`: a section without a heading.
+fn runs_in(line: &Inlines) -> bool {
+    let first = line
+        .iter()
+        .find(|i| !matches!(i, Inline::Anchor(_)) && !text::is_blank(std::slice::from_ref(i)));
+    let Some(Inline::Strong(head) | Inline::Emph(head) | Inline::SmallCaps(head)) = first else {
+        return false;
+    };
+    let head = plain(head);
+    let bare = head.trim().trim_start_matches(['§', ' ']);
+    let Some(rest) = ["1", "I"].iter().find_map(|n| bare.strip_prefix(n)) else {
+        return false;
+    };
+    let name = rest.trim_start_matches(['.', ')', ' ', '\u{a0}', '\u{2002}', '\u{2003}']);
+    name.len() < rest.len()
+        && name.starts_with(char::is_uppercase)
+        && tokens(name).len() <= 8
+        && !name.contains([',', '@'])
+        && !words::is_place(name)
+        && (rest.starts_with('.') || !words::is_name(name))
+}
+
 fn front_end(blocks: &[Block]) -> usize {
     fn is_section(block: &Block) -> bool {
         match block {
@@ -482,6 +527,7 @@ fn front_end(blocks: &[Block]) -> usize {
             }
             Block::AppendixStart | Block::Bibliography { .. } => true,
             Block::Align(_, inner) => inner.iter().any(is_section),
+            Block::Par(line) => runs_in(line),
             _ => false,
         }
     }
