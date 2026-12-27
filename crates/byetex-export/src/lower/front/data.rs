@@ -417,8 +417,9 @@ pub fn keyword_line(line: Inlines) -> Vec<Inlines> {
         &['⋄', '◊', '◆', '■', '∗', '‣']
     } else if all.matches(" / ").count() > 1 && !all.contains(',') {
         &['/']
-    } else if all.matches(" – ").count() > 1 && !all.contains(',') {
-        &['–']
+    } else if all.matches(" – ").count() + all.matches(" — ").count() > 1 && !all.contains(',')
+    {
+        &['–', '—']
     } else if all.split_whitespace().all(|w| w.starts_with('#')) {
         &['#', ' ']
     } else if !all.contains([',', '、']) && all.matches(". ").count() > 1 {
@@ -429,7 +430,7 @@ pub fn keyword_line(line: Inlines) -> Vec<Inlines> {
     };
     let words: Vec<Inlines> = text::split(&line, &|c| marks.contains(&c), true)
         .into_iter()
-        .map(|k| text::trim(k, &[',', ';', '.', '—', '–', ':']))
+        .map(|k| text::trim(k, &[',', ';', '.', '—', '–', ':', '：']))
         .filter(|k| !text::is_blank(k))
         .collect();
     // Bold as a whole, which the class decides.
@@ -1207,6 +1208,49 @@ pub fn notes(people: &mut People) {
                 let a = people.affiliation(affiliation, Vec::new());
                 people.persons[i].author.affiliations.push(a);
             }
+        }
+    }
+    lodge(people);
+}
+
+/// What stands in the note of somebody without a place is the place, if it
+/// looks like one.
+fn lodge(people: &mut People) {
+    if !people.groups.is_empty() || !people.affiliations.is_empty() && people.persons.is_empty() {
+        return;
+    }
+    let note = |p: &people::Person| {
+        let free = p.author.affiliations.is_empty() && p.marks.iter().all(|m| people::is_symbol(m));
+        let line = p
+            .author
+            .note
+            .as_ref()
+            .filter(|_| free)
+            .map(|n| squeeze(&plain(n)));
+        line
+    };
+    let mut found: Vec<Option<String>> = people.persons.iter().map(note).collect();
+    // `Huttenet` alone says it only beside the places of others.
+    let homes = people
+        .persons
+        .iter()
+        .any(|p| !p.author.affiliations.is_empty());
+    let homes = homes || found.iter().flatten().any(|l| words::is_lodging(l));
+    for line in &mut found {
+        let word = |l: &&mut String| homes && words::is_one_name(l);
+        if line
+            .as_mut()
+            .is_some_and(|l| !words::is_lodging(l) && !word(&l))
+        {
+            *line = None;
+        }
+    }
+    for (at, line) in found.into_iter().enumerate() {
+        if let Some(line) = line {
+            let line = line.trim_end_matches('.');
+            let a = people.affiliation(words::affiliation(line), Vec::new());
+            people.persons[at].author.affiliations.push(a);
+            people.persons[at].author.note = None;
         }
     }
 }

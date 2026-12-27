@@ -539,6 +539,8 @@ const LEADS: &[(Lead, &[&str])] = &[
         Lead::Keywords,
         &[
             "keywords",
+            "words to search for",
+            "search words",
             "some key words",
             "keywords and topics",
             "additional key words and phrases",
@@ -568,6 +570,7 @@ const LEADS: &[(Lead, &[&str])] = &[
             "index terms",
             "index words",
             "index-terms",
+            "subject headings",
             "keywords and phrases",
             "key words and phrases",
             "schlagwörter",
@@ -1139,7 +1142,17 @@ pub fn says_corresponding(text: &str) -> bool {
         "sorumlu yazar",
         "corrispondenza",
         "contactpersoon",
+        "contactauteur",
+        "kontaktforfatter",
+        "kontaktperson",
+        "korespond",
+        "corespond",
+        "levelező szerző",
+        "για επικοινωνία",
         "для переписки",
+        "за переписку",
+        "для листування",
+        "tác giả liên hệ",
     ]
     .iter()
     .any(|w| text.contains(w))
@@ -1400,6 +1413,25 @@ const ABOUT: &[&str] = &[
     "article id",
     "文章编号",
     "中图分类号",
+    "course",
+    "course code",
+    "class",
+    "module",
+    "instructor",
+    "lecturer",
+    "tutor",
+    "teacher",
+    "advisor",
+    "adviser",
+    "kurs",
+    "dozent",
+    "dozentin",
+    "enseignant",
+    "enseignante",
+    "cours",
+    "profesor",
+    "profesora",
+    "asignatura",
     "matrikelnummer",
     "matriculation number",
     "student id",
@@ -1513,6 +1545,8 @@ pub fn sentences(text: &str) -> Vec<&str> {
         let word = word.clone().next().unwrap_or_default();
         let letters = word.chars().filter(|c| c.is_alphabetic()).count();
         let initials = letters > 0
+            // `Bee K.K.. Email: …`
+            && !word.ends_with('.')
             && letters <= 3
             && (letters == 1 || word.contains('.'))
             && word
@@ -1523,7 +1557,9 @@ pub fn sentences(text: &str) -> Vec<&str> {
             "ul", "al", "pl", "os", "str", "av", "dr", "prof", "st", "dept", "univ", "inst", "no",
             "nr", "tel", "vol", "bldg", "c", "ing", "bd", "sr", "ул", "пр", "д", "г",
         ];
-        let short = SHORT.contains(&word.to_lowercase().as_str());
+        let word = word.to_lowercase();
+        // `Hafenstr. 12`
+        let short = SHORT.contains(&word.as_str()) || word.ends_with("str");
         if !initials && !short {
             out.push(&text[from..at]);
             from = at + 2;
@@ -2307,6 +2343,9 @@ pub fn is_post(text: &str) -> bool {
     {
         return true;
     }
+    if is_independent(text) && !text.contains(' ') {
+        return false;
+    }
     let post = |w: Option<&String>| w.is_some_and(|w| POSTS.contains(&w.as_str()));
     let inside = words.iter().any(|w| POSTS.contains(&w.as_str())) && text.contains(" of ");
     words.len() <= 12 && (post(words.first()) || post(words.last()) || inside)
@@ -2507,6 +2546,10 @@ pub fn is_name(text: &str) -> bool {
     };
     let words: Vec<&str> = text.split_whitespace().collect();
     if words.is_empty() || words.len() > 7 || text.chars().count() > 70 {
+        return false;
+    }
+    // `Dear Editor,` opens a letter.
+    if words.len() > 1 && matches!(words[0], "Dear" | "Sehr" | "Liebe" | "Chère" | "Cher") {
         return false;
     }
     if text.chars().any(|c| {
@@ -2975,6 +3018,40 @@ pub fn language(text: &str) -> Option<&'static str> {
     }
 }
 
+/// `Independent, Porto`, `Self-employed`, `Independent scholar`: what stands
+/// where others have their institution.
+pub fn is_independent(text: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "independent",
+        "self-employed",
+        "unabhängig",
+        "selbständig",
+        "selbstständig",
+        "independiente",
+        "indépendant",
+        "indépendante",
+    ];
+    let first = text
+        .split(',')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+    let mut words = first.split_whitespace();
+    let one = words.next().is_some_and(|w| WORDS.contains(&w));
+    let rest: Vec<&str> = words.collect();
+    let role = [
+        "scholar",
+        "researcher",
+        "scientist",
+        "forscher",
+        "forscherin",
+    ];
+    let role = |w: &&str| role.contains(w);
+    one && text.starts_with(char::is_uppercase)
+        && (rest.is_empty() || rest.len() == 1 && rest.iter().all(role))
+}
+
 /// Whether some text names an organisation.
 pub fn is_place(text: &str) -> bool {
     const HAN: &[&str] = &[
@@ -2999,6 +3076,9 @@ pub fn is_place(text: &str) -> bool {
     let office = ["課", "部", "科", "局", "センター", "과", "센터"];
     let end = text.trim().rsplit([' ', '　']).next().unwrap_or_default();
     if text.trim() != end && text.chars().count() <= 24 && office.iter().any(|w| end.ends_with(w)) {
+        return true;
+    }
+    if is_independent(text) {
         return true;
     }
     let words = tokens(text);
@@ -3033,7 +3113,10 @@ pub fn is_place(text: &str) -> bool {
         .filter(|t| !t.starts_with("centered"))
         .any(|t| {
             PLACES.iter().any(|p| {
-                if p.chars().count() <= 4 {
+                if *p == "khoa" {
+                    // `Bui Van Khoa` is a person.
+                    words[0] == *p
+                } else if p.chars().count() <= 4 {
                     t == p
                 } else {
                     t.starts_with(p)
@@ -3417,6 +3500,183 @@ pub fn is_house(text: &str) -> bool {
     ];
     let text = text.to_lowercase();
     HOUSES.iter().any(|h| text.contains(h))
+}
+
+/// `Three Rivers, MI`
+pub fn is_region_end(text: &str) -> bool {
+    text.rsplit_once(", ")
+        .is_some_and(|(_, last)| is_region(last))
+}
+
+/// `Pagewise Inc.`, `Huttenet Collective`: words that no person is called.
+/// Weaker than [`is_place`], so only the whole block makes use of it.
+pub fn is_firm(text: &str) -> bool {
+    const FIRMS: &[&str] = &[
+        "inc",
+        "ltd",
+        "llc",
+        "gmbh",
+        "corp",
+        "plc",
+        "ag",
+        "srl",
+        "collective",
+        "cooperative",
+        "conservatory",
+        "conservatorium",
+        "observatory",
+        "observatorium",
+        "systems",
+        "solutions",
+        "technologies",
+        "technology",
+        "labs",
+        "works",
+        "studio",
+        "studios",
+        "trust",
+        "council",
+        "agency",
+        "authority",
+        "association",
+        "society",
+        "foundation",
+        "company",
+        "consulting",
+        "partners",
+        "services",
+        "software",
+        "press",
+        "archive",
+        "archives",
+        "bureau",
+        "office",
+        "service",
+        "observatoire",
+        "conservatoire",
+        "conservatorio",
+        "osservatorio",
+        "observatorio",
+    ];
+    // `Bee e Figli S.r.l.`
+    let form = |w: &str| {
+        let form = w.to_lowercase().replace('.', "");
+        w.contains('.')
+            && matches!(
+                &*form,
+                "srl" | "sa" | "kk" | "bv" | "nv" | "sl" | "spa" | "ev" | "co"
+            )
+    };
+    let short = text.trim().rsplit_once(' ').is_some_and(|(_, w)| form(w));
+    let words = tokens(text);
+    words.len() > 1 && (short || words.iter().any(|w| FIRMS.contains(&w.as_str())))
+}
+
+/// `Huttenet (first and second author)`: the place, and which of the names
+/// above it belong there.
+pub fn ordinals(line: &str) -> Option<(&str, Vec<usize>)> {
+    const WORDS: &[&str] = &[
+        "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth",
+    ];
+    const COUNT: &[&str] = &[
+        "one", "two", "three", "four", "five", "six", "seven", "eight",
+    ];
+    let (place, said) = line.trim().trim_end_matches('.').rsplit_once('(')?;
+    let said = tokens(said.strip_suffix(')')?);
+    let (last, said) = said.split_last()?;
+    if !matches!(last.as_str(), "author" | "authors") {
+        return None;
+    }
+    let mut out = Vec::new();
+    for (at, word) in said.iter().enumerate() {
+        let nth = |w: &String| {
+            let digits: String = w.chars().take_while(char::is_ascii_digit).collect();
+            let ends = ["st", "nd", "rd", "th"];
+            let typed = ends.iter().any(|e| *w == format!("{digits}{e}"));
+            let known = WORDS.iter().position(|k| k == w);
+            known.or(digits
+                .parse::<usize>()
+                .ok()
+                .filter(|_| typed)?
+                .checked_sub(1))
+        };
+        let nth = |w: &String| WORDS.iter().position(|k| k == w).or_else(|| nth(w));
+        // `first two authors`
+        let several = COUNT.iter().position(|c| c == word);
+        match (nth(word), several) {
+            (Some(n), _) => out.push(n),
+            (None, Some(n)) if at > 0 && said[at - 1] == "first" => out.extend(1..=n),
+            (None, None) if matches!(word.as_str(), "and" | "the") => {}
+            _ => return None,
+        }
+    }
+    (!out.is_empty()).then_some((place.trim(), out))
+}
+
+/// `Huttenet, Akureyri, Iceland`: at least two parts, all of names.
+pub fn is_address(text: &str) -> bool {
+    const SMALL: &[&str] = &[
+        "of", "the", "for", "and", "de", "la", "del", "der", "di", "des", "du", "und", "van", "y",
+        "og", "och", "i", "e", "et", "da", "do", "dos", "das", "dello", "della", "el", "los",
+        "las", "le", "les", "im", "am", "zu", "für", "von", "vom", "zum", "zur", "in", "on", "at",
+        "på", "för", "til", "ve", "és", "en", "het", "voor", "ja", "sur", "sous", "aux", "au",
+    ];
+    let parts: Vec<&str> = text.split(", ").map(str::trim).collect();
+    let word = |w: &str| {
+        SMALL.contains(&w)
+            || w.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit() || c == '&')
+    };
+    let part = |p: &&str| {
+        p.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit())
+            && p.split_whitespace().count() <= 6
+            && p.split_whitespace().all(word)
+    };
+    parts.len() > 1
+        && parts.iter().all(part)
+        && !is_post(text)
+        && !text.contains(['@', ':', ';', '('])
+}
+
+/// `Huttenet`, but not `Deceased`
+pub fn is_one_name(text: &str) -> bool {
+    let text = text.trim().trim_end_matches('.');
+    let mut chars = text.chars();
+    text.chars().count() > 3
+        && chars.next().is_some_and(char::is_uppercase)
+        && chars.all(|c| c.is_alphabetic() || matches!(c, '-' | '’' | '\''))
+        && !is_status(text)
+        && !is_post(text)
+        && !is_degree(text)
+        && !is_membership(text)
+        && !is_country(text)
+        && !says_equal(text)
+        && !says_corresponding(text)
+}
+
+/// Whether a note may say where somebody works, for all that its form
+/// tells: `Kestrel & Daughters`, but not `Corresponding author`.
+pub fn is_lodging(text: &str) -> bool {
+    let text = text.trim().trim_end_matches('.');
+    // The second part makes one word long enough.
+    let shape = || is_address(text) || text.contains(' ') && is_address(&format!("{text}, X"));
+    let says = is_status(text)
+        || is_degree(text)
+        || is_membership(text)
+        || says_equal(text)
+        || says_corresponding(text)
+        || says_thanks(text)
+        || is_kind_of_text(text)
+        || is_country(text)
+        || date(text).is_some();
+    is_place(text) || shape() && !says
+}
+
+/// Whether the first word is a common given name. That says little when it
+/// is not.
+pub fn is_given(name: &str) -> bool {
+    const GIVEN: &str = "aaron abdul adam adrian agnes ahmed aiko akira alan albert alejandro alessandro alex alexander alexandra ali alice alicia alina amal amanda amelia amina amir amy ana anastasia anders andrea andreas andrew andrzej angela anita anja ann anna anne annette anthony antoine anton antonio arjun arthur astrid barbara beatrice ben benjamin bernard bettina bianca björn boris brian bruno camille carl carla carlos carmen caroline catherine cecilia charles charlotte chen chiara chloé chris christian christina christine christoph christopher claire clara claudia colin cristina dag daniel daniela david deborah denis diana diego dieter dimitri dmitri dominik dora doris dorothea eduardo edward elena eleanor elias elisa elisabeth elizabeth ella emil emilia emily emma emmanuel enrique eric erik erika esther eva evelyn fabian fatima federico felix fernando fiona florian francesca francesco francis francisco franz frederik friedrich gabriel gabriela george georg gerard giovanni giulia giuseppe gloria grace greta guillaume gustav hana hanna hannah hans harald harriet hassan heather hector heidi heinrich helen helena helga henri henrik henry hiroshi hugo ian ibrahim ida ignacio igor ines ingrid irene iris isaac isabel isabella ivan jack jacob jacques jakob james jan jana jane janet javier jean jennifer jens jessica jesús joan johan johann johanna johannes john jon jonas jonathan jordan jorge josé josef joseph joshua juan judith julia julian julie jürgen kai karen karin karl katarina katharina katherine kathryn katrin keiko kenji kevin klaus kofi kristina lars laura laurent lena leo leon lidia lily linda lisa liu louis louise lucas lucia luis luisa lukas magdalena manuel marc marcel marcin marco marcus margaret maria maría marie marina mario mark marta martha martin martina mary mateo matthew matthias maurice max maya mehmet mei michael michel michelle miguel mihail mikhail milan mina miriam mohamed mohammed monika nadia naomi natalia natasha nathan nicholas nicolas nicole nikolai nils nina noah nora olaf ole olga oliver olivia omar oscar otto pablo paolo patricia patrick paul paula pavel pedro peter petra philip philipp pierre piotr priya rachel rafael raj ralf ramón raphael rebecca ricardo richard rita robert roberto roger roland rosa rose ruth ryan sabine sadia samir samuel sandra sara sarah sean sebastian sergei sergio silvia simon simone sofia sonja sophia sophie stefan stefano stella stephen steven sunita susan susanne sven sylvia tamara tanja tatiana theodor theresa thomas tim tobias tom tomás tomáš ulrich ulrike ursula valentina vera verena veronika victor victoria viktor vincent vladimir walter wei werner wilhelm william wolfgang yan yasmin yuki yusuf yves zoe";
+    let first = tokens(name).into_iter().next().unwrap_or_default();
+    GIVEN.split(' ').any(|g| g == first)
 }
 
 /// `MA`, `CA 94305`, `NSW`.

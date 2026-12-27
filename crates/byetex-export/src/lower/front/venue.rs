@@ -36,23 +36,32 @@ pub fn read(front: &mut Front) -> Vec<String> {
             let Some(line) = par(&block) else { continue };
             for line in lines(&line) {
                 let text = plain(&line);
-                if !note(&mut event, &text) {
+                if note(&mut event, &text) {
+                    front.lines.push(squeeze(&text));
+                } else {
                     dropped.push(squeeze(&text));
                 }
             }
         }
     }
     for line in front.unplaced.iter().flat_map(lines) {
-        note(&mut event, &plain(&line));
+        if note(&mut event, &plain(&line)) {
+            front.lines.push(squeeze(&plain(&line)));
+        }
     }
     front.asides.retain(|line| {
         let rights = is_permission(line);
         if rights {
             dropped.push(line.clone());
         }
-        !rights && !note(&mut event, line)
+        let told = !rights && note(&mut event, line);
+        if told {
+            front.lines.push(line.clone());
+        }
+        !rights && !told
     });
     if note(&mut event, &plain(&front.date)) {
+        front.lines.push(squeeze(&plain(&front.date)));
         front.date.clear();
     }
     if event != Event::default() {
@@ -108,6 +117,9 @@ fn note(event: &mut Event, text: &str) -> bool {
         }
         return false;
     }
+    if text.starts_with("Proceedings of ") {
+        return proceedings(event, text);
+    }
     // `EX '25, October 6–8, 2025, Trondheim, Norway`
     let Some((short, rest)) = text.split_once(", ").filter(|(s, _)| is_short(s)) else {
         return false;
@@ -125,6 +137,40 @@ fn note(event: &mut Event, text: &str) -> bool {
     set(&mut event.place, &parts[at + 1..].join(", "));
     let last = parts[at].split(' ').next_back().unwrap_or_default();
     set(&mut event.year, last);
+    true
+}
+
+/// `Proceedings of the 4th Example Conference, Oslo, Norway. PMLR 9, 2025.`
+fn proceedings(event: &mut Event, text: &str) -> bool {
+    let (first, rest) = text.split_once(". ").unwrap_or((text, ""));
+    let year = |p: &&str| p.len() == 4 && p.starts_with("20") && p.parse::<u16>().is_ok();
+    let mut parts = first.split(", ");
+    let name = parts.next().unwrap_or_default();
+    let place: Vec<&str> = parts.filter(|p| !year(p)).collect();
+    let told = first.split(", ").skip(1).find(year);
+    let told = told.or_else(|| rest.split([' ', ',', '.']).find(year));
+    let place = place.join(", ");
+    let known = event.name.is_empty() && event.short.is_empty();
+    // `Proceedings of the Royal Society` is a journal.
+    let meets = name.to_lowercase();
+    let meets = [
+        "conference",
+        "workshop",
+        "symposium",
+        "congress",
+        "meeting",
+        "colloquium",
+    ]
+    .iter()
+    .any(|w| meets.contains(w));
+    if !known || !meets || told.is_none() || !(place.is_empty() || words::is_place(&place)) {
+        return false;
+    }
+    event.name = name.to_string();
+    event.place = place;
+    if let (Some(year), true) = (told, event.year.is_empty()) {
+        event.year = year.to_string();
+    }
     true
 }
 

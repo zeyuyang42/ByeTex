@@ -2,7 +2,7 @@
 
 use crate::ir::{Affiliation, Author, Inline, Inlines};
 use crate::lower::front::words as names;
-use crate::lower::front::words;
+use crate::lower::front::{text, words};
 use crate::write::Writer;
 
 /// Without colours, and without bold type around everything: how titles look
@@ -1050,11 +1050,25 @@ pub fn history(w: &mut Writer) -> String {
 pub fn old_text(w: &mut Writer, printed: &str) -> String {
     let front = &w.paper.front;
     let mut lines = front.asides.clone();
+    let there: std::collections::HashSet<String> = text::tokens(printed).into_iter().collect();
+    // `\acmConference` and the like print a year of four digits and more.
+    let shows = |w: &mut Writer, line: &str| {
+        let words = text::tokens(&w.text(line));
+        words.iter().all(|t| there.contains(t))
+    };
+    // One line is told as a whole, or not at all.
+    for line in &front.lines {
+        if !shows(w, line) {
+            lines.retain(|l| !line.contains(l.as_str()));
+            lines.push(line.clone());
+        }
+    }
+    let told = |lines: &[String], part: &str| lines.iter().any(|l| l.contains(part));
     if printed.contains("\\acmSubmissionID{") {
         lines.retain(|l| words::submission(l).is_none());
     }
     for step in &front.history {
-        if !printed.contains(&w.text(&step.date)) {
+        if !printed.contains(&w.text(&step.date)) && !told(&lines, &step.date) {
             lines.push(format!("{} {}", step.word, step.date));
         }
     }
@@ -1070,17 +1084,38 @@ pub fn old_text(w: &mut Writer, printed: &str) -> String {
         lines.push(text_of(&front.date));
     }
     if let Some(event) = &front.event {
-        let mut missing = |t: &&String| !t.is_empty() && !printed.contains(&w.text(t));
+        let before = lines.clone();
+        let mut missing =
+            |t: &&String| !t.is_empty() && !printed.contains(&w.text(t)) && !told(&before, t);
         let place = [&event.name, &event.short, &event.date, &event.place];
-        let place: Vec<&str> = place
-            .into_iter()
-            .filter(&mut missing)
-            .map(String::as_str)
-            .collect();
+        let left: Vec<&String> = place.into_iter().filter(&mut missing).collect();
+        // Half a line would be hard to read, unless the page's own is told.
+        let place = match left.is_empty() || told(&before, &event.date) {
+            true => left,
+            false => place.into_iter().filter(|p| !p.is_empty()).collect(),
+        };
+        let mut place: Vec<&str> = place.into_iter().map(String::as_str).collect();
+        place.dedup();
+        let year = event.year.as_str();
+        if let Some(at) = place.iter().position(|p| *p == event.date) {
+            if !year.is_empty() && !event.date.contains(year) {
+                place.insert(at + 1, year);
+            }
+        }
         lines.extend(Some(place.join(", ")).filter(|p| !p.is_empty()));
         for (word, number) in [("DOI", &event.doi), ("ISBN", &event.isbn)] {
             if missing(&number) {
                 lines.push(format!("{word} {number}"));
+            }
+        }
+    }
+    // ACM has given up `\streetaddress`.
+    for a in &front.affiliations {
+        let street = a.city.as_deref().and_then(|c| c.split_once(", "));
+        let streets = a.address.as_deref().into_iter().chain(street.map(|s| s.1));
+        for street in streets.map(|s| s.replace('\n', " ")) {
+            if !shows(w, &street) && !lines.contains(&street) {
+                lines.push(street);
             }
         }
     }

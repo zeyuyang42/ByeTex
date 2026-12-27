@@ -773,7 +773,7 @@ Text."#);
     assert!(tex("mnras").contains("\\date{Accepted 14 August 2025. Received 3 June 2025}"));
     let out = byetex_export::write::write(&p, find("lncs").unwrap());
     for line in [
-        "\n% From the original title page: Received 3 June 2025\n",
+        "\n% From the original title page: (Received 3 June 2025; accepted 14 August 2025)\n",
         "\n% From the original title page: Doctoral thesis, extended chapter\n",
     ] {
         assert!(out.tex.contains(line), "{}", out.tex);
@@ -940,10 +940,8 @@ fn comments_keep_the_papers_own_words() {
     let p = one("#set document(title: [Ein Titel])\n#set text(lang: \"de\")\n#title()\n\nAnn Lee\n\n\
          ORIGINALARBEIT #h(1fr) Eingegangen: 3. Februar 2025\n\n*Zusammenfassung.* Kurz gesagt.\n\n= Eins\nText.");
     let tex = byetex_export::write::write(&p, find("lncs").unwrap()).tex;
-    for line in ["ORIGINALARBEIT", "Eingegangen 3. Februar 2025"] {
-        let line = format!("% From the original title page: {line}\n");
-        assert!(tex.contains(&line), "{line}{tex}");
-    }
+    let line = "% From the original title page: ORIGINALARBEIT Eingegangen: 3. Februar 2025\n";
+    assert!(tex.contains(line), "{tex}");
 }
 
 /// The addresses of one author.
@@ -1289,7 +1287,7 @@ fn a_doi_without_a_place_is_told() {
     );
     let tex = byetex_export::write::write(&p, find("ieee").unwrap());
     assert!(
-        format!("{tex:?}").contains("original title page: DOI 10.5555/toast.2026.8"),
+        format!("{tex:?}").contains("original title page: DOI: 10.5555/toast.2026.8"),
         "{tex:?}"
     );
 }
@@ -2372,4 +2370,164 @@ fn what_is_said_of_all_authors_is_no_note_on_the_last() {
         "{:?}",
         p.front.asides
     );
+}
+
+#[test]
+fn a_note_that_can_only_be_a_place() {
+    let p = one(&format!(
+        "{TOP}Ann Bee#footnote[Kestrel & Daughters], Cid Dee#footnote[Nordlys, Bodø]{BELOW}"
+    ));
+    assert_eq!(homes(&p, 0), ["Kestrel & Daughters"]);
+    assert_eq!(homes(&p, 1), ["Nordlys, Bodø"]);
+    assert!(p.front.authors.iter().all(|a| a.note.is_none()));
+    // What a note says of somebody stays one.
+    let p = one(&format!("{TOP}Ann Bee#footnote[Lead Contact], Cid Dee#footnote[Deceased] \\\nNorth College, Oslo{BELOW}"));
+    assert_eq!(homes(&p, 0), ["North College, Oslo"]);
+}
+
+#[test]
+fn symbols_that_lead_to_places_nobody_knows() {
+    let p = one(&format!("{TOP}Ann Bee#super[†], Cid Dee#super[‡]\n\n#super[†] Kestrel & Daughters, Pine Hollow \\\n#super[‡] Nordlys, Bodø{BELOW}"));
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+    assert_eq!(homes(&p, 0), ["Kestrel & Daughters, Pine Hollow"]);
+    assert_eq!(homes(&p, 1), ["Nordlys, Bodø"]);
+}
+
+#[test]
+fn a_person_whose_name_is_a_word_for_faculty() {
+    let p = one(&format!(
+        "{TOP}#align(center)[Bui Van Khoa \\\nIndependent, Porto \\\nkhoa\\@x.org]{BELOW}"
+    ));
+    assert_eq!(names(&p.front), ["Bui Van Khoa"]);
+    assert_eq!(homes(&p, 0), ["Independent, Porto"]);
+}
+
+#[test]
+fn rows_whose_places_nobody_knows() {
+    for by in ["|", "–", "·"] {
+        let p = one(&format!("{TOP}#align(center)[Osric Vale {by} Red Kite \\\nXimena Ibarra {by} Pine Hollow Mill \\\nZofia Wrzos {by} Red Kite]{BELOW}"));
+        assert_eq!(
+            names(&p.front),
+            ["Osric Vale", "Ximena Ibarra", "Zofia Wrzos"],
+            "{by}"
+        );
+        assert_eq!(homes(&p, 1), ["Pine Hollow Mill"], "{by}");
+    }
+}
+
+#[test]
+fn two_ways_to_read_the_authors_are_told() {
+    let p = one(&format!(
+        "{TOP}#align(center)[Osric Vale \\\nTidal Studies \\\nMoor Edge Hall]{BELOW}"
+    ));
+    assert!(
+        p.warnings.iter().any(|w| w.contains("read in two ways")),
+        "{:?} {:?}",
+        names(&p.front),
+        p.warnings
+    );
+}
+
+#[test]
+fn a_line_of_the_old_layout_is_told_as_it_stood() {
+    let page = |line: &str| {
+        one(&format!(
+            "{TOP}Ann Bee \\\nNorth College, Oslo, Norway\n\n{line}{BELOW}"
+        ))
+    };
+    let tex = |line: &str, journal: &str| {
+        byetex_export::write::write(&page(line), find(journal).unwrap()).tex
+    };
+    let told = |line: &str| format!("% From the original title page: {line}\n");
+    let line = "Accepted 2025 March 3. Received 2025 February 21; in original form 2024 October 8";
+    for journal in ["ieee", "acm", "lncs", "elsevier", "prl"] {
+        assert!(tex(line, journal).contains(&told(line)), "{journal}");
+    }
+    // ACM's class says `Received`, but not `Recibido`.
+    let line = "Received 3 June 2025";
+    assert!(!tex(line, "acm").contains(&told(line)));
+    assert!(tex(line, "lncs").contains(&told(line)));
+    let line = "Recibido: 11 de marzo de 2024";
+    assert!(tex(line, "acm").contains(&told(line)));
+    assert!(tex(line, "acm").contains("\\received{11 de marzo de 2024}"));
+}
+
+#[test]
+fn the_issue_of_a_journal_is_no_mark() {
+    let p = one(
+        "#text(8pt)[Rev. Paraguas 14(2), 2025, pp. 101--118]\n\n#text(15pt)[*A Fine Title*]\n\n\
+         Ann Bee (1), Cid Dee (2)\n\n(1) North College, Oslo, Norway \\\n(2) South College, Bergen, Norway\n\n\
+         *Abstract.* We show something short here.\n\n= One\nText.",
+    );
+    let tex = byetex_export::write::write(&p, find("lncs").unwrap()).tex;
+    assert!(tex.contains("Rev. Paraguas 14(2), 2025"), "{tex}");
+    assert_eq!(p.front.affiliations.len(), 2, "{tex}");
+}
+
+#[test]
+fn proceedings_name_the_conference() {
+    let p = one(&format!(
+        "{TOP}Ann Bee \\\nNorth College, Oslo, Norway\n\n\
+         Proceedings of the Workshop Series on Naps, 2025. Copyright 2025 by the author(s).{BELOW}"
+    ));
+    let tex = |journal: &str| byetex_export::write::write(&p, find(journal).unwrap()).tex;
+    let line = "% From the original title page: Proceedings of the Workshop Series on Naps, 2025. \
+                Copyright 2025 by the author(s).\n";
+    for journal in ["ieee", "acm", "acm-sigconf"] {
+        assert!(tex(journal).contains(line), "{journal}: {}", tex(journal));
+    }
+    let own = tex("acm-sigconf");
+    assert!(own.contains("{the Workshop Series on Naps}"), "{own}");
+    assert!(own.contains("\\acmYear{2025}"), "{own}");
+    assert!(!tex("acm").contains("\\acmConference"));
+    let p = one(&format!(
+        "{TOP}Ann Bee \\\nNorth College, Oslo, Norway\n\nProceedings of the Quiet Society, 2025{BELOW}"
+    ));
+    assert_eq!(p.front.event, None);
+}
+
+#[test]
+fn small_things_of_title_pages_in_other_words() {
+    // The mark of the note stands in the names, the note below the abstract.
+    let p = one(
+        "#text(14pt)[*A Fine Title*]\n\nAnn Ferrante#super[a,∗], Cid Dee#super[b]\n\n\
+         #super[a] North College, Oslo, Norway \\\n#super[b] South College, Bergen, Norway\n\n\
+         #pad(x: 1cm)[We show something short here, and we say it in two lines so that it is read as an abstract of the paper.]\n\n\
+         #footnote(numbering: _ => \"∗\")[Corresponding author: ferrante\\@north.example]\n\n= One\nText.",
+    );
+    assert!(p.front.authors[0].corresponding, "{:?}", p.front);
+    assert_eq!(
+        p.front.authors[0].email.as_deref(),
+        Some("ferrante@north.example")
+    );
+    // `dan` is Indonesian for `and`, also in bold between commas.
+    let p = one(&format!(
+        "{TOP}*Suryaningrat*#super[1]*, Ni Luh Puspawati*#super[2]*, dan Maria Uskono*#super[1]\n\n\
+         #super[1] North College, Oslo, Norway \\\n#super[2] South College, Bergen, Norway{BELOW}"
+    ));
+    assert_eq!(
+        names(&p.front),
+        ["Suryaningrat", "Ni Luh Puspawati", "Maria Uskono"]
+    );
+    // The address of all organisers
+    let p = one(&format!(
+        "{TOP}Ann Bee#super[1], Cid Dee#super[2]\n\n#super[1]North College, Oslo, Norway \\\n\
+         #super[2]South College, Bergen, Norway\n\nlists-organisers\\@lists.example.org{BELOW}"
+    ));
+    assert!(p.front.authors.iter().all(|a| a.email.is_none()));
+    assert_eq!(p.front.thanks.len(), 1, "{:?}", p.front);
+    // Dashes around a subtitle
+    let p = one(&format!(
+        "#align(center)[#text(17pt)[駅のベンチに人はどう座るか]\n\n#text(12pt)[― 三つの地方駅における観察 ―]\n\n\
+         瀬戸口 みなみ \\\n青葉浜大学]{BELOW}"
+    ));
+    assert_eq!(words(&p.front.subtitle), "三つの地方駅における観察");
+}
+
+#[test]
+fn small_words_stand_inside_the_name_of_a_place() {
+    let p = one(&format!(
+        "{TOP}Ann Bee#footnote[Bre og Vann], Cid Dee#footnote[Tide & Timber Ltd., Cromarty]{BELOW}"
+    ));
+    assert_eq!(houses(&p.front, 0), ["Bre og Vann"], "{:?}", p.front);
 }

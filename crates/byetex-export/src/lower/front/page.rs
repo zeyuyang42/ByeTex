@@ -159,8 +159,14 @@ impl Lines {
                 }
                 let lines = text::split(body, &|_| false, true).into_iter();
                 let lines = lines.flat_map(|l| hanging(&l).unwrap_or(vec![l]));
-                for line in lines.flat_map(|l| by_size(l, runs)).flat_map(labelled) {
-                    if let Some(parts) = person_row(&line) {
+                let lines: Vec<Inlines> = lines
+                    .flat_map(|l| by_size(l, runs))
+                    .flat_map(labelled)
+                    .collect();
+                // Where one is such a row, those beside it are.
+                let sure = lines.iter().any(|l| person_row(l, false).is_some());
+                for line in lines {
+                    if let Some(parts) = person_row(&line, sure) {
                         let outer = self.cell;
                         self.next_cell += 1;
                         self.par += 1;
@@ -232,6 +238,25 @@ impl Lines {
                     }
                 }
                 self.cell = None;
+            }
+            // `/ Keywords: bells, wages`
+            Block::Terms(items) if items.iter().all(|(w, _)| words::lead(&plain(w)).is_some()) => {
+                for (word, body) in items {
+                    let word = plain(word).trim().to_string();
+                    let head = Inline::Strong(vec![Inline::Text(word.clone())]);
+                    let mut rest = body.iter();
+                    let mut line = vec![head, Inline::Text(": ".into())];
+                    let first = body.first();
+                    if let Some(Block::Par(text)) = first {
+                        line.extend(text.iter().cloned());
+                        rest.next();
+                    }
+                    self.par += 1;
+                    self.line(line, None, top, from_body, centered, runs);
+                    for block in rest {
+                        self.block(block, top, from_body, centered, runs);
+                    }
+                }
             }
             Block::Terms(items) => {
                 let lines: Option<Vec<_>> = items
@@ -517,7 +542,22 @@ fn people_cells(table: &ir::Table) -> Option<Vec<Vec<Inlines>>> {
         return Some(rows.iter().map(|r| r.concat()).collect());
     }
     // Everything about a person in one cell.
-    if cells().all(|c| person(c) && address(c, 1)) {
+    let lodged = cells().filter(|c| address(c, 1)).count();
+    let full = |c: &Vec<Inlines>| c.first().is_some_and(|l| plain(l).trim().contains(' '));
+    if (lodged * 2 >= cells().count() || lodged > 0 && cells().all(full))
+        && cells().all(|c| person(c) && (address(c, 1) || lodged > 0 && c.len() > 1))
+    {
+        return Some(cells().cloned().collect());
+    }
+    // `Ann Bee \\ Red Kite` in every cell, all alike and without a number
+    let height = cells().map(Vec::len).max().unwrap_or(0);
+    let ends: Vec<String> = cells().filter_map(|c| c.last()).map(|l| plain(l)).collect();
+    let twice = (1..ends.len()).any(|at| ends[..at].contains(&ends[at]));
+    let alike = height > 1 && cells().all(|c| c.len() == height || twice && c.len() > 1);
+    // `Mill, Otter SO21 2EB` is no measure.
+    let word = |l: &String| !l.contains(|c: char| c.is_ascii_digit()) || l.contains(", ");
+    let worded = || cells().flatten().map(|l| plain(l)).all(|l| word(&l));
+    if alike && worded() && cells().all(|c| person(c) && full(c)) {
         return Some(cells().cloned().collect());
     }
     let first_row = rows.first()?;
@@ -839,7 +879,7 @@ pub fn split_leads(line: Inlines) -> Vec<Inlines> {
 }
 
 /// `Ann Bee · North College · ann@x.org`: somebody and all about him.
-fn person_row(line: &Inlines) -> Option<Vec<Inlines>> {
+fn person_row(line: &Inlines, sure: bool) -> Option<Vec<Inlines>> {
     const MARKS: &[char] = &['·', '|', '•'];
     const DASHES: &[char] = &['–', '—'];
     let all = plain(line);
@@ -861,8 +901,10 @@ fn person_row(line: &Inlines) -> Option<Vec<Inlines>> {
     let about = rest
         .iter()
         .map(|p| plain(p))
-        .any(|t| words::is_place(&t) || t.contains('@'));
+        .any(|t| words::is_place(&t) || words::is_firm(&t) || t.contains('@'));
     let short = parts.iter().all(|p| tokens(&plain(p)).len() <= 16);
+    let full = || plain(first).trim().contains(' ');
+    let about = about || sure && !rest.is_empty() && full();
     (named && about && short).then_some(parts)
 }
 

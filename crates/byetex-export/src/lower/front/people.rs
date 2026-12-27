@@ -13,7 +13,7 @@ pub struct Person {
 }
 
 /// The authors and affiliations collected so far.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct People {
     pub persons: Vec<Person>,
     pub affiliations: Vec<Affiliation>,
@@ -499,16 +499,15 @@ pub fn bracketed(line: &str) -> Option<Vec<(String, String)>> {
     while !rest.is_empty() {
         let (name, more) = rest.split_once(" (")?;
         let (place, more) = more.split_once(')')?;
-        let name = name.trim_start_matches([',', ';', '&', ' ']);
+        let name = name.trim_start_matches([',', ';', '&', ' ', '|', '·', '•', '/']);
         let name = name.strip_prefix("and ").unwrap_or(name).trim();
         // `Ann Bee, Cid Dee (North College)`
         let all = name.replace(" and ", ", ").replace(" & ", ", ");
         let all: Vec<&str> = all.split(", ").filter(|n| !n.is_empty()).collect();
         let full = |n: &&str| words::is_name(n) && n.contains(' ');
         // `Ann Bee (ann@x.org)`: a person as others write her.
-        if place.contains('@') && !words::is_place(&words::emails(place).1)
-            || !(words::is_name(name) || all.len() > 1 && all.iter().all(full))
-        {
+        let only = |p: &str| p.contains('@') && only_filler(&words::emails(p).1);
+        if only(place) || !(words::is_name(name) || all.len() > 1 && all.iter().all(full)) {
             return None;
         }
         let several = all.len() > 1 && all.iter().all(full);
@@ -526,9 +525,9 @@ pub fn bracketed(line: &str) -> Option<Vec<(String, String)>> {
     {
         return Some(out);
     }
-    let place = |p: &String| words::is_place(p) || p.contains(", ");
-    (out.iter().any(|(_, p)| words::is_place(p)) && out.iter().all(|(_, p)| place(p)))
-        .then_some(out)
+    let sure = |p: &String| words::is_place(p) || words::is_firm(p);
+    let place = |p: &String| sure(p) || p.contains(", ");
+    (out.iter().any(|(_, p)| sure(p)) && out.iter().all(|(_, p)| place(p))).then_some(out)
 }
 
 /// Reads names and places in running text: `By A. Bee of the Old Museum and
@@ -731,6 +730,15 @@ pub fn describe(a: &Affiliation) -> String {
 }
 
 /// How well an address fits a name.
+/// How well what stands before the `@` fits a name, from 0 to 1.
+pub fn fits_mail(name: &str, local: &str) -> f64 {
+    match name_score(name, local) {
+        0 => 0.0,
+        s if s >= 10 => 1.0,
+        _ => 0.6,
+    }
+}
+
 fn name_score(name: &str, local: &str) -> usize {
     if let Some(score) = by_consonants(name, local) {
         return score;
@@ -943,6 +951,17 @@ fn in_brackets(text: &str) -> String {
 
 const SCRIPTS: &str = "⁰0¹1²2³3⁴4⁵5⁶6⁷7⁸8⁹9ᵃaᵇbᶜcᵈdᵉeᶠfᵍg";
 
+/// `²` is 2.
+pub fn small_digit(c: char) -> Option<char> {
+    let mut all = SCRIPTS.chars();
+    while let (Some(small), Some(large)) = (all.next(), all.next()) {
+        if small == c {
+            return large.is_ascii_digit().then_some(large);
+        }
+    }
+    None
+}
+
 /// The plain digit or letter of a Unicode superscript.
 pub fn unscript(c: char) -> Option<char> {
     let mut chars = SCRIPTS.chars();
@@ -970,6 +989,16 @@ fn is_and(text: &str) -> bool {
             | "och"
             | "en"
             | "with"
+            | "dan"
+            | "és"
+            | "ve"
+            | "ja"
+            | "și"
+            | "и"
+            | "та"
+            | "và"
+            | "και"
+            | "eta"
             | "&"
     )
 }
@@ -1134,6 +1163,10 @@ fn listed(body: &[Inline]) -> Vec<Person> {
             if let Some(last) = out.last_mut() {
                 last.author.name.push_str(&format!(", {text}"));
                 last.marks.append(&mut current.marks);
+                let (old, new) = (&mut last.author, &mut current.author);
+                old.note = old.note.take().or(new.note.take());
+                old.email = old.email.take().or(new.email.take());
+                old.orcid = old.orcid.take().or(new.orcid.take());
             }
         } else if !text.is_empty() {
             let mut person = std::mem::take(current);
@@ -1162,9 +1195,24 @@ fn listed(body: &[Inline]) -> Vec<Person> {
             }
         }
     }
-    for piece in pieces {
+    let mut pieces = pieces.into_iter().peekable();
+    while let Some(piece) = pieces.next() {
         match piece {
-            Piece::Text(t) => {
+            // `Ann Bee¹ Email: ann@x.org`
+            Piece::Text(t)
+                if matches!(pieces.peek(), Some(Piece::Email(_)))
+                    && words::head_prefix(&t).is_some_and(|(what, at)| {
+                        what == words::Head::Contact && t[at..].trim().is_empty()
+                    }) => {}
+            Piece::Text(mut t) => {
+                // `Ann Bee Email: ann@x.org`
+                if matches!(pieces.peek(), Some(Piece::Email(_))) {
+                    let end = t.trim_end_matches([':', ' ']).len();
+                    let word = t[..end].rsplit(' ').next().unwrap_or_default();
+                    if end < t.len() && words::head(word) == Some(words::Head::Contact) {
+                        t.truncate(end - word.len());
+                    }
+                }
                 // `Jane Doe¹ Ravi Menon²`: a mark ends a name, too.
                 if !current.marks.is_empty()
                     && !name.trim().is_empty()
@@ -1364,6 +1412,7 @@ fn cut_text(text: &str, out: &mut Vec<Piece>) {
     }
     for word in [
         "y", "e", "og", "och", "en", "a", "i", "és", "ja", "ve", "și", "и", "і", "та", "И", "Y",
+        "dan", "và", "και", "eta", "dhe", "ir", "un",
     ] {
         // These also stand inside names, as in `Ortega y Gasset`.
         let at = format!(" {word} ");
@@ -1568,7 +1617,10 @@ pub fn read_note(person: &mut Person, people_affiliations: &mut Vec<(Affiliation
         if let Some((post, _)) = post {
             left.push(post.to_string());
         }
-        if words::is_place(sentence)
+        let lodged = words::is_place(sentence)
+            || words::is_firm(sentence)
+            || person.author.email.is_some() && words::is_address(sentence);
+        if lodged
             && !words::is_status(sentence)
             && sentence.split_whitespace().count() <= 16
             && !is_sentence(sentence)

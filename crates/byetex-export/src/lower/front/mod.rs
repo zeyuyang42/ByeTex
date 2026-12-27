@@ -6,6 +6,7 @@
 //! body; what the template printed around it is the class's job; the rest
 //! stays, as [`ir::Front::unplaced`].
 
+mod block;
 pub mod call;
 mod data;
 pub mod layout;
@@ -283,6 +284,10 @@ pub fn resolve(
     }
     if titled && !by_template && front.authors.is_empty() {
         ctx.warn("The title page names no authors; please add them.");
+    } else if reading.doubt {
+        ctx.warn(
+            "The names and addresses on the title page can be read in two ways; please check them.",
+        );
     }
     if front.title.is_empty() {
         ctx.warn("No title was found; please fill in \\title and check the authors.");
@@ -705,10 +710,30 @@ fn contacts(front: &mut ir::Front, items: &mut [Item]) {
             .and_then(|line| page::contact(&line.body))
             .is_some_and(|mails| contact(front, mails));
     }
+    // `Corresponding author: ann@x.org` in a note whose mark leads nowhere
+    let notes = std::mem::take(&mut front.thanks);
+    for note in notes {
+        let says = words::says_corresponding(&plain(&note));
+        let fits = |m: &Vec<String>| {
+            let local = m.first().and_then(|m| m.split('@').next());
+            let local = local.filter(|_| says && m.len() == 1);
+            let mut names = front.authors.iter().map(|a| &a.name);
+            local.is_some_and(|l| names.any(|n| people::fits_mail(n, l) > 0.6))
+        };
+        let mails = page::contact(&note).filter(fits);
+        if !mails.is_some_and(|m| contact(front, m)) {
+            front.thanks.push(note);
+        }
+    }
     let lines = std::mem::take(&mut front.unplaced);
     for line in lines {
-        let known = page::contact(&line).is_some_and(|mails| contact(front, mails));
-        if !known {
+        let found = page::contact(&line);
+        // The address of a group belongs to none of its members.
+        let group = found.as_ref().is_some_and(|m| m.len() == 1) && front.authors.len() > 1;
+        let known = found.is_some_and(|mails| contact(front, mails));
+        if !known && group {
+            front.thanks.push(line);
+        } else if !known {
             front.unplaced.push(line);
         }
     }
@@ -761,6 +786,15 @@ fn fall_back(front: &mut ir::Front, info: &DocumentInfo, known: &Known) {
 /// Printed addresses that found nobody are told, whatever happened to their
 /// lines.
 fn homeless_mails(front: &mut ir::Front, items: &[Item]) {
+    // `The author can be reached at ann@x.org` among the thanks
+    if let [author] = front.authors.as_mut_slice() {
+        let says = |l: &&Inlines| plain(l).to_lowercase().contains("author");
+        let told = front.thanks.iter().filter(says);
+        let mut mails = told.flat_map(|l| words::emails(&plain(l)).0);
+        if let (None, Some(mail), None) = (&author.email, mails.next(), mails.next()) {
+            author.email = Some(mail);
+        }
+    }
     let mut known: Vec<String> = front.asides.clone();
     known.extend(front.unplaced.iter().chain(&front.thanks).map(|l| plain(l)));
     for author in &front.authors {
@@ -862,6 +896,12 @@ fn settle(front: &mut ir::Front) {
         let subtitle = std::mem::take(&mut front.subtitle);
         text::one_line(text::unstyled(uncolored(subtitle)))
     };
+    // `― In Two Parts ―`
+    let dashes = ['—', '–', '―'];
+    let line = plain(&front.subtitle);
+    if line.trim().starts_with(dashes) && line.trim().ends_with(dashes) {
+        front.subtitle = text::trim(std::mem::take(&mut front.subtitle), &dashes);
+    }
     // A line below the title that turned out to be the subtitle.
     let above = [text::words(&front.title), text::words(&front.subtitle)];
     front.thanks.retain(|note| {
@@ -1266,9 +1306,14 @@ fn leftovers(
                     .skip(1)
                     .all(|l| words::history(&squeeze(&plain(&l.body))).is_some());
             if dates {
+                let from = front.lines.len();
                 for line in lines().skip(1) {
                     old_text(front, &line.body);
                 }
+                // As it stood there
+                let whole = lines().map(|l| squeeze(&plain(&l.body)));
+                front.lines.truncate(from);
+                front.lines.push(whole.collect::<Vec<_>>().join(" "));
                 continue;
             }
             // `ACM Reference Format:` tells how the old layout wants to be
@@ -1727,6 +1772,9 @@ fn old_text(front: &mut ir::Front, line: &Inlines) -> bool {
             if !front.history.contains(&step) {
                 front.history.push(step);
             }
+        }
+        if !front.lines.contains(&line) {
+            front.lines.push(line);
         }
         return true;
     }

@@ -3,6 +3,7 @@
 
 use std::ops::Range;
 
+use super::block;
 use super::data;
 use super::layout::{Layout, Spot};
 use super::page::{self, contact, lead, line_mails, Item, What};
@@ -38,6 +39,8 @@ pub struct Reading {
     /// Where the paper's running text begins; nothing below is part of the
     /// title page.
     pub start: usize,
+    /// The author block can be read in two ways.
+    pub doubt: bool,
     /// The title in the language of a second abstract.
     pub other_title: Inlines,
     /// The marks behind each name; what they lead to may stand below the text.
@@ -174,6 +177,20 @@ pub fn tidy(items: &mut Vec<Item>) {
             && words::is_name(&items[at].text())
             && next.is_some_and(|n| words::is_place(&n.text()) || n.text().contains('@'))
     };
+    // The same place under two names.
+    let lodges = |at: usize, o: usize| {
+        let named = |i: &Item| {
+            let text = i.text();
+            words::is_name(&text) && text.trim().contains(' ') || text.contains('@')
+        };
+        for up in 1..=at.min(o).min(6) {
+            let (a, b) = (&items[at - up], &items[o - up]);
+            if texts[at - up] != texts[o - up] {
+                return named(a) && named(b);
+            }
+        }
+        false
+    };
     let again = |at: usize| {
         texts[at].chars().count() >= 12
             && !owns(at)
@@ -182,6 +199,7 @@ pub fn tidy(items: &mut Vec<Item>) {
                 let more = size(&items[o]) - size(&items[at]);
                 o != at
                     && !apart(&items[o], &items[at])
+                    && !(more.abs() < 0.05 && lodges(at, o))
                     && texts[o] == texts[at]
                     && (more > 0.05 || more > -0.05 && o < at)
             })
@@ -259,6 +277,238 @@ fn beside_marks(items: &mut Vec<Item>) {
     }
 }
 
+/// `(1)` or `[a]` behind a name and before a place are marks, as if they
+/// were raised.
+fn raise_marks(items: &mut [Item]) {
+    let end = items
+        .iter()
+        .position(|i| i.line().is_some_and(|l| lead(l).is_some()));
+    let end = end.unwrap_or(items.len()).min(60);
+    let mut behind = Vec::new();
+    let mut before = Vec::new();
+    for item in &items[..end] {
+        let text = item.text();
+        let mut leads = false;
+        for (at, len, marks) in brackets(&text) {
+            let above = text[..at].trim_end().chars().last();
+            let next = text[at + len..].trim_start().chars().next();
+            let letter = |c: Option<char>| c.is_some_and(|c| c.is_alphabetic() || c == '.');
+            // `(1) North College   (2) South College`
+            leads |= above.is_none();
+            let to = if leads && letter(next) {
+                &mut before
+            } else if letter(above) {
+                &mut behind
+            } else {
+                continue;
+            };
+            to.extend(marks);
+        }
+    }
+    // Everything that stands behind a name leads somewhere.
+    if behind.is_empty() || !behind.iter().all(|m| before.contains(m)) {
+        return;
+    }
+    for item in &mut items[..end] {
+        if let What::Line(line) = &mut item.what {
+            line.body = raised(std::mem::take(&mut line.body));
+        }
+    }
+}
+
+/// `†` and `‡` behind names, and below them two places: numbers say the same,
+/// and nobody takes them for a remark.
+fn number_marks(items: &mut [Item]) {
+    let end = items
+        .iter()
+        .position(|i| i.line().is_some_and(|l| lead(l).is_some()));
+    let end = end.unwrap_or(items.len()).min(60);
+    let sign = |c: char| people::is_symbol_char(c) && !matches!(c, '#' | '✉' | '●' | '○');
+    let mut behind: Vec<char> = Vec::new();
+    let mut before: Vec<(char, String)> = Vec::new();
+    for item in &items[..end] {
+        let text = item.line().map(|l| plain(&l.body)).unwrap_or_default();
+        let text = text.trim();
+        if text.starts_with(sign) {
+            let mut mark = None;
+            for part in text.split_inclusive(sign) {
+                let last = part.chars().last().filter(|c| sign(*c));
+                let said = part.trim_end_matches(sign);
+                if let (Some(m), false) = (mark, said.trim().is_empty()) {
+                    before.push((m, squeeze(said)));
+                }
+                mark = last;
+            }
+            if let Some((_, rest)) = before.last_mut() {
+                *rest = rest.trim_matches([' ', ';', ',']).to_string();
+            }
+            continue;
+        }
+        let chars: Vec<char> = text.chars().collect();
+        for (at, c) in chars.iter().enumerate().skip(1).filter(|(_, c)| sign(**c)) {
+            let own = chars[..at].iter().rev().find(|c| !sign(**c) && **c != ',');
+            if own.is_some_and(|c| c.is_alphabetic() || *c == '.') {
+                behind.push(*c);
+            }
+        }
+        // The page counts already.
+        let numbered = |p: &people::Person| p.marks.iter().any(|m| !people::is_symbol(m));
+        // `3 May 2026`
+        if text.starts_with(|c: char| c.is_ascii_digit()) {
+            continue;
+        }
+        if item
+            .line()
+            .is_some_and(|l| people::persons(&l.body).iter().any(numbered))
+        {
+            return;
+        }
+    }
+    let trimmed = |said: &String| said.trim_matches([' ', ';', ',']).to_string();
+    let sure = before
+        .iter()
+        .any(|(_, said)| words::is_lodging(&trimmed(said)));
+    let lodging = |said: &String| {
+        let said = trimmed(said);
+        words::is_lodging(&said) || sure && words::is_one_name(&said)
+    };
+    let mut marks: Vec<char> = Vec::new();
+    for (mark, said) in &before {
+        if lodging(said) && behind.contains(mark) && !marks.contains(mark) {
+            marks.push(*mark);
+        }
+    }
+    let twice = |m: &char| before.iter().filter(|(b, _)| b == m).count() > 1;
+    // `Ann Bee†, Cid Dee†` and `† Red Kite`
+    let common = before.len() == 1 && behind.len() > 1 && behind.iter().all(|m| marks.contains(m));
+    // `Ann Bee†` and `† Fraud Desk, Oslo, Norway`
+    let only = before.len() == 1
+        && behind.len() == 1
+        && before.iter().all(|(_, said)| {
+            words::is_place(said) || words::is_firm(said) || tags::ends_in_country(said)
+        });
+    if marks.len() < 2 && !(common || only && marks == behind) || marks.iter().any(twice) {
+        return;
+    }
+    let number = |c: char| marks.iter().position(|m| *m == c).map(|at| at + 1);
+    for item in &mut items[..end] {
+        if let What::Line(line) = &mut item.what {
+            line.body = numbered(std::mem::take(&mut line.body), &number);
+        }
+    }
+}
+
+fn numbered(body: Inlines, number: &dyn Fn(char) -> Option<usize>) -> Inlines {
+    let mut out = Inlines::new();
+    for inline in body {
+        match inline {
+            Inline::Text(t) => {
+                let mut text = String::new();
+                for c in t.chars() {
+                    let Some(n) = number(c) else {
+                        text.push(c);
+                        continue;
+                    };
+                    if !text.is_empty() {
+                        out.push(Inline::Text(std::mem::take(&mut text)));
+                    }
+                    out.push(Inline::Super(vec![Inline::Text(n.to_string())]));
+                }
+                if !text.is_empty() {
+                    out.push(Inline::Text(text));
+                }
+            }
+            Inline::Super(b) => {
+                let sign = |c: char| number(c).map_or(c.to_string(), |n| n.to_string());
+                let text = |i: &Inline| matches!(i, Inline::Text(_));
+                let b = if b.iter().all(text) && b.iter().any(|_| true) {
+                    let whole: Vec<String> = plain(&b).chars().map(sign).collect();
+                    let comma = plain(&b).chars().filter(|c| number(*c).is_some()).count() > 1
+                        && !plain(&b).contains(',');
+                    let gap = if comma { "," } else { "" };
+                    vec![Inline::Text(whole.join(gap))]
+                } else {
+                    b
+                };
+                out.push(Inline::Super(b));
+            }
+            Inline::Strong(b) => out.push(Inline::Strong(numbered(b, number))),
+            Inline::Emph(b) => out.push(Inline::Emph(numbered(b, number))),
+            Inline::SmallCaps(b) => out.push(Inline::SmallCaps(numbered(b, number))),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Where `(1, 2)` stands in the text, and what is in it.
+fn brackets(text: &str) -> Vec<(usize, usize, Vec<String>)> {
+    let mut out = Vec::new();
+    for (at, open) in text.match_indices(['(', '[']) {
+        let close = if open == "(" { ')' } else { ']' };
+        let Some(len) = text[at..].find(close).filter(|&len| len <= 14) else {
+            continue;
+        };
+        let marks: Vec<String> = text[at + 1..at + len]
+            .split([',', ' '])
+            .filter(|m| !m.is_empty())
+            .map(str::to_string)
+            .collect();
+        let mark = |m: &String| {
+            m.len() <= 2 && m.chars().all(|c| c.is_ascii_digit())
+                || m.len() == 1 && m.chars().all(|c| c.is_ascii_lowercase())
+        };
+        // `Vol. 14(2), 2025`
+        let issue = text[..at].ends_with(|c: char| c.is_ascii_digit());
+        if !issue && !marks.is_empty() && marks.iter().all(mark) {
+            out.push((at, len + 1, marks));
+        }
+    }
+    // `Ann Bee¹`, `Ann Bee¹²`
+    let sign = |c: char| people::small_digit(c);
+    let mut from = 0;
+    while let Some(at) = text[from..].find(|c| sign(c).is_some()).map(|at| from + at) {
+        let run = text[at..].char_indices();
+        let len = run
+            .take_while(|(_, c)| sign(*c).is_some() || *c == ',')
+            .filter(|(_, c)| *c != ',')
+            .last()
+            .map_or(0, |(n, c)| n + c.len_utf8());
+        let marks = text[at..at + len].chars().filter_map(sign);
+        out.push((at, len, marks.map(String::from).collect()));
+        from = at + len;
+    }
+    out.sort();
+    out
+}
+
+fn raised(body: Inlines) -> Inlines {
+    let mut out = Inlines::new();
+    for inline in body {
+        match inline {
+            Inline::Text(t) => {
+                let mut from = 0;
+                for (at, len, marks) in brackets(&t) {
+                    // One space goes with the mark.
+                    let text = t[from..at].trim_end_matches(' ');
+                    if !text.is_empty() {
+                        out.push(Inline::Text(text.to_string()));
+                    }
+                    out.push(Inline::Super(vec![Inline::Text(marks.join(","))]));
+                    from = at + len;
+                }
+                if from < t.len() {
+                    out.push(Inline::Text(t[from..].to_string()));
+                }
+            }
+            Inline::Strong(b) => out.push(Inline::Strong(raised(b))),
+            Inline::Emph(b) => out.push(Inline::Emph(raised(b))),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 /// A template may name only the English title and abstract in words that we
 /// know. If the page prints others above them, in larger type, those are the
 /// paper's own, and the page tells the rest.
@@ -304,6 +554,8 @@ fn in_order(front: &mut ir::Front, items: &[Item]) {
 pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked: bool) -> Reading {
     cut_title(front, items);
     beside_marks(items);
+    raise_marks(items);
+    number_marks(items);
     in_order(front, items);
     let sure = known_title(front, items, known).or_else(|| labelled_title(front, items));
     if known.anonymous && front.authors.is_empty() {
@@ -493,7 +745,7 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
     title.iter().for_each(|&i| items[i].used = true);
     title_note(front, items, &tags, start);
 
-    let people = crowd(front, items, &looks, &tags, known);
+    let (people, doubt) = authors(front, items, &looks, &tags, known);
     let marks = people.persons.iter().map(|p| p.marks.clone()).collect();
     merge(front, people, linked);
     // `Oslo, 5 May 2026`: the town is told with the address.
@@ -509,6 +761,7 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
     abstracts(front, items, &tags, start, &above);
     keywords(front, items, &tags, start);
     Reading {
+        doubt,
         tags,
         start,
         other_title,
@@ -1058,6 +1311,65 @@ struct Open {
     cell: Option<usize>,
 }
 
+/// The authors read line by line, or by the block as a whole if that leaves
+/// less to wonder about.
+fn authors(
+    front: &mut ir::Front,
+    items: &mut [Item],
+    looks: &[tags::Look],
+    tags: &[Tag],
+    known: &Known,
+) -> (People, bool) {
+    let Some(block) = block::read(items, looks, tags, known) else {
+        let people = crowd(front, items, looks, tags, known, None);
+        notes_on_places(front, items, tags);
+        return (people, false);
+    };
+    let hints = block::Hints::new(items, known);
+    let whole = &block;
+    let read = |block: Option<&block::Block>| {
+        let (mut front, mut items) = (front.clone(), items.to_vec());
+        let people = crowd(&mut front, &mut items, looks, tags, known, block);
+        let left = items
+            .iter()
+            .zip(tags)
+            .filter(|(i, t)| !i.used && matches!(t, Tag::Names | Tag::Place | Tag::Contact));
+        let mut left: Vec<String> = left.map(|(i, _)| i.text()).collect();
+        let missed = |&&at: &&usize| {
+            let own = matches!(tags[at], Tag::Names | Tag::Place | Tag::Contact);
+            !items[at].used && !own
+        };
+        left.extend(whole.used.iter().filter(missed).map(|&at| items[at].text()));
+        (block::faults(&people, &left, &hints), front, items, people)
+    };
+    let (lines, whole) = (read(None), read(Some(&block)));
+    let better = whole.0 + 0.01 < lines.0;
+    // Two readings that are as good as each other
+    let close = (whole.0 - lines.0).abs() < 0.5;
+    let same = block::outcome(&lines.3) == block::outcome(&whole.3);
+    let doubt = close && !same;
+    let doubt = doubt || block.doubt && (better || same);
+    let (_, front_, items_, people) = if better { whole } else { lines };
+    *front = front_;
+    items.clone_from_slice(&items_);
+    notes_on_places(front, items, tags);
+    (people, doubt)
+}
+
+/// Footnotes on an address are thanks, and may hold an e-mail.
+fn notes_on_places(front: &mut ir::Front, items: &[Item], tags: &[Tag]) {
+    for (item, tag) in items.iter().zip(tags) {
+        if !item.used || !matches!(tag, Tag::Place | Tag::Contact) {
+            continue;
+        }
+        for inline in item.line().map(|l| l.body.as_slice()).unwrap_or_default() {
+            if let Inline::Footnote { body, .. } = inline {
+                front.thanks.push(text::footnote_text(body));
+            }
+        }
+    }
+}
+
 /// Everybody that the page names, with their addresses and notes.
 fn crowd(
     front: &mut ir::Front,
@@ -1065,6 +1377,7 @@ fn crowd(
     looks: &[tags::Look],
     tags: &[Tag],
     known: &Known,
+    block: Option<&block::Block>,
 ) -> People {
     let mut people = People::default();
     let mut groups: Vec<Group> = Vec::new();
@@ -1073,6 +1386,54 @@ fn crowd(
     let mut last: Option<usize> = None;
 
     let writes = contact_lines(items, looks, tags);
+    if let Some(block) = block {
+        for (unit, who) in block.units.iter().zip(block::ranges(block)) {
+            people.persons.extend(unit.who.iter().cloned());
+            let item = &items[unit.at];
+            groups.push(Group {
+                who: who.clone(),
+                spot: item.spot.clone(),
+                par: item.par,
+                at: unit.at,
+                cell: item.cell,
+                parts: Vec::new(),
+            });
+            for post in &unit.posts {
+                page::note(&mut people, &who, post);
+            }
+            if !unit.mails.is_empty() {
+                mails.push(Mails {
+                    who: who.clone(),
+                    list: unit.mails.clone(),
+                });
+            }
+        }
+        let all = 0..people.persons.len();
+        for (unit, who) in block.units.iter().zip(block::ranges(block)) {
+            for line in unit.places.iter().flat_map(|p| words::places(p)) {
+                people.affiliations.push(words::affiliation(&line));
+                people.ids.push(Vec::new());
+                let who = if block.shared {
+                    all.clone()
+                } else {
+                    who.clone()
+                };
+                // `Huttenet (first and second author)`
+                if let Some((place, nth)) = words::ordinals(&line) {
+                    if nth.iter().all(|n| all.contains(n)) {
+                        let at = people.affiliations.len() - 1;
+                        people.affiliations[at] = words::affiliation(place);
+                        for n in nth {
+                            people.persons[n].author.affiliations.push(at);
+                        }
+                        continue;
+                    }
+                }
+                people.groups.push((who, people.affiliations.len() - 1));
+            }
+        }
+        block.used.iter().for_each(|&at| items[at].used = true);
+    }
     // All names first: an address may stand above, or in another column.
     for at in 0..items.len() {
         if tags[at] != Tag::Names || items[at].used || writes[at] {
@@ -2138,7 +2499,7 @@ fn from_the(people: &mut People, line: &str, mails: &mut Vec<Mails>) -> bool {
 }
 
 /// `for the WINTERLINE Investigators`, below the names.
-fn signs_too(line: &str) -> Option<&str> {
+pub fn signs_too(line: &str) -> Option<&str> {
     let bare = line.trim_end_matches(|c: char| people::is_symbol_char(c) || c == ' ');
     let group = [
         "on behalf of the ",
@@ -2371,7 +2732,7 @@ pub fn people_at_end(front: &mut ir::Front, items: &mut [Item], known: &Known) {
             _ => Tag::Place,
         })
         .collect();
-    let people = crowd(front, items, &looks, &tags, known);
+    let people = crowd(front, items, &looks, &tags, known, None);
     merge(front, people, false);
 }
 
