@@ -1024,3 +1024,28 @@ fn units_with_powers_stand_apart() {
         ],
     );
 }
+
+#[test]
+fn numbers_that_a_show_rule_sets_beside_the_rows() {
+    let tex = body(
+        "beside-rows",
+        "#let mark(c) = c.func() == raw\n\
+         #let lines(it) = {\n  let kids = if it.body.has(\"children\") { it.body.children } else { () }\n  \
+         if not kids.any(mark) { return it }\n  \
+         let names = kids.filter(mark).map(c => c.text.slice(1, -1))\n  \
+         grid(columns: (1fr, auto),\n    \
+         math.equation(block: true, numbering: none, kids.filter(c => not mark(c)).join()),\n    \
+         stack(..names.enumerate().map(((i, m)) => {\n      \
+         if i > 0 { counter(math.equation).step() }\n      \
+         [#figure(kind: \"line\", supplement: none, numbering: \"1\", context counter(math.equation).display(\"(1)\"))#label(m)]\n    })))\n}\n\
+         #set math.equation(numbering: \"(1)\")\n\
+         #show math.equation.where(block: true): lines\n\
+         #show figure.where(kind: \"line\"): it => it.body\n\
+         $ a &= b, #raw(\"<one>\") \\ c &= d #raw(\"<two>\") $\n$ e = f $ <three>\nBy @two and @three.",
+    );
+    assert!(
+        tex.contains("a &= b, \\label{one} \\\\\nc &= d \\label{two}"),
+        "{tex}"
+    );
+    assert!(tex.contains("\\eqref{two}"), "{tex}");
+}
