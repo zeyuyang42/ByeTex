@@ -7,7 +7,7 @@ use super::page::{lead, Item, What};
 use super::reader::Known;
 use super::people;
 use super::text::{self, fold, plain, squeeze, tokens};
-use super::words::{self, Lead};
+use super::words::{self, Head, Lead};
 use crate::ir::{Block, Inline};
 
 /// The role of a piece.
@@ -49,8 +49,20 @@ pub struct Look {
     pub ratio: f64,
     pub largest: bool,
     pub lead: Option<(Lead, bool)>,
+    /// The word that says what comes after it, and whether it stands alone.
+    pub head: Option<(Head, bool)>,
     /// Opens a part of a structured abstract.
     pub part: bool,
+    /// Names with their places in one sentence.
+    pub byline: bool,
+    /// A post or a street, neither of which is a name.
+    pub post: bool,
+    pub street: bool,
+    pub dedication: bool,
+    /// Words of somebody else, or where they come from.
+    pub epigraph: bool,
+    /// Set like the text of the paper, and how many paragraphs are.
+    pub plain: usize,
     /// From 0 to 1.
     pub names: f64,
     pub known_names: bool,
@@ -98,15 +110,41 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
         .map(|a| fold(&squeeze(a)))
         .filter(|a| !a.is_empty())
         .collect();
+    let ordinary = |item: &Item| {
+        item.line().is_some_and(|l| {
+            let count = tokens(&plain(&l.body)).len();
+            count >= 12
+                && item.from_body
+                && !set_off(item)
+                && lead(l).is_none()
+                && (l.size - usual).abs() < 0.05
+        })
+    };
+    let plain_count = items.iter().filter(|i| ordinary(i)).count();
     items
         .iter()
-        .map(|item| {
+        .enumerate()
+        .map(|(at, item)| {
             let Some(line) = item.line() else {
                 return Look::default();
             };
             let text = squeeze(&plain(&line.body));
             let count = tokens(&text).len();
             let found = lead(line);
+            let source = |i: &Item| i.line().is_some() && i.text().starts_with(['—', '–', '―']);
+            let next = items.get(at + 1);
+            let beside = next.filter(|n| n.par == item.par || n.boxes == item.boxes);
+            let epigraph = count <= 60
+                && (set_off(item) || count < 12)
+                && found.is_none()
+                && (source(item) && at > 0 || beside.is_some_and(source));
+            let all = plain(&line.body);
+            let head = match words::head(&all) {
+                Some(head) => Some((head, true)),
+                None => words::head_prefix(&all).map(|(head, _)| (head, false)),
+            };
+            let mut without = line.body.clone();
+            super::page::without_head(&mut without);
             let (mails, rest) = super::page::line_mails(&line.body);
             let folded = fold(&text);
             let codes = words::is_codes(&text) && !text.ends_with('.')
@@ -115,7 +153,14 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 ratio: line.size / usual,
                 largest: line.size > 0.0 && (line.size - top).abs() < 0.05,
                 part: opens_part(line),
-                names: name_share(&line.body),
+                names: name_share(&without),
+                byline: people::byline(&text).is_some(),
+                post: words::is_post(&text),
+                street: words::is_street(&rest),
+                dedication: words::is_dedication(&text),
+                epigraph,
+                plain: if ordinary(item) { plain_count } else { 0 },
+                head,
                 known_names: known_names.iter().any(|n| folded.contains(n.as_str())),
                 place: words::is_place(&rest),
                 country: ends_in_country(&rest),
@@ -140,6 +185,9 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
 
 /// `**Methods.** We …`, `METHODS`: only words that are set apart.
 fn opens_part(line: &super::page::Line) -> bool {
+    if line.bold && words::is_part(&plain(&line.body)) {
+        return true;
+    }
     let first = line.body.iter().find(|i| match i {
         Inline::Text(t) => !t.trim().is_empty(),
         Inline::Anchor(_) => false,
@@ -207,7 +255,7 @@ fn names_out(rest: &str) -> String {
 
 fn ends_in_country(text: &str) -> bool {
     let last = text.rsplit(',').next().unwrap_or_default();
-    text.contains(',') && words::is_country(last.trim().trim_end_matches('.'))
+    words::is_country(last.trim().trim_end_matches('.'))
 }
 
 fn is_web(text: &str) -> bool {
@@ -258,6 +306,26 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
         };
         return if fits { 12.0 } else { -6.0 };
     }
+    if let Some((what, bare)) = look.head {
+        let fits = match what {
+            Head::Names => tag == Names && (bare || look.names > 0.0 || look.byline),
+            Head::Place => tag == Place,
+            Head::Contact => tag == Contact && (bare || look.mail),
+            Head::Date => tag == Date && (bare || look.date),
+        };
+        if fits {
+            return 9.0;
+        }
+        if bare {
+            return if tag == Label { 0.0 } else { -6.0 };
+        }
+    }
+    if look.epigraph {
+        return if tag == Extra { 9.0 } else { -4.0 };
+    }
+    if look.dedication {
+        return if tag == Note { 9.0 } else { -4.0 };
+    }
     let bold = flag(line.bold, 1.0);
     let heading = line.heading.is_some();
     let size = if look.ratio > 0.0 {
@@ -303,7 +371,11 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 - flag(known.template, 2.0)
         }
         Names => {
-            look.names * 6.0 - 3.0 + flag(look.known_names, 7.0)
+            look.names * 6.0 - 3.0
+                + flag(look.known_names, 7.0)
+                + flag(look.byline && words < 45.0, 8.0)
+                + flag(look.mail && !look.only_mail && look.names > 0.9, 4.0)
+                - flag(look.post, 4.0)
                 - flag(look.place && look.names < 1.0, 1.5)
                 - flag(look.country, 1.5)
                 - flag(look.only_mail, 4.0)
@@ -317,7 +389,11 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 - flag(size > 1.2, 1.5)
         }
         Place => {
-            flag(look.place, 3.5) + flag(look.country, 2.5) + flag(numbered(look), 2.0)
+            flag(look.place, 3.5)
+                + flag(look.country, 2.5)
+                + flag(numbered(look), 2.0)
+                + flag(look.post, 3.0)
+                + flag(look.street, 3.0)
                 - flag(look.only_mail, 5.0)
                 - flag(look.known_names && !look.place, 5.0)
                 - flag(look.date && !look.place, 4.0)
@@ -376,7 +452,13 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 - flag(heading, 6.0)
         }
         Abstract => {
-            flag(look.part, 5.0) + flag(look.prose, 2.0) + flag(words > 45.0, 2.0)
+            flag(look.part, 5.0)
+                + flag(look.prose, 2.0)
+                + flag(words > 45.0, 2.0)
+                // One plain paragraph above the first section is a summary,
+                // several are the paper.
+                + flag(look.plain == 1 && known.closed, 3.0)
+                - flag(look.plain > 2 || look.plain > 0 && !known.closed, 5.0)
                 - flag(words < 8.0 && !look.part, 1.5)
                 - flag(look.largest && size > 0.5, 6.0)
                 - flag(contact, 2.0)
@@ -436,12 +518,15 @@ fn rank(tag: Tag) -> i32 {
 }
 
 /// Points for one role after another.
-fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag)) -> f64 {
+/// `above` when the names may stand over the title.
+fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 {
     let ((a, la, before), (b, lb, after)) = (from, to);
     let near = a.par == b.par;
     let same_look = alike(a, b);
     let headed = lb.lead.is_some();
     match (before, after) {
+        // A word alone opens what comes next.
+        (x, y) if x == y && matches!(la.head, Some((_, true))) => 5.0,
         (Body, Body) => 0.5,
         (Body, _) => -100.0,
         (Title, Title) => {
@@ -453,8 +538,10 @@ fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag)) -> f64 {
         }
         (_, Title) => match rank(before) {
             0 => 0.0,
-            // Names may stand above the title, not much else.
+            3 if before == Date => -1.0,
+            3 if before == Names && above => -1.0,
             3 => -5.0,
+            _ if before == Codes => -0.5,
             _ => -12.0,
         },
         (Title | Subtitle, Subtitle) => {
@@ -599,7 +686,13 @@ fn set_off(item: &Item) -> bool {
 
 /// The best reading of the page. `sure` holds the pieces of a title that is
 /// known word for word.
-pub fn read(items: &[Item], looks: &[Look], known: &Known, sure: Option<std::ops::Range<usize>>) -> Vec<Tag> {
+pub fn read(
+    items: &[Item],
+    looks: &[Look],
+    known: &Known,
+    sure: Option<std::ops::Range<usize>>,
+    above: bool,
+) -> Vec<Tag> {
     if items.is_empty() {
         return Vec::new();
     }
@@ -608,6 +701,7 @@ pub fn read(items: &[Item], looks: &[Look], known: &Known, sure: Option<std::ops
         0 | 1 => 0.0,
         3 => -2.0,
         2 => -12.0,
+        4 if tag == Codes => 0.0,
         4 => -2.0,
         _ => -3.0,
     };
@@ -626,7 +720,7 @@ pub fn read(items: &[Item], looks: &[Look], known: &Known, sure: Option<std::ops
                 .iter()
                 .enumerate()
                 .map(|(p, &t)| {
-                    (p, best[p] + step((&items[at - 1], &looks[at - 1], t), here))
+                    (p, best[p] + step((&items[at - 1], &looks[at - 1], t), here, above))
                 })
                 .fold((0, f64::NEG_INFINITY), |a, b| if b.1 > a.1 { b } else { a });
             next.push(score + own);

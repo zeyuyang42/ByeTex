@@ -83,7 +83,8 @@ impl Watch {
 
     /// The second real heading ends the watch: the first may be the title.
     pub fn heading(&mut self, body: &[Inline]) {
-        if words::lead(&plain(body)).is_none() {
+        let word = plain(body);
+        if words::lead(&word).is_none() && words::head(&word).is_none() {
             self.headings += 1;
             self.open = self.headings < 2;
         }
@@ -139,7 +140,18 @@ pub fn resolve(
         ..
     } = parts;
     let end = front_end(&body);
-    let lone = lone_heading(&body, end) && !by_template && info.title.is_none();
+    let first = !by_template
+        && match (&info.title, body.get(end)) {
+            (Some(title), Some(Block::Heading { body, .. })) => {
+                layout::letters(title) == layout::letters(&text::plain_no_marks(body))
+            }
+            (title, _) => title.is_none(),
+        };
+    let lone = first && lone_heading(&body, end);
+    // `= My paper` above the names; the sections have the same level.
+    let titled_by_heading = first && !lone && heads_paper(&body, end);
+    let lone_level = lone;
+    let lone = lone || titled_by_heading;
     let end = if lone {
         end + 1 + front_end(&body[end + 1..])
     } else {
@@ -177,6 +189,7 @@ pub fn resolve(
         anonymous: shown.anonymous && front.authors.is_empty(),
         heading_title: lone,
         template: by_template,
+        closed: end < body.len(),
         usual: usual.or(usual_size(&runs)).unwrap_or(10.0),
     };
     // With a complete template call the author's text holds no title page.
@@ -188,6 +201,7 @@ pub fn resolve(
     }
     let mut items = lines.items;
     reader::locate(&mut items, layout);
+    reader::tidy(&mut items);
     let reading = reader::read(&mut front, &mut items, &known, linked);
     let start = reading.start;
     contacts(&mut front, &mut items[..start]);
@@ -265,7 +279,7 @@ pub fn resolve(
         text.append(&mut body);
         body = text;
     }
-    if lone && titled {
+    if lone_level && titled {
         raise_headings(&mut body);
     }
     if by_template {
@@ -330,6 +344,7 @@ fn front_end(blocks: &[Block]) -> usize {
         match block {
             Block::Heading { body, level, .. } => {
                 *level > 0
+                    && words::head(&plain(body)).is_none()
                     && !matches!(
                         words::lead(&plain(body)),
                         Some(words::Lead::Abstract | words::Lead::Keywords | words::Lead::Other)
@@ -364,6 +379,39 @@ fn lone_heading(body: &[Block], at: usize) -> bool {
         && levels.first() == Some(&1)
         && levels.iter().filter(|l| **l == 1).count() == 1
         && levels.contains(&2)
+}
+
+/// Whether the first heading is the title although the sections have its
+/// level: it stands first, and names or an abstract follow it.
+fn heads_paper(body: &[Block], at: usize) -> bool {
+    let nothing = |b: &Block| {
+        matches!(b, Block::Par(p) if matches!(p.as_slice(), [Inline::Anchor(_)]))
+            || tokens(&text::block_text(b)).is_empty()
+    };
+    let Some(Block::Heading { body: line, .. }) = body.get(at) else {
+        return false;
+    };
+    if !body[..at].iter().all(nothing) || tokens(&plain(line)).len() < 3 {
+        return false;
+    }
+    let rest = &body[at + 1..];
+    let end = front_end(rest);
+    let mut lines = Lines::default();
+    lines.add(&rest[..end], true, &[]);
+    let mut lines = lines.items.iter().filter(|i| i.line().is_some());
+    // The first line below is a list of names, and an address or an abstract
+    // is not far.
+    let named = lines.next().and_then(Item::line).is_some_and(|l| {
+        let found = people::persons(&l.body);
+        !found.is_empty() && found.iter().all(|p| words::is_name(&p.author.name))
+    });
+    named
+        && lines.take(8).any(|i| {
+            let text = i.text();
+            text.contains('@')
+                || words::is_place(&text)
+                || i.line().and_then(page::lead).is_some()
+        })
 }
 
 /// Sections were written one level down because the title took the first.

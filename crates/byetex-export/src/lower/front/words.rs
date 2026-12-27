@@ -470,6 +470,10 @@ const LEADS: &[(Lead, &[&str])] = &[
             "анотація",
             "概要",
             "要旨",
+            "executive summary",
+            "abstract/summary",
+            "summary/abstract",
+            "in summary",
             "초록",
         ],
     ),
@@ -588,6 +592,27 @@ const LEADS: &[(Lead, &[&str])] = &[
             "key points",
             "trial registration",
             "nomenclature",
+            "in brief",
+            "highlights and implications",
+            "practical implications",
+            "what this paper adds",
+            "what is already known",
+            "lay summary",
+            "plain-language summary",
+            "plain english summary",
+            "author summary",
+            "editor's summary",
+            "impact statement",
+            "teaser",
+            "one-sentence summary",
+            "author contributions",
+            "abbreviations",
+            "udc",
+            "удк",
+            "ibn",
+            "ddc",
+            "table of contents",
+            "contents",
         ],
     ),
 ];
@@ -762,6 +787,9 @@ pub fn says_thanks(text: &str) -> bool {
         "dédié",
         "dedicado",
         "dedicada",
+        "to the memory of",
+        "посвящается",
+        "à la mémoire",
         "при поддержке",
         "благодар",
         "declarations of interest",
@@ -905,6 +933,22 @@ pub const STAGES: &[(&str, Stage)] = &[
     ("veröffentlicht", Stage::Published),
     ("publié", Stage::Published),
     ("publicado", Stage::Published),
+    ("pubblicato", Stage::Published),
+    ("поступила", Stage::Received),
+    ("получена", Stage::Received),
+    ("принята", Stage::Accepted),
+    ("опубликована", Stage::Published),
+    ("доработки", Stage::Revised),
+    ("otrzymano", Stage::Received),
+    ("przyjęto", Stage::Accepted),
+    ("mottatt", Stage::Received),
+    ("akseptert", Stage::Accepted),
+    ("inkommen", Stage::Received),
+    ("accepterad", Stage::Accepted),
+    ("ontvangen", Stage::Received),
+    ("aanvaard", Stage::Accepted),
+    ("geliş", Stage::Received),
+    ("kabul", Stage::Accepted),
 ];
 
 /// `Received 3 June 2025; accepted 14 August 2025`, taken apart, and the few
@@ -927,12 +971,21 @@ pub fn history(line: &str) -> Option<(String, Vec<HistoryDate>)> {
             });
             continue;
         }
-        let slot = found.last_mut().map_or(&mut before, |step| &mut step.date);
         // `on 3 June`, `am 3. Juni`
         let small = ["on", "am", "le", "el", "il", "em", "and", "und", "et", "y"];
         if small.contains(&bare.as_str()) || bare.is_empty() {
             continue;
         }
+        // `Поступила в редакцию`, `Published online`
+        let more = ["в", "редакцию", "к", "печати", "после", "online"];
+        if let Some(step) = found.last_mut().filter(|s| s.date.is_empty()) {
+            if more.contains(&bare.as_str()) {
+                step.word.push(' ');
+                step.word.push_str(word.trim_end_matches([':', ',']));
+                continue;
+            }
+        }
+        let slot = found.last_mut().map_or(&mut before, |step| &mut step.date);
         if !slot.is_empty() {
             slot.push(' ');
         }
@@ -1037,6 +1090,195 @@ pub fn says_equal(text: &str) -> bool {
     .any(|w| text.contains(w))
 }
 
+/// What a word that stands alone, over or beside its text, says about it:
+/// the role of the piece that follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Head {
+    Names,
+    Place,
+    Contact,
+    Date,
+}
+
+const HEADS: &[(Head, &[&str])] = &[
+    (
+        Head::Names,
+        &[
+            "author", "authors", "by", "autor", "autores", "autora", "autoras", "auteur",
+            "auteurs", "autoren", "autorin", "autorinnen", "verfasser", "autore", "autori",
+            "автор", "авторы", "выполнил", "выполнили", "作者", "著者", "name", "names",
+            "written by", "prepared by", "von", "par", "por",
+        ],
+    ),
+    (
+        Head::Place,
+        &[
+            "affiliation",
+            "affiliations",
+            "author affiliations",
+            "author affiliation",
+            "institution",
+            "institutions",
+            "organisation",
+            "organization",
+            "address",
+            "addresses",
+            "anschrift",
+            "zugehörigkeit",
+            "afiliación",
+            "afiliaciones",
+        ],
+    ),
+    (
+        Head::Contact,
+        &[
+            "contact",
+            "correspondence",
+            "corresponding author",
+            "corresponding authors",
+            "e-mail",
+            "email",
+            "e-mails",
+            "emails",
+            "mail",
+            "e-mail address",
+            "email address",
+            "kontakt",
+            "korrespondenz",
+            "korrespondenzautor",
+            "orcid",
+            "contacto",
+        ],
+    ),
+    (
+        Head::Date,
+        &[
+            "date", "dates", "released", "release date", "date of issue", "issued", "datum",
+            "fecha", "дата", "status", "version", "revision", "published", "last updated",
+        ],
+    ),
+];
+
+/// Recognises such a word.
+pub fn head(text: &str) -> Option<Head> {
+    let text = squeeze(text).to_lowercase();
+    let text = text.trim_matches(|c: char| !c.is_alphanumeric());
+    let text = text.strip_suffix("(s)").or(text.strip_suffix("(s")).unwrap_or(text);
+    HEADS
+        .iter()
+        .find(|(_, words)| words.contains(&text))
+        .map(|(head, _)| *head)
+}
+
+/// `Authors: A. Bee, C. Dee`: the word, and where the rest begins.
+pub fn head_prefix(line: &str) -> Option<(Head, usize)> {
+    let start = line.len() - line.trim_start().len();
+    let (at, mark) = line.char_indices().take(30).find(|(_, c)| *c == ':')?;
+    Some((head(&line[start..at])?, at + mark.len_utf8()))
+}
+
+/// Degrees and memberships behind a name.
+const DEGREES: &[&str] = &[
+    "jr", "sr", "ii", "iii", "iv", "phd", "drphil", "md", "msc", "bsc", "ma", "ms", "ba", "bs",
+    "mph", "mphil", "dphil", "dsc", "scd", "pharmd", "dnp", "rn", "mba", "meng", "beng", "edd",
+    "jd", "llm", "llb", "psyd", "mbbs", "mbchb", "mbbch", "frcp", "frcs", "dds", "dmd", "dvm",
+    "mres", "msw", "mha", "msn", "bsn", "np", "pt", "dpt", "facp", "facs", "faan", "habil",
+    "cpa", "pe", "ieee", "esq", "ret", "mstat", "mpp", "mpa", "mfa", "aprn", "fnp", "cand",
+];
+
+/// Whether all of this only qualifies the name before it.
+pub fn is_degree(text: &str) -> bool {
+    const MEMBERS: &[&str] = &["member", "fellow", "student", "senior", "life", "graduate", "ieee"];
+    let words = text.split_whitespace().map(|w| {
+        let w = w.to_lowercase();
+        w.chars().filter(|c| c.is_alphanumeric()).collect::<String>()
+    });
+    let words: Vec<String> = words.filter(|w| !w.is_empty()).collect();
+    !words.is_empty()
+        && (words.iter().all(|w| DEGREES.contains(&w.as_str()))
+            || words.len() >= 2 && words.iter().all(|w| MEMBERS.contains(&w.as_str())))
+}
+
+/// Takes the title in front of a name off: `Prof. Dr.-Ing. Eva Moll`.
+pub fn without_title(name: &str) -> &str {
+    const TITLES: &[&str] = &[
+        "prof", "dr", "dring", "ing", "dipl", "diplphys", "diplmath", "diplinform", "diplchem",
+        "diplbiol", "diplpsych", "rer", "nat", "med", "phil", "habil", "mag", "univprof", "pd",
+        "privdoz", "oec", "pol", "iur", "theol", "sc", "techn", "mr", "mrs", "ms", "sir", "dame",
+        "dott", "dottssa", "profdr", "profdring", "drhabil", "hc", "assoc", "asst", "rev",
+        "docent", "inż", "hab", "mgr", "проф", "др",
+    ];
+    let mut rest = name.trim_start();
+    while let Some((first, more)) = rest.split_once(char::is_whitespace) {
+        let bare: String = first
+            .to_lowercase()
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect();
+        let full = ["prof", "professor", "dr", "sir", "dame", "mr", "mrs"];
+        let short = first.ends_with('.') || first.contains(".-") || full.contains(&bare.as_str());
+        if !short || !TITLES.contains(&bare.as_str()) && bare != "professor" {
+            break;
+        }
+        rest = more.trim_start();
+    }
+    rest
+}
+
+/// Whether a line names a post rather than a person: `Associate Professor of
+/// Acoustics`, `Postdoctoral Fellow`.
+pub fn is_post(text: &str) -> bool {
+    const POSTS: &[&str] = &[
+        "professor", "professorin", "profesor", "profesora", "professeur", "fellow", "lecturer",
+        "researcher", "student", "scientist", "engineer", "director", "curator", "keeper",
+        "reader", "candidate", "postdoc", "librarian", "manager", "head", "doctorant",
+        "doctorante", "doktorand", "doktorandin", "доцент", "профессор", "аспирант", "independent",
+        "analyst", "consultant", "assistant", "associate",
+    ];
+    let words = tokens(text);
+    let post = |w: Option<&String>| w.is_some_and(|w| POSTS.contains(&w.as_str()));
+    let inside = words.iter().any(|w| POSTS.contains(&w.as_str())) && text.contains(" of ");
+    words.len() <= 12 && (post(words.first()) || post(words.last()) || inside)
+}
+
+/// Whether a line devotes the paper to somebody.
+pub fn is_dedication(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let starts = [
+        "to the memory", "in memory of", "in memoriam", "dedicated to", "to my ", "to our ",
+        "für meine", "für unsere", "zum gedenken", "dem andenken", "gewidmet", "à la mémoire",
+        "à mon ", "à ma ", "à mes ", "dédié", "a la memoria", "a mi ", "a mis ", "dedicado",
+        "alla memoria", "памяти", "посвящается", "in honor of", "in honour of", "for my ",
+    ];
+    tokens(text).len() <= 30 && starts.iter().any(|s| lower.trim_start().starts_with(s))
+}
+
+/// Whether a line is the street, the box or the town of an address.
+pub fn is_street(text: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "box", "postbus", "postfach", "bp", "apartado", "street", "road", "avenue", "ave",
+        "strasse", "straße", "str", "rue", "via", "calle", "ул", "просп", "проспект", "prospekt",
+        "campus", "drive", "lane", "boulevard", "blvd", "plaza", "place", "weg", "laan", "straat",
+        "gatan", "vej", "улица", "building", "quai", "allee",
+    ];
+    let words = tokens(text);
+    let number = |w: &String| {
+        let digits = w.chars().filter(char::is_ascii_digit).count();
+        digits >= 1 && w.chars().count() <= 8
+    };
+    let street = words.iter().any(|w| WORDS.contains(&w.as_str()) || w.ends_with("straße"));
+    let code = words.iter().any(|w| {
+        let digits = w.chars().filter(char::is_ascii_digit).count();
+        (4..=6).contains(&digits) && digits == w.chars().count()
+    });
+    words.len() <= 14
+        && words.len() >= 2
+        && (street && words.iter().any(number) || code && words.len() <= 8)
+        && date(text).is_none()
+        && !text.contains('@')
+        && !is_version(text)
+}
+
 const PARTICLES: &[&str] = &[
     "de", "da", "do", "dos", "das", "di", "del", "della", "der", "den", "des", "du", "la", "le",
     "van", "von", "vom", "zu", "zur", "ten", "ter", "el", "al", "bin", "ibn", "ben", "af", "av",
@@ -1045,7 +1287,18 @@ const PARTICLES: &[&str] = &[
 
 /// Whether some text could be one person's name.
 pub fn is_name(text: &str) -> bool {
-    let text = text.trim();
+    let text = without_title(text.trim());
+    // `Seo-yeon Baek (백서연)`
+    let text = match text.split_once(" (").or(text.split_once('（')) {
+        Some((name, other)) if text.ends_with([')', '）']) => {
+            let other = other.trim_end_matches([')', '）']);
+            if !other.chars().all(|c| c.is_alphabetic() || " .-'’\u{ad}".contains(c)) {
+                return false;
+            }
+            name.trim()
+        }
+        _ => text,
+    };
     let words: Vec<&str> = text.split_whitespace().collect();
     if words.is_empty() || words.len() > 7 || text.chars().count() > 70 {
         return false;
@@ -1075,7 +1328,13 @@ pub fn is_name(text: &str) -> bool {
             _ => return false,
         }
     }
-    proper >= 1 && !is_place(text) && lead(text).is_none() && date(text).is_none()
+    proper >= 1
+        && !is_place(text)
+        && !is_country(text)
+        && !is_post(text)
+        && lead(text).is_none()
+        && head(text).is_none()
+        && date(text).is_none()
 }
 
 /// Words of organisations, in lower case; matched at the start of a word.
@@ -1362,8 +1621,10 @@ pub fn is_with(text: &str) -> Option<(&str, &str)> {
 /// Whether a list of names, possibly shortened to `J. Doe`, has this person.
 pub fn mentions(names: &str, person: &str) -> bool {
     let list = tokens(&super::text::fold(names));
+    let person = person.split([',', '(']).next().unwrap_or(person);
     tokens(&super::text::fold(person))
-        .last()
+        .iter()
+        .rfind(|w| !matches!(w.as_str(), "ii" | "iii" | "iv" | "jr" | "sr"))
         .is_some_and(|family| list.contains(family))
 }
 
@@ -1623,7 +1884,9 @@ pub fn date(text: &str) -> Option<i32> {
     })?;
     let month = words.iter().any(|w| MONTHS.contains(&w.as_str()));
     let numbers = words.iter().filter(|w| w.parse::<u32>().is_ok()).count();
-    (month || words.len() == 1 || numbers == words.len() && numbers == 3).then_some(year)
+    // `14.10.2025 г.`
+    let count = words.iter().filter(|w| *w != "г").count();
+    (month || words.len() == 1 || numbers == count && numbers == 3).then_some(year)
 }
 
 #[cfg(test)]

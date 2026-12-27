@@ -176,10 +176,26 @@ impl Layout {
         seek(after, self.letters.len()).or_else(|| seek(0, end))
     }
 
+    /// A line with marks of notes or numbers between its words that only the
+    /// page has: where it begins, and where it ends if that is not far.
+    fn ends(&self, all: &[char], after: usize) -> Option<Range<usize>> {
+        let from = [40, 20, 12, 8]
+            .into_iter()
+            .filter(|n| *n < all.len())
+            .find_map(|n| self.place(&all[..n], after))?;
+        let to = [40, 20, 12, 8]
+            .into_iter()
+            .filter(|n| *n < all.len())
+            .find_map(|n| self.place(&all[all.len() - n..], from.start))
+            .filter(|to| to.end > from.end && to.end - from.start < all.len() * 3 / 2 + 20);
+        Some(from.start..to.map_or(from.end, |to| to.end))
+    }
+
     /// The place of a line; `cursor` moves behind it.
     pub fn spot(&self, line: &str, cursor: &mut usize) -> Option<Spot> {
         let all = letters(line);
-        let found = self.place(&all, *cursor).or_else(|| {
+        let found = self.place(&all, *cursor);
+        let found = found.or_else(|| self.ends(&all, *cursor)).or_else(|| {
             // Formulas read differently here and there.
             let pieces = line.split(|c: char| "\\^_{}$".contains(c));
             let longest = pieces.map(letters).max_by_key(Vec::len)?;

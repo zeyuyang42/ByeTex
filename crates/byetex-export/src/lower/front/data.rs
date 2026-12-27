@@ -1031,8 +1031,14 @@ pub fn notes(people: &mut People) {
         let mut found = Vec::new();
         people::read_note(&mut people.persons[i], &mut found);
         for (affiliation, _) in found {
-            let a = people.affiliation(affiliation, Vec::new());
-            people.persons[i].author.affiliations.push(a);
+            let line = super::layout::letters(&people::describe(&affiliation));
+            let given = people.persons[i].author.affiliations.iter().any(|&a| {
+                super::layout::letters(&people::describe(&people.affiliations[a])) == line
+            });
+            if !given {
+                let a = people.affiliation(affiliation, Vec::new());
+                people.persons[i].author.affiliations.push(a);
+            }
         }
     }
 }

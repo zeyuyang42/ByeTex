@@ -164,15 +164,33 @@ impl Lines {
                 }
                 self.boxes.pop();
             }
-            Block::Table(table) if is_people(table) => {
-                for cell in table.rows.iter().flat_map(|r| &r.cells) {
+            Block::Table(table) => {
+                let Some(groups) = people_cells(table).or_else(|| pairs(table)) else {
+                    self.push(What::Block(block.clone()), top, from_body, centered);
+                    return;
+                };
+                for lines in groups {
                     self.next_cell += 1;
+                    self.par += 1;
                     self.cell = Some(self.next_cell);
-                    for block in &cell.body {
-                        self.block(block, top, from_body, centered, runs);
+                    for line in lines {
+                        self.line(line, None, top, from_body, centered, runs);
                     }
                 }
                 self.cell = None;
+            }
+            Block::Quote { body, attribution } => {
+                self.next_box += 1;
+                self.boxes.push(self.next_box);
+                for block in body {
+                    self.block(block, top, from_body, centered, runs);
+                }
+                if let Some(source) = attribution {
+                    let mut line = vec![Inline::Text("— ".into())];
+                    line.extend(source.clone());
+                    self.line(line, None, top, from_body, centered, runs);
+                }
+                self.boxes.pop();
             }
             other => self.push(What::Block(other.clone()), top, from_body, centered),
         }
@@ -211,33 +229,113 @@ impl Lines {
     }
 }
 
-/// Whether every cell of a table is a person with an address.
-fn is_people(table: &ir::Table) -> bool {
-    let mut some = false;
-    for cell in table.rows.iter().flat_map(|r| &r.cells) {
-        let mut lines = Vec::new();
-        for block in &cell.body {
-            match block {
-                Block::Par(body) => lines.extend(text::split(body, &|_| false, true)),
-                Block::Align(_, _) | Block::Heading { .. } => return false,
-                _ => return false,
-            }
+/// The lines of a cell; nothing if it holds more than text.
+fn cell_lines(blocks: &[Block]) -> Option<Vec<Inlines>> {
+    let mut lines = Vec::new();
+    for block in blocks {
+        match block {
+            Block::Par(body) if matches!(body.as_slice(), [Inline::Anchor(_)]) => {}
+            Block::Par(body) => lines.extend(text::split(body, &|_| false, true)),
+            Block::Align(_, inner) => lines.extend(cell_lines(inner)?),
+            _ => return None,
         }
-        lines.retain(|l| !text::is_blank(l));
-        let Some((first, rest)) = lines.split_first() else {
-            continue;
-        };
-        let name = text::plain_no_marks(first).replace(',', " ");
-        let address = |l: &Inlines| {
-            let line = plain(l);
-            line.contains('@') || words::is_place(&line)
-        };
-        if !words::is_name(name.trim()) || !rest.iter().any(address) {
-            return false;
-        }
-        some = true;
     }
-    some
+    lines.retain(|l| !text::is_blank(l));
+    Some(lines)
+}
+
+/// A table of the authors, one by one: each in a cell, a row or a column of
+/// their own.
+fn people_cells(table: &ir::Table) -> Option<Vec<Vec<Inlines>>> {
+    let mut rows: Vec<Vec<Vec<Inlines>>> = Vec::new();
+    for row in &table.rows {
+        let cells: Option<Vec<_>> = row.cells.iter().map(|c| cell_lines(&c.body)).collect();
+        rows.push(cells?);
+    }
+    let is_word = |cell: &Vec<Inlines>| {
+        cell.is_empty() || cell.len() == 1 && words::head(&plain(&cell[0])).is_some()
+    };
+    let filled = |row: &Vec<Vec<Inlines>>| row.iter().any(|c| !c.is_empty());
+    rows.retain(filled);
+    if rows.len() > 1 && rows[0].iter().all(is_word) {
+        rows.remove(0);
+    }
+    let person = |cell: &Vec<Inlines>| {
+        cell.first().is_some_and(|l| {
+            let found = people::persons(l);
+            !found.is_empty() && found.iter().all(|p| words::is_name(&p.author.name))
+        })
+    };
+    let address = |cell: &Vec<Inlines>, from: usize| {
+        cell.iter().skip(from).any(|l| {
+            let line = plain(l);
+            line.contains('@') || words::is_place(&line) || words::is_street(&line)
+        })
+    };
+    let cells = || rows.iter().flatten().filter(|c| !c.is_empty());
+    if cells().count() == 0 {
+        return None;
+    }
+    // Everything about a person in one cell.
+    if cells().all(|c| person(c) && address(c, 1)) {
+        return Some(cells().cloned().collect());
+    }
+    let first_row = rows.first()?;
+    let below = rows.iter().skip(1).flatten();
+    if rows.len() > 1
+        && first_row.iter().all(person)
+        && below.clone().any(|c| address(c, 0))
+        && !below.clone().any(|c| person(c) && !address(c, 0))
+    {
+        let width = first_row.len();
+        let column = |at: usize| {
+            let cells = rows.iter().filter_map(|r| r.get(at));
+            cells.flatten().cloned().collect::<Vec<_>>()
+        };
+        return Some((0..width).map(column).collect());
+    }
+    let first: Vec<&Vec<Inlines>> = rows.iter().filter_map(|r| r.first()).collect();
+    let rest = rows.iter().flat_map(|r| r.iter().skip(1));
+    if first.iter().all(|c| person(c))
+        && rest.clone().any(|c| address(c, 0))
+        && !rest.clone().any(|c| person(c) && !address(c, 0))
+    {
+        return Some(rows.iter().map(|r| r.concat()).collect());
+    }
+    None
+}
+
+/// A list of facts about the paper in two columns, `Date of issue` beside
+/// `15 January 2026`, line by line.
+fn pairs(table: &ir::Table) -> Option<Vec<Vec<Inlines>>> {
+    let mut out = Vec::new();
+    let mut known = false;
+    for row in &table.rows {
+        let [name, value] = row.cells.as_slice() else {
+            return None;
+        };
+        let (name, value) = (cell_lines(&name.body)?, cell_lines(&value.body)?);
+        let [name] = name.as_slice() else {
+            return None;
+        };
+        let word = plain(name);
+        let text = value.iter().map(|l| plain(l)).collect::<Vec<_>>().join(" ");
+        let count = tokens(&word).len();
+        if !(1..=5).contains(&count) || value.is_empty() || tokens(&text).len() > 60 {
+            return None;
+        }
+        known |= words::head(&word).is_some() || words::is_version(&text) || text.contains('@');
+        let mut line = name.clone();
+        if !word.trim_end().ends_with(':') {
+            line.push(Inline::Text(":".into()));
+        }
+        for part in value {
+            line.push(Inline::Text(" ".into()));
+            line.extend(part);
+        }
+        out.push(vec![line]);
+    }
+    (known && !out.is_empty()).then_some(out)
 }
 
 /// The size and weight in which most of a line was set.
@@ -421,6 +519,28 @@ pub fn lead_word(line: &Line, rest: &[Inline]) -> String {
     let word = all.trim_end().strip_suffix(rest.trim_end()).unwrap_or(&all);
     let marks = |c: char| c.is_whitespace() || matches!(c, '.' | ':' | '—' | '–' | '-');
     format!("{}.", squeeze(word.trim_matches(marks)))
+}
+
+/// Drops `Authors:` or `Address:` in front of what it announces.
+pub fn without_head(body: &mut Inlines) {
+    let line = plain(body);
+    if let Some((_, len)) = words::head_prefix(&line) {
+        let start = line.len() - line.trim_start().len();
+        text::trim_start(body, &[]);
+        cut_start(body, len - start);
+        text::trim_start(body, &[]);
+        return;
+    }
+    // `By Jane Doe`, `Von Jan Moll`
+    let first = line.trim_start().split(' ').next().unwrap_or_default();
+    let next = line.trim_start()[first.len()..].trim_start();
+    if ["by", "von", "par", "por"].contains(&first.to_lowercase().as_str())
+        && next.starts_with(char::is_uppercase)
+    {
+        text::trim_start(body, &[]);
+        cut_start(body, first.len() + 1);
+        text::trim_start(body, &[]);
+    }
 }
 
 /// Keywords below each other as one line.

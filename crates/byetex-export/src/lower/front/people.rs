@@ -297,6 +297,72 @@ impl People {
     }
 }
 
+/// Whether some words speak of this person: `J. Doe`, `Doe`, `J.D.`.
+pub fn refers(text: &str, name: &str) -> bool {
+    if words::mentions(text, name) {
+        return true;
+    }
+    let capitals = |s: &str| -> String { s.chars().filter(|c| c.is_uppercase()).collect() };
+    let bare = words::without_title(name.split(", ").next().unwrap_or(name));
+    let initials = capitals(bare);
+    initials.chars().count() >= 2
+        && text.split(|c: char| c.is_whitespace() || ",;&/".contains(c)).any(|w| {
+            let letters: String = w.chars().filter(|c| c.is_alphabetic()).collect();
+            letters == initials
+        })
+}
+
+/// Reads names and places in running text: `By A. Bee of the Old Museum and
+/// C. Dee, North College`. Only if every part is one or the other.
+pub fn byline(line: &str) -> Option<Vec<(String, String)>> {
+    let line = squeeze(line);
+    let (first, rest) = line.split_once(' ')?;
+    let headed = words::head(first) == Some(words::Head::Names);
+    let mut rest = if headed { rest.to_string() } else { line.clone() };
+    for word in [
+        " with an appendix by ",
+        " mit einem Anhang von ",
+        " and ",
+        " und ",
+        " et ",
+        " sowie ",
+        "; ",
+    ] {
+        rest = rest.replace(word, ", ");
+    }
+    let mut out: Vec<(String, String)> = Vec::new();
+    for part in rest.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        if words::is_name(part) {
+            out.push((part.to_string(), String::new()));
+            continue;
+        }
+        let cut = [" of the ", " of ", " at ", " from ", " in ", " aus ", " vom ", " von der ", " de l’", " de la ", " à "]
+            .iter()
+            .filter_map(|w| {
+                let (name, place) = part.split_once(w)?;
+                let fits = words::is_name(name) && name.contains(' ')
+                    && place.starts_with(char::is_uppercase);
+                fits.then(|| (name.to_string(), place.to_string()))
+            })
+            .next();
+        match (cut, out.last_mut()) {
+            (Some(found), _) => out.push(found),
+            (None, Some((_, place))) => {
+                if !place.is_empty() {
+                    place.push_str(", ");
+                }
+                place.push_str(part);
+            }
+            (None, None) => return None,
+        }
+    }
+    let placed = out.iter().any(|(_, place)| !place.is_empty());
+    let good = out.iter().all(|(name, place)| {
+        name.contains(' ') && place.split_whitespace().count() <= 14 && !place.ends_with('.')
+    });
+    (placed && good).then_some(out)
+}
+
 /// An affiliation on one line.
 pub fn describe(a: &Affiliation) -> String {
     [
@@ -373,6 +439,26 @@ pub fn is_symbol_char(c: char) -> bool {
             | '✝'
             | '♦'
             | '♯'
+            | '☯'
+            | '¤'
+            | '◊'
+            | '⋄'
+            | '♢'
+            | '○'
+            | '●'
+            | '◦'
+            | '∥'
+            | '♠'
+            | '♣'
+            | '♥'
+            | '⊥'
+            | '☆'
+            | '△'
+            | '▲'
+            | '□'
+            | '■'
+            | '✦'
+            | '✻'
     )
 }
 
@@ -426,28 +512,13 @@ fn is_and(text: &str) -> bool {
     )
 }
 
-/// Letters behind a name that belong to it.
-fn is_suffix(text: &str) -> bool {
-    let bare: String = text
-        .to_lowercase()
-        .chars()
-        .filter(|c| c.is_alphanumeric())
-        .collect();
-    matches!(
-        bare.as_str(),
-        "jr" | "sr"
-            | "ii"
-            | "iii"
-            | "iv"
-            | "phd"
-            | "md"
-            | "msc"
-            | "bsc"
-            | "ma"
-            | "ms"
-            | "mph"
-            | "dphil"
-    )
+/// A name without what is left of the addresses and icons beside it.
+fn tidy(name: &str) -> String {
+    let mut name = squeeze(name);
+    for empty in ["(ORCID: )", "(ORCID )", "(ORCID)", "[ORCID]", "ORCID:", "()", "( )", "[]", "<>", "(,", "✉"] {
+        name = name.replace(empty, "");
+    }
+    squeeze(&name)
 }
 
 /// What a line of authors is made of.
@@ -469,14 +540,14 @@ pub fn persons(body: &[Inline]) -> Vec<Person> {
     let mut current = Person::default();
     let mut name = String::new();
     let mut flush = |name: &mut String, current: &mut Person| {
-        let text = squeeze(name);
+        let text = tidy(name);
         let text = text.trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '|'));
         if is_and(text) {
             // `#h(1em) and #h(1em)` between two names.
             if let Some(last) = out.last_mut() {
                 last.marks.append(&mut current.marks);
             }
-        } else if is_suffix(text) {
+        } else if words::is_degree(text) {
             if let Some(last) = out.last_mut() {
                 last.author.name.push_str(&format!(", {text}"));
                 last.marks.append(&mut current.marks);
@@ -515,7 +586,7 @@ pub fn persons(body: &[Inline]) -> Vec<Person> {
                 if !current.marks.is_empty()
                     && !name.trim().is_empty()
                     && t.chars().filter(|c| c.is_alphabetic()).count() > 3
-                    && !is_suffix(&t)
+                    && !words::is_degree(&t)
                 {
                     flush(&mut name, &mut current);
                 }
@@ -642,7 +713,7 @@ fn cut_text(text: &str, out: &mut Vec<Piece>) {
     };
     // Set apart by commas, semicolons, dots, gaps or the word `and`.
     let mut text = format!(" {text} ");
-    for word in ["and", "und", "et", "with", "&"] {
+    for word in ["and", "AND", "und", "UND", "et", "ET", "with", "&"] {
         text = text.replace(&format!(" {word} "), &format!(" {GAP} "));
     }
     for word in ["y", "e", "og", "och", "en"] {
