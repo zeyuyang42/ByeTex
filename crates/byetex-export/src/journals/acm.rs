@@ -263,7 +263,7 @@ fn rights(w: &mut Writer, event: &Event) -> String {
         .asides
         .iter()
         .cloned()
-        .chain(front.unplaced.iter().map(|l| parts::text_of(l)));
+        .chain(front.unplaced.iter().map(parts::text_of));
     let licence = lines.into_iter().find_map(|line| creative_commons(&line));
     let mut out = match licence {
         Some(kind) => format!("\\setcopyright{{cc}}\n\\setcctype{{{kind}}}\n"),

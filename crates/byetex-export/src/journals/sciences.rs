@@ -235,24 +235,6 @@ fn aas(w: &mut Writer) -> String {
     out
 }
 
-/// Ends a line behind a comma or semicolon before it gets longer than `most`.
-fn in_lines(text: &str, most: usize) -> String {
-    let mut out = String::new();
-    let mut used = 0;
-    for part in text.split_inclusive([',', ';']) {
-        let long = part.chars().count();
-        if used > 0 && used + long > most {
-            out.push_str("\\\\\n");
-            out.push_str(part.trim_start());
-            used = 0;
-        } else {
-            out.push_str(part);
-        }
-        used += long;
-    }
-    out
-}
-
 fn mnras(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
@@ -294,7 +276,7 @@ fn mnras(w: &mut Writer) -> String {
     }
     let places: Vec<String> = (0..front.affiliations.len())
         .map(|i| {
-            let place = in_lines(&w.affiliation(i), 110);
+            let place = parts::in_lines(&w.affiliation(i), 110).join("\\\\\n");
             if front.affiliations.len() > 1 {
                 format!("$^{{{}}}${place}", i + 1)
             } else {

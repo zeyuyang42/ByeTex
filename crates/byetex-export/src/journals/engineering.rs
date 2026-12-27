@@ -82,7 +82,7 @@ fn aiaa(w: &mut Writer) -> String {
             .iter()
             .map(|&i| w.affiliation(i))
             .collect();
-        for place in places {
+        for place in places.iter().flat_map(|p| parts::in_lines(p, 90)) {
             block.push_str(&format!("\\\\\n  {{\\normalsize\\itshape {place}}}"));
         }
         blocks.push(block);

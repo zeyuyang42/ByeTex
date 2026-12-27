@@ -180,6 +180,24 @@ pub fn split_name(name: &str) -> (String, String) {
     (parts[..at].join(" "), parts[at..].join(" "))
 }
 
+/// Splits text behind a comma or semicolon before a line gets longer than
+/// `most`, for the classes that end no line of the authors' block by themselves.
+pub fn in_lines(text: &str, most: usize) -> Vec<String> {
+    let mut out = vec![String::new()];
+    let mut used = 0;
+    for part in text.split_inclusive([',', ';']) {
+        let long = part.chars().count();
+        if used > 0 && used + long > most {
+            out.push(part.trim_start().to_string());
+            used = 0;
+        } else if let Some(line) = out.last_mut() {
+            line.push_str(part);
+        }
+        used += long;
+    }
+    out
+}
+
 /// For classes that take the first byte of each name for its initial.
 pub fn whole_initials(name: &str) -> String {
     let mut out = String::new();
