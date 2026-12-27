@@ -103,6 +103,21 @@ impl People {
         (at < self.affiliations.len()).then_some(at)
     }
 
+    /// Takes an affiliation out, whoever had it.
+    pub fn remove(&mut self, at: usize) {
+        self.affiliations.remove(at);
+        self.ids.remove(at);
+        for person in &mut self.persons {
+            let list = &mut person.author.affiliations;
+            list.retain(|&a| a != at);
+            list.iter_mut().filter(|a| **a > at).for_each(|a| *a -= 1);
+        }
+        self.groups.retain(|(_, a)| *a != at);
+        for (_, a) in self.groups.iter_mut().filter(|(_, a)| *a > at) {
+            *a -= 1;
+        }
+    }
+
     /// Matches just one affiliation with the authors who carry its mark.
     pub fn link_only(&mut self, a: usize) {
         for person in &mut self.persons {
@@ -198,6 +213,28 @@ impl People {
                 self.asides.push(line);
                 self.ids[at].clear();
                 self.gone.push(at);
+            }
+        }
+    }
+
+    /// `North College` in one place and `Department of History, North College,
+    /// Oslo` in another are the same; the longer one tells all.
+    pub fn fuller(&mut self) {
+        let line = |a: &Affiliation| format!(" {} ", super::text::tokens(&describe(a)).join(" "));
+        for at in (0..self.affiliations.len()).rev() {
+            let short = line(&self.affiliations[at]);
+            let longer = (0..self.affiliations.len()).find(|&o| {
+                let long = line(&self.affiliations[o]);
+                let both = |p: &Person| p.author.affiliations.contains(&o);
+                let mut here = self.persons.iter();
+                o != at
+                    && long.len() > short.len()
+                    && long.contains(&short)
+                    && here.any(both)
+                    && here.all(|p| !p.author.affiliations.contains(&at) || both(p))
+            });
+            if longer.is_some() && self.persons.len() == 1 {
+                self.remove(at);
             }
         }
     }
@@ -585,6 +622,9 @@ pub fn describe(a: &Affiliation) -> String {
 
 /// How well an address fits a name.
 fn name_score(name: &str, local: &str) -> usize {
+    if let Some(score) = by_consonants(name, local) {
+        return score;
+    }
     let words: Vec<String> = fold(name)
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
@@ -617,6 +657,45 @@ fn name_score(name: &str, local: &str) -> usize {
         }
     }
     score
+}
+
+/// `ليلى الحمداني` and `l.hamdani`: Arabic, Persian and Hebrew write no short
+/// vowels, so only the consonants can be compared.
+fn by_consonants(name: &str, local: &str) -> Option<usize> {
+    const LETTERS: &str = "بb تt ثt جj حh خk دd ذd رr زz سs شs صs ضd طt ظz غg فf قq كk لl مm نn \
+        هh پp چc ژz گg کk בb גg דd הh זz חh טt כk ךk לl מm םm נn ןn סs פp ףp צz ץz קk רr שs תt";
+    let sound = |c: char| {
+        let mut pairs = LETTERS.split_whitespace().map(|p| p.chars());
+        pairs.find_map(|mut p| (p.next() == Some(c)).then(|| p.next()).flatten())
+    };
+    if !name.chars().any(|c| sound(c).is_some()) {
+        return None;
+    }
+    let bones = |word: &str| -> String {
+        let mut out = String::new();
+        for c in word.chars() {
+            let c = sound(c).unwrap_or(c);
+            let kept = c.is_ascii_alphabetic() && !"aeiouyw".contains(c);
+            // `sh`, `kh`, `th`: the h is part of the sound before.
+            let second = c == 'h' && out.ends_with(['s', 'k', 't', 'd', 'g', 'c']);
+            if kept && !second && !out.ends_with(c) {
+                out.push(c);
+            }
+        }
+        out
+    };
+    let words: Vec<String> = name
+        .split_whitespace()
+        .map(|w| bones(w.strip_prefix("ال").unwrap_or(w)))
+        .collect();
+    let mut score = 0;
+    for piece in local.split(|c: char| !c.is_alphanumeric()) {
+        let piece = bones(piece.strip_prefix("al").unwrap_or(piece));
+        if piece.len() > 1 && words.contains(&piece) {
+            score += 10 + piece.len();
+        }
+    }
+    Some(score)
 }
 
 pub fn is_symbol(mark: &str) -> bool {
@@ -782,6 +861,77 @@ enum Piece {
 
 /// Reads a line of authors: names with their marks, footnotes and links.
 pub fn persons(body: &[Inline]) -> Vec<Person> {
+    inverted(body).unwrap_or_else(|| listed(body))
+}
+
+/// `Bee, Ann; Dee, Cid` and `Bee, A., Dee, C. D.`: the family name first.
+/// Every class wants it last.
+fn inverted(body: &[Inline]) -> Option<Vec<Person>> {
+    let text = text::plain_no_marks(body);
+    if !text.contains(',') || text.contains(':') || text::count(&text) > 90 {
+        return None;
+    }
+    let turn = |mut family: Person, given: Person| {
+        let mut name = given.author.name.trim().to_string();
+        name.push(' ');
+        name.push_str(&family.author.name);
+        family.author.name = name;
+        family.marks.extend(given.marks);
+        let (a, b) = (&mut family.author, given.author);
+        a.email = a.email.take().or(b.email);
+        a.orcid = a.orcid.take().or(b.orcid);
+        a.note = a.note.take().or(b.note);
+        a.url = a.url.take().or(b.url);
+        family
+    };
+    if text.contains(';') {
+        let parts = text::split(body, &|c| c == ';', false);
+        let parts: Vec<_> = parts.into_iter().filter(|p| !text::is_blank(p)).collect();
+        let mut out = Vec::new();
+        for part in &parts {
+            let mut two = listed(part).into_iter();
+            let (Some(family), Some(given), None) = (two.next(), two.next(), two.next()) else {
+                return None;
+            };
+            let short = |p: &Person| p.author.name.split_whitespace().count() <= 3;
+            let part = turn(family.clone(), given.clone());
+            if !short(&family)
+                || !short(&given)
+                || words::is_degree(&given.author.name)
+                || !words::is_name(&part.author.name)
+            {
+                return None;
+            }
+            out.push(part);
+        }
+        return (out.len() > 1).then_some(out);
+    }
+    // `Bee, A., Dee, C. D.`
+    let all = listed(body);
+    let initials = |p: &Person| {
+        let name = &p.author.name;
+        !name.is_empty()
+            && name
+                .split([' ', '-'])
+                .all(|w| w.ends_with('.') && w.chars().filter(|c| c.is_alphabetic()).count() <= 2)
+    };
+    let pairs = all.chunks(2);
+    let fits = all.len() >= 2
+        && pairs.clone().all(|p| match p {
+            [family, given] => !initials(family) && initials(given),
+            _ => false,
+        });
+    fits.then(|| {
+        pairs
+            .filter_map(|p| match p {
+                [family, given] => Some(turn(family.clone(), given.clone())),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+fn listed(body: &[Inline]) -> Vec<Person> {
     let mut pieces = Vec::new();
     cut(body, &mut pieces);
     let mut out: Vec<Person> = Vec::new();
@@ -1044,6 +1194,18 @@ fn cut_text(text: &str, out: &mut Vec<Piece>) {
     let mut chars: Vec<char> = text.chars().collect();
     chars.remove(0);
     chars.pop();
+    // `林知夏、阿依古丽·买买提`: the dot is part of a name.
+    let far = |c: Option<&char>| c.is_some_and(|&c| words::is_east_asian(c));
+    let other = chars
+        .iter()
+        .any(|&c| matches!(c, '、' | '，' | ',' | ';' | GAP));
+    let dots = chars.iter().filter(|c| matches!(c, '·' | '・')).count();
+    let long = chars
+        .split(|c| matches!(c, '·' | '・'))
+        .any(|p| p.iter().filter(|c| c.is_alphabetic()).count() > 3);
+    let inner = |i: usize| {
+        i > 0 && far(chars.get(i - 1)) && far(chars.get(i + 1)) && (other || dots == 1 && long)
+    };
     let mut word = String::new();
     let push = |word: &mut String, out: &mut Vec<Piece>| {
         if !word.is_empty() {
@@ -1052,12 +1214,21 @@ fn cut_text(text: &str, out: &mut Vec<Piece>) {
     };
     for (i, &c) in chars.iter().enumerate() {
         let next = chars.get(i + 1);
-        if matches!(c, ',' | ';' | '·' | '•' | '|' | GAP | '，' | '、' | '\n') {
+        if matches!(c, '·' | '・') && inner(i) {
+            word.push(c);
+        } else if matches!(
+            c,
+            ',' | ';' | '·' | '•' | '|' | GAP | '，' | '、' | '،' | '؛' | '\n'
+        ) {
             push(&mut word, out);
             out.push(Piece::End);
         } else if is_symbol_char(c) {
             push(&mut word, out);
-            out.push(Piece::Mark(c.to_string()));
+            // `Ann Bee**` has one mark, not two.
+            match out.last_mut() {
+                Some(Piece::Mark(m)) if i > 0 && chars[i - 1] == c && m.ends_with(c) => m.push(c),
+                _ => out.push(Piece::Mark(c.to_string())),
+            }
         } else if let Some(d) = unscript(c) {
             push(&mut word, out);
             out.push(Piece::Mark(d.to_string()));

@@ -233,6 +233,27 @@ pub fn fill(
     if let Some(authors) = authors {
         crowd(&mut people, authors);
     }
+    // `(id: "*", name: "Corresponding author: a@x.org")` among the places.
+    for at in (0..people.affiliations.len()).rev() {
+        let line = people::describe(&people.affiliations[at]);
+        if !words::says_corresponding(&line) || words::is_place(&line) {
+            continue;
+        }
+        let (found, _) = words::emails(&line);
+        let who: Vec<usize> = (0..people.persons.len())
+            .filter(|&i| people.persons[i].author.affiliations.contains(&at))
+            .collect();
+        for &i in &who {
+            people.persons[i].author.corresponding = true;
+        }
+        if let ([one], [mail]) = (who.as_slice(), found.as_slice()) {
+            let slot = &mut people.persons[*one].author.email;
+            *slot = slot.take().or(Some(mail.clone()));
+        } else {
+            mails.extend(found);
+        }
+        people.remove(at);
+    }
     people.share();
     notes(&mut people);
     for line in std::mem::take(&mut people.later) {
@@ -388,8 +409,8 @@ pub fn keyword_line(line: Inlines) -> Vec<Inlines> {
         &[',', ';']
     } else if all.contains(';') {
         &[';']
-    } else if all.contains('；') {
-        &['；']
+    } else if all.contains(['؛', '；']) {
+        &['؛', '；']
     } else if all.contains(['·', '•', '|', '∙']) {
         &['·', '•', '|', '∙']
     } else if all.contains(['⋄', '◊', '◆', '■', '∗', '‣']) {
@@ -399,7 +420,7 @@ pub fn keyword_line(line: Inlines) -> Vec<Inlines> {
     } else if all.matches(" – ").count() > 1 && !all.contains(',') {
         &['–']
     } else {
-        &[',', '，', '、', '\n', text::GAP]
+        &[',', '，', '、', '،', '\n', text::GAP]
     };
     let words: Vec<Inlines> = text::split(&line, &|c| marks.contains(&c), true)
         .into_iter()
@@ -735,34 +756,77 @@ fn crowd(people: &mut People, data: Data) {
 fn names(people: &mut People, line: &Inlines) {
     // Lines below the names may give affiliations and addresses.
     let lines = text::split(line, &|_| false, true);
-    let mut found = Vec::new();
+    let mut found: Vec<Person> = Vec::new();
+    // Those above the last address, and that address.
+    let mut open: Option<(usize, String)> = None;
+    let home = |people: &mut People, open: Option<(usize, String)>| {
+        let Some((from, text)) = open.filter(|(_, t)| !t.is_empty()) else {
+            return;
+        };
+        let a = people.affiliation(words::affiliation(&text), Vec::new());
+        for person in &mut people.persons[from..] {
+            person.author.affiliations.push(a);
+        }
+    };
     for line in lines {
         let plain = squeeze(&plain(&line));
         if plain.is_empty() {
             continue;
         }
-        if !found.is_empty() && (words::is_place(&plain) || plain.contains('@')) {
-            let (mails, rest) = words::emails(&plain);
-            let from = people.persons.len();
+        let below = !found.is_empty() || open.is_some();
+        // `¹Institute`: the mark is no part of the word.
+        let parts = super::page::marked_parts(&line);
+        let place = words::is_place(&plain)
+            || (parts.iter()).any(|(_, p)| words::is_place(&super::text::plain(p)));
+        if !below || !place && !plain.contains('@') {
+            home(people, open.take());
+            found.extend(people::persons(&line));
+            continue;
+        }
+        if !found.is_empty() {
+            home(people, open.take());
+            open = Some((people.persons.len(), String::new()));
             people.persons.append(&mut found);
-            people.mails(mails, None);
-            let rest = squeeze(&rest);
-            if !rest.is_empty() {
-                let a = people.affiliation(words::affiliation(&rest), Vec::new());
-                for person in &mut people.persons[from..] {
-                    person.author.affiliations.push(a);
+        }
+        // `¹ North College` under `Ann Bee¹`
+        let carried = |mark: &Option<String>| {
+            let known = |m: &String| people.persons.iter().any(|p| p.marks.contains(m));
+            mark.as_ref().is_some_and(known)
+        };
+        if parts.iter().all(|(mark, _)| carried(mark)) {
+            for (mark, part) in parts {
+                let (mails, rest) = words::emails(&squeeze(&super::text::plain(&part)));
+                people.mails(mails, None);
+                let rest = squeeze(&rest);
+                if words::is_place(&rest) {
+                    people.affiliation(words::affiliation(&rest), mark.into_iter().collect());
                 }
             }
-        } else {
-            found.extend(people::persons(&line));
+            continue;
+        }
+        let (mails, rest) = words::emails(&plain);
+        people.mails(mails, None);
+        let rest = squeeze(&rest);
+        if let Some((_, text)) = open.as_mut().filter(|_| !rest.is_empty()) {
+            if !text.is_empty() {
+                text.push_str(", ");
+            }
+            text.push_str(&rest);
         }
     }
+    home(people, open);
     people.persons.append(&mut found);
 }
 
 /// A tuple: name first, then affiliation, address or marks in any order.
 fn record(people: &mut People, parts: Vec<Data>) {
     let mut fields = Vec::new();
+    // Of several flags only the page tells which is which.
+    let flags = parts.iter().filter(|p| matches!(p, Data::Bool(_))).count();
+    let parts: Vec<Data> = parts
+        .into_iter()
+        .filter(|p| flags < 2 || !matches!(p, Data::Bool(_)))
+        .collect();
     for (i, part) in parts.into_iter().enumerate() {
         let text = part.plain();
         let key = if i == 0 {

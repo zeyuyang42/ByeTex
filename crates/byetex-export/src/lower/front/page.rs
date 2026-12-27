@@ -365,6 +365,9 @@ fn summaries(table: &ir::Table) -> Option<Vec<Vec<Inlines>>> {
         };
         word.or(words::lead(&plain(&line))) == Some(Lead::Abstract)
     };
+    if let Some(rows) = abstract_rows(table) {
+        return Some(rows);
+    }
     let filled = || cells.iter().filter(|c| !c.is_empty());
     let good = filled().count() > 0 && filled().all(opens);
     good.then(|| {
@@ -372,6 +375,58 @@ fn summaries(table: &ir::Table) -> Option<Vec<Vec<Inlines>>> {
             .map(|c| c.iter().cloned().flat_map(split_leads).collect())
             .collect()
     })
+}
+
+/// `Abstract` over the parts of it, the word of each beside its text.
+fn abstract_rows(table: &ir::Table) -> Option<Vec<Vec<Inlines>>> {
+    let mut rows = table.rows.iter();
+    let head = rows.next()?;
+    let mut filled = head.cells.iter().map(|c| cell_lines(&c.body));
+    let mut lines = Vec::new();
+    for cell in filled.by_ref() {
+        lines.extend(cell?);
+    }
+    let [word] = lines.as_slice() else {
+        return None;
+    };
+    if words::lead(&plain(word)) != Some(Lead::Abstract) {
+        return None;
+    }
+    let mut out = vec![lines.clone()];
+    let mut parts = 0;
+    for row in rows {
+        let cells: Vec<_> = row.cells.iter().filter(|c| !c.body.is_empty()).collect();
+        let [word, text] = cells.as_slice() else {
+            return None;
+        };
+        let (word, text) = (cell_lines(&word.body)?, cell_lines(&text.body)?);
+        let [word] = word.as_slice() else {
+            return None;
+        };
+        let name = plain(word);
+        if !(1..=6).contains(&tokens(&name).len()) || text.is_empty() {
+            return None;
+        }
+        parts += usize::from(words::is_part(&name));
+        let ends = name.trim_end().ends_with([':', '.']);
+        let mut line = word.clone();
+        if words::lead(&name).is_some() {
+            line = vec![Inline::Strong(vec![Inline::Text(name.trim().to_string())])];
+        }
+        line.push(Inline::Text(if ends { " " } else { ": " }.into()));
+        for (at, part) in text.into_iter().enumerate() {
+            if at > 0 {
+                line.push(Inline::Text(" ".into()));
+            }
+            line.extend(part);
+        }
+        if words::lead(&name).is_some() || parts == 0 && out.len() > 1 {
+            out.push(vec![line]);
+        } else if let Some(last) = out.last_mut() {
+            last.push(line);
+        }
+    }
+    (parts > 1).then_some(out)
 }
 
 /// A table of the authors, one by one: each in a cell, a row or a column of
@@ -794,11 +849,29 @@ pub fn lead(line: &Line) -> Option<(Lead, Inlines)> {
         }
     }
     let start = all.len() - all.trim_start().len();
-    let (lead, len) = words::lead_prefix(&all[start..])?;
+    let shouted = || shouted_lead(&all[start..]);
+    let (lead, len) = words::lead_prefix(&all[start..]).or_else(shouted)?;
     let mut rest = line.body.clone();
     text::trim_start(&mut rest, &[]);
     cut_start(&mut rest, len);
     Some((lead, trim_marks(rest)))
+}
+
+/// `KEYWORDS guilds; widows; credit`: only the capitals set the word apart.
+fn shouted_lead(line: &str) -> Option<(Lead, usize)> {
+    let mut end = 0;
+    for word in line.split_inclusive(' ').take(3) {
+        if word.chars().any(char::is_lowercase) || !word.contains(char::is_alphabetic) {
+            break;
+        }
+        end += word.len();
+        let rest = &line[end..];
+        let list = rest.contains([',', ';', '·', '•', '|']) && rest.contains(char::is_lowercase);
+        if list && words::lead(&line[..end]) == Some(Lead::Keywords) {
+            return Some((Lead::Keywords, end));
+        }
+    }
+    None
 }
 
 fn trim_marks(mut rest: Inlines) -> Inlines {
@@ -1355,13 +1428,18 @@ fn symbols(text: &str) -> Inlines {
     let mut out = Inlines::new();
     let mut from = 0;
     for (at, c) in text.char_indices() {
+        if at < from || !people::is_symbol_char(c) {
+            continue;
+        }
         let before = text[from..at].trim_end();
         let opens = before.is_empty() || before.ends_with(['.', ';', ',']) && before.len() > 2;
-        let after = text[at + c.len_utf8()..].trim_start();
-        if people::is_symbol_char(c) && opens && after.starts_with(char::is_alphabetic) {
+        // `**` is one mark.
+        let after = text[at..].trim_start_matches(c);
+        let mark = &text[at..text.len() - after.len()];
+        if opens && after.trim_start().starts_with(char::is_alphabetic) {
             out.push(Inline::Text(text[from..at].to_string()));
-            out.push(Inline::Super(vec![Inline::Text(c.to_string())]));
-            from = at + c.len_utf8();
+            out.push(Inline::Super(vec![Inline::Text(mark.to_string())]));
+            from = at + mark.len();
         }
     }
     out.push(Inline::Text(text[from..].to_string()));

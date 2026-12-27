@@ -36,17 +36,25 @@ pub fn observe(func: &Func, args: &Args, sink: &mut TrackedMut<Sink>) {
         Value::Content(content) => starts_with_marker(content, 0),
         _ => false,
     });
-    let mut names = func
-        .params()
-        .filter(|p| p.positional())
+    let positional: Vec<_> = func.params().filter(|p| p.positional()).collect();
+    // `..authors` takes all that are left.
+    let rest = positional
+        .iter()
+        .find(|p| p.variadic())
+        .and_then(|p| p.name().map(str::to_string))
+        .filter(|n| matches!(words::role(n), Some(Role::Authors | Role::Affiliations)));
+    let mut names = positional
+        .iter()
         .filter_map(|p| p.name().map(str::to_string))
         .collect::<Vec<_>>()
         .into_iter();
+    let mut last = String::new();
     let mut named = Dict::new();
     let mut roles = Vec::new();
     for (i, arg) in args.items.iter().enumerate() {
         let name = match &arg.name {
             Some(name) => name.to_string(),
+            None if rest.as_ref() == Some(&last) => last.clone(),
             None => names.next().unwrap_or_else(|| format!("{i}")),
         };
         if matches!(&arg.value.v, Value::Content(c) if starts_with_marker(c, 0)) {
@@ -64,6 +72,18 @@ pub fn observe(func: &Func, args: &Args, sink: &mut TrackedMut<Sink>) {
             }
         }
         roles.extend(words::role(&name));
+        if arg.name.is_none() {
+            last = name.clone();
+        }
+        if arg.name.is_none() && rest.as_ref() == Some(&name) {
+            let mut all = match named.get(&name) {
+                Ok(Value::Array(all)) => all.clone(),
+                _ => array![],
+            };
+            all.push(arg.value.v.clone());
+            named.insert(Str::from(name), all.into_value());
+            continue;
+        }
         // The last one wins, as in Typst.
         named.insert(Str::from(name), arg.value.v.clone());
     }

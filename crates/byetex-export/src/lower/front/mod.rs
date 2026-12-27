@@ -564,21 +564,41 @@ fn heads_paper(body: &[Block], at: usize) -> bool {
         matches!(b, Block::Par(p) if matches!(p.as_slice(), [Inline::Anchor(_)]))
             || tokens(&text::block_text(b)).is_empty()
     };
-    let Some(Block::Heading { body: line, .. }) = body.get(at) else {
-        return false;
-    };
-    if !body[..at].iter().all(nothing) || tokens(&plain(line)).len() < 3 {
+    if !body[..at].iter().all(nothing) {
         return false;
     }
-    let rest = &body[at + 1..];
-    let under = subtitled(rest);
-    let rest = &rest[under..];
+    // The heading may stand in the middle of the page with the names.
+    let (line, mut rest) = match body.get(at) {
+        Some(Block::Heading { body: line, .. }) => (line, Vec::new()),
+        Some(Block::Align(_, inner)) => {
+            let first = inner.iter().position(|b| !nothing(b)).unwrap_or(0);
+            let Some(Block::Heading { body: line, .. }) = inner.get(first) else {
+                return false;
+            };
+            (line, inner[first + 1..].to_vec())
+        }
+        _ => return false,
+    };
+    if tokens(&plain(line)).len() < 3 {
+        return false;
+    }
+    rest.extend_from_slice(&body[at + 1..]);
+    let rest = &rest[subtitled(&rest)..];
     let end = front_end(rest);
     let mut lines = Lines::default();
     lines.add(&rest[..end], true, &[]);
-    let mut lines = lines.items.iter().filter(|i| i.line().is_some());
+    let lines: Vec<&Item> = lines.items.iter().filter(|i| i.line().is_some()).collect();
     // The first line below is a list of names, and an address or an abstract
-    // is not far.
+    // is not far. `(Version of 2 May)` may come between.
+    let aside = |i: &&&Item| {
+        let text = i.text();
+        words::is_version(&text)
+            || words::history(&text).is_some()
+            || words::is_kind_of_text(&text)
+            || text.starts_with('(') && text.ends_with(')') && tokens(&text).len() < 8
+    };
+    let skip = lines.iter().take_while(aside).count().min(3);
+    let mut lines = lines.into_iter().skip(skip);
     let named = lines.next().and_then(Item::line).is_some_and(|l| {
         let mut body = l.body.clone();
         page::without_head(&mut body);
@@ -1158,6 +1178,13 @@ fn leftovers(
             _ if words::says_removed(&line) => aside(front, &squeeze(&line)),
             Tag::Date if front.date.is_empty() && words::date(&plain(&body)).is_some() => {
                 front.date = text::one_line(body);
+                // `(Version of 2 May 2026)`
+                if let [Inline::Text(t)] = front.date.as_mut_slice() {
+                    let bare = t.trim().strip_prefix('(').and_then(|t| t.strip_suffix(')'));
+                    if let Some(bare) = bare.filter(|b| !b.contains(['(', ')'])) {
+                        *t = bare.to_string();
+                    }
+                }
             }
             Tag::Note | Tag::Abstract | Tag::Title | Tag::Subtitle
                 if !words::is_licence(&plain(&body)) =>

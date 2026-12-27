@@ -252,6 +252,17 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
             let opened = first(item) && at > 0 && unlabelled(&items[at - 1]);
             let orcid = words::orcid(&text).is_some() || words::orcids(&text).next().is_some();
             let (mails, rest) = super::page::line_mails(&line.body);
+            // `²Institute of …`, set tight
+            let rest = match line
+                .body
+                .iter()
+                .position(|i| !text::is_blank(std::slice::from_ref(i)))
+            {
+                Some(at) if matches!(line.body[at], Inline::Super(_)) => {
+                    super::page::line_mails(&line.body[at + 1..].to_vec()).1
+                }
+                _ => rest,
+            };
             let folded = fold(&text);
             let codes = words::is_codes(&text) && !text.ends_with('.')
                 || found.as_ref().is_some_and(|_| words::is_codes(&text));
@@ -304,7 +315,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 country: ends_in_country(&rest),
                 mail: !mails.is_empty(),
                 only_mail: !mails.is_empty() && people::only_filler(&names_out(&rest)),
-                date: words::is_version(&text) || words::history(&text).is_some(),
+                date: words::is_version(&text) || words::history(&text).is_some() || in_town(&text),
                 old: words::is_kind_of_text(&text)
                     || words::submission(&text).is_some()
                     // `*CITATION* Bee, A. (2025). …`
@@ -337,12 +348,64 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
             look.names = look.names.max(0.95);
         }
     }
+    one_group(&mut looks);
+    whole_abstract(items, &mut looks);
     romanised(items, &mut looks);
     below_word(items, &mut looks);
     beside(items, &mut looks);
     roads(items, &mut looks);
     initials(&mut looks);
     looks
+}
+
+/// `The DEEP Collaboration` signs a paper that names nobody else above its
+/// abstract.
+fn one_group(looks: &mut [Look]) {
+    const SURE: &[&str] = &["collaboration", "consortium", "kollaboration", "konsortium"];
+    let end = looks.iter().position(|l| l.lead.is_some()).unwrap_or(0);
+    let named = |l: &Look| l.names > 0.9 && l.count > 1 || l.byline || l.head.is_some();
+    let group = |l: &Look| {
+        l.count <= 7
+            && words::is_group(&l.text)
+            && tokens(&l.text)
+                .last()
+                .is_some_and(|w| SURE.contains(&w.as_str()))
+    };
+    if looks[..end].iter().any(named) {
+        return;
+    }
+    let mut found = looks[..end].iter_mut().filter(|l| group(l));
+    if let (Some(one), None) = (found.next(), found.next()) {
+        one.names = 1.0;
+        one.signed = true;
+        one.place = false;
+    }
+}
+
+/// `Availability: …` and `Supplementary information: …` in one paragraph with
+/// `Motivation: …` and `Results: …`, as in Bioinformatics.
+fn whole_abstract(items: &[Item], looks: &mut [Look]) {
+    const MORE: &[&str] = &[
+        "availability",
+        "availability and implementation",
+        "implementation",
+        "supplementary information",
+        "supplementary data",
+        "code availability",
+        "database url",
+    ];
+    for at in 1..items.len() {
+        let par = items[at].par;
+        let above = (0..at).rev().take_while(|&i| items[i].par == par);
+        let inside = above.filter(|&i| looks[i].part).count() > 1;
+        let head = looks[at].text.split(':').next().unwrap_or_default();
+        if inside && MORE.contains(&tokens(head).join(" ").as_str()) {
+            looks[at].part = true;
+            looks[at].old = false;
+            looks[at].web = false;
+            looks[at].licence = false;
+        }
+    }
 }
 
 /// `А. В. Крылова, П. С. Дорохов` can only be people, and then a line in
@@ -552,6 +615,18 @@ fn names_out(rest: &str) -> String {
         }
     }
     out
+}
+
+/// `Horní Louky, 5. května 2026`, as letters have it.
+fn in_town(text: &str) -> bool {
+    text.split_once(", ").is_some_and(|(town, day)| {
+        tokens(town).len() <= 3
+            && !words::is_place(town)
+            && !town.contains(|c: char| c.is_ascii_digit())
+            && town.starts_with(char::is_uppercase)
+            && tokens(day).len() <= 5
+            && words::date(day).is_some()
+    })
 }
 
 pub fn ends_in_country(text: &str) -> bool {

@@ -1902,3 +1902,156 @@ fn what_follows_the_contact_in_a_column() {
     assert!(p.front.authors[0].corresponding && !p.front.authors[1].corresponding);
     assert_eq!(p.front.history.len(), 1);
 }
+
+#[test]
+fn a_heading_in_the_middle_is_the_title() {
+    for page in [
+        "#align(center)[\n= Slow Snails in Wet Gardens\n\nAnn Bee¹\\*, Cid Dee²\n\n¹North College, Oslo, Norway \\\n²South College, Lima, Peru\n\n\\*ann.bee\\@x.org\n]\n\n== Abstract\nSnails are slow, and in wet gardens they are slower.",
+        "#heading(level: 1)[Slow Snails in Wet Gardens]\n(Version of 2 May 2026)\n\nAnn Bee, North College (Norway) \\\nCid Dee, South College (Peru)\n\n#quote(block: true)[Snails are slow, and in wet gardens they are slower. We measured the speed of forty snails.]",
+    ] {
+        let p = one(&format!(
+            "{page}\n\n= Introduction\nSnails have a house.\n\n= Methods\nWe waited.\n\n= Results\nThey came."
+        ));
+        let f = &p.front;
+        assert_eq!(words(&f.title), "Slow Snails in Wet Gardens");
+        assert_eq!(names(f), ["Ann Bee", "Cid Dee"]);
+        assert!(homes(&p, 1)[0].contains("South College"), "{f:?}");
+        assert!(!words(&f.date).contains('('), "{:?}", f.date);
+    }
+}
+
+#[test]
+fn the_family_name_first_is_turned() {
+    for (line, want) in [
+        (
+            "Bee-Moor, Ann; Dee, Cid; Fay, Eve",
+            vec!["Ann Bee-Moor", "Cid Dee", "Eve Fay"],
+        ),
+        ("Bee, A., Dee, C. D.", vec!["A. Bee", "C. D. Dee"]),
+        ("Ann Bee, Cid Dee", vec!["Ann Bee", "Cid Dee"]),
+    ] {
+        let p = one(&format!(
+            "#text(18pt)[*Slow Snails in Wet Gardens*]\n\n{line}\n\nNorth College, Oslo{BELOW}"
+        ));
+        assert_eq!(names(&p.front), want);
+    }
+}
+
+#[test]
+fn stars_count() {
+    let p = one("#align(center)[#text(15pt)[SLOW SNAILS IN WET GARDENS\\*]\n\n#smallcaps[Ann Bee]\\*\\* and #smallcaps[Cid Dee]\\*\\*\\*]\n\n#place(bottom)[#text(9pt)[\\* Supported by the Garden Foundation, grant 7. \\\n\\*\\* Department of Zoology, North College, Oslo, Norway; ann.bee\\@x.org \\\n\\*\\*\\* South College, Lima, Peru; cid.dee\\@y.org]]\n\n*Abstract:* Snails are slow, and in wet gardens they are slower.\n\n= Introduction\nSnails have a house.");
+    let f = &p.front;
+    assert_eq!(words(&f.title), "SLOW SNAILS IN WET GARDENS");
+    assert_eq!(
+        homes(&p, 0),
+        ["Department of Zoology, North College, Oslo, Norway"]
+    );
+    assert_eq!(homes(&p, 1), ["South College, Lima, Peru"]);
+    assert_eq!(f.authors[1].email.as_deref(), Some("cid.dee@y.org"));
+    assert_eq!(f.thanks.len(), 1, "{:?}", f.thanks);
+    assert!(words(&f.thanks[0]).starts_with("Supported by"));
+}
+
+#[test]
+fn a_manuscript_page_with_a_word_for_everything() {
+    let p = one("*Title:* Porridge at school: a randomised trial\n\n*Running head:* Porridge\n\n*Authors:* Ann Bee#super[1], Cid Dee#super[2]\n\n*Affiliations:* \\\n#super[1] North Hospital, Oslo, Norway \\\n#super[2] South College, Lima, Peru\n\n*Corresponding author:* \\\nAnn Bee \\\nP.O. Box 12, Oslo, Norway \\\nE-mail: ann\\@x.org\n\n#pagebreak()\n#align(center)[*Abstract*]\n\n*Objective.* To test porridge.\n\n*Results.* Children like it.\n\n= Introduction\nPorridge is warm.");
+    let f = &p.front;
+    assert_eq!(words(&f.title), "Porridge at school: a randomised trial");
+    assert!(f.authors[0].corresponding);
+    assert!(f.asides.iter().any(|a| a.contains("P.O. Box 12")), "{f:?}");
+}
+
+#[test]
+fn one_argument_for_every_author() {
+    let p = with_template(
+        "#let author(name, aff, mail) = (name: name, affiliation: aff, email: mail)\n#let paper(title, ..authors, body) = {\n  text(17pt, strong(title))\n  parbreak()\n  for a in authors.pos() [*#a.name* #h(1fr) #emph(a.email) \\ #a.affiliation \\ ]\n  body\n}\n",
+        "#import \"template.typ\": *\n#show: b => paper([Slow Snails], author(\"Ann Bee\", \"North College\", \"ann@x.org\"), author(\"Cid Dee\", \"South College\", \"cid@y.org\"), author(\"Eve Fay\", \"Old Museum\", \"eve@z.org\"), b)\n\n= Introduction\nSnails have a house.",
+    );
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee", "Eve Fay"]);
+    assert_eq!(homes(&p, 2), ["Old Museum"]);
+    assert_eq!(p.front.authors[1].email.as_deref(), Some("cid@y.org"));
+}
+
+#[test]
+fn authors_as_one_piece_of_text_with_marks() {
+    let p = with_template(
+        &template("title, authors, abstract", "#text(15pt)[#title] \\ #authors *Abstract* #abstract"),
+        "#import \"template.typ\": *\n#show: b => paper([Slow Snails], [*Ann Bee*#super[1]#h(1em)*Cid Dee*#super[2]#h(1em)*Eve Fay*#super[1,2] \\ #super[1]School of Zoology, North College \\ #super[2]Institute for Garden Research, Lima \\ ann.bee\\@x.org], [Snails are slow, and we know why.], b)\n\n= Introduction\nSnails have a house.",
+    );
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee", "Eve Fay"]);
+    assert_eq!(homes(&p, 1), ["Institute for Garden Research, Lima"]);
+    assert_eq!(homes(&p, 2).len(), 2);
+    assert_eq!(p.front.authors[0].email.as_deref(), Some("ann.bee@x.org"));
+}
+
+#[test]
+fn a_contact_among_the_places_is_none() {
+    let p = with_template(
+        "#let paper(title: [], authors: (), affiliations: (), body) = {\n  text(17pt, title)\n  parbreak()\n  authors.map(a => [#a.name#super(a.at)]).join([, ])\n  parbreak()\n  for a in affiliations [#super(a.id) #a.name \\ ]\n  body\n}\n",
+        "#import \"template.typ\": *\n#show: paper.with(title: [Slow Snails], authors: ((name: \"Ann Bee\", at: \"1,*\"), (name: \"Cid Dee\", at: \"2\")), affiliations: ((id: \"1\", name: \"North College\"), (id: \"2\", name: \"South College\"), (id: \"*\", name: \"Corresponding author: ann@x.org\")))\n\n= Introduction\nSnails have a house.",
+    );
+    assert_eq!(homes(&p, 0), ["North College"]);
+    assert_eq!(p.front.affiliations.len(), 2, "{:?}", p.front.affiliations);
+    assert!(p.front.authors[0].corresponding && !p.front.authors[1].corresponding);
+    assert_eq!(p.front.authors[0].email.as_deref(), Some("ann@x.org"));
+}
+
+#[test]
+fn the_fuller_address_wins() {
+    let p = one("#align(center)[#text(17pt)[Slow Snails]\n\nAnn Bee \\ #text(9pt)[North College]]\n\n#text(9pt)[KEYWORDS snails; gardens; rain]\n\n#text(8pt)[Contact: Department of Zoology, North College, Oslo, Norway • ann\\@x.org]\n\n= Introduction\nSnails have a house.");
+    assert_eq!(
+        homes(&p, 0),
+        ["Department of Zoology, North College, Oslo, Norway"]
+    );
+    assert_eq!(keywords(&p.front), ["snails", "gardens", "rain"]);
+}
+
+#[test]
+fn a_post_before_the_place() {
+    let p = one(&format!("#text(17pt)[*El caracol lento*]\n\n*Ana Quispe* \\ Profesora asociada. Departamento de Zoología, Universidad del Norte, Lima, Perú \\ ana\\@x.org{BELOW}"));
+    assert_eq!(
+        homes(&p, 0),
+        ["Departamento de Zoología, Universidad del Norte, Lima, Perú"]
+    );
+    let note = p.front.authors[0].note.as_ref().map(|n| words(n));
+    assert_eq!(note.as_deref(), Some("Profesora asociada"));
+}
+
+#[test]
+fn an_arabic_title_page() {
+    let p = one("#set text(lang: \"ar\")\n#align(center)[#text(17pt)[*سرعة الحلزون في الحدائق*]\n\nليلى الحمداني، سامي بوزيان\n\nقسم الأحياء، جامعة الواحة\n\nl.hamdani\\@x.org]\n\n*الملخص*\n\nالحلزون بطيء جدا في الحدائق الرطبة، وقد قسنا سرعته في أربعين حديقة.\n\n*الكلمات المفتاحية:* الحلزون، الحدائق، المطر\n\n= مقدمة\nللحلزون بيت.");
+    let f = &p.front;
+    assert_eq!(names(f), ["ليلى الحمداني", "سامي بوزيان"]);
+    assert_eq!(homes(&p, 0), ["قسم الأحياء، جامعة الواحة"]);
+    assert_eq!(f.authors[0].email.as_deref(), Some("l.hamdani@x.org"));
+    assert_eq!(keywords(f).len(), 3);
+    assert_eq!(f.abstract_.len(), 1, "{:?}", f.abstract_);
+}
+
+#[test]
+fn a_collaboration_signs_alone() {
+    let p = one("#align(center)[EXAMPLE LABORATORY \\ #text(18pt)[*Search for slow snails with the GARDEN detector*]\n\n#text(13pt)[The GARDEN Collaboration#footnote[Members are listed at the end.]]\n\n*Abstract*]\n\nWe report on a search for slow snails in forty gardens.\n\n= Introduction\nSnails have a house.\n\n= The GARDEN Collaboration\nA. Bee, C. Dee, E. Fay");
+    assert_eq!(names(&p.front), ["The GARDEN Collaboration"]);
+    assert!(p.front.affiliations.is_empty() && p.front.subtitle.is_empty());
+    assert!(said(&p.body).contains("A. Bee, C. Dee, E. Fay"));
+}
+
+#[test]
+fn an_abstract_in_a_table_under_its_word() {
+    let p = one("#text(17pt)[*Slow Snails*]\n\nAnn Bee, North College\n\n#table(columns: 2, table.cell(colspan: 2)[*Abstract*], [*Question*], [Are snails slow?], [*Methods*], [We waited.], [*Conclusion*], [They are.], [*Search terms*], [snails; gardens])\n\n= Introduction\nSnails have a house.");
+    let f = &p.front;
+    let text = said(&f.abstract_);
+    assert!(text.contains("Question: Are snails slow?"), "{text}");
+    assert!(text.trim_end().ends_with("They are."), "{text}");
+    assert_eq!(keywords(f), ["snails", "gardens"]);
+}
+
+#[test]
+fn availability_is_part_of_the_abstract() {
+    let p = one("#text(15pt)[*Slow Snails*]\n\nAnn Bee and Cid Dee\n\nNorth College, Oslo\n\n*Abstract* \\\n*Motivation:* Snails are slow and nobody knows why. \\\n*Results:* We give a program that counts them. \\\n*Availability and implementation:* The program is at https://snails.org under the MIT licence. \\\n*Contact:* ann.bee\\@x.org \\\n*Supplementary information:* More snails are online.\n\n= Introduction\nSnails have a house.");
+    let text = said(&p.front.abstract_);
+    assert!(text.contains("MIT licence"), "{text}");
+    assert!(text.trim_end().ends_with("online."), "{text}");
+    assert!(!text.contains('@'), "{text}");
+    assert_eq!(p.front.authors[0].email.as_deref(), Some("ann.bee@x.org"));
+}
