@@ -197,6 +197,21 @@ impl Writer<'_> {
         if !journal.first.is_empty() {
             out.push_str(&format!("{}\n", journal.first));
         }
+        if journal.class == "aastex631" {
+            // The class loads or defines some of what these packages do.
+            for (package, line) in [
+                ("fvextra", "\\PassOptionsToPackage{mathlines}{lineno}"),
+                ("adjustbox", "\\let\\splitbox\\relax"),
+            ] {
+                if self.packages.contains_key(package) {
+                    out.push_str(&format!("{line} % for {package}\n"));
+                }
+            }
+            if self.packages.contains_key("algorithm") {
+                self.setup
+                    .push("\\makeatletter\\def\\ftype@algorithm{4}\\makeatother".into());
+            }
+        }
         for (name, options) in self.packages_in_order() {
             if options.is_empty() {
                 out.push_str(&format!("\\usepackage{{{name}}}\n"));
