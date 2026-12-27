@@ -226,6 +226,23 @@ fn is_people(table: &ir::Table) -> bool {
 
 /// The size and weight in which most of a line was set.
 fn look(line: &str, runs: &[Run]) -> (f64, bool) {
+    // The runs that are this line and nothing else, if marks do not hide them.
+    let bare = |s: &str| -> String { s.chars().filter(|c| !c.is_whitespace()).collect() };
+    let whole = bare(line);
+    let exact = (0..runs.len()).find_map(|from| {
+        let mut rest = whole.as_str();
+        let mut part = String::new();
+        for (n, run) in runs[from..].iter().enumerate() {
+            part.clear();
+            part.extend(run.text.chars().filter(|c| !c.is_whitespace()));
+            rest = rest.strip_prefix(part.as_str())?;
+            if rest.is_empty() {
+                return Some(from..from + n + 1);
+            }
+        }
+        None
+    });
+    let runs = exact.map_or(runs, |range| &runs[range]);
     let mut sizes: Vec<(f64, usize)> = Vec::new();
     let (mut bold, mut all) = (0, 0);
     for run in runs {

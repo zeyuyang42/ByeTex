@@ -4,6 +4,7 @@
 use super::parts::Note;
 use super::{parts, word, Citations, Journal, Words, BASE};
 use crate::ir::{Event, Inlines};
+use crate::lower::front::words;
 use crate::write::Writer;
 
 const ACM: Journal = Journal {
@@ -147,6 +148,10 @@ fn front(w: &mut Writer) -> String {
     }
     if front.anonymous {
         w.option("anonymous");
+    }
+    out.push_str(&parts::history(w));
+    if let Some(number) = front.asides.iter().find_map(|l| words::submission(l)) {
+        out.push_str(&format!("\\acmSubmissionID{{{number}}}\n"));
     }
     let (concepts, mut rest) = concepts(&front.unplaced);
     // The journals' own formats print no conference.

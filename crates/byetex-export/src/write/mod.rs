@@ -272,6 +272,8 @@ impl<'a> Writer<'a> {
             self.option(option);
         }
         let front = (self.journal.front)(self);
+        let old = crate::journals::parts::old_text(self, &front);
+        let front = old + &front;
         let body = self.blocks(&paper.body);
         let has_bib = paper
             .body

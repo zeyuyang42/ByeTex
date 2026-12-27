@@ -78,7 +78,14 @@ fn every_journal_prints_everything_the_title_page_has() {
     let paper = paper();
     let mut lost = Vec::new();
     for journal in all() {
-        let tex = print(journal.id, &paper);
+        let out = byetex_export::write::write(&paper, journal);
+        let tex = out.tex;
+        // A class without a place for the date keeps it as a comment.
+        let comment = tex.contains("% From the original title page: 3 May 1843\n");
+        let told = out.warnings.iter().any(|w| w.contains("3 May 1843"));
+        if comment != told || !tex.contains("3 May 1843") {
+            lost.push(format!("{}: the date", journal.id));
+        }
         let printed = |l: &&str| !l.trim_start().starts_with('%');
         let tex: Vec<&str> = tex.lines().filter(printed).collect();
         let tex = tex.join("\n");
@@ -93,7 +100,6 @@ fn every_journal_prints_everything_the_title_page_has() {
             "notes",
             "0000-0002-1825-0097",
             "eneath the title",
-            "3 May 1843",
             "Paid by the Crown",
             "11A05",
             "Draft of a memoir",

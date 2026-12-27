@@ -208,7 +208,9 @@ fn front(w: &mut Writer) -> String {
     let date = parts::date(w);
     // An empty date would print "(Dated:)".
     let none = if date.is_empty() { "[]" } else { "" };
-    out.push_str(&format!("\\date{none}{{{date}}}\n\n"));
+    out.push_str(&format!("\\date{none}{{{date}}}\n"));
+    out.push_str(&parts::history(w));
+    out.push('\n');
     out.push_str(&parts::abstract_env(w));
     let keywords = parts::keywords_command(w, ", ");
     if !keywords.is_empty() {

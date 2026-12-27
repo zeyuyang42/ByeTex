@@ -2,7 +2,7 @@
 //! few neighbours; and how names, dates, affiliations and addresses look.
 
 use super::text::{squeeze, tokens};
-use crate::ir::Affiliation;
+use crate::ir::{Affiliation, Stage};
 
 /// Role of a template argument or of a run-in heading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -662,26 +662,65 @@ pub fn says_corresponding(text: &str) -> bool {
         .any(|w| text.contains(w))
 }
 
-/// `Received 3 June 2025; accepted 14 August 2025`.
-pub fn is_history(line: &str) -> bool {
-    const WORDS: &[&str] = &[
-        "received",
-        "accepted",
-        "revised",
-        "submitted",
-        "eingegangen",
-        "eingereicht",
-        "angenommen",
-        "reçu",
-        "accepté",
-        "soumis",
-        "recibido",
-        "aceptado",
-    ];
-    let words = tokens(line);
-    words.len() <= 24
-        && words.first().is_some_and(|w| WORDS.contains(&w.as_str()))
-        && words.iter().any(|w| w.chars().all(|c| c.is_ascii_digit()))
+pub const STAGES: &[(&str, Stage)] = &[
+    ("received", Stage::Received),
+    ("submitted", Stage::Received),
+    ("eingegangen", Stage::Received),
+    ("eingereicht", Stage::Received),
+    ("reçu", Stage::Received),
+    ("soumis", Stage::Received),
+    ("recibido", Stage::Received),
+    ("ricevuto", Stage::Received),
+    ("recebido", Stage::Received),
+    ("revised", Stage::Revised),
+    ("überarbeitet", Stage::Revised),
+    ("révisé", Stage::Revised),
+    ("revisado", Stage::Revised),
+    ("accepted", Stage::Accepted),
+    ("angenommen", Stage::Accepted),
+    ("accepté", Stage::Accepted),
+    ("aceptado", Stage::Accepted),
+    ("accettato", Stage::Accepted),
+    ("aceito", Stage::Accepted),
+    ("published", Stage::Published),
+    ("veröffentlicht", Stage::Published),
+    ("publié", Stage::Published),
+    ("publicado", Stage::Published),
+];
+
+/// `Received 3 June 2025; accepted 14 August 2025`, taken apart, and the few
+/// words that may stand before it.
+pub fn history(line: &str) -> Option<(String, Vec<(Stage, String)>)> {
+    if tokens(line).len() > 30 {
+        return None;
+    }
+    let mut before = String::new();
+    let mut found: Vec<(Stage, String)> = Vec::new();
+    for word in line.split_whitespace() {
+        let bare = word.trim_matches(|c: char| !c.is_alphanumeric());
+        let bare = bare.to_lowercase();
+        if let Some((_, stage)) = STAGES.iter().find(|(w, _)| *w == bare) {
+            found.push((*stage, String::new()));
+            continue;
+        }
+        let slot = found.last_mut().map_or(&mut before, |(_, date)| date);
+        // `on 3 June`, `am 3. Juni`
+        let small = ["on", "am", "le", "el", "il", "em", "and", "und", "et", "y"];
+        if small.contains(&bare.as_str()) || bare.is_empty() {
+            continue;
+        }
+        if !slot.is_empty() {
+            slot.push(' ');
+        }
+        slot.push_str(word);
+    }
+    let marks = |c: char| c.is_whitespace() || ":;,.()[]/·|–—-".contains(c);
+    for (_, date) in &mut found {
+        *date = date.trim_matches(marks).to_string();
+    }
+    let all = !found.is_empty() && found.iter().all(|(_, d)| date(d).is_some());
+    let before = before.trim_matches(marks).to_string();
+    (all && tokens(&before).len() <= 3).then_some((before, found))
 }
 
 /// Whether a line only says what kind of text this is.
@@ -701,11 +740,55 @@ pub fn is_kind_of_text(line: &str) -> bool {
         "prépublication",
         "tesis",
         "tesina",
+        "originalarbeit",
+        "originalbeitrag",
     ];
+    const WHOLE: &[&str] = &[
+        "original article",
+        "original research",
+        "original paper",
+        "research article",
+        "research paper",
+        "full length article",
+        "review article",
+        "regular article",
+        "article original",
+        "article de recherche",
+        "artículo original",
+        "artículo de investigación",
+    ];
+    let whole = tokens(line).join(" ");
+    if WHOLE.contains(&whole.as_str()) {
+        return true;
+    }
     let words = tokens(line);
     words.len() <= 14
-        && (words.iter().any(|w| KINDS.contains(&w.as_str())) || is_history(line))
+        && words.iter().any(|w| KINDS.contains(&w.as_str()))
         && !line.contains(['@', ';'])
+}
+
+/// The number that reviewers know a paper by, if a line only gives that:
+/// `Submission #142`, `Paper ID 7`.
+pub fn submission(line: &str) -> Option<String> {
+    let words = tokens(line);
+    let number = |w: &String| w.chars().all(|c| c.is_ascii_digit());
+    let known = [
+        "submission",
+        "paper",
+        "manuscript",
+        "id",
+        "no",
+        "number",
+        "nr",
+        "einreichung",
+        "soumission",
+    ];
+    let fits = (2..=5).contains(&words.len())
+        && words.iter().filter(|w| number(w)).count() == 1
+        && words
+            .iter()
+            .all(|w| number(w) || known.contains(&w.as_str()));
+    words.into_iter().find(number).filter(|_| fits)
 }
 
 /// Whether a note is about equal contributions.
@@ -1218,6 +1301,42 @@ pub fn date(text: &str) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dates_of_a_manuscript() {
+        let of = |line: &str| {
+            history(line).map(|(before, found)| {
+                let found: Vec<String> = found
+                    .iter()
+                    .map(|(stage, date)| format!("{stage:?} {date}"))
+                    .collect();
+                (before, found.join("|"))
+            })
+        };
+        let some = |before: &str, found: &str| Some((before.to_string(), found.to_string()));
+        assert_eq!(
+            of("(Received 3 June 2025; accepted 19 September 2025)"),
+            some("", "Received 3 June 2025|Accepted 19 September 2025")
+        );
+        assert_eq!(
+            of("Received: 2 October 2025 / Accepted: 11 May 2026"),
+            some("", "Received 2 October 2025|Accepted 11 May 2026")
+        );
+        assert_eq!(
+            of("ORIGINALARBEIT Eingegangen: 3. Februar 2025"),
+            some("ORIGINALARBEIT", "Received 3. Februar 2025")
+        );
+        assert_eq!(
+            of("Received on June 3, 2025, and revised on 2025-07-01."),
+            some("", "Received June 3, 2025|Revised 2025-07-01")
+        );
+        assert_eq!(of("We received 12 samples in 2020 from Oslo"), None);
+        assert_eq!(of("Accepted for publication"), None);
+        assert_eq!(submission("Submission #142").as_deref(), Some("142"));
+        assert_eq!(submission("Paper ID: 7").as_deref(), Some("7"));
+        assert_eq!(submission("Paper 7 of the series"), None);
+        assert_eq!(submission("142"), None);
+    }
 
     #[test]
     fn affiliations_keep_their_order() {

@@ -62,8 +62,22 @@ pub struct Front {
     pub thanks: Vec<Inlines>,
     /// Title-page text whose role we could not tell. Printed, never dropped.
     pub unplaced: Vec<Inlines>,
+    /// When the journal received, revised or accepted the paper.
+    pub history: Vec<(Stage, String)>,
+    /// What only the old layout needed, such as `Submission #142`. Kept as a
+    /// comment.
+    pub asides: Vec<String>,
     pub wording: Wording,
     pub event: Option<Event>,
+}
+
+/// A step on a paper's way to print.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    Received,
+    Revised,
+    Accepted,
+    Published,
 }
 
 /// The conference or journal a paper goes to, as templates ask for it.

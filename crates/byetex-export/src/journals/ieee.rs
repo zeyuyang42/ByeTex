@@ -112,12 +112,27 @@ fn whereabouts(w: &mut Writer, authors: &[Author]) -> Vec<String> {
     out
 }
 
+/// `Manuscript received April 19, 2005; revised August 26, 2015.` is how IEEE's
+/// journals begin their notes.
+fn received(w: &mut Writer) -> Vec<String> {
+    let steps = &w.paper.front.history;
+    if steps.is_empty() || w.lang() != "en" {
+        return Vec::new();
+    }
+    let steps: Vec<String> = steps
+        .iter()
+        .map(|(stage, date)| format!("{} {date}", format!("{stage:?}").to_lowercase()))
+        .collect();
+    vec![w.text(&format!("Manuscript {}.", steps.join("; ")))]
+}
+
 fn journal(w: &mut Writer) -> String {
     let paper = w.paper;
     let authors = &paper.front.authors;
     let mut out = format!("\\title{{{}}}\n", parts::title(w));
     let mut names: Vec<String> = authors.iter().map(|a| w.name(&a.name)).collect();
-    let mut notes = parts::notes(w);
+    let mut notes = received(w);
+    notes.extend(parts::notes(w));
     notes.extend(whereabouts(w, authors));
     let thanks: String = notes
         .iter()
@@ -150,7 +165,8 @@ fn computer(w: &mut Writer) -> String {
             .collect();
         thanks = format!("%\n\\IEEEcompsocitemizethanks{{{items}}}");
     }
-    let notes = parts::notes(w);
+    let mut notes = received(w);
+    notes.extend(parts::notes(w));
     for note in notes {
         thanks.push_str(&format!("%\n\\thanks{{{note}}}"));
     }
