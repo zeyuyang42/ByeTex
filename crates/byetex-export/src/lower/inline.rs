@@ -57,6 +57,10 @@ pub fn handles(elem: &Content) -> bool {
         || elem.is::<HtmlElem>()
 }
 
+fn has_break(body: &[Inline]) -> bool {
+    body.iter().any(|i| matches!(i, Inline::Break))
+}
+
 /// Lowers the inside of a paragraph.
 pub fn inlines(ctx: &mut Ctx, pairs: &[Pair], locator: &mut SplitLocator) -> SourceResult<Inlines> {
     let mut out = Vec::new();
@@ -327,6 +331,12 @@ pub fn element(
                 |body| super::figure::words_inline(body),
             )?;
             match result {
+                // Authors side by side on the title page, each in a box.
+                Ok(body) if ctx.watch.open && has_break(&body) => {
+                    out.push(Inline::Break);
+                    out.extend(body);
+                    out.push(Inline::Break);
+                }
                 Ok(body) => out.extend(body),
                 Err(graphic) => out.push(Inline::Graphic(graphic)),
             }

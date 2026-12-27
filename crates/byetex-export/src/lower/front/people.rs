@@ -632,10 +632,12 @@ fn tidy(name: &str) -> String {
 /// `FRCX` after `PhD`: one more degree, even if we do not know it.
 fn goes_on(person: &Person, text: &str) -> bool {
     let behind = person.author.name.rsplit_once(", ").map(|(_, d)| d);
+    let short = |max: usize| (2..=max).contains(&text.chars().count()) && !text.contains(' ');
+    let capitals = |n: usize| text.chars().take(n).filter(|c| c.is_uppercase()).count() == n;
     behind.is_some_and(words::is_degree)
-        && !text.contains(' ')
-        && (2..=8).contains(&text.chars().count())
+        && short(8)
         && text.chars().skip(1).any(char::is_uppercase)
+        || person.author.name.contains(' ') && short(6) && capitals(2)
 }
 
 /// What a line of authors is made of.
@@ -994,7 +996,7 @@ pub fn only_filler(text: &str) -> bool {
                 "correspondante" | "autrice" | "a" | "the" | "for" | "for2" | "first" | "co"
             )
     }) || (words::says_corresponding(text) || words::says_equal(text))
-        && text.split_whitespace().count() <= 8
+        && text::count(text) <= 8
 }
 
 #[cfg(test)]

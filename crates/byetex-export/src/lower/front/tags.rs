@@ -688,6 +688,8 @@ fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 
         // Without its word, an abstract has to look like one.
         (_, Abstract) if !headed => match before {
             _ if lb.summary => 0.0,
+            // `Question`, `Findings` in a box of key points.
+            Extra if near && a.boxes == b.boxes && !a.boxes.is_empty() => -12.0,
             Names | Place | Contact | Date | Note | Title | Subtitle => {
                 if lb.part {
                     0.0
@@ -751,7 +753,9 @@ fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 
             }
         }
         (Place, Names) => {
-            if near && a.cell == b.cell {
+            if near && a.cell == b.cell && a.cell.is_some() {
+                -3.5
+            } else if near {
                 -1.5
             } else {
                 0.0

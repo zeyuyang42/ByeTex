@@ -468,6 +468,8 @@ struct Group {
     who: Range<usize>,
     spot: Option<Spot>,
     par: usize,
+    /// The last line with names of it.
+    at: usize,
     cell: Option<usize>,
     /// How many names each part between wide gaps has.
     parts: Vec<usize>,
@@ -529,6 +531,7 @@ fn crowd(
                     who: from..people.persons.len(),
                     spot: item.spot.clone(),
                     par: item.par,
+                    at,
                     cell: item.cell,
                     parts: Vec::new(),
                 });
@@ -610,6 +613,7 @@ fn crowd(
         match groups.last_mut().filter(|_| goes_on) {
             Some(group) => {
                 group.who.end = to;
+                group.at = at;
                 group.parts.clear();
                 if let (Some(a), Some(b)) = (&mut group.spot, &item.spot) {
                     a.x.start = a.x.start.min(b.x.start);
@@ -620,6 +624,7 @@ fn crowd(
                 who: from..to,
                 spot: item.spot.clone(),
                 par: item.par,
+                at,
                 cell: item.cell,
                 parts,
             }),
@@ -645,6 +650,7 @@ fn crowd(
             who: 0..people.persons.len(),
             spot: None,
             par: 0,
+            at: 0,
             cell: None,
             parts: Vec::new(),
         });
@@ -933,7 +939,10 @@ fn owner(groups: &[Group], item: &Item, at: usize, items: &[Item]) -> usize {
             return found;
         }
     }
-    let same_par = groups.iter().rposition(|g| g.par == item.par);
+    let same_par = groups
+        .iter()
+        .rposition(|g| g.par == item.par && g.at < at)
+        .or_else(|| groups.iter().position(|g| g.par == item.par));
     if let Some(found) = same_par {
         return found;
     }
