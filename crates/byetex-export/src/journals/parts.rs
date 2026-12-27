@@ -55,8 +55,9 @@ pub fn short_title(w: &mut Writer, max: usize) -> Option<String> {
     // `Shrinkage in multi-site trials` can end before `in`.
     const JOINTS: &[&str] = &[
         "for", "in", "with", "under", "from", "on", "by", "via", "using", "through", "at",
-        "between", "für", "im", "mit", "bei", "unter", "von", "auf", "zur", "zum", "durch", "pour",
-        "dans", "avec", "sur", "sous", "par", "para", "con", "en", "per", "nel", "nella",
+        "between", "after", "against", "without", "during", "within", "für", "nach", "ohne", "im",
+        "mit", "bei", "unter", "von", "auf", "zur", "zum", "durch", "pour", "dans", "avec", "sur",
+        "sous", "par", "para", "con", "en", "per", "nel", "nella",
     ];
     let list: Vec<&str> = plain.split(' ').collect();
     for (i, word) in list.iter().enumerate().rev().filter(|(i, _)| *i >= 2) {
@@ -543,7 +544,13 @@ pub fn named_notes(w: &mut Writer, authors: &[&Author], say: Say) -> Vec<String>
     for (author, single) in authors.iter().zip(single) {
         if !single.is_empty() {
             let name = short_name(w, author);
-            out.push(format!("{name}{} {}", colon(w), single.join(" ")));
+            // `Corresponding author: A. Turing, …`, not a colon after a colon.
+            let word = format!("{}{} ", corresponding(w), colon(w));
+            let single = single.join(" ");
+            out.push(match single.strip_prefix(&word) {
+                Some(rest) => format!("{word}{name}, {rest}"),
+                None => format!("{name}{} {single}", colon(w)),
+            });
         }
     }
     out.extend(shared);
@@ -645,14 +652,19 @@ pub fn codes(w: &mut Writer, heads: &[&str]) -> (Option<String>, String) {
     let mut rest = Vec::new();
     for line in &paper.front.unplaced {
         let text = text_of(line);
-        let split = text.split_once(':').or_else(|| text.split_once(". "));
-        let code = split.filter(|(head, _)| {
-            let head = head.trim_start_matches(|c: char| c.is_ascii_digit() || c == ' ');
-            heads.contains(&head.to_lowercase().as_str())
-        });
+        // `2020 Mathematics Subject Classification. 11A05`
+        let bare = text.trim_start_matches(|c: char| c.is_ascii_digit() || c == ' ');
+        let lower = bare.to_ascii_lowercase();
+        let after = |h: &&&str| {
+            let rest = lower.strip_prefix(**h);
+            rest.is_some_and(|r| !r.starts_with(char::is_alphabetic))
+        };
+        let head = heads.iter().filter(after).map(|h| h.len()).max();
+        let code = head.and_then(|len| bare.get(len..));
+        let code = code.map(|c| c.trim_matches([' ', ':', '.', '—', '–', '-']));
         match code {
-            Some((_, code)) if found.is_none() => {
-                found = Some(w.text(code.trim().trim_end_matches('.')));
+            Some(code) if found.is_none() && !code.is_empty() => {
+                found = Some(w.text(code));
             }
             _ => rest.push(line.clone()),
         }
@@ -660,11 +672,81 @@ pub fn codes(w: &mut Writer, heads: &[&str]) -> (Option<String>, String) {
     (found, spelled(w, &rest))
 }
 
+/// A line without the template's colours.
+fn uncolored(line: &Inlines) -> Inlines {
+    let mut out = Vec::new();
+    for inline in line {
+        match inline {
+            Inline::Colored(_, body) => out.extend(uncolored(body)),
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
+/// The points of a line that is headed `Highlights`.
+pub fn highlights(line: &Inlines) -> Option<Vec<Inlines>> {
+    let (Inline::Strong(head), rest) = line.split_first()? else {
+        return None;
+    };
+    let head = text_of(head).to_lowercase();
+    if !matches!(
+        head.trim_end_matches([':', '.']),
+        "highlights" | "key points"
+    ) {
+        return None;
+    }
+    let items: Vec<Inlines> = rest
+        .split(|i| matches!(i, Inline::Break))
+        .map(<[Inline]>::to_vec)
+        .filter(|item| !text_of(item).is_empty())
+        .collect();
+    (items.len() > 1).then_some(items)
+}
+
+/// Lines as a list.
+pub fn items_env(w: &mut Writer, env: &str, items: &[Inlines]) -> String {
+    let items: Vec<String> = items
+        .iter()
+        .map(|item| format!("\\item {}\n", w.inlines(item).trim()))
+        .collect();
+    format!("\\begin{{{env}}}\n{}\\end{{{env}}}\n", items.concat())
+}
+
+/// Elsevier's highlights, and the other lines without a role.
+pub fn elsevier_highlights(w: &mut Writer) -> (String, Vec<Inlines>) {
+    let paper = w.paper;
+    let mut out = String::new();
+    let mut rest = Vec::new();
+    for line in &paper.front.unplaced {
+        match highlights(line) {
+            Some(items) if out.is_empty() => {
+                out = items_env(w, "highlights", &items);
+                out.push('\n');
+            }
+            _ => rest.push(line.clone()),
+        }
+    }
+    if out.is_empty() {
+        out.push_str(
+            "% TODO: Elsevier asks for \\begin{highlights} \\item ... \\end{highlights} here\n\n",
+        );
+    }
+    (out, rest)
+}
+
 /// Lines as paragraphs.
 pub fn spelled(w: &mut Writer, lines: &[Inlines]) -> String {
     let mut out = String::new();
     for text in lines {
-        let text = w.inlines(text);
+        if let (Some(items), Some(head)) = (highlights(text), text.first()) {
+            let word = w.inlines(&vec![head.clone()]);
+            out.push_str(&format!("\\noindent {}\n", word.trim()));
+            out.push_str(&items_env(w, "itemize", &items));
+            out.push('\n');
+            continue;
+        }
+        let text = w.inlines(&uncolored(text));
         if !text.trim().is_empty() {
             out.push_str(&format!("\\noindent {}\n\n", text.trim()));
         }

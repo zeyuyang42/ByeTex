@@ -119,8 +119,12 @@ fn address(w: &mut Writer, a: &Affiliation) -> String {
 fn elsarticle(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
-    let mut out =
-        String::from("% \\journal{} % TODO: name of the journal\n\n\\begin{frontmatter}\n\n");
+    let event = front.event.as_ref();
+    let mut out = match event.map(|e| e.journal.as_str()).filter(|j| !j.is_empty()) {
+        Some(journal) => format!("\\journal{{{}}}\n", w.text(journal)),
+        None => "% \\journal{} % TODO: name of the journal\n".to_string(),
+    };
+    out.push_str("\n\\begin{frontmatter}\n\n");
     let funding = parts::funding(w);
     let marks: Vec<String> = (1..=funding.len()).map(|i| format!("t{i}")).collect();
     let mut title = parts::title(w);
@@ -183,9 +187,11 @@ fn elsarticle(w: &mut Writer) -> String {
     }
     out.push('\n');
     out.push_str(&parts::abstract_env(w));
+    let (highlights, rest) = parts::elsevier_highlights(w);
+    out.push_str(&highlights);
     out.push_str(&parts::keywords_env(w, "keyword", " \\sep "));
     out.push_str("\\end{frontmatter}\n\\suppressfloats[t] % no figure above the title\n\n");
-    out.push_str(&parts::unplaced(w));
+    out.push_str(&parts::spelled(w, &rest));
     out
 }
 
@@ -271,6 +277,8 @@ fn cas(w: &mut Writer) -> String {
     out.push_str(&notes);
     out.push('\n');
     out.push_str(&parts::abstract_env(w));
+    let (highlights, rest) = parts::elsevier_highlights(w);
+    out.push_str(&highlights);
     let mut keywords = parts::keywords_env(w, "keywords", " \\sep ");
     if w.lang() != "en" {
         let word = crate::tex::escape(&w.keywords_word());
@@ -279,6 +287,6 @@ fn cas(w: &mut Writer) -> String {
     }
     out.push_str(&keywords);
     out.push_str("\\maketitle\n\n");
-    out.push_str(&parts::unplaced(w));
+    out.push_str(&parts::spelled(w, &rest));
     out
 }

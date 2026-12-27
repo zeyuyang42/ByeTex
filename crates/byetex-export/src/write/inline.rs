@@ -278,6 +278,17 @@ impl Writer<'_> {
                 self.need("calc");
                 self.wrap("sout", b, before, out)
             }
+            // `m$^{-1}$` rather than `m\textsuperscript{$-1$}`.
+            Inline::Sub(b) | Inline::Super(b) if lone_math(b).is_some() && !out.ends_with('$') => {
+                let sign = if matches!(inline, Inline::Sub(_)) {
+                    '_'
+                } else {
+                    '^'
+                };
+                let inner = self.nested(b, before, out);
+                let inner = inner.trim_matches('$');
+                out.push_str(&format!("${sign}{{{inner}}}$"));
+            }
             Inline::Sub(b) => self.wrap("textsubscript", b, before, out),
             Inline::Super(b) => self.wrap("textsuperscript", b, before, out),
             Inline::Colored(c, b) => {
@@ -728,6 +739,14 @@ impl Writer<'_> {
             self.need("amsmath");
         }
         out.push_str(&format!("\\{command}{{{label}}}"));
+    }
+}
+
+/// The formula that is all there is.
+fn lone_math(body: &[Inline]) -> Option<&str> {
+    match body {
+        [Inline::Math(math)] if !math.contains('$') => Some(math),
+        _ => None,
     }
 }
 

@@ -247,6 +247,7 @@ fn event_field(name: &str) -> Option<&'static str> {
         "conference" | "event" => Some("name"),
         "doi" => Some("doi"),
         "isbn" => Some("isbn"),
+        "journal" | "journal-name" => Some("journal"),
         "year" | "copyright-year" => Some("year"),
         _ => None,
     }
@@ -270,6 +271,7 @@ fn event(front: &mut ir::Front, field: &str, data: Data) {
                 }
             }
         }
+        ("journal", data) => slot.journal = data.plain(),
         ("doi", data) => slot.doi = data.plain(),
         ("isbn", data) => slot.isbn = data.plain(),
         ("year", data) if slot.year.is_empty() => slot.year = data.plain(),

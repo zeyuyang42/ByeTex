@@ -60,7 +60,7 @@ pub struct Front {
     pub event: Option<Event>,
 }
 
-/// The conference a paper goes to, as ACM's templates ask for it.
+/// The conference or journal a paper goes to, as templates ask for it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Event {
     pub name: String,
@@ -71,6 +71,7 @@ pub struct Event {
     pub year: String,
     pub doi: String,
     pub isbn: String,
+    pub journal: String,
 }
 
 /// What the paper itself calls things on its title page, where it says so.
