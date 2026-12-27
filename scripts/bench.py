@@ -5,7 +5,7 @@ The same agent gets the same paper and the same task in each ARM; the only
 difference is whether ByeTex is available. We keep the full transcript, so cost,
 tokens and mistakes along the way are measured rather than estimated.
 
-    RUN="uv run --with requests --with Pillow python scripts/bench.py"
+    RUN="uv run --with requests --with Pillow --with pymupdf python scripts/bench.py"
     $RUN probe  --byetex target/release/byetex            # isolation self-test (cheap)
     $RUN run    --paper 2605.22549 --arm alone --model sonnet
     $RUN run    --paper 2605.22549 --arm v074  --model sonnet --byetex target/release/byetex
@@ -25,11 +25,13 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bench_math as bm  # noqa: E402
 import bench_score as bs  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -173,8 +175,8 @@ def classify(arm: str, stats: dict, uses: list[str]) -> tuple[bool, str | None]:
     return True, None
 
 
-def _pdf_text(pdf: Path) -> str:
-    return subprocess.run(["pdftotext", str(pdf), "-"], capture_output=True, text=True, check=True).stdout
+def _pdf_text(pdf: Path, *opts: str) -> str:
+    return subprocess.run(["pdftotext", *opts, str(pdf), "-"], capture_output=True, text=True, check=True).stdout
 
 
 def score_output(work: Path, scratch: Path) -> dict:
@@ -196,6 +198,11 @@ def score_output(work: Path, scratch: Path) -> dict:
     typ = "\n".join(p.read_text(errors="replace") for p in sorted((work / "out").rglob("*.typ")))
     truth_text, out_text = _pdf_text(work / "reference.pdf"), _pdf_text(pdf)
     want = vt.source_headings(tex)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            math = bm.score_math(tex, work / "src", work / "out", Path(tmp))
+    except RuntimeError as e:  # unmeasured, and says so
+        math = {"math_recall": None, "math_note": str(e)}
     return {
         "compiled": True,
         **bs.word_overlap(truth_text, out_text, tex),
@@ -203,6 +210,11 @@ def score_output(work: Path, scratch: Path) -> dict:
         **bs.cite_recall(tex, typ),
         **bs.figure_recall(tex, typ),
         "heading_recall": vt.heading_recall(want, vt.typ_headings(typ)) if want else None,
+        **math,
+        # Reading order scatters lines that are heavy in scripts; -layout keeps them but
+        # interleaves columns. A step lost from the paper is missing from both.
+        **max((bm.algorithm_recall(tex, t) for t in (out_text, _pdf_text(pdf, "-layout"))),
+              key=lambda a: a["algorithm_recall"] or 0),
         "leaked_commands": bs.leaked_commands(truth_text, out_text),
         "typ_bytes": len(typ.encode()),
     }
@@ -235,7 +247,8 @@ def report(results: list[dict]) -> str:
             ("bad compiles", "transcript", "typst_compiles_failed"), ("ok", "score", "compiled"),
             ("words", "score", "word_recall"), ("precision", "score", "word_precision"),
             ("table nums", "score", "table_number_recall"), ("cites", "score", "cite_recall"),
-            ("figs", "score", "figure_recall"), ("headings", "score", "heading_recall")]
+            ("figs", "score", "figure_recall"), ("headings", "score", "heading_recall"),
+            ("math", "score", "math_recall"), ("algorithms", "score", "algorithm_recall")]
     lines = ["| run | " + " | ".join(c[0] for c in cols) + " | valid |",
              "|---" * (len(cols) + 2) + "|"]
     for r in sorted(results, key=lambda r: (r["paper"], r["model"], r["arm"], r["run"])):
@@ -307,6 +320,16 @@ def main() -> int:
     sub.add_parser("report")
     args = ap.parse_args()
 
+    if args.cmd in ("run", "score"):
+        # Before any money is spent: a run that cannot be scored is wasted.
+        for tool in ("typst", "tectonic", "pdftotext"):
+            if not shutil.which(tool):
+                raise SystemExit(f"bench: scoring needs {tool}")
+        try:
+            import pymupdf, visual_test  # noqa: E401, F401
+        except ImportError as e:
+            raise SystemExit(f"bench: {e}; see the RUN line at the top of this file")
+
     data = main_checkout()
     root = (args.root or data.parent / "bench-runs").resolve()
 
@@ -316,7 +339,8 @@ def main() -> int:
         call_agent(run, args.model, build_prompt(args.arm), data, args.max_usd, args.timeout)
         print(report([score_run(run)]))
     elif args.cmd == "score":
-        print(report([score_run(r.resolve()) for r in args.runs]))
+        with ThreadPoolExecutor(4) as pool:
+            print(report(list(pool.map(lambda r: score_run(r.resolve()), args.runs))))
     elif args.cmd == "report":
         print(report([json.loads(p.read_text()) for p in sorted(root.glob("*/result.json"))]))
     else:

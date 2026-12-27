@@ -19,7 +19,8 @@ from statistics import median
 # drop: PDF text extraction alone moves word overlap by a few tenths of a percent.
 QUALITY_TOLERANCE = 0.01
 QUALITY_METRICS = ("word_recall", "word_precision", "table_number_recall",
-                   "cite_recall", "figure_recall", "heading_recall")
+                   "cite_recall", "figure_recall", "heading_recall",
+                   "math_recall", "algorithm_recall")
 # The agreed bar: at least 40% cheaper at equal quality.
 MIN_COST_SAVING = 0.40
 

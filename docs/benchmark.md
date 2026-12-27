@@ -16,7 +16,7 @@ records the binary's version and SHA-256.
 ## Running it
 
 ```bash
-RUN="uv run --with requests --with Pillow python scripts/bench.py"
+RUN="uv run --with requests --with Pillow --with pymupdf python scripts/bench.py"
 $RUN probe  --byetex target/release/byetex --model haiku     # isolation self-test, cents
 $RUN run    --paper 2605.22549 --arm alone --model sonnet    # one real conversion
 $RUN score  ../bench-runs/<run>                              # re-score, no model call
@@ -42,13 +42,29 @@ Quality first, then cost. An arm **wins** only if every quality metric is within
 | `cite_recall` | cited keys missing from the Typst |
 | `figure_recall` | included graphics never referenced |
 | `heading_recall` | lost sections |
+| `math_recall` | an equation that is missing or shows different maths |
+| `algorithm_recall` | algorithm captions, steps, `if`/`for` keywords and comments that are lost or run together |
+
+**How equations are compared** (`scripts/bench_math.py`). Source text cannot be compared, so
+both sides are rendered one equation per page: LaTeX under the paper's own preamble, Typst from
+`query(math.equation)` on the finished document, after helpers and templates have run. Then the
+glyphs are compared: which symbols, at which script size, above or below the baseline, in what
+order. Merging, splitting, moving or line-breaking equations passes. `result.json` lists every
+failure with its LaTeX.
 
 Along the way: cost, tokens, turns, failed `typst compile`s, error lines seen, bytes typed.
 `total_cost_usd` is a list-price estimate made by the CLI, not a bill.
 
-Calibration on `2605.22549`: an untouched v0.7.4 conversion scores `word_recall` 0.990, and
-the same text with 10% cut out scores 0.886. That untouched conversion also has broken
-algorithms and about a hundred misrendered subscripts, which **no metric here sees**.
+Calibration on `2605.22549` (688 equations, 2 algorithms):
+
+| Output | `word_recall` | `math_recall` | `algorithm_recall` |
+|---|---|---|---|
+| the four pilot agents | 0.997–0.998 | 0.999–1.000 | 1.000 |
+| raw v0.7.4, untouched | 0.990 | 0.913 | 0.600 |
+
+So the raw converter output nearly passes on words and clearly fails on equations and
+algorithms. Damaging a good output on purpose is caught too: swapped `φ`/`ϕ` 0.983, `^2`
+turned into `_2` 0.943, a dropped factor 0.975, `∑` turned into `∏` 0.949.
 
 ## Isolation
 
@@ -62,11 +78,12 @@ arm marks the run invalid, and invalid runs are excluded from comparisons.
 
 ## What it does not measure
 
-- **Equations.** Nothing checks that a formula is *right*, only that surrounding text survived.
-  This is the largest hole and must be closed before a full round. v0.7.4 emits
-  `$k_X(X_i, X_j)$` for `k_X(X_i, X_j)`; it compiles, but Typst pulls the arguments into the
-  subscript. It must be `k_X (X_i, X_j)`.
-- **Algorithm structure.** Lost line numbers, nesting and captions do not lower any score.
+- **Some equation details.** Lost `\mathbb`/`\mathbf` (alphabets fold to plain letters),
+  delimiters, punctuation, primes, dots, accents, equation numbers.
+- **`a/b` set as a stacked fraction.** Usually the same maths, but `1/2n` can regroup and the
+  glyphs alone cannot tell. Counted in `math_slash_restyled`, not as wrong: raw v0.7.4 has 54.
+- **Algorithm nesting and line numbers**, and any package other than `algorithmic` /
+  `algpseudocode`, which score `None`.
 - **Looks.** By design, page layout is not scored. Typst readability is not scored either.
 - **Variance.** One run per cell is an anecdote. Use at least two before drawing conclusions.
 
@@ -81,6 +98,7 @@ One paper (`2605.22549`), one run per cell, to test the harness. Not evidence ei
 | Sonnet, alone | $1.22 | 41.8k | 36 | 1 |
 | Sonnet, v0.7.4 | $1.28 | 34.6k | 68 | 2 |
 
-All four are valid, compile, and tie on every quality metric. v0.7.4 saves 9% overall:
+All four are valid, compile, and tie on every quality metric, including the equation and
+algorithm checks added afterwards. v0.7.4 saves 9% overall:
 verdict `too-small`. It cuts typing, but both ByeTex agents still read the whole source more
 than once, then wrote a script to repair the converter's output.
