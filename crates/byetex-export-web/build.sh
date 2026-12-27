@@ -6,7 +6,7 @@ set -euo pipefail
 out=$(realpath "${1:-byetex.wasm}")
 cd "$(dirname "$0")"
 cargo build --release --target wasm32-unknown-unknown
-built=target/wasm32-unknown-unknown/release/byetex_export_web.wasm
+built=${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/byetex_export_web.wasm
 opt=${WASM_OPT:-$(command -v wasm-opt || true)}
 if [ -n "$opt" ]; then
   "$opt" -Oz --enable-bulk-memory --enable-sign-ext --enable-mutable-globals \
