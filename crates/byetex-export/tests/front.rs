@@ -1835,3 +1835,14 @@ fn a_citation_in_a_line_that_becomes_a_comment() {
         p.front.asides
     );
 }
+
+#[test]
+fn several_notes_of_one_author_at_elsevier() {
+    let mut p = one(&format!(
+        "#align(center)[#text(16pt)[*A Fine Title*]\n\nAnn Bee#footnote[Deceased.]#footnote[Now at the Old Museum, Oslo.], Cid Dee\n\nNorth College, Oslo]{BELOW}"
+    ));
+    p.front.authors[0].orcid = Some("0000-0000-2145-9930".into());
+    let tex = byetex_export::write::write(&p, find("elsevier").unwrap()).tex;
+    // The class keeps only the last of several.
+    assert!(tex.contains("\\fnref{fn1,fn2}"), "{tex}");
+}
