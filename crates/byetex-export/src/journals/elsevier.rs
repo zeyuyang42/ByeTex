@@ -129,7 +129,15 @@ fn elsarticle(w: &mut Writer) -> String {
     let front = &paper.front;
     let event = front.event.as_ref();
     let mut out = match event.map(|e| e.journal.as_str()).filter(|j| !j.is_empty()) {
-        Some(journal) => format!("\\journal{{{}}}\n", w.text(journal)),
+        Some(journal) => {
+            // `TRANSACTIONS ON KITES, VOL. 4, NO. 2`: the name only.
+            let lower = journal.to_ascii_lowercase();
+            let end = [", vol", ", no.", " vol. "]
+                .iter()
+                .filter_map(|w| lower.find(w));
+            let name = &journal[..end.min().unwrap_or(journal.len())];
+            format!("\\journal{{{}}}\n", w.text(name))
+        }
         None => "% \\journal{} % TODO: name of the journal\n".to_string(),
     };
     out.push_str("\n\\begin{frontmatter}\n\n");

@@ -1063,7 +1063,7 @@ pub fn old_text(w: &mut Writer, printed: &str) -> String {
             lines.push(format!("{}, ORCID {orcid}", author.name));
         }
     }
-    let codes = front.unplaced.iter().map(|l| text_of(l));
+    let codes = front.unplaced.iter().map(text_of);
     lines.extend(codes.filter(|l| words::is_codes(l) && !has_codes(printed, l)));
     let date = date(w);
     if !date.trim().is_empty() && !printed.contains(&date) {

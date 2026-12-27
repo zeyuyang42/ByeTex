@@ -2140,3 +2140,19 @@ fn initials_tell_whose_address_and_id_it_is() {
     );
     assert_eq!(p.front.affiliations.len(), 1);
 }
+
+#[test]
+fn a_place_of_nobody_is_no_affiliation() {
+    let p = one(&format!("#text(18pt)[*Slow Snails*]\n\n#table(columns: 2, [Authors], [Ann Bee (North College), Cid Dee (South College)], [Performing organization], [Garden Administration, Research Center, 100 Hedge Road], [Contract number], [CWA-25-C-0117]){BELOW}"));
+    assert_eq!(homes(&p, 1), ["South College"]);
+    assert_eq!(p.front.affiliations.len(), 2);
+    assert!(p.front.asides.iter().any(|a| a.contains("Hedge Road")));
+}
+
+#[test]
+fn a_second_title_with_the_word_of_a_place() {
+    let p = one("#set text(lang: \"ru\")\n#align(center)[#text(17pt)[*Медленные улитки в саду*]\n\nSlow Snails around Feeding Stations and Gardens\n\nИван Петров#super[1], Анна Орлова#super[2]\n\n#super[1]Северный университет, #super[2]Южный институт]\n\n*Аннотация.* Улитки медленно ползут по саду. Мы измерили их скорость за шесть лет.\n\n*Abstract.* Snails cross the garden slowly. We measured their speed over six long years.\n\n= Введение\nУлитки живут в саду.\n");
+    assert_eq!(p.front.affiliations.len(), 2);
+    let text: Vec<String> = p.front.abstract_.iter().map(|b| format!("{b:?}")).collect();
+    assert!(text.concat().contains("Feeding Stations"));
+}

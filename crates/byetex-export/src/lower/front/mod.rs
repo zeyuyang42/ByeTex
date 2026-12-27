@@ -364,6 +364,7 @@ pub fn resolve(
     };
     stays.extend(items[start..].iter().map(Item::text));
     lost(&mut front, &items[..start], &kept, &stays);
+    unowned(&mut front);
     let printed = front_texts(&front);
     all.extend(printed.iter().map(|words| words.concat()));
     for line in layout.others(&all) {
@@ -886,6 +887,40 @@ pub fn coverage(words: &[String], texts: &[Vec<String>]) -> usize {
         at += 1;
     }
     found
+}
+
+/// A place where none of the authors works, though they have others: the
+/// sponsor, or the short form of an address in a footnote.
+fn unowned(front: &mut ir::Front) {
+    let used: Vec<bool> = (0..front.affiliations.len())
+        .map(|at| front.authors.iter().any(|a| a.affiliations.contains(&at)))
+        .collect();
+    if !used.contains(&true) {
+        return;
+    }
+    let new = |at: usize| used.iter().take(at).filter(|u| **u).count();
+    for author in &mut front.authors {
+        author.affiliations.iter_mut().for_each(|a| *a = new(*a));
+    }
+    let mut kept = used.iter();
+    let all = std::mem::take(&mut front.affiliations);
+    let (own, other): (Vec<_>, Vec<_>) = all
+        .into_iter()
+        .partition(|_| kept.next().copied().unwrap_or(true));
+    front.affiliations = own;
+    let mut known: Vec<String> = front.asides.iter().flat_map(|a| tokens(a)).collect();
+    known.extend(
+        front
+            .affiliations
+            .iter()
+            .flat_map(|a| tokens(&people::describe(a))),
+    );
+    for line in other.iter().map(people::describe) {
+        let new = |w: &String| w.chars().count() > 2 && w != "and" && !known.contains(w);
+        if tokens(&line).iter().any(new) {
+            aside(front, &line);
+        }
+    }
 }
 
 /// Lines that were read, but of which more than a word is nowhere now: they

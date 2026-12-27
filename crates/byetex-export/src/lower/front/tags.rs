@@ -259,7 +259,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 .position(|i| !text::is_blank(std::slice::from_ref(i)))
             {
                 Some(at) if matches!(line.body[at], Inline::Super(_)) => {
-                    super::page::line_mails(&line.body[at + 1..].to_vec()).1
+                    super::page::line_mails(&line.body[at + 1..]).1
                 }
                 _ => rest,
             };
@@ -1060,6 +1060,17 @@ fn rank(tag: Tag) -> i32 {
 
 /// Points for one role after another.
 /// `above` when the names may stand over the title.
+/// `Effects of Feeding Stations on Neighbours` below a title in Korean.
+fn second_language(title: &Item, below: &Item) -> bool {
+    let (title, below) = (title.text(), below.text());
+    let long = below.split_whitespace().count() >= 4 && !below.contains([',', '@']);
+    let other = match (words::language(&title), words::language(&below)) {
+        (Some(a), Some(b)) => a != b,
+        _ => people::is_latin(&title) != people::is_latin(&below),
+    };
+    long && other
+}
+
 fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 {
     let ((a, la, before), (b, lb, after)) = (from, to);
     let near = a.par == b.par;
@@ -1111,6 +1122,8 @@ fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 
         (Title | Subtitle, Subtitle) => {
             if before == Subtitle && !same_look {
                 -6.0
+            } else if before == Title && lb.place && second_language(a, b) {
+                6.0
             } else {
                 0.0
             }
