@@ -498,3 +498,31 @@ fn numbers_in_a_column_of_their_own_go() {
         ],
     );
 }
+
+#[test]
+fn parts_keep_their_labels_in_tufte_floats() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.png"), PIXEL).unwrap();
+    let paper = dir.path().join("paper.typ");
+    std::fs::write(
+        &paper,
+        "#figure(grid(columns: 2, [#figure(image(\"a.png\"), caption: [L], kind: \"sub\", supplement: none) <l>],\n\
+         [#figure(image(\"a.png\"), caption: [R], kind: \"sub\", supplement: none) <r>]), caption: [Both]) <b>\n@l",
+    )
+    .unwrap();
+    let options = Options {
+        journal: "tufte".into(),
+        ..Options::default()
+    };
+    let out = export(&paper, &options).unwrap();
+    has(
+        &out,
+        &[
+            "\\figurepart{L}\\label{l}",
+            "\\csname @tufte@orig@label\\endcsname}",
+        ],
+    );
+    let line = out.tex.split("\\newcommand{\\figurepart}").nth(1).unwrap();
+    let line = line.split("endcsname}").next().unwrap();
+    assert_eq!(line.matches('{').count(), line.matches('}').count() + 1);
+}

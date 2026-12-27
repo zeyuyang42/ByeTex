@@ -1,7 +1,7 @@
 //! Text-level lowering.
 
 use typst::diag::SourceResult;
-use typst::foundations::{Content, NativeElement, Resolve, Smart, StyleChain, SymbolElem};
+use typst::foundations::{Content, Resolve, Smart, StyleChain, SymbolElem};
 use typst::introspection::{SplitLocator, TagElem};
 use typst::layout::{BoxElem, HElem, InlineElem, Sizing, Spacing};
 use typst::math::EquationElem;

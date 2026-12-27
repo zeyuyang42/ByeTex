@@ -339,7 +339,15 @@ impl Writer<'_> {
                 }
                 Lettering::Own => {
                     let kind = if env == "table" { "table" } else { "figure" };
-                    self.define(&own_lettering(kind));
+                    let mut line = own_lettering(kind);
+                    if self.journal.class == "tufte-handout" {
+                        // Labels in its floats go to the caption otherwise.
+                        line.truncate(line.trim_end_matches('}').len());
+                        line.push_str(
+                            "}%\n  \\expandafter\\let\\expandafter\\label\\csname @tufte@orig@label\\endcsname}",
+                        );
+                    }
+                    self.define(&line);
                 }
             }
         }

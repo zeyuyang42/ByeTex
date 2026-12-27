@@ -133,7 +133,11 @@ impl Plan {
             // alone what the paper defines first.
             "acmart" => {
                 let reworded = plan.envs.iter().any(|e| plan.is_reworded(&e.name, &e.word));
-                if reworded || !counted.is_empty() && (wrong > 0 || within != 1 || !shared) {
+                let own = counted
+                    .iter()
+                    .any(|&e| !plan.theirs.contains(&plan.envs[e].name.as_str()));
+                let other = own || wrong > 0 || within != 1 || !shared;
+                if reworded || !counted.is_empty() && other {
                     plan.theirs = &[];
                 }
             }

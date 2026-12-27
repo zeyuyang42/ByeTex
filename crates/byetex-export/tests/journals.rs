@@ -228,7 +228,7 @@ fn asce_theses_have_an_address() {
 fn ams_titles_can_have_accents() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("paper.typ");
-    let mut run = |title: &str| {
+    let run = |title: &str| {
         std::fs::write(
             &path,
             format!("#set document(title: [{title}])\n#title()\n= One\nText."),
