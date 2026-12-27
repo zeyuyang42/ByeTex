@@ -713,3 +713,10 @@ fn times_maths_borrows_what_it_lacks() {
         assert!(latex.contains(wanted), "{latex}");
     }
 }
+
+/// Two packages define `\lightning`, whichever comes first in the paper.
+#[test]
+fn lightning_in_any_order() {
+    let latex = tex("lightning", "$x arrow.zigzag y$ and $gender.female$");
+    assert!(latex.contains("{\\lightning}{\\mathord}{stmry}"), "{latex}");
+}

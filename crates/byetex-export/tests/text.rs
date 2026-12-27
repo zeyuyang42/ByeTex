@@ -883,3 +883,25 @@ fn emoji_beside_chinese() {
     let tex = run("arxiv", "= A\n中文 alone.").tex;
     assert!(!tex.contains("CJK@XXXX"));
 }
+
+/// Signs that only the maths font has, and Greek ones that no text font has.
+#[test]
+fn rare_signs_in_text_are_drawn() {
+    let out = run("arxiv", "= A\nHere ⨝ and ⤈ stand, also ϴ and ϶.");
+    assert!(out.tex.contains("$\\Theta$"), "{}", out.tex);
+    assert!(out.tex.contains("$\\backepsilon$"), "{}", out.tex);
+    // A Coptic letter is not in the Greek fonts.
+    let coptic = run("arxiv", "= A\nThe letter Ϣ here.").tex;
+    has(
+        &coptic,
+        &[
+            "The letter Ϣ here",
+            "\\DeclareUnicodeCharacter{03E2}{\\glyph",
+        ],
+    );
+    assert!(
+        !out.warnings.iter().any(|w| w.contains("No font")),
+        "{:?}",
+        out.warnings
+    );
+}

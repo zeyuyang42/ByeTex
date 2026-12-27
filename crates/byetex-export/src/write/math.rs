@@ -321,7 +321,10 @@ impl Writer<'_> {
                 .retain(|l| !l.starts_with("\\DeclareMathAlphabet{\\mathbbm}"));
             self.define(SMALL_BLACKBOARD);
         }
-        if tex.contains("\\lightning") && self.packages.contains_key("wasysym") {
+        if ["stmaryrd", "wasysym"]
+            .iter()
+            .all(|p| self.packages.contains_key(*p))
+        {
             // Both packages have one; only this one works in maths.
             self.define(
                 "\\let\\lightning\\relax\\DeclareMathSymbol{\\lightning}{\\mathord}{stmry}{\"20}",

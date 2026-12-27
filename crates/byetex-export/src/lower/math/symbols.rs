@@ -266,6 +266,7 @@ const GREEK_UPPER: &[(char, &str, &str)] = &[
     ('Δ', "\\Delta", "\\varDelta"),
     ('Θ', "\\Theta", "\\varTheta"),
     ('ϴ', "\\Theta", "\\varTheta"),
+    ('ϒ', "\\Upsilon", "\\varUpsilon"),
     ('Λ', "\\Lambda", "\\varLambda"),
     ('Ξ', "\\Xi", "\\varXi"),
     ('Π', "\\Pi", "\\varPi"),

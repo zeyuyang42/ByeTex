@@ -13,7 +13,7 @@ use typst::layout::{
 use typst::loading::DataSource;
 use typst::model::DocumentInfo;
 use typst::syntax::RootedPath;
-use typst::text::{BottomEdge, TextDir, TextElem, TextSize, TopEdge};
+use typst::text::{BottomEdge, FontFamily, FontList, TextDir, TextElem, TextSize, TopEdge};
 use typst::utils::hash128;
 use typst::visualize::{
     ExchangeFormat, ImageElem, ImageFit, ImageFormat, RasterFormat, VectorFormat,
@@ -358,6 +358,9 @@ fn extent(frame: &Frame, outer: Transform, ink: &mut Option<(Point, Point)>) {
     }
 }
 
+/// Has nearly every sign, and comes with Typst.
+const MATHS_FONT: &str = "New Computer Modern Math";
+
 /// Draws the characters that no LaTeX font can be expected to have, one per
 /// page, so that each can be set like a letter. Chinese and Japanese ones come
 /// from the font family that has most of them, which is returned too.
@@ -401,19 +404,37 @@ pub fn glyphs(
                 TextElem::bottom_edge,
                 BottomEdge::Length(Abs::pt(-2.5).into()),
             );
-        let frame = (ctx.engine.library.routines.layout_frame)(
-            ctx.engine,
-            &content,
-            locator.next(&content.span()),
-            styles,
-            Region::new(
-                Size::new(Abs::pt(400.0), Abs::pt(100.0)),
-                Axes::splat(false),
-            ),
-        )?;
-        if !has_glyphs(&frame) || frame.width().to_pt() < 0.1 {
-            continue;
+        // Typst does not always find the maths font by itself, or finds signs
+        // that do not match it first.
+        let sign = text
+            .chars()
+            .all(|c| matches!(c, '\u{2190}'..='\u{23ff}' | '\u{27c0}'..='\u{2bff}'));
+        let maths = content
+            .clone()
+            .set(TextElem::font, FontList(vec![FontFamily::new(MATHS_FONT)]));
+        let mut drawn = None;
+        let fonts = if sign {
+            [maths, content]
+        } else {
+            [content, maths]
+        };
+        for content in fonts {
+            let frame = (ctx.engine.library.routines.layout_frame)(
+                ctx.engine,
+                &content,
+                locator.next(&content.span()),
+                styles,
+                Region::new(
+                    Size::new(Abs::pt(400.0), Abs::pt(100.0)),
+                    Axes::splat(false),
+                ),
+            )?;
+            if has_glyphs(&frame) && frame.width().to_pt() >= 0.1 {
+                drawn = Some(frame);
+                break;
+            }
         }
+        let Some(frame) = drawn else { continue };
         if is_word {
             whole.push(text);
         } else {

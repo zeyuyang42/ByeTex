@@ -23,6 +23,9 @@ const HYPHEN: char = '\u{2011}';
 
 /// Symbols and the maths that prints them.
 const SYMBOLS: &[(char, &str)] = &[
+    ('ϒ', "\\Upsilon"),
+    ('ϴ', "\\Theta"),
+    ('϶', "\\backepsilon"),
     ('−', "-"),
     ('∗', "\\ast"),
     ('∙', "\\bullet"),
@@ -380,8 +383,13 @@ fn script(table: &str, c: char) -> Option<char> {
     None
 }
 
+/// What the Greek text fonts have.
 fn is_greek(c: char) -> bool {
-    matches!(c, '\u{370}'..='\u{3ff}' | '\u{1f00}'..='\u{1fff}')
+    // The rest of the block (archaic letters, Coptic) has no place in LGR.
+    let lacking = matches!(c, '\u{370}'..='\u{373}' | '\u{376}' | '\u{377}'
+        | '\u{37b}'..='\u{37d}' | '\u{37f}' | '\u{3cf}' | '\u{3d0}' | '\u{3d2}' | '\u{3d3}' | '\u{3d4}'
+        | '\u{3d7}' | '\u{3e2}'..='\u{3ef}' | '\u{3f2}'..='\u{3f4}' | '\u{3f6}'..='\u{3ff}');
+    matches!(c, '\u{370}'..='\u{3ff}' | '\u{1f00}'..='\u{1fff}') && !lacking
 }
 
 /// Scripts that pdfLaTeX sets in an encoding of their own.
