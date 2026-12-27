@@ -356,10 +356,12 @@ fn people_cells(table: &ir::Table) -> Option<Vec<Vec<Inlines>>> {
     }
     let first_row = rows.first()?;
     let below = rows.iter().skip(1).flatten();
+    // A whole row of addresses leaves no doubt: `TU Split` may be a name.
+    let row_of_homes = rows.iter().skip(1).any(|r| r.iter().all(|c| address(c, 0)));
     if rows.len() > 1
         && first_row.iter().all(person)
         && below.clone().any(|c| address(c, 0))
-        && !below.clone().any(|c| person(c) && !address(c, 0))
+        && (row_of_homes || !below.clone().any(|c| person(c) && !address(c, 0)))
     {
         let width = first_row.len();
         let column = |at: usize| {
@@ -429,13 +431,14 @@ fn by_size(line: Inlines, runs: &[Run]) -> Vec<Inlines> {
             let part = bare(&run.text);
             rest = rest.strip_prefix(part.as_str())?;
             if !part.is_empty() && (run.size - large).abs() > 0.05 {
-                return (part.len() > 3 && run.size * 1.25 < large).then_some(head);
+                let (a, b) = (run.size.min(large), run.size.max(large));
+                return (part.len() > 3 && a * 1.25 < b).then_some(head);
             }
             head.push_str(&run.text);
         }
         None
     });
-    let Some(head) = head.filter(|h| !has_math && h.split_whitespace().count() > 2) else {
+    let Some(head) = head.filter(|h| !has_math && h.split_whitespace().count() > 1) else {
         return vec![line];
     };
     let far = count(&head);

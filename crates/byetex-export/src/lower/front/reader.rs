@@ -306,6 +306,7 @@ pub fn read(
     }
 
     let above = titles_above(items, &mut tags, start);
+    if std::env::var_os("BYETEX_LOOK").is_some() { for l in &looks { let mut s = format!("{l:?}"); for w in ["false, ", "None, "] { s = s.split(", ").filter(|p| !p.ends_with(w.trim_end_matches(", "))).collect::<Vec<_>>().join(", "); } eprintln!("{s}"); } } // DEBUG
     if std::env::var_os("BYETEX_TAGS").is_some() { // DEBUG
         for (i, item) in items.iter().enumerate() { // DEBUG
             let l = item.line(); // DEBUG

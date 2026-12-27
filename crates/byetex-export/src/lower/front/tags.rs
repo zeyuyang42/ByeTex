@@ -275,7 +275,11 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 mail: !mails.is_empty(),
                 only_mail: !mails.is_empty() && people::only_filler(&names_out(&rest)),
                 date: words::is_version(&text) || words::history(&text).is_some(),
-                old: words::is_kind_of_text(&text) || words::submission(&text).is_some(),
+                old: words::is_kind_of_text(&text)
+                    || words::submission(&text).is_some()
+                    // `*CITATION* Bee, A. (2025). …`
+                    || matches!(line.body.first(), Some(Inline::Strong(b))
+                        if line.body.len() > 1 && words::is_about_text(&plain(b))),
                 mark: leading_mark(&line.body),
                 talk: count >= 20 && !text.contains('@') && words::is_talk(&text),
                 prose: count >= 12
@@ -709,6 +713,8 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 - flag(size > 1.0 && (look.largest || words > 6.0), 2.0 * size)
                 - flag(look.prose && !look.licence && !look.old && !look.reference, 4.0)
                 - flag(look.names > 0.9, 1.0)
+                // Two or three words that can only be a person.
+                - flag(look.names > 0.9 && !look.old && (2.0..5.0).contains(&words) && !line.bold, 4.0)
                 - flag(look.mark.is_some() && !look.old, 2.0)
                 - flag(words > 25.0 && !look.licence && !look.old, 3.0)
                 - flag(look.orcid, 3.0)

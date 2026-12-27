@@ -1187,6 +1187,18 @@ fn words_start(text: &str, list: &[&str]) -> bool {
 fn is_issue(line: &str) -> bool {
     let year = |w: &String| w.len() == 4 && (w.starts_with("19") || w.starts_with("20"));
     let words = tokens(line);
+    // `nr 44 (2025), s. 5–12`
+    let pages = line.split(|c: char| c.is_whitespace() || c == ',').any(|w| {
+        w.trim_end_matches('.').split_once(['–', '-']).is_some_and(|(a, b)| {
+            let digits = |s: &str| !s.is_empty() && s.len() < 6 && s.chars().all(|c| c.is_ascii_digit());
+            digits(a) && digits(b)
+        })
+    });
+    let bracket = line.split(['(', ')']).skip(1).step_by(2);
+    let dated = bracket.clone().any(|t| t.len() == 4 && t.chars().all(|c| c.is_ascii_digit()));
+    if pages && dated && words.len() <= 16 && !line.contains(':') {
+        return true;
+    }
     let numbered = line.split_whitespace().any(|w| {
         let w = w.trim_end_matches([',', ':', '.', ';']);
         w.strip_suffix(')').and_then(|w| w.split_once('(')).is_some_and(|(a, b)| {
@@ -1427,6 +1439,9 @@ const HEADS: &[(Head, &[&str])] = &[
         Head::Contact,
         &[
             "contact",
+            "author note",
+            "author notes",
+            "authors note",
             "contact information",
             "authors contact information",
             "author contact information",
@@ -1685,6 +1700,11 @@ pub fn is_name(text: &str) -> bool {
     let caseless = |c: char| c.is_alphabetic() && !c.is_lowercase() && !c.is_uppercase();
     if text.chars().any(caseless) {
         return text.chars().count() <= 20;
+    }
+    // `TRAM VIBRATIONS IN CURVES`
+    const SMALL: &[&str] = &["IN", "OF", "THE", "ON", "FOR", "WITH", "AND", "TO", "AT", "FROM", "BY"];
+    if words.iter().any(|w| SMALL.contains(w)) {
+        return false;
     }
     let mut proper = 0;
     for word in &words {

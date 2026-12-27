@@ -1316,3 +1316,35 @@ fn headings_typed_into_the_text() {
     assert!(said(&p.body).starts_with("1. Introduction."), "{}", said(&p.body));
     assert_eq!(p.front.asides, ["Communicated by E. Fox"]);
 }
+
+#[test]
+fn a_manuscript_in_one_size() {
+    let p = one("#align(right)[Running head: TOAST]\n#align(center)[*Fallen Toast and Exam Results in Secondary School*\n\n\
+         Ann J. Bee¹ and Cid O. Dee²\n\n¹ Department of Toast, North University\n\n² South College, University of Lyon]\n\n\
+         #align(center)[*Author Note*]\nCorrespondence concerning this article should be addressed to Ann J. Bee, Department of Toast, North University. Email: bee\\@north.org\n\
+         #pagebreak()\n#align(center)[*Abstract*]\nWe show something short here.\n#pagebreak()\n\
+         #align(center)[*Fallen Toast and Exam Results in Secondary School*]\nToast has fallen for years.\n\n#align(center)[*Method*]\nWe collected toast.");
+    assert_eq!(words(&p.front.title), "Fallen Toast and Exam Results in Secondary School");
+    assert_eq!(names(&p.front), ["Ann J. Bee", "Cid O. Dee"]);
+    assert_eq!(p.front.authors[0].email.as_deref(), Some("bee@north.org"));
+    assert_eq!(said(&p.front.abstract_), "We show something short here.\n");
+}
+
+#[test]
+fn people_in_columns_and_what_they_are_called() {
+    let p = one("#align(center)[#text(17pt)[A Fine Title]\n\n#table(columns: 2, stroke: none,\n\
+         [Ann Bee], [Cid Dee (he/him)], [TU Split], [Univ. of Tartu], [Croatia], [Estonia], [`ann@tus.org`], [`cid@ut.org`])]\n\n\
+         *Abstract.* We show something short here.\n\n= One\nText.");
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+    assert_eq!(homes(&p, 0), ["TU Split, Croatia"]);
+    assert_eq!(homes(&p, 1), ["Univ. of Tartu, Estonia"]);
+    assert_eq!(p.front.authors[1].email.as_deref(), Some("cid@ut.org"));
+}
+
+#[test]
+fn two_names_above_the_title() {
+    let p = one("Ann Bee#footnote[North University, Oslo] \\\nCid Dee#footnote[South College, Lyon]\n\n\
+         #text(15pt)[*FINE TOAST*]\n\n*Abstract:* We show something short here.\n\n= One\nText.");
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+    assert_eq!(words(&p.front.title), "FINE TOAST");
+}

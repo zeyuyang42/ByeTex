@@ -438,8 +438,11 @@ pub fn byline(line: &str) -> Option<Vec<(String, String)>> {
             out.push((part.to_string(), String::new()));
             continue;
         }
+        // `Exam Results in Secondary School` is a title.
+        let within = headed || words::is_name(part.split(" in ").next().unwrap_or_default()) && line.contains(',');
         let cut = [" of the ", " of ", " at ", " from ", " in ", " aus ", " vom ", " von der ", " de l’", " de la ", " à "]
             .iter()
+            .filter(|w| within || **w != " in ")
             .filter_map(|w| {
                 let (name, place) = part.split_once(w)?;
                 let fits = words::is_name(name) && name.contains(' ')
@@ -449,6 +452,7 @@ pub fn byline(line: &str) -> Option<Vec<(String, String)>> {
             .next();
         match (cut, out.last_mut()) {
             (Some(found), _) => out.push(found),
+            (None, Some(_)) if next => return None,
             (None, Some((_, place))) => {
                 if !place.is_empty() {
                     place.push_str(", ");
@@ -601,6 +605,28 @@ pub fn is_symbol_char(c: char) -> bool {
     )
 }
 
+/// `Ann Bee (she/her)` holds a name and a remark.
+fn without_pronouns(name: &str) -> (String, Option<String>) {
+    const FIRST: &[&str] = &[
+        "she", "he", "they", "ze", "xe", "elle", "il", "iel", "ella", "él", "sie", "er", "ela",
+        "ele", "any",
+    ];
+    let found = name.match_indices('(').find_map(|(from, _)| {
+        let to = from + name[from..].find(')')?;
+        let inside = name[from + 1..to].trim();
+        let first = inside.split(['/', ' ']).next()?.to_lowercase();
+        let fits = FIRST.contains(&first.as_str()) && inside.contains('/') && inside.len() < 24;
+        fits.then(|| (from, to, inside.to_string()))
+    });
+    match found {
+        Some((from, to, inside)) => {
+            let rest = format!("{}{}", name[..from].trim_end(), &name[to + 1..]);
+            (rest, Some(inside))
+        }
+        None => (name.to_string(), None),
+    }
+}
+
 /// The marks in a superscript: `1,2`, `a, *`, `1*`.
 pub fn marks_of(text: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -693,6 +719,10 @@ pub fn persons(body: &[Inline]) -> Vec<Person> {
     let mut name = String::new();
     let mut flush = |name: &mut String, current: &mut Person| {
         let text = tidy(name);
+        let (text, pronouns) = without_pronouns(&text);
+        if let Some(pronouns) = pronouns {
+            current.author.note.get_or_insert(vec![Inline::Text(pronouns)]);
+        }
         let text = text.trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '|'));
         if is_and(text) {
             // `#h(1em) and #h(1em)` between two names.

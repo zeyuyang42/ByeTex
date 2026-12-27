@@ -336,6 +336,11 @@ pub fn resolve(
         if old_text(&mut front, &vec![Inline::Text(line.clone())]) {
             continue;
         }
+        let mails = words::emails(&line).0;
+        let asks = words::says_corresponding(&line) && words.len() <= 14;
+        if asks && !mails.is_empty() && contact(&mut front, mails) {
+            continue;
+        }
         if words::says_thanks(&line) && words.len() > 4 {
             front.thanks.push(vec![Inline::Text(line)]);
         } else {
@@ -809,6 +814,7 @@ fn lost(front: &mut ir::Front, items: &[Item], kept: &[Block], body: &[String]) 
         }
     }
 }
+
 
 fn heading_level(block: &Block) -> Option<usize> {
     match block {
