@@ -1398,3 +1398,11 @@ fn quotes_in_styled_text_close() {
     );
     has(&tex, &["``liver tonic'':", "``case''.", "`odd'"]);
 }
+
+#[test]
+fn places_in_other_works_are_not_linked() {
+    let body = "= 1. One\nAs in Jones (2001, Section 2), (Kant 1781b, Sec. 2), ISO 9001, Section 2 and Smith’s Section 2 with their Section 2 — é1é, Section 2 – but see Section 2.\n= 2. Two\nEnd.";
+    let tex = text("elsevier", body);
+    assert_eq!(tex.matches("\\ref{sec-2}").count(), 2, "{tex}");
+    has(&tex, &["but see Section~\\ref{sec-2}."]);
+}

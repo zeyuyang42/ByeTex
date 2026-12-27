@@ -446,6 +446,7 @@ fn next(text: &str, from: usize) -> Option<(usize, usize, Sort, u64)> {
         ]
         .iter()
         .any(|w| kind.starts_with(w));
+        let elsewhere = elsewhere || super::headings::in_other_work(before);
         if elsewhere || !digit && !(sort == Sort::Table && word.starts_with(char::is_uppercase)) {
             continue;
         }

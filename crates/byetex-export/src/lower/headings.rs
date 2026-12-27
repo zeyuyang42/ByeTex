@@ -511,6 +511,26 @@ enum Kind {
     Sign,
 }
 
+/// `Kant 1781, Section `, `Smith's Section ` and `ISO 9001, Table `: the
+/// number behind that belongs to the other work.
+pub fn in_other_work(text: &str) -> bool {
+    let mut words = text.split_whitespace().rev();
+    words.next();
+    let before = words.next().unwrap_or_default();
+    let digits = before
+        .trim_end_matches([',', ')', ']'])
+        .trim_end_matches(|c: char| c.is_ascii_lowercase());
+    let year = before.ends_with(',')
+        && digits.len() >= 4
+        && digits[digits.len() - 4..]
+            .bytes()
+            .all(|c| c.is_ascii_digit());
+    let whose = ["their", "his", "her", "ihrem", "ihrer", "leur"];
+    year || before.ends_with("'s")
+        || before.ends_with("’s")
+        || whose.contains(&before.to_lowercase().as_str())
+}
+
 /// Cuts `Sections 2 and 3.1` at its numbers.
 fn named_in(
     text: &str,
@@ -531,17 +551,21 @@ fn named_in(
         };
         let word = text[..start].split_whitespace().next_back();
         let chapter = !chapters && word.is_some_and(is_chapter);
-        let foreign = chapter || (after_cite && start < 16) || kind == Kind::Sign && !signs || {
-            let rest = text[start + len..].trim_start();
-            let other = ["of ", "in ", "von ", "de ", "der ", "des "]
-                .iter()
-                .find_map(|w| rest.strip_prefix(w));
-            other.is_some_and(|r| {
-                !["this", "the present", "the paper", "our"]
+        let foreign = chapter
+            || in_other_work(&text[..start])
+            || (after_cite && start < 16)
+            || kind == Kind::Sign && !signs
+            || {
+                let rest = text[start + len..].trim_start();
+                let other = ["of ", "in ", "von ", "de ", "der ", "des "]
                     .iter()
-                    .any(|w| r.starts_with(w))
-            }) || (before_cite && rest.chars().count() < 4)
-        };
+                    .find_map(|w| rest.strip_prefix(w));
+                other.is_some_and(|r| {
+                    !["this", "the present", "the paper", "our"]
+                        .iter()
+                        .any(|w| r.starts_with(w))
+                }) || (before_cite && rest.chars().count() < 4)
+            };
         from = start + len;
         if foreign {
             continue;
