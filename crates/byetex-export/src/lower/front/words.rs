@@ -568,6 +568,7 @@ const LEADS: &[(Lead, &[&str])] = &[
             "index terms",
             "index words",
             "index-terms",
+            "subject headings",
             "keywords and phrases",
             "key words and phrases",
             "schlagwörter",
@@ -1400,6 +1401,25 @@ const ABOUT: &[&str] = &[
     "article id",
     "文章编号",
     "中图分类号",
+    "course",
+    "course code",
+    "class",
+    "module",
+    "instructor",
+    "lecturer",
+    "tutor",
+    "teacher",
+    "advisor",
+    "adviser",
+    "kurs",
+    "dozent",
+    "dozentin",
+    "enseignant",
+    "enseignante",
+    "cours",
+    "profesor",
+    "profesora",
+    "asignatura",
     "matrikelnummer",
     "matriculation number",
     "student id",
@@ -3477,6 +3497,47 @@ pub fn is_firm(text: &str) -> bool {
     ];
     let words = tokens(text);
     words.len() > 1 && words.iter().any(|w| FIRMS.contains(&w.as_str()))
+}
+
+/// `Huttenet (first and second author)`: the place, and which of the names
+/// above it belong there.
+pub fn ordinals(line: &str) -> Option<(&str, Vec<usize>)> {
+    const WORDS: &[&str] = &[
+        "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth",
+    ];
+    const COUNT: &[&str] = &[
+        "one", "two", "three", "four", "five", "six", "seven", "eight",
+    ];
+    let (place, said) = line.trim().trim_end_matches('.').rsplit_once('(')?;
+    let said = tokens(said.strip_suffix(')')?);
+    let (last, said) = said.split_last()?;
+    if !matches!(last.as_str(), "author" | "authors") {
+        return None;
+    }
+    let mut out = Vec::new();
+    for (at, word) in said.iter().enumerate() {
+        let nth = |w: &String| {
+            let digits: String = w.chars().take_while(char::is_ascii_digit).collect();
+            let ends = ["st", "nd", "rd", "th"];
+            let typed = ends.iter().any(|e| *w == format!("{digits}{e}"));
+            let known = WORDS.iter().position(|k| k == w);
+            known.or(digits
+                .parse::<usize>()
+                .ok()
+                .filter(|_| typed)?
+                .checked_sub(1))
+        };
+        let nth = |w: &String| WORDS.iter().position(|k| k == w).or_else(|| nth(w));
+        // `first two authors`
+        let several = COUNT.iter().position(|c| c == word);
+        match (nth(word), several) {
+            (Some(n), _) => out.push(n),
+            (None, Some(n)) if at > 0 && said[at - 1] == "first" => out.extend(1..=n),
+            (None, None) if matches!(word.as_str(), "and" | "the") => {}
+            _ => return None,
+        }
+    }
+    (!out.is_empty()).then_some((place.trim(), out))
 }
 
 /// `Huttenet, Akureyri, Iceland`: at least two parts, all of names.

@@ -10,7 +10,7 @@ use std::ops::Range;
 
 use super::page::{self, Item};
 use super::people::{self, People, Person};
-use super::reader::Known;
+use super::reader::{signs_too, Known};
 use super::tags::{self, Look, Tag};
 use super::text::{self, fold, plain, squeeze, tokens};
 use super::words;
@@ -55,6 +55,16 @@ struct Piece {
     kind: Kind,
     name: f64,
     place: f64,
+    /// Its words, folded.
+    words: Vec<String>,
+    /// `Lecturer` before the place, and the place without it.
+    post: Option<String>,
+    line: String,
+    placed: bool,
+    house: bool,
+    unit: bool,
+    two: bool,
+    country: bool,
     /// Size, weight and style: names look alike.
     look: (i64, bool, bool, bool),
 }
@@ -114,6 +124,9 @@ impl Hints {
             return 0.6;
         }
         let mut cost: f64 = 0.4;
+        if name.starts_with("By ") {
+            cost += 1.0;
+        }
         if !words::is_name(bare) {
             cost += 3.5;
         } else if bare.split_whitespace().count() < 2 && people::is_latin(bare) {
@@ -221,7 +234,18 @@ fn holds_person(text: &str) -> f64 {
     let joined = text
         .split_once(", and ")
         .is_some_and(|(_, b)| b.split_once(',').is_some_and(|(b, _)| person(b)));
-    1.5 * f64::from(u8::from(before) + u8::from(joined))
+    // `A. Bee is with the Grid Institute`, `(A.B., C.D.)`
+    let told = [" is ", " are ", " were "].iter().any(|w| text.contains(w));
+    let initials = text.split('(').skip(1).any(|p| {
+        let inside = p.split(')').next().unwrap_or_default();
+        inside.len() > 3
+            && inside.contains('.')
+            && inside
+                .chars()
+                .all(|c| c.is_uppercase() || matches!(c, '.' | '-' | ',' | ' '))
+    });
+    let all = [before, joined, told, initials];
+    1.5 * all.iter().filter(|x| **x).count() as f64
 }
 
 /// `Three Rivers, MI`, but not `Ann Bee, MD`
@@ -294,6 +318,7 @@ fn lines_of(items: &[Item], looks: &[Look], tags: &[Tag]) -> Vec<usize> {
                 || look.web
                 || look.orcid
                 || look.dedication
+                || signs_too(&look.text).is_some()
                 || words::says_equal(&look.text)
                 || words::says_corresponding(&look.text)
                 || look.lead.is_some()
@@ -421,10 +446,20 @@ fn pieces(items: &[Item], lines: &[usize], how: Cut, hints: &Hints) -> Option<Ve
             let slanted = matches!(part.as_slice(), [Inline::Emph(_)]);
             let place = hints.place(rest);
             mails.dedup();
+            let at = words::post_at(rest);
+            let place_line = at.map_or(rest, |(_, place)| place);
             out.push(Piece {
                 item,
-                apart: std::mem::take(&mut link_above),
+                apart: std::mem::take(&mut link_above) || words::ordinals(rest).is_some(),
                 inside,
+                words: tokens(rest),
+                placed: words::is_place(place_line),
+                house: words::is_house(place_line),
+                unit: words::is_unit(place_line),
+                two: place_line.contains(", "),
+                country: words::is_country(place_line),
+                line: place_line.to_string(),
+                post: at.map(|(post, _)| post.to_string()),
                 text: rest.to_string(),
                 mails,
                 kind,
@@ -460,7 +495,8 @@ fn is_marked(pieces: &[Piece]) -> bool {
 }
 
 /// What it costs to read these pieces as names and the others as places.
-fn cost(pieces: &[Piece], items: &[Item], heads: &[bool], hints: &Hints) -> f64 {
+fn cost(sheet: &Sheet, heads: &[bool]) -> f64 {
+    let (pieces, items) = (sheet.pieces, sheet.items);
     let mut out = 0.0;
     let first = pieces.iter().position(|p| p.kind != Kind::Mail);
     if first.is_none_or(|at| !heads[at]) {
@@ -470,7 +506,7 @@ fn cost(pieces: &[Piece], items: &[Item], heads: &[bool], hints: &Hints) -> f64 
     let others: Vec<usize> = (0..pieces.len())
         .filter(|&i| !heads[i] && pieces[i].kind != Kind::Mail)
         .collect();
-    let same = |a: usize, b: usize| tokens(&pieces[a].text) == tokens(&pieces[b].text);
+    let same = |a: usize, b: usize| pieces[a].words == pieces[b].words;
     for &at in &named {
         out += pieces[at].name;
         // Nobody signs twice.
@@ -480,6 +516,7 @@ fn cost(pieces: &[Piece], items: &[Item], heads: &[bool], hints: &Hints) -> f64 
     }
     let look = pieces[named[0]].look;
     let apart = others.iter().all(|&i| pieces[i].look != look);
+    let mixed = others.iter().any(|&i| pieces[i].look != look);
     for &at in &others {
         let piece = &pieces[at];
         if piece.kind == Kind::Post {
@@ -491,12 +528,11 @@ fn cost(pieces: &[Piece], items: &[Item], heads: &[bool], hints: &Hints) -> f64 
         }
         // `Tierra Alta` below the observatory.
         let above = at.checked_sub(1).filter(|&a| !heads[a]);
-        if above.is_some_and(|a| pieces[a].kind == Kind::Place || words::is_place(&pieces[a].text))
-        {
+        if above.is_some_and(|a| pieces[a].kind == Kind::Place || pieces[a].placed) {
             own -= 0.5;
         }
         out += own.max(0.0);
-        if piece.look == look && others.iter().any(|&o| pieces[o].look != look) {
+        if piece.look == look && mixed {
             out += 0.7;
         }
     }
@@ -514,79 +550,177 @@ fn cost(pieces: &[Piece], items: &[Item], heads: &[bool], hints: &Hints) -> f64 
             out += if opens { 1.0 } else { 1.5 };
         }
     }
-    let block = units(pieces, heads);
-    let count = |f: &dyn Fn(&Unit) -> bool| block.units.iter().filter(|u| f(u)).count();
-    let all = block.units.len();
-    let homes = count(&|u| !u.places.is_empty());
-    let mailed = count(&|u| !u.mails.is_empty() || u.who.iter().all(|p| p.author.email.is_some()));
-    if block.shared {
+    out + sizes(sheet, heads)
+}
+
+/// What only the units as wholes tell: whether each has its place, and
+/// whether the addresses fit.
+fn sizes(sheet: &Sheet, heads: &[bool]) -> f64 {
+    /// A [`Unit`] in numbers, since thousands are weighed.
+    #[derive(Default)]
+    struct Size {
+        who: usize,
+        name: usize,
+        served: bool,
+        places: usize,
+        lines: usize,
+        country: bool,
+        mails: usize,
+        mail: usize,
+    }
+    let mut all: Vec<Size> = Vec::new();
+    let mut state = State::default();
+    let mut before = false;
+    let mut waiting = (0, 0);
+    for (at, piece) in sheet.pieces.iter().enumerate() {
+        if heads[at] {
+            if !before {
+                all.push(Size {
+                    name: at,
+                    served: true,
+                    ..Default::default()
+                });
+                state = State::default();
+            }
+            if let Some(unit) = all.last_mut() {
+                unit.who += piece.who.len();
+                unit.served &= piece.who.iter().all(|p| p.author.email.is_some());
+                if waiting.0 > 0 {
+                    unit.mails += waiting.0;
+                    unit.mail = waiting.1;
+                    waiting.0 = 0;
+                }
+            }
+            before = true;
+            continue;
+        }
+        before = false;
+        let Some(unit) = all.last_mut() else {
+            waiting = (waiting.0 + piece.mails.len(), at);
+            continue;
+        };
+        if !piece.mails.is_empty() {
+            unit.mails += piece.mails.len();
+            unit.mail = at;
+        }
+        unit.lines += usize::from(piece.kind != Kind::Post);
+        if matches!(piece.kind, Kind::Mail | Kind::Post) {
+            continue;
+        }
+        if state.opens(piece, unit.places == 0) {
+            unit.places += 1;
+            unit.country = piece.country;
+        } else {
+            unit.country = false;
+        }
+    }
+    let mut out = 0.0;
+    let count = |f: &dyn Fn(&Size) -> bool| all.iter().filter(|u| f(u)).count();
+    let homes = count(&|u| u.places > 0);
+    let mailed = count(&|u| u.mails > 0 || u.served);
+    let shared = all.len() > 1 && homes == 1 && all.last().is_some_and(|u| u.places > 0);
+    if shared {
         out += 0.2;
     } else if homes > 0 {
-        out += 1.5 * (all - homes) as f64;
+        out += 1.5 * (all.len() - homes) as f64;
     }
-    if mailed * 2 > all {
-        out += 0.8 * (all - mailed) as f64;
+    if mailed * 2 > all.len() {
+        out += 0.8 * (all.len() - mailed) as f64;
     }
-    if homes == all && !block.shared {
-        let numbers = counts(pieces, heads);
-        let usual = numbers
-            .iter()
-            .max_by_key(|n| numbers.iter().filter(|m| m == n).count());
-        let odd = numbers.iter().filter(|n| Some(*n) != usual).count();
-        out += 0.25 * odd as f64;
+    if homes == all.len() && !shared {
+        let alike = |n: usize| all.iter().filter(|u| u.lines == n).count();
+        let usual = all.iter().map(|u| alike(u.lines)).max().unwrap_or(0);
+        out += 0.25 * (all.len() - usual) as f64;
     }
-    for unit in &block.units {
-        if unit.mails.len() > unit.who.len() {
-            out += 1.5 * (unit.mails.len() - unit.who.len()) as f64;
+    for unit in &all {
+        if unit.mails > unit.who {
+            out += 1.5 * (unit.mails - unit.who) as f64;
         }
-        if let ([one], [mail]) = (unit.who.as_slice(), unit.mails.as_slice()) {
-            out += stranger(&one.author.name, mail, &block, hints);
+        if unit.who == 1 && unit.mails == 1 {
+            out += sheet.stranger(unit.name, unit.mail, heads);
         }
-        if unit.places.len() > 1 && unit.who.len() > 1 {
+        if unit.places == 1 && unit.country {
+            out += 1.0;
+        }
+        if unit.places > 1 && unit.who > 1 {
             out += 0.8;
         }
     }
     out
 }
 
-/// Whether an address below one name fits another one better.
-fn stranger(name: &str, mail: &str, block: &Block, _hints: &Hints) -> f64 {
-    let local = fold(mail.split('@').next().unwrap_or_default());
-    if people::fits_mail(name, &local) > 0.0 {
-        return 0.0;
+/// The pieces, and how well each name fits each address.
+struct Sheet<'a> {
+    pieces: &'a [Piece],
+    items: &'a [Item],
+    fits: Vec<Vec<f64>>,
+}
+
+impl<'a> Sheet<'a> {
+    fn new(pieces: &'a [Piece], items: &'a [Item]) -> Self {
+        let local = |p: &Piece| {
+            let mail = p.mails.first()?;
+            mail.split('@').next().map(fold)
+        };
+        let fit = |piece: &Piece, local: &str| {
+            let all = piece.who.iter();
+            all.map(|p| people::fits_mail(&p.author.name, local))
+                .fold(0.0, f64::max)
+        };
+        let row = |mail: &Piece| match local(mail) {
+            Some(local) => pieces.iter().map(|p| fit(p, &local)).collect(),
+            None => Vec::new(),
+        };
+        Self {
+            pieces,
+            items,
+            fits: pieces.iter().map(row).collect(),
+        }
     }
-    let others = block.units.iter().flat_map(|u| &u.who);
-    let other = others
-        .filter(|p| p.author.name != name)
-        .any(|p| people::fits_mail(&p.author.name, &local) >= 0.5);
-    if other {
-        2.0
-    } else {
-        0.3
+
+    /// Whether an address below one name fits another one better.
+    fn stranger(&self, name: usize, mail: usize, heads: &[bool]) -> f64 {
+        let fits = &self.fits[mail];
+        if fits.get(name).is_none_or(|f| *f > 0.0) {
+            return 0.0;
+        }
+        let mut others = fits.iter().zip(heads);
+        if others.any(|(fit, head)| *head && *fit >= 0.5) {
+            2.0
+        } else {
+            0.3
+        }
     }
 }
 
-/// How many lines each unit has below its name.
-fn counts(pieces: &[Piece], heads: &[bool]) -> Vec<usize> {
-    let mut out: Vec<usize> = Vec::new();
-    for (at, piece) in pieces.iter().enumerate() {
-        if heads[at] {
-            if at == 0 || !heads[at - 1] {
-                out.push(0);
-            }
-        } else if let Some(last) = out.last_mut().filter(|_| piece.kind != Kind::Post) {
-            *last += 1;
+/// The house of the last place, and what followed it.
+#[derive(Default)]
+struct State {
+    housed: bool,
+    full: bool,
+}
+
+impl State {
+    /// Whether a line begins a place of its own, such as `North College,
+    /// Oslo` below `South University, Lima`.
+    fn opens(&mut self, line: &Piece, first: bool) -> bool {
+        let house = line.house || line.placed && (line.two || !line.unit);
+        let whole = self.full || line.two && line.unit;
+        let new = first || self.housed && whole && line.placed || line.apart;
+        if new {
+            (self.housed, self.full) = (house || line.two, false);
         }
+        self.full |= line.two && line.placed || self.housed && !line.placed;
+        self.housed |= house;
+        new
     }
-    out
 }
 
 fn units(pieces: &[Piece], heads: &[bool]) -> Block {
     let mut block = Block::default();
     let mut before = false;
     let mut waiting: Vec<String> = Vec::new();
-    // The house of the last place, and what followed it.
-    let (mut housed, mut full) = (false, false);
+    let mut state = State::default();
     for (piece, &head) in pieces.iter().zip(heads) {
         block.used.push(piece.item);
         if head {
@@ -595,7 +729,7 @@ fn units(pieces: &[Piece], heads: &[bool]) -> Block {
                     at: piece.item,
                     ..Default::default()
                 });
-                (housed, full) = (false, false);
+                state = State::default();
             }
             if let Some(unit) = block.units.last_mut() {
                 unit.who.extend(piece.who.iter().cloned());
@@ -614,28 +748,14 @@ fn units(pieces: &[Piece], heads: &[bool]) -> Block {
             Kind::Mail => {}
             Kind::Post => unit.posts.push(piece.text.clone()),
             _ => {
-                let mut line = piece.text.clone();
-                if let Some((post, place)) = words::post_at(&line) {
-                    unit.posts.push(post.to_string());
-                    line = place.to_string();
-                }
-                let place = words::is_place(&line);
-                let two = line.contains(", ");
-                let house = words::is_house(&line) || place && (two || !words::is_unit(&line));
-                // `North College, Oslo` over `South University, Lima`
-                let whole = full || two && words::is_unit(&line);
-                let new = unit.places.is_empty() || housed && whole && place || piece.apart;
-                if new {
-                    unit.places.push(line.clone());
-                    (housed, full) = (house || line.contains(", "), false);
+                unit.posts.extend(piece.post.clone());
+                if state.opens(piece, unit.places.is_empty()) {
+                    unit.places.push(piece.line.clone());
                 } else if let Some(last) = unit.places.last_mut() {
                     let gap = if last.ends_with(',') { " " } else { ", " };
                     last.push_str(gap);
-                    last.push_str(&line);
+                    last.push_str(&piece.line);
                 }
-                let town = line.contains(", ") && place || housed && !place;
-                housed |= house;
-                full |= town;
             }
         }
     }
@@ -647,7 +767,8 @@ fn units(pieces: &[Piece], heads: &[bool]) -> Block {
 }
 
 /// Tries every way to begin, and betters each one line by line.
-fn best(pieces: &[Piece], items: &[Item], tags: &[Tag], hints: &Hints) -> Option<(f64, Vec<bool>)> {
+fn best(pieces: &[Piece], items: &[Item], tags: &[Tag]) -> Option<(f64, Vec<bool>)> {
+    let sheet = Sheet::new(pieces, items);
     let free = |i: usize| pieces[i].kind == Kind::Open && !pieces[i].who.is_empty();
     let sure = |i: usize| pieces[i].kind == Kind::Name;
     let n = pieces.len();
@@ -674,13 +795,13 @@ fn best(pieces: &[Piece], items: &[Item], tags: &[Tag], hints: &Hints) -> Option
     }
     let mut out: Option<(f64, Vec<bool>)> = None;
     for mut heads in starts {
-        let mut now = cost(pieces, items, &heads, hints);
+        let mut now = cost(&sheet, &heads);
         // Every round makes it cheaper, so it ends.
         for _ in 0..n {
             let mut better = None;
             for at in (0..n).filter(|&i| free(i)) {
                 heads[at] = !heads[at];
-                let new = cost(pieces, items, &heads, hints);
+                let new = cost(&sheet, &heads);
                 heads[at] = !heads[at];
                 if new + 1e-6 < better.map_or(now, |(c, _)| c) {
                     better = Some((new, at));
@@ -716,7 +837,7 @@ pub fn read(items: &[Item], looks: &[Look], tags: &[Tag], known: &Known) -> Opti
         if pieces.is_empty() || pieces.len() > 80 {
             continue;
         }
-        let Some((mut cost, heads)) = best(&pieces, items, tags, &hints) else {
+        let Some((mut cost, heads)) = best(&pieces, items, tags) else {
             continue;
         };
         if how != Cut::Whole {
@@ -780,6 +901,17 @@ pub fn faults(people: &People, left: &[String], hints: &Hints) -> f64 {
             }
         }
         out += holds_person(&line);
+        // `Lecturer. North College`, `North College, phone 12 34`, and three
+        // colleges as one
+        let parts: Vec<&str> = line.split([',', ';', '.']).map(str::trim).collect();
+        let houses = parts.iter().filter(|p| words::is_house(p)).count();
+        let more = |p: &&str| words::is_phone(p) || words::is_post(p) && !words::is_place(p);
+        if parts.iter().any(more) {
+            out += 0.6;
+        }
+        if houses > 2 {
+            out += 0.6;
+        }
         // `School of Law` is a part of the college that stands beside it.
         let whole = words::is_place(&line) || words::is_firm(&line) || line.contains(", ");
         let small = words::is_unit(&line) && !words::is_house(&line) || !whole;
@@ -802,6 +934,15 @@ pub fn faults(people: &People, left: &[String], hints: &Hints) -> f64 {
             out += 1.5;
         }
     }
+    // Nobody works at `Chile`.
+    let alone = |p: &&Person| match p.author.affiliations.as_slice() {
+        [one] => people
+            .affiliations
+            .get(*one)
+            .is_some_and(|a| words::is_country(&people::describe(a))),
+        _ => false,
+    };
+    out += persons.iter().filter(alone).count() as f64;
     out += people.open.len() as f64;
     out += 1.2 * left.len() as f64;
     out

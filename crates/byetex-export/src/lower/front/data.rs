@@ -417,8 +417,9 @@ pub fn keyword_line(line: Inlines) -> Vec<Inlines> {
         &['⋄', '◊', '◆', '■', '∗', '‣']
     } else if all.matches(" / ").count() > 1 && !all.contains(',') {
         &['/']
-    } else if all.matches(" – ").count() > 1 && !all.contains(',') {
-        &['–']
+    } else if all.matches(" – ").count() + all.matches(" — ").count() > 1 && !all.contains(',')
+    {
+        &['–', '—']
     } else if all.split_whitespace().all(|w| w.starts_with('#')) {
         &['#', ' ']
     } else if !all.contains([',', '、']) && all.matches(". ").count() > 1 {

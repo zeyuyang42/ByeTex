@@ -284,6 +284,10 @@ pub fn resolve(
     }
     if titled && !by_template && front.authors.is_empty() {
         ctx.warn("The title page names no authors; please add them.");
+    } else if reading.doubt {
+        ctx.warn(
+            "The names and addresses on the title page can be read in two ways; please check them.",
+        );
     }
     if front.title.is_empty() {
         ctx.warn("No title was found; please fill in \\title and check the authors.");
@@ -762,6 +766,15 @@ fn fall_back(front: &mut ir::Front, info: &DocumentInfo, known: &Known) {
 /// Printed addresses that found nobody are told, whatever happened to their
 /// lines.
 fn homeless_mails(front: &mut ir::Front, items: &[Item]) {
+    // `The author can be reached at ann@x.org` among the thanks
+    if let [author] = front.authors.as_mut_slice() {
+        let says = |l: &&Inlines| plain(l).to_lowercase().contains("author");
+        let told = front.thanks.iter().filter(says);
+        let mut mails = told.flat_map(|l| words::emails(&plain(l)).0);
+        if let (None, Some(mail), None) = (&author.email, mails.next(), mails.next()) {
+            author.email = Some(mail);
+        }
+    }
     let mut known: Vec<String> = front.asides.clone();
     known.extend(front.unplaced.iter().chain(&front.thanks).map(|l| plain(l)));
     for author in &front.authors {

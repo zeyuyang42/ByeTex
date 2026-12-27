@@ -39,6 +39,8 @@ pub struct Reading {
     /// Where the paper's running text begins; nothing below is part of the
     /// title page.
     pub start: usize,
+    /// The author block can be read in two ways.
+    pub doubt: bool,
     /// The title in the language of a second abstract.
     pub other_title: Inlines,
     /// The marks behind each name; what they lead to may stand below the text.
@@ -600,7 +602,7 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
     title.iter().for_each(|&i| items[i].used = true);
     title_note(front, items, &tags, start);
 
-    let people = authors(front, items, &looks, &tags, known);
+    let (people, doubt) = authors(front, items, &looks, &tags, known);
     let marks = people.persons.iter().map(|p| p.marks.clone()).collect();
     merge(front, people, linked);
     // `Oslo, 5 May 2026`: the town is told with the address.
@@ -616,6 +618,7 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
     abstracts(front, items, &tags, start, &above);
     keywords(front, items, &tags, start);
     Reading {
+        doubt,
         tags,
         start,
         other_title,
@@ -1173,11 +1176,14 @@ fn authors(
     looks: &[tags::Look],
     tags: &[Tag],
     known: &Known,
-) -> People {
+) -> (People, bool) {
     let Some(block) = block::read(items, looks, tags, known) else {
-        return crowd(front, items, looks, tags, known, None);
+        let people = crowd(front, items, looks, tags, known, None);
+        notes_on_places(front, items, tags);
+        return (people, false);
     };
     let hints = block::Hints::new(items, known);
+    let whole = &block;
     let read = |block: Option<&block::Block>| {
         let (mut front, mut items) = (front.clone(), items.to_vec());
         let people = crowd(&mut front, &mut items, looks, tags, known, block);
@@ -1185,15 +1191,38 @@ fn authors(
             .iter()
             .zip(tags)
             .filter(|(i, t)| !i.used && matches!(t, Tag::Names | Tag::Place | Tag::Contact));
-        let left: Vec<String> = left.map(|(i, _)| i.text()).collect();
+        let mut left: Vec<String> = left.map(|(i, _)| i.text()).collect();
+        let missed = |&&at: &&usize| {
+            let own = matches!(tags[at], Tag::Names | Tag::Place | Tag::Contact);
+            !items[at].used && !own
+        };
+        left.extend(whole.used.iter().filter(missed).map(|&at| items[at].text()));
         (block::faults(&people, &left, &hints), front, items, people)
     };
     let (lines, whole) = (read(None), read(Some(&block)));
     let better = whole.0 + 0.15 < lines.0;
+    // Two readings that are as good as each other
+    let close = (whole.0 - lines.0).abs() < 0.5;
+    let doubt = close && block::outcome(&lines.3) != block::outcome(&whole.3);
     let (_, front_, items_, people) = if better { whole } else { lines };
     *front = front_;
     items.clone_from_slice(&items_);
-    people
+    notes_on_places(front, items, tags);
+    (people, doubt)
+}
+
+/// Footnotes on an address are thanks, and may hold an e-mail.
+fn notes_on_places(front: &mut ir::Front, items: &[Item], tags: &[Tag]) {
+    for (item, tag) in items.iter().zip(tags) {
+        if !item.used || !matches!(tag, Tag::Place | Tag::Contact) {
+            continue;
+        }
+        for inline in item.line().map(|l| l.body.as_slice()).unwrap_or_default() {
+            if let Inline::Footnote { body, .. } = inline {
+                front.thanks.push(text::footnote_text(body));
+            }
+        }
+    }
 }
 
 /// Everybody that the page names, with their addresses and notes.
@@ -1244,6 +1273,17 @@ fn crowd(
                 } else {
                     who.clone()
                 };
+                // `Huttenet (first and second author)`
+                if let Some((place, nth)) = words::ordinals(&line) {
+                    if nth.iter().all(|n| all.contains(n)) {
+                        let at = people.affiliations.len() - 1;
+                        people.affiliations[at] = words::affiliation(place);
+                        for n in nth {
+                            people.persons[n].author.affiliations.push(at);
+                        }
+                        continue;
+                    }
+                }
                 people.groups.push((who, people.affiliations.len() - 1));
             }
         }
@@ -2314,7 +2354,7 @@ fn from_the(people: &mut People, line: &str, mails: &mut Vec<Mails>) -> bool {
 }
 
 /// `for the WINTERLINE Investigators`, below the names.
-fn signs_too(line: &str) -> Option<&str> {
+pub fn signs_too(line: &str) -> Option<&str> {
     let bare = line.trim_end_matches(|c: char| people::is_symbol_char(c) || c == ' ');
     let group = [
         "on behalf of the ",

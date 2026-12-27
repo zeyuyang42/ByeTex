@@ -233,6 +233,25 @@ impl Lines {
                 }
                 self.cell = None;
             }
+            // `/ Keywords: bells, wages`
+            Block::Terms(items) if items.iter().all(|(w, _)| words::lead(&plain(w)).is_some()) => {
+                for (word, body) in items {
+                    let word = plain(word).trim().to_string();
+                    let head = Inline::Strong(vec![Inline::Text(word.clone())]);
+                    let mut rest = body.iter();
+                    let mut line = vec![head, Inline::Text(": ".into())];
+                    let first = body.first();
+                    if let Some(Block::Par(text)) = first {
+                        line.extend(text.iter().cloned());
+                        rest.next();
+                    }
+                    self.par += 1;
+                    self.line(line, None, top, from_body, centered, runs);
+                    for block in rest {
+                        self.block(block, top, from_body, centered, runs);
+                    }
+                }
+            }
             Block::Terms(items) => {
                 let lines: Option<Vec<_>> = items
                     .iter()
@@ -517,7 +536,10 @@ fn people_cells(table: &ir::Table) -> Option<Vec<Vec<Inlines>>> {
         return Some(rows.iter().map(|r| r.concat()).collect());
     }
     // Everything about a person in one cell.
-    if cells().all(|c| person(c) && address(c, 1)) {
+    let lodged = cells().filter(|c| address(c, 1)).count();
+    if lodged * 2 >= cells().count()
+        && cells().all(|c| person(c) && (address(c, 1) || lodged > 0 && c.len() > 1))
+    {
         return Some(cells().cloned().collect());
     }
     let first_row = rows.first()?;

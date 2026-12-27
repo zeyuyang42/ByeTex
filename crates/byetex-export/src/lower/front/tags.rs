@@ -372,6 +372,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
     beside(items, &mut looks);
     rows(items, &mut looks);
     under_names(items, known, &mut looks);
+    led_to(items, &mut looks);
     roads(items, &mut looks);
     initials(&mut looks);
     looks
@@ -520,6 +521,24 @@ fn roads(items: &[Item], looks: &mut [Look]) {
         } else if near && lodged && look.count <= 5 && look.country && !look.marked {
             // `Glenavon, UK` below `University of Glenavon`
             looks[at].names = 0.0;
+        }
+    }
+}
+
+/// `² Huttenet Collective` where a name has the mark 2 is no person.
+fn led_to(items: &[Item], looks: &mut [Look]) {
+    let mut marks: Vec<String> = Vec::new();
+    for (item, look) in items.iter().zip(looks) {
+        let Some(line) = item.line() else { continue };
+        if look.names > 0.9 && look.mark.is_none() {
+            let found = people::persons(&line.body).into_iter();
+            marks.extend(found.flat_map(|p| p.marks));
+        }
+        let led = look.mark.as_ref().is_some_and(|m| marks.contains(m));
+        if led && numbered(look) && look.names > 0.0 && look.count <= 16 && !look.mail {
+            look.names = 0.0;
+            look.place = true;
+            look.marked = false;
         }
     }
 }

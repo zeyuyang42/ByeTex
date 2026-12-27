@@ -1142,6 +1142,10 @@ fn listed(body: &[Inline]) -> Vec<Person> {
             if let Some(last) = out.last_mut() {
                 last.author.name.push_str(&format!(", {text}"));
                 last.marks.append(&mut current.marks);
+                let (old, new) = (&mut last.author, &mut current.author);
+                old.note = old.note.take().or(new.note.take());
+                old.email = old.email.take().or(new.email.take());
+                old.orcid = old.orcid.take().or(new.orcid.take());
             }
         } else if !text.is_empty() {
             let mut person = std::mem::take(current);
