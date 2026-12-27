@@ -215,7 +215,6 @@ impl Writer<'_> {
                 out.push_str(&text);
             }
             Inline::Break if self.in_table => out.push_str("\\newline\n"),
-<<<<<<< ours
             Inline::Break => {
                 let len = out.trim_end().len();
                 out.truncate(len);
