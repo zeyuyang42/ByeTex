@@ -3,8 +3,10 @@
 use crate::ir::{Affiliation, Author, Inline, Inlines};
 use crate::write::Writer;
 
-/// Without bold type around everything: how titles look is up to the class.
-pub fn plain(body: &Inlines) -> Inlines {
+/// Without colours, and without bold type around everything: how titles look
+/// is up to the class, and in capitals a colour's name is unknown.
+pub fn plain(body: &[Inline]) -> Inlines {
+    let body = uncolored(body);
     let blank = |i: &Inline| match i {
         Inline::Text(t) => t.trim().is_empty(),
         Inline::Break | Inline::NoBreakSpace => true,
@@ -12,12 +14,27 @@ pub fn plain(body: &Inlines) -> Inlines {
     };
     let bold = |i: &Inline| matches!(i, Inline::Strong(_));
     if !body.iter().any(bold) || !body.iter().all(|i| bold(i) || blank(i)) {
-        return body.clone();
+        return body;
     }
     let mut out = Vec::new();
     for inline in body {
         match inline {
-            Inline::Strong(inner) => out.extend(inner.iter().cloned()),
+            Inline::Strong(inner) => out.extend(inner),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// A line without the template's colours.
+pub fn uncolored(body: &[Inline]) -> Inlines {
+    let mut out = Vec::new();
+    for inline in body {
+        match inline {
+            Inline::Colored(_, inner) => out.extend(uncolored(inner)),
+            Inline::Strong(inner) => out.push(Inline::Strong(uncolored(inner))),
+            Inline::Emph(inner) => out.push(Inline::Emph(uncolored(inner))),
+            Inline::SmallCaps(inner) => out.push(Inline::SmallCaps(uncolored(inner))),
             other => out.push(other.clone()),
         }
     }
@@ -682,18 +699,6 @@ pub fn codes(w: &mut Writer, heads: &[&str]) -> (Option<String>, String) {
         }
     }
     (found, spelled(w, &rest))
-}
-
-/// A line without the template's colours.
-fn uncolored(line: &Inlines) -> Inlines {
-    let mut out = Vec::new();
-    for inline in line {
-        match inline {
-            Inline::Colored(_, body) => out.extend(uncolored(body)),
-            other => out.push(other.clone()),
-        }
-    }
-    out
 }
 
 /// The points of a line that is headed `Highlights`.

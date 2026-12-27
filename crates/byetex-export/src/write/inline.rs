@@ -194,6 +194,7 @@ impl Writer<'_> {
     /// A section title: no line breaks, and maths with a plain twin for the
     /// PDF bookmarks. Footnotes are kept out of the running head.
     pub fn heading(&mut self, body: &[Inline]) -> (String, String) {
+        let body = &crate::journals::parts::uncolored(body);
         let mut text = String::new();
         let mut short = String::new();
         let mut notes = false;

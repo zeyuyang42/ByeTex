@@ -511,3 +511,11 @@ fn apa_in_spanish_has_what_its_bibliography_words_need() {
         &["\\providecommand{\\sptext}[1]{\\textsuperscript{#1}}"],
     );
 }
+
+#[test]
+fn titles_and_headings_leave_colours_to_the_class() {
+    let body = "#align(center, text(20pt, weight: \"bold\", fill: navy)[A Title: The Rest])\n\
+                *Abstract.* Short.\n#show heading: set text(fill: navy)\n= Start #text(fill: red)[here]\nText.";
+    let tex = run("ams", body).tex;
+    has(&tex, &["{A Title: The Rest}", "\\section*{Start here}"]);
+}
