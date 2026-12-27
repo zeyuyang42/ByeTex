@@ -1044,6 +1044,8 @@ pub fn lead_prefix(line: &str) -> Option<(Lead, usize)> {
 
 /// Labels that every class sets in its own words, without accents.
 pub const LABELS: &[&str] = &[
+    "keywords",
+    "phrases",
     "from",
     "to",
     "the",

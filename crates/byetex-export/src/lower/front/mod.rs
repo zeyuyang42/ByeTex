@@ -418,6 +418,7 @@ pub fn resolve(
     unowned(&mut front);
     homeless_mails(&mut front, &items[..start]);
     once(&mut front);
+    asides_of_abstract(&mut front);
     front.page = page_lines(
         &raw[..start.min(raw.len())],
         &reading.tags,
@@ -1085,6 +1086,21 @@ fn bare_date(front: &mut ir::Front) {
             }
         }
     }
+}
+
+/// `We show …. © 2026 The Authors` in one line: the abstract is no aside.
+fn asides_of_abstract(front: &mut ir::Front) {
+    let summary: Vec<String> = front.abstract_.iter().flat_map(text::block_words).collect();
+    for aside in front.asides.iter_mut().filter(|a| tokens(a).len() > 12) {
+        let parts = words::sentences(aside).into_iter();
+        let own = |s: &&str| {
+            let words = tokens(s);
+            words.len() < 5 || !words.iter().all(|w| summary.contains(w))
+        };
+        let left: Vec<&str> = parts.filter(own).collect();
+        *aside = left.join(". ");
+    }
+    front.asides.retain(|a| !a.trim().is_empty());
 }
 
 /// Footnotes on the title are thanks; how the title looks is not our matter.

@@ -1087,6 +1087,18 @@ pub fn old_text(w: &mut Writer, printed: &str) -> String {
         let words = text::tokens(&w.text(line));
         words.iter().all(|t| there.contains(t))
     };
+    // `$star$ a@x.org`: a mark is no word.
+    for at in (0..lines.len()).rev() {
+        let sign = lines[at].strip_prefix('\\');
+        let Some((_, rest)) = sign.and_then(|l| l.split_once(' ')) else {
+            continue;
+        };
+        let rest = rest.trim().to_string();
+        match shows(w, &rest) {
+            true => drop(lines.remove(at)),
+            false => lines[at] = rest,
+        }
+    }
     // One line is told as a whole, or not at all.
     for line in &front.lines {
         if !shows(w, line) {
@@ -1162,9 +1174,17 @@ pub fn old_text(w: &mut Writer, printed: &str) -> String {
         let street = a.city.as_deref().and_then(|c| c.split_once(", "));
         let streets = a.address.as_deref().into_iter().chain(street.map(|s| s.1));
         for street in streets.map(|s| s.replace('\n', " ")) {
-            if !shows(w, &street) && !lines.contains(&street) {
+            if !shows(w, &street) && !told(&lines, &street) {
                 lines.push(street);
             }
+        }
+    }
+    // What a longer line says too.
+    for at in (0..lines.len()).rev() {
+        let line = lines[at].trim_end_matches('.').to_string();
+        let said = |(n, l): (usize, &String)| n != at && l.contains(&line);
+        if lines[at].chars().count() > 6 && lines.iter().enumerate().any(said) {
+            lines.remove(at);
         }
     }
     if lines.is_empty() {
@@ -1233,7 +1253,8 @@ fn untold(printed: &str, page: &[String]) -> Vec<String> {
         for (at, _) in line.match_indices(". ") {
             let last = line[from..at].rsplit(' ').next().unwrap_or_default();
             let next = line[at + 2..].chars().next();
-            if last.chars().count() > 3 && next.is_some_and(char::is_uppercase) {
+            let opens = |c: char| c.is_uppercase() || c == '©';
+            if last.chars().count() > 3 && next.is_some_and(opens) {
                 parts.push(from..at + 1);
                 from = at + 2;
             }

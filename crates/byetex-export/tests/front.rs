@@ -2886,3 +2886,27 @@ fn a_series_in_large_type_is_no_title() {
     let tex = tex_of(&p, "lncs");
     assert_eq!(tex.matches("Recebido").count(), 1, "{tex}");
 }
+
+#[test]
+fn a_line_is_told_once() {
+    let body = "\n\n*Abstract.* Moss is green, and we measured how green it is in nine gardens.\n\n= One\nSnails are slow, and this text says so at some length for a whole paragraph.";
+    let page = "#align(center)[#text(17pt)[*Moss*]\n\nAnn Bee#super[1$star$], Bo Ek#super[2]\n\n*1* Moss Lab, North College, 12 Mill Lane, Oslo, Norway \\\n *2* Light Lab, Bath, UK\n\n$star$ #link(\"mailto:bee@north.example\")[bee\\@north.example]]";
+    let p = one(&format!("{page}{body}"));
+    for journal in ["acm-sigconf", "prl", "ieee", "lncs", "elsevier"] {
+        let tex = tex_of(&p, journal);
+        assert!(!tex.contains("page: \\star"), "{tex}");
+        assert!(tex.matches("12 Mill Lane").count() == 1, "{journal} {tex}");
+    }
+}
+
+#[test]
+fn the_licence_beside_the_abstract_is_told_alone() {
+    let p = one("#text(17pt)[*Slow Light*]\n\nAnn Bee\n\nNorth College, Oslo, Norway\n\n*Abstract.* We show that light is slow in our new glass and we say why. The glass was made by hand for this paper. #h(1em) © 2026 The Authors\n\n= One\nSnails are slow, and this text says so at some length for a whole paragraph.");
+    let tex = tex_of(&p, "ieee");
+    assert_eq!(
+        tex.matches("light is slow in our new glass").count(),
+        1,
+        "{tex}"
+    );
+    assert_eq!(tex.matches("The Authors").count(), 1, "{tex}");
+}
