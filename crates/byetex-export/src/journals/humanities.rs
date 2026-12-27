@@ -78,6 +78,7 @@ pub static JOURNALS: &[Journal] = &[
         publisher: "Wiley",
         class: "ecca",
         bib_style: "ecca",
+        appendix_word: true,
         ..ECON
     },
     Journal {

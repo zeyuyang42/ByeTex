@@ -224,11 +224,26 @@ impl Writer<'_> {
             Block::References(items) => {
                 // Typed entries tell natbib neither author nor year.
                 if let Citations::Natbib { author_year: true } = self.journal.citations {
-                    self.define("\\setcitestyle{numbers,square}");
+                    self.define("\\setcitestyle{numbers,square,comma}");
+                    if self.journal.class == "oup-authoring-template" {
+                        self.define("\\makeatletter\\global\\@numbibtrue\\makeatother");
+                    }
+                }
+                let title = items.first().and_then(|item| item.title.as_ref());
+                let title = title.map(|title| self.inlines(title));
+                if let Some(title) = title.filter(|_| self.prints_reference_heading()) {
+                    out.push_str(&format!("\\renewcommand{{\\refname}}{{{title}}}\n"));
                 }
                 out.push_str(&format!("\\begin{{thebibliography}}{{{}}}\n", items.len()));
-                for item in items {
-                    let body = self.inlines(&item.body);
+                // These print no numbers in their lists.
+                let bare = matches!(self.journal.class, "apa7" | "mnras" | "ascelike");
+                for (i, item) in items.iter().enumerate() {
+                    let mut body = self.inlines(&item.body);
+                    if bare {
+                        let number = (i + 1).to_string();
+                        let label = self.text(item.label.as_ref().unwrap_or(&number));
+                        body = format!("{{}}[{label}]~{}", body.trim());
+                    }
                     let label = match &item.label {
                         Some(label) => format!("[{{{}}}]", self.text(label)),
                         None => String::new(),

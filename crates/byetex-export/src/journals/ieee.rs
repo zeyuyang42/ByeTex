@@ -217,14 +217,16 @@ fn conference(w: &mut Writer) -> String {
         // One block with marks, so that a shared address is printed once.
         let names: Vec<String> = authors
             .iter()
-            .map(|a| {
+            .zip(parts::name_breaks(authors, 85))
+            .map(|(a, next)| {
+                let gap = if next { "\\\\\n" } else { "" };
                 let marks = parts::marks(a);
                 let mark = if marks.is_empty() {
                     String::new()
                 } else {
                     format!("\\IEEEauthorrefmark{{{marks}}}")
                 };
-                format!("{}{mark}", w.name(&a.name))
+                format!("{gap}{}{mark}", w.name(&a.name))
             })
             .collect();
         let mut lines = Vec::new();
@@ -232,7 +234,7 @@ fn conference(w: &mut Writer) -> String {
             lines.push(format!(
                 "\\IEEEauthorrefmark{{{}}}{}",
                 i + 1,
-                places(w, i).join(", ")
+                parts::in_lines(&places(w, i).join(", "), 105).join("\\\\\n")
             ));
         }
         let mails: Vec<String> = authors
@@ -241,7 +243,8 @@ fn conference(w: &mut Writer) -> String {
             .map(parts::email)
             .collect();
         if !mails.is_empty() {
-            lines.push(format!("{}{}", parts::mail_word(w), mails.join(", ")));
+            let mails = parts::in_lines(&mails.join(", "), 105).join("\\\\\n");
+            lines.push(format!("{}{mails}", parts::mail_word(w)));
         }
         blocks.push(format!(
             "\\IEEEauthorblockN{{{}}}\n\\IEEEauthorblockA{{{}}}",
@@ -249,12 +252,21 @@ fn conference(w: &mut Writer) -> String {
             lines.join("\\\\\n")
         ));
     } else {
+        let most = if groups.len() > 1 { 70 } else { 105 };
         for group in groups {
-            let names: Vec<String> = group.iter().map(|a| w.name(&a.name)).collect();
+            let names: Vec<String> = group
+                .iter()
+                .zip(parts::name_breaks(group.iter().copied(), most - 15))
+                .map(|(a, next)| {
+                    let gap = if next { "\\\\\n" } else { "" };
+                    format!("{gap}{}", w.name(&a.name))
+                })
+                .collect();
             let mut lines: Vec<String> = group[0]
                 .affiliations
                 .iter()
                 .flat_map(|&i| places(w, i))
+                .flat_map(|line| parts::in_lines(&line, most))
                 .collect();
             for author in &group {
                 if let Some(mail) = &author.email {

@@ -209,6 +209,15 @@ impl Plan {
                 .filter(|_| counted.contains(&e))
                 .unwrap_or(e);
         }
+        // acmart hangs what the paper lacks on a counter of this name.
+        if class == "acmart" && plan.theirs.is_empty() {
+            let main = |e: usize| plan.envs[e].name == "theorem";
+            if let Some(main) = counted.iter().copied().find(|&e| main(e)) {
+                for &e in counted.iter().filter(|&&e| groups[e] == groups[main]) {
+                    plan.envs[e].base = main;
+                }
+            }
+        }
         // All of them count as the class's `theorem` then.
         if plan.options.contains(&"envcountsame") {
             plan.base = Some("theorem");
@@ -496,7 +505,10 @@ impl Writer<'_> {
             .iter()
             .filter(|e| !class.contains(&e.name.as_str()))
             .collect();
-        order.sort_by_key(|e| (e.under.is_some(), e.style, plan.base(e) != e.name));
+        order.sort_by_key(|e| {
+            let base = self.journal.class == "acmart" && e.name == "theorem";
+            (e.under.is_some(), !base, e.style, plan.base(e) != e.name)
+        });
         let mut out = String::new();
         if self.journal.class == "llncs" {
             // babel brings the class's own words at the start.
@@ -551,6 +563,15 @@ impl Writer<'_> {
                 out.push_str(&number_format(name, plan.within, "arabic"));
             } else {
                 out.push_str(&format!("\\newtheorem{{{name}}}{{{word}}}\n"));
+            }
+        }
+        for env in plan.envs.iter().filter(|e| {
+            self.journal.class == "llncs" && plan.is_reworded(&e.name.replace('*', ""), &e.word)
+        }) {
+            // The class knows its environments by their English names only.
+            if class.contains(&env.name.as_str()) {
+                let word = crate::tex::escape(&env.word);
+                out.push_str(&format!("\\def\\{}name{{{word}}}\n", env.name));
             }
         }
         out
@@ -645,10 +666,16 @@ impl Writer<'_> {
                 "llncs" => body.push_str("\\qed"),
                 "mnras" | "spie" => {
                     self.need("amssymb");
-                    self.define(
-                        "\\renewenvironment{proof}[1][Proof]\n  \
-                         {\\par\\noindent\\textit{#1.} }{\\hspace*{\\fill}$\\square$\\par}",
-                    );
+                    // babel knows the word in other languages.
+                    let word = if self.lang() == "en" || !self.translates() {
+                        "Proof"
+                    } else {
+                        "\\proofname"
+                    };
+                    self.define(&format!(
+                        "\\renewenvironment{{proof}}[1][{word}]\n  \
+                         {{\\par\\noindent\\textit{{#1.}} }}{{\\hspace*{{\\fill}}$\\square$\\par}}"
+                    ));
                 }
                 _ => {}
             }

@@ -262,6 +262,12 @@ pub fn block(
             }
             _ => Vec::new(),
         };
+        if let Some(typst::model::Numbering::Pattern(p)) = numbering {
+            ctx.section_sign |= p
+                .pieces
+                .first()
+                .is_some_and(|(before, _)| before.contains('§'));
+        }
         if level == 1 && numbering.is_some() && !ctx.in_appendix {
             if !is_lettered(ctx, elem, styles) {
                 ctx.sections += 1;

@@ -1044,6 +1044,23 @@ pub fn plain_math(math: &str) -> String {
     escape(out.trim()).replace('$', "")
 }
 
+/// Vietnamese letters with a horn or a hook, which T1 cannot build, and their
+/// places in the encoding T5. Latin Modern has them on every system.
+#[rustfmt::skip]
+const VIETNAMESE: &[(char, u8)] = &[
+    ('Ỷ', 26), ('ỷ', 27), ('Ả', 131), ('Ẩ', 137), ('Ẳ', 143), ('Ẻ', 148), ('Ể', 154),
+    ('Ỉ', 159), ('ả', 163), ('ẩ', 169), ('ẳ', 175), ('ẻ', 180), ('ể', 186), ('ỉ', 191),
+    ('Ỏ', 196), ('Ổ', 202), ('Ơ', 204), ('Ờ', 205), ('Ớ', 206), ('Ỡ', 207), ('Ở', 208),
+    ('Ợ', 209), ('Ủ', 213), ('Ư', 215), ('Ừ', 216), ('Ứ', 217), ('Ữ', 218), ('Ử', 219),
+    ('Ự', 220), ('ỏ', 228), ('ổ', 234), ('ơ', 236), ('ờ', 237), ('ớ', 238), ('ỡ', 239),
+    ('ở', 240), ('ợ', 241), ('ủ', 245), ('ư', 247), ('ừ', 248), ('ứ', 249), ('ữ', 250),
+    ('ử', 251), ('ự', 252),
+];
+
+fn vietnamese(c: char) -> Option<u8> {
+    VIETNAMESE.iter().find(|(l, _)| *l == c).map(|(_, at)| *at)
+}
+
 /// Whether a character can only be printed as a picture of itself.
 pub fn needs_picture(c: char) -> bool {
     !c.is_ascii()
@@ -1058,6 +1075,7 @@ pub fn needs_picture(c: char) -> bool {
         && script(SUPERSCRIPTS, c).is_none()
         && script(SUBSCRIPTS, c).is_none()
         && accented(c).is_none()
+        && vietnamese(c).is_none()
         && math_letter(c).is_none()
         // Private use: no font can be expected to have it.
         && !matches!(c, '\u{e000}'..='\u{f8ff}' | '\u{fffd}')
@@ -1112,11 +1130,28 @@ pub fn extras(
     path: &str,
 ) -> Extras {
     let mut extras = Extras::default();
-    let used: BTreeSet<char> = texts
+    let mut used: BTreeSet<char> = texts
         .iter()
         .flat_map(|t| t.chars())
         .filter(|c| !c.is_ascii() && (*c == HYPHEN || !KNOWN.contains(*c)))
         .collect();
+    let horned: Vec<char> = used
+        .iter()
+        .copied()
+        .filter(|c| vietnamese(*c).is_some())
+        .collect();
+    if !horned.is_empty() {
+        extras.lines.push(
+            "% Vietnamese letters from Latin Modern, which has them on every system.\n\
+             \\DeclareFontEncoding{T5}{}{}\\DeclareFontSubstitution{T5}{lmr}{m}{n}\n\
+             \\DeclareRobustCommand{\\vnletter}[1]{{\\fontencoding{T5}\\fontfamily{lmr}\\selectfont\\symbol{#1}}}\n\
+             \\makeatletter\\AtBeginDocument{\\ifdefined\\pdfstringdefDisableCommands\
+             \\pdfstringdefDisableCommands{\\let\\vnletter\\@gobble}\\fi}\\makeatother % for bookmarks"
+                .into(),
+        );
+        // Classes may turn them into capitals.
+        used.extend(horned.iter().flat_map(|c| c.to_uppercase()));
+    }
     let strays = strays(texts);
     if strays.iter().any(|c| is_greek(*c)) {
         extras.packages.push("alphabeta");
@@ -1162,6 +1197,8 @@ pub fn extras(
             format!("\\ensuremath{{_{s}}}")
         } else if let Some(done) = accented(c) {
             done
+        } else if let Some(at) = vietnamese(c) {
+            format!("\\vnletter{{{at}}}")
         } else if let Some(letter) = math_letter(c) {
             format!("\\ensuremath{{{letter}}}")
         } else if let Some(page) = page {

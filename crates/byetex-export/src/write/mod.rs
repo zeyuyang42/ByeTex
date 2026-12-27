@@ -332,6 +332,7 @@ impl<'a> Writer<'a> {
                 ));
             } else {
                 let elsewhere = paper.bib.iter().any(|b| tex::has_cjk(&b.text, family))
+                    || tex::has_cjk(&self.title_block, family)
                     || matches!(self.lang(), "zh" | "ja" | "ko");
                 let scoped = (!elsewhere).then(|| tex::scoped_cjk(&text, family));
                 text = scoped.flatten().unwrap_or_else(|| {
@@ -370,7 +371,9 @@ fn order(body: &[ir::Block], journal: &Journal) -> Vec<ir::Block> {
         return body;
     };
     let appendix = body[at..].iter().any(|b| matches!(b, Block::AppendixStart));
-    if !journal.references_last || !appendix {
+    // Lists by chapter stay in their chapters.
+    let several = body.iter().filter(|b| list(b)).count() > 1;
+    if !journal.references_last || !appendix || several {
         return body;
     }
     let mut from = at;
@@ -491,6 +494,7 @@ impl Writer<'_> {
             "da" => "Nøgleord",
             "tr" => "Anahtar kelimeler",
             "ru" => "Ключевые слова",
+            "vi" => "Từ khóa",
             "uk" => "Ключові слова",
             "el" => "Λέξεις-κλειδιά",
             "zh" => "关键词",

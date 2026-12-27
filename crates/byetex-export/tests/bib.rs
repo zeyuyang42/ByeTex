@@ -302,3 +302,40 @@ fn undated_entries_of_the_same_authors_in_acm() {
     let one = two.replacen("Ann Bee}", "Ann Bee}, year = {2001}", 1);
     assert_eq!(text(&one, "acm").matches("year = ").count(), 2);
 }
+
+#[test]
+fn typed_lists_by_chapter() {
+    let body = "= One\nAs in [1, 2].\n== References for Chapter 1\n[1] A. Author, _One_ (2001).\n\n[2] B. Author, _Two_ (2002).\n= Two\nAs in [1].\n== References for Chapter 2\n[1] C. Author, _Three_ (2003).";
+    let dir = dir(&[("p.typ", body)]);
+    let options = Options {
+        journal: "ieee".into(),
+        ..Default::default()
+    };
+    let tex = export(&dir.path().join("p.typ"), &options).unwrap().tex;
+    for needle in [
+        "As in~\\cite{ref1,ref2}",
+        "As in~\\cite{ref2-1}",
+        "\\bibitem{ref2-1}",
+        "\\renewcommand{\\refname}{References for Chapter 2}",
+    ] {
+        assert!(tex.contains(needle), "missing {needle}\n{tex}");
+    }
+}
+
+#[test]
+fn typed_entries_show_the_number_they_are_cited_by() {
+    let dir = dir(&[(
+        "p.typ",
+        "As in [1].\n= References\n[1] A. Author, _One_ (2001).",
+    )]);
+    let run = |journal: &str| {
+        let options = Options {
+            journal: journal.into(),
+            ..Default::default()
+        };
+        export(&dir.path().join("p.typ"), &options).unwrap().tex
+    };
+    assert!(run("mnras").contains("\\bibitem{ref1} {}[1]~A. Author"));
+    assert!(run("ieee").contains("\\bibitem{ref1} A. Author"));
+    assert!(run("oup").contains("\\@numbibtrue"));
+}

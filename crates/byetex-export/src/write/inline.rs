@@ -755,7 +755,8 @@ impl Writer<'_> {
                 }
             }
         }
-        if !prose {
+        // Names and a year are long: a line may end before them.
+        if !prose && !author_year {
             tie(out);
         }
         let several = author_year && !prose && runs.len() > 1;
@@ -866,6 +867,7 @@ impl Writer<'_> {
                     "it" => "Equazione",
                     "pt" => "Equação",
                     "ru" => "Уравнение",
+                    "vi" => "Phương trình",
                     "uk" => "Рівняння",
                     _ => "Equation",
                 }
@@ -884,6 +886,17 @@ impl Writer<'_> {
             }
         }
         // Some classes print the word themselves.
+        let sign = self.paper.section_sign
+            && matches!(r.target, RefTarget::Heading { .. })
+            && !word.contains('§')
+            && !r.page;
+        let word = match word.as_str() {
+            _ if !sign => word,
+            "" => "§".to_string(),
+            // Elsewhere the class has its own look of the numbers.
+            _ if self.journal.class != "article" => word,
+            _ => format!("{word}~§"),
+        };
         let by_class =
             matches!(r.target, RefTarget::Appendix { .. }) && self.journal.appendix_word && !r.page;
         if by_class && word_is_appendix(&word) {
@@ -948,9 +961,22 @@ fn hue(c: Color) -> &'static str {
 
 fn word_is_appendix(word: &str) -> bool {
     let word = word.to_lowercase();
-    ["appendix", "app.", "section", "anhang", "annexe", "§", ""]
-        .iter()
-        .any(|w| word.trim_end_matches('~') == *w)
+    [
+        "appendix",
+        "app.",
+        "section",
+        "anhang",
+        "annexe",
+        "apéndice",
+        "apêndice",
+        "appendice",
+        "приложение",
+        "phụ lục",
+        "§",
+        "",
+    ]
+    .iter()
+    .any(|w| word.trim_end_matches('~') == *w)
 }
 
 fn capital(word: &str) -> String {

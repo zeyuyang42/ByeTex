@@ -229,7 +229,7 @@ fn author_year_citations() {
     has(
         &tex,
         &[
-            "As shown~\\citep{knuth,lamport}. \\citet{knuth} says so in \\citeyear{knuth}, as \\citeauthor{knuth} did; following \\citet{lamport}.",
+            "As shown \\citep{knuth,lamport}. \\citet{knuth} says so in \\citeyear{knuth}, as \\citeauthor{knuth} did; following \\citet{lamport}.",
         ],
     );
 }
@@ -239,7 +239,7 @@ fn supplements_in_a_row() {
     let tex = cites("elsevier-harvard", "Known @knuth[p. 5] @lamport[ch. 2].");
     has(
         &tex,
-        &["Known~\\citetext{\\citealp[p.~5]{knuth}; \\citealp[ch.~2]{lamport}}."],
+        &["Known \\citetext{\\citealp[p.~5]{knuth}; \\citealp[ch.~2]{lamport}}."],
     );
     let tex = cites("ieee", "Known @knuth[p. 5] @lamport.");
     has(&tex, &["Known~\\cite[p.~5]{knuth}, \\cite{lamport}."]);
@@ -349,7 +349,7 @@ fn class_words_follow_the_language() {
         &run("lncs", paper).tex,
         &["\\addto\\extrasfrench{\\switcht@francais}"],
     );
-    has(&run("elsevier", paper).tex, &["\\keywordtitle{Mots clés}"]);
+    has(&run("elsevier", paper).tex, &["\\keywordtitle{Mots clés~}"]);
 }
 
 #[test]
@@ -920,4 +920,180 @@ fn a_section_sign_stays_with_its_number() {
     let tex = text("prl", body);
     has(&tex, &["§\\ref{b}"]);
     assert!(!tex.contains("hyperref["), "{tex}");
+}
+
+#[test]
+fn the_title_of_the_reference_list_stays() {
+    let list = |lang: &str, title: &str| {
+        format!("#set text(lang: \"{lang}\")\nAs @knuth.\n#bibliography(\"refs.bib\", title: [{title}])")
+    };
+    let own = list("en", "References for Chapter 3");
+    for journal in ["ieee", "elsevier", "rmp", "oup"] {
+        has(
+            &run(journal, &own).tex,
+            &["\\def\\refname{References for Chapter 3}"],
+        );
+    }
+    let ru = list("ru", "Источники");
+    has(&run("ieee", &ru).tex, &["\\def\\refname{Источники}"]);
+    // A rule stands there, and these say what the class says.
+    for (journal, body) in [
+        ("prl", own),
+        ("ieee", list("en", "Bibliography")),
+        ("ieee", list("ru", "Список литературы")),
+    ] {
+        let tex = run(journal, &body).tex;
+        assert!(!tex.contains("\\refname"), "{tex}");
+    }
+}
+
+#[test]
+fn section_signs_stay_where_the_look_is_the_authors() {
+    let body = "#set heading(numbering: \"§ 1\")\n= One <one>\nSee @one[].";
+    has(&run("arxiv", body).tex, &["#1{§\\,", "See §\\ref{one}"]);
+    let tex = run("ieee", body).tex;
+    has(&tex, &["See §\\ref{one}"]);
+    assert!(!tex.contains("seccntformat"), "{tex}");
+}
+
+#[test]
+fn a_number_that_a_rule_links_is_live() {
+    let body = "#set heading(numbering: \"1\")\n\
+                #show ref: it => link(it.element.location())[§#context counter(heading).at(it.element.location()).first()]\n\
+                = One <one>\nSee @one.";
+    let tex = run("prl", body).tex;
+    has(&tex, &["~\\ref{one}", "{secnumdepth}"]);
+}
+
+const STATEMENTS: &str = "#let t(k, n, body) = block[*#k #n.* #emph(body)]\n";
+
+#[test]
+fn acm_keeps_a_counter_named_theorem() {
+    let body = format!(
+        "{STATEMENTS}#t([Corollary], 1)[A.]\n#t([Assumption], 2)[B.]\n#t([Theorem], 3)[C.]"
+    );
+    let tex = run("acm-sigconf", &body).tex;
+    has(
+        &tex,
+        &[
+            "\\newtheorem{theorem}{Theorem}",
+            "\\newtheorem{corollary}[theorem]",
+        ],
+    );
+    assert!(
+        tex.find("{theorem}{Theorem}") < tex.find("[theorem]"),
+        "{tex}"
+    );
+}
+
+#[test]
+fn lncs_theorems_take_the_papers_words() {
+    let body =
+        format!("#set text(lang: \"de\")\n{STATEMENTS}#t([Satz], 1)[A.]\n#t([Hilfssatz], 2)[B.]");
+    has(
+        &run("lncs", &body).tex,
+        &["\\def\\theoremname{Satz}", "\\def\\lemmaname{Hilfssatz}"],
+    );
+}
+
+#[test]
+fn a_sketch_of_proof_is_named_so_in_lncs() {
+    let body = "#block[_Sketch of proof._ Clear. #h(1fr) $square$]";
+    let tex = run("lncs", body).tex;
+    has(&tex, &["\\begin{proofof}{Sketch of proof}"]);
+}
+
+#[test]
+fn aastex_tables_have_no_stray_space_and_keep_their_notes() {
+    let tex = run(
+        "aas",
+        "#table(columns: 2, [A#footnote[Here.]], [B], [1], [2])",
+    )
+    .tex;
+    has(
+        &tex,
+        &[
+            "\\pretocmd\\@array@array@new",
+            "\\let\\old@foot@note@mark\\footnotemark",
+        ],
+    );
+    assert!(!run("aas", "No table.").tex.contains("@array@"));
+}
+
+#[test]
+fn acm_columns_are_evened_out_in_the_first_go() {
+    let body = "Text.\n#figure(rect(), caption: [One.])";
+    let tex = run("acm-sigconf", body).tex;
+    has(&tex, &["\\ifx\\@deferlist\\@empty\\plainbalance\\fi"]);
+    assert!(!tex.contains("pbalance"), "{tex}");
+    assert!(!run("acm-sigconf", "Text.").tex.contains("balance"));
+    assert!(!run("acm", body).tex.contains("balance"));
+}
+
+#[test]
+fn lines_with_long_compounds_may_stretch() {
+    let tex = run("ieee", "A dispersion-threshold rule.").tex;
+    has(&tex, &["\\setlength{\\emergencystretch}{3em}"]);
+    assert!(!run("ieee", "A well-known rule, 1--2.")
+        .tex
+        .contains("emergencystretch"));
+}
+
+#[test]
+fn vietnamese_letters_are_letters() {
+    let export = run(
+        "ieee",
+        "#set text(lang: \"vi\")\n*Tóm tắt.* Mô tả nước.\n\n= Phương pháp\nThủy văn.",
+    );
+    has(
+        &export.tex,
+        &[
+            "\\DeclareFontEncoding{T5}",
+            "\\DeclareUnicodeCharacter{01B0}{\\vnletter{",
+            // For headings in capitals.
+            "\\DeclareUnicodeCharacter{01AF}",
+            "\\def\\figurename{Hình}",
+        ],
+    );
+    assert!(export.warnings.iter().all(|w| !w.contains("pictures")));
+}
+
+#[test]
+fn classes_with_a_babel_of_their_own_change_language() {
+    let body = "#set text(lang: \"ru\")\n= Введение\nТекст.\n#set heading(numbering: \"A\", supplement: [Приложение])\n";
+    let tex = run("worlddev", body).tex;
+    has(
+        &tex,
+        &[
+            "\\babelprovide[import,main]{russian}",
+            "\\csname captionsrussian\\endcsname",
+        ],
+    );
+    assert!(!tex.contains("{babel}"), "{tex}");
+    assert!(!run("worlddev", "Text.").tex.contains("babelprovide"));
+}
+
+#[test]
+fn the_word_between_two_authors_is_in_the_language() {
+    let body = "#set document(title: \"T\", author: (\"Ana Ruiz\", \"Eva Gil\"))\n#set text(lang: \"es\")\n= Uno\nTexto.\n";
+    has(&run("ams", body).tex, &["\\def\\@@and{y}"]);
+    has(
+        &run("annals", body).tex,
+        &["\\def\\@aom@and{y}", "\\def\\@aom@by{Por}"],
+    );
+    has(&run("jacs", body).tex, &["{\\acs@author@list@and}{and}{y}"]);
+    has(&run("smf", body).tex, &["\\selectlanguage{spanish}"]);
+    assert!(!run("ams", "Text.").tex.contains("@@and"));
+}
+
+#[test]
+fn oup_divides_words() {
+    assert!(run("oup", "Text.").tex.contains("\\language=0"));
+}
+
+#[test]
+fn accents_and_chinese_in_jmlr_names() {
+    let body = "#align(center)[#text(20pt)[*A title*]\n\nLin Yu (林宇) \\\n Pat Ó Conaill]\n= One\nText.\n";
+    let tex = run("jmlr", body).tex;
+    has(&tex, &["Pat {{Ó}} Conaill", "\\CJK{UTF8}{gbsn}"]);
 }

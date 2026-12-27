@@ -3,7 +3,7 @@
 
 use super::parts::Note;
 use super::{parts, word, Citations, Journal, Words, BASE};
-use crate::ir::{Event, Inlines};
+use crate::ir::{Event, Inline, Inlines};
 use crate::lower::front::words;
 use crate::write::Writer;
 
@@ -48,8 +48,6 @@ const ACM: Journal = Journal {
     ..BASE
 };
 
-/// `pbalance` instead of the default way to even out the last two columns,
-/// which loses floats that are still waiting at the end of the paper.
 pub static JOURNALS: &[Journal] = &[
     Journal {
         id: "acm",
@@ -66,21 +64,21 @@ pub static JOURNALS: &[Journal] = &[
     Journal {
         id: "acm-tog",
         name: "ACM Transactions on Graphics",
-        options: "acmtog,pbalance",
+        options: "acmtog",
         columns: 2,
         ..ACM
     },
     Journal {
         id: "acm-sigconf",
         name: "ACM conferences (SIGCONF)",
-        options: "sigconf,pbalance",
+        options: "sigconf",
         columns: 2,
         ..ACM
     },
     Journal {
         id: "acm-sigplan",
         name: "ACM SIGPLAN conferences",
-        options: "sigplan,pbalance",
+        options: "sigplan",
         columns: 2,
         ..ACM
     },
@@ -97,12 +95,23 @@ fn front(w: &mut Writer) -> String {
     let front = &paper.front;
     let mut out = String::new();
     let short = parts::short_title(w, 60).map_or(String::new(), |s| format!("[{s}]"));
-    let title = w.inlines(&parts::plain(&front.title));
+    let (title, notes) = without_notes(parts::plain(&front.title));
+    let title = w.inlines(&title);
     let title = w.keep_case(title);
     out.push_str(&format!("\\title{short}{{{title}}}\n"));
-    let subtitle = w.inlines(&parts::plain(&front.subtitle));
+    for note in notes {
+        let note = w.blocks(&note);
+        out.push_str(&format!("\\titlenote{{{}}}\n", note.trim()));
+    }
+    let (subtitle, notes) = without_notes(parts::plain(&front.subtitle));
+    let subtitle = w.inlines(&subtitle);
+    let subtitle = w.keep_case(subtitle);
     if !subtitle.is_empty() {
         out.push_str(&format!("\\subtitle{{{subtitle}}}\n"));
+        for note in notes {
+            let note = w.blocks(&note);
+            out.push_str(&format!("\\subtitlenote{{{}}}\n", note.trim()));
+        }
     }
     out.push('\n');
     let say = parts::Say {
@@ -206,10 +215,60 @@ fn no_country(w: &mut Writer) {
     );
 }
 
+/// `by-nc` for `Creative Commons Attribution-NonCommercial 4.0`.
+fn creative_commons(line: &str) -> Option<String> {
+    let line = line.to_lowercase();
+    let at = line
+        .find("creative commons")
+        .or_else(|| line.find("cc by"))?;
+    let line = &line[at..];
+    if line.contains("cc0") || !(line.contains("attribution") || line.contains("by")) {
+        return None;
+    }
+    let mut kind = String::from("by");
+    for (words, code) in [
+        (["noncommercial", "non-commercial", "by-nc"], "-nc"),
+        (["sharealike", "share alike", "-sa"], "-sa"),
+        (["noderiv", "no deriv", "-nd"], "-nd"),
+    ] {
+        if words.iter().any(|w| line.contains(w)) {
+            kind.push_str(code);
+        }
+    }
+    Some(kind)
+}
+
+/// Splits `CHI '25, Conference on …` into the acronym and the name.
+fn acronym(name: &str) -> Option<(String, String)> {
+    let (short, rest) = name.split_once(", ")?;
+    let (word, year) = short.trim().rsplit_once(' ')?;
+    let year = year.trim_start_matches(['\'', '‘', '’']);
+    let fits = !rest.is_empty()
+        && word.chars().count() <= 14
+        && word.chars().filter(|c| c.is_uppercase()).count() >= 2
+        && matches!(year.len(), 2 | 4)
+        && year.bytes().all(|b| b.is_ascii_digit());
+    let year = if year.len() == 2 {
+        format!("'{year}")
+    } else {
+        year.to_string()
+    };
+    fits.then(|| (format!("{word} {year}"), rest.to_string()))
+}
+
 /// What ACM prints below the first column about rights and the conference.
 fn rights(w: &mut Writer, event: &Event) -> String {
-    let mut out =
-        String::from("\\setcopyright{acmlicensed} % TODO: ACM's rights form says which\n");
+    let front = &w.paper.front;
+    let lines = front
+        .asides
+        .iter()
+        .cloned()
+        .chain(front.unplaced.iter().map(parts::text_of));
+    let licence = lines.into_iter().find_map(|line| creative_commons(&line));
+    let mut out = match licence {
+        Some(kind) => format!("\\setcopyright{{cc}}\n\\setcctype{{{kind}}}\n"),
+        None => "\\setcopyright{acmlicensed} % TODO: ACM's rights form says which\n".into(),
+    };
     if event.year.is_empty() {
         out.push_str("% \\copyrightyear{} \\acmYear{} % TODO: the year, unless it is this one\n");
     } else {
@@ -226,7 +285,14 @@ fn rights(w: &mut Writer, event: &Event) -> String {
         );
     }
     // The class says `In Proceedings of` itself.
-    let name = event.name.trim_start_matches("Proceedings of ").to_string();
+    let mut name = event.name.trim_start_matches("Proceedings of ").to_string();
+    let mut event = event.clone();
+    if let (true, Some((short, rest))) = (event.short.is_empty(), acronym(&name)) {
+        (event.short, name) = (short, rest);
+        if let (true, Some((rest, place))) = (event.place.is_empty(), name.rsplit_once(", ")) {
+            (name, event.place) = (rest.to_string(), place.to_string());
+        }
+    }
     let known = !name.is_empty() || !event.short.is_empty();
     if known || !journal {
         let mut date = event.date.clone();
@@ -310,6 +376,19 @@ fn concepts(lines: &[Inlines]) -> (Vec<(u16, String, String)>, Vec<Inlines>) {
     (found, rest)
 }
 
+/// The class stops at `\footnote` inside of a title.
+fn without_notes(line: Inlines) -> (Inlines, Vec<Vec<crate::ir::Block>>) {
+    let mut notes = Vec::new();
+    let mut out = Vec::new();
+    for inline in line {
+        match inline {
+            Inline::Footnote { body: note, .. } => notes.push(note),
+            other => out.push(other),
+        }
+    }
+    (out, notes)
+}
+
 fn affiliation(w: &mut Writer, a: &crate::ir::Affiliation) -> String {
     let mut out = String::new();
     let mut institution = a.institution.as_str();
@@ -351,7 +430,8 @@ fn affiliation(w: &mut Writer, a: &crate::ir::Affiliation) -> String {
                 out.push_str(&format!("  % Street, which ACM does not print: {street}\n"));
                 return;
             }
-            out.push_str(&format!("  \\{name}{{{}}}\n", w.text(value)));
+            let value = w.text(value);
+            out.push_str(&format!("  \\{name}{{{}}}\n", w.keep_case(value)));
         }
     };
     field(w, "department", department);
@@ -364,6 +444,12 @@ fn affiliation(w: &mut Writer, a: &crate::ir::Affiliation) -> String {
     match country {
         Some(country) => {
             field(w, "country", Some(country));
+            if w.paper.cjk.is_some() && !country.is_ascii() && w.need("etoolbox") {
+                // The class expands the name to see whether it is empty.
+                w.define(
+                    "\\pretocmd\\country{\\noexpandarg}{}{}\\apptocmd\\country{\\fullexpandarg}{}{}",
+                );
+            }
             format!("\\affiliation{{%\n{out}}}\n")
         }
         None => {

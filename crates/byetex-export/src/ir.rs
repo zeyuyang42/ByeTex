@@ -18,6 +18,8 @@ pub struct Paper {
     /// The font family for Chinese or Japanese characters, if there are any.
     pub cjk: Option<&'static str>,
     pub warnings: Vec<String>,
+    /// Section numbers read `§ 3`.
+    pub section_sign: bool,
     /// Text-level content inside formulas. LaTeX maths in this model refers to
     /// entry `n` as [`MATH_PART`]` n `[`MATH_PART_END`].
     pub math_parts: Vec<Inlines>,
@@ -197,6 +199,9 @@ pub struct Reference {
     /// The label the author printed, unless it is just the entry's number.
     pub label: Option<String>,
     pub body: Inlines,
+    /// On the first of a list: its title, where that says more than
+    /// "References".
+    pub title: Option<Inlines>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

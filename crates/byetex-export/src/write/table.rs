@@ -2,8 +2,6 @@
 
 use super::{measure, Writer};
 use crate::ir::{Align, Block, Cell, Inline, RowRule, Table};
-use crate::journals::Citations;
-use crate::lower::front;
 
 /// How a table is made to fit.
 #[derive(Debug, Clone, Default)]
@@ -36,61 +34,56 @@ const SIZES: [Option<&str>; 4] = [
 ];
 
 impl Writer<'_> {
-    pub(super) fn fit(&self, table: &Table, may_widen: bool, widened: bool) -> Fit {
-        let named = matches!(
+    /// A citation as `(Knuth et al., 1984)` is much wider than `[1]`.
+    fn as_cited(&self, table: &Table) -> Option<Table> {
+        let names = matches!(
             self.journal.citations,
-            Citations::Natbib { author_year: true }
+            crate::journals::Citations::Natbib { author_year: true }
         );
-        if named && !self.paper.bib.is_empty() {
-            let mut table = table.clone();
-            for cell in table.rows.iter_mut().flat_map(|r| &mut r.cells) {
-                front::text::visit(&mut cell.body, &mut |body| self.spell_out(body));
-            }
-            return self.fit_plain(&table, may_widen, widened);
+        if !names || self.paper.bib.is_empty() {
+            return None;
         }
-        self.fit_plain(table, may_widen, widened)
+        let mut table = table.clone();
+        for cell in table.rows.iter_mut().flat_map(|r| &mut r.cells) {
+            crate::lower::front::text::visit(&mut cell.body, &mut |body| {
+                for inline in body {
+                    if let Inline::Cite(cite) = inline {
+                        let works: Vec<_> = cite.items.iter().map(|i| self.short(&i.key)).collect();
+                        *inline = Inline::Text(format!("({})", works.join("; ")));
+                    }
+                }
+            });
+        }
+        Some(table)
     }
 
-    /// Names and years in the place of citations, to see how long they are.
-    fn spell_out(&self, body: &mut [Inline]) {
-        for inline in body {
-            if let Inline::Cite(cite) = inline {
-                let texts: Vec<String> =
-                    cite.items.iter().map(|i| self.authors_of(&i.key)).collect();
-                *inline = Inline::Text(format!("({}, 2020)", texts.join(", 2020; ")));
-            }
-        }
-    }
-
-    /// "Knuth", "Knuth and Bendix" or "Knuth et al.".
-    fn authors_of(&self, key: &str) -> String {
-        let head = format!("{{{key},");
-        let names = self.paper.bib.iter().find_map(|file| {
-            let (_, entry) = file.text.split_once(&head)?;
-            let entry = entry.split("\n@").next()?;
-            let at = entry.to_lowercase().find("author")?;
-            let (_, value) = entry.get(at..)?.split_once('=')?;
-            let value = value.lines().next()?;
-            let names: Vec<&str> = value.split(" and ").collect();
-            let last = |name: &str| {
-                let name = name.trim_matches(|c: char| !c.is_alphanumeric());
-                let own = match name.split_once(',') {
-                    Some((last, _)) => last,
-                    None => name.rsplit(' ').next().unwrap_or(name),
-                };
-                own.to_string()
-            };
-            Some(match names.as_slice() {
-                [] => return None,
-                [one] => last(one),
-                [a, b] => format!("{} and {}", last(a), last(b)),
-                [first, ..] => format!("{} et al.", last(first)),
-            })
+    /// `Knuth et al., 1984` for the work with this key, as far as we can tell.
+    fn short(&self, key: &str) -> String {
+        let entry = self.paper.bib.iter().find_map(|file| {
+            let (_, rest) = file.text.split_once(&format!("{{{key},"))?;
+            rest.split("\n}").next()
         });
-        names.unwrap_or_else(|| "Somebody et al.".into())
+        let field = |name: &str| {
+            let (_, rest) = entry?.split_once(&format!("{name} = {{"))?;
+            Some(rest.lines().next()?.trim_end_matches([',', '}']))
+        };
+        let people = field("author").or(field("editor")).unwrap_or("Someone");
+        let people: Vec<&str> = people.split(" and ").collect();
+        let family = |name: &str| match name.split_once(',') {
+            Some((family, _)) => family.to_string(),
+            None => name.split(' ').next_back().unwrap_or(name).to_string(),
+        };
+        let names = match people.as_slice() {
+            [one] => family(one),
+            [one, two] => format!("{} and {}", family(one), family(two)),
+            _ => format!("{} et al.", family(people[0])),
+        };
+        format!("{names}, 2000")
     }
 
-    fn fit_plain(&self, table: &Table, may_widen: bool, widened: bool) -> Fit {
+    pub(super) fn fit(&self, table: &Table, may_widen: bool, widened: bool) -> Fit {
+        let cited = self.as_cited(table);
+        let table = cited.as_ref().unwrap_or(table);
         let n = table.columns.len();
         // Width of each column on one line, in ems, and whether its cells are
         // paragraphs.

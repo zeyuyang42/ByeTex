@@ -2,6 +2,7 @@
 
 mod biblatex;
 mod list;
+pub use list::is_reference_word;
 mod value;
 mod yaml;
 
@@ -258,6 +259,12 @@ pub fn finish(paper: &mut ir::Paper) {
     if count > 1 {
         warnings.push("The paper has several bibliographies; they are joined into one.".into());
         let mut left = count;
+        for block in &mut paper.body {
+            if let Block::Bibliography { title } = block {
+                // That of one chapter does not fit all.
+                *title = None;
+            }
+        }
         paper.body.retain(|b| {
             left -= usize::from(is_list(b));
             !is_list(b) || left == 0

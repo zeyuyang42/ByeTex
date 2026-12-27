@@ -89,6 +89,17 @@ fn own_words(lang: &str) -> &'static [(&'static str, &'static str)] {
             ("abstractname", "概要"),
             ("refname", "参考文献"),
         ],
+        // babel's words come without the letters they need.
+        "vi" => &[
+            ("figurename", "Hình"),
+            ("tablename", "Bảng"),
+            ("abstractname", "Tóm tắt"),
+            ("refname", "Tài liệu"),
+            ("appendixname", "Phụ lục"),
+            ("proofname", "Chứng minh"),
+            ("listfigurename", "Danh sách hình"),
+            ("listtablename", "Danh sách bảng"),
+        ],
         _ => &[],
     }
 }
@@ -195,8 +206,10 @@ impl Writer<'_> {
                 );
             }
         }
-        if matches!(journal.class, "mnras" | "ascelike")
-            && self.has_accented_capitals()
+        if matches!(
+            journal.class,
+            "mnras" | "ascelike" | "aastex631" | "spie" | "oup-authoring-template"
+        ) && self.has_accented_capitals()
             && self.paper.cjk.is_none()
         {
             // TeX's own way to capitals leaves letters outside ASCII as they
@@ -206,6 +219,24 @@ impl Writer<'_> {
                 "\\AtBeginDocument{\\let\\uppercase\\MakeTextUppercase} % capitals with accents"
                     .into(),
             );
+        }
+        // The class asks for a language that TeX Live has no patterns for.
+        if journal.class == "oup-authoring-template" {
+            self.setup
+                .push("\\language=0 % divides words at the end of a line".into());
+        }
+        if self.lang() == "vi" {
+            for (name, word) in own_words("vi") {
+                let word = crate::tex::escape(word);
+                let line = format!("\\def\\{name}{{{word}}}");
+                // These set their own words once more when the document starts.
+                if matches!(journal.class, "smfart" | "ecca" | "itaxpf" | "worlddev") {
+                    self.setup
+                        .push(format!("\\AddToHook{{begindocument/end}}{{{line}}}"));
+                } else {
+                    self.setup.push(line);
+                }
+            }
         }
         if let Some(family) = self.paper.cjk {
             for (name, word) in own_words(self.lang()) {
@@ -246,6 +277,25 @@ impl Writer<'_> {
                     .into(),
             );
         }
+        self.reference_heading();
+        if journal.class == "aastex631" {
+            self.mend_aastex(text);
+        }
+        if journal.class == "acmart" && journal.columns > 1 && has_float(text) {
+            // `pbalance` would need more runs than latexmk makes.
+            self.setup.push(
+                "\\makeatletter\\AtBeginDocument{\\let\\plainbalance\\balance\n  \
+                 \\def\\balance{\\ifx\\@deferlist\\@empty\\plainbalance\\fi}}\\makeatother % it loses waiting floats"
+                    .into(),
+            );
+        }
+        if self.paper.section_sign && self.journal.class == "article" {
+            self.setup.push(
+                "\\makeatletter\\ifdefined\\@seccntformat\\let\\@seccntplain\\@seccntformat\n  \
+                 \\def\\@seccntformat#1{§\\,\\@seccntplain{#1}}\\fi\\makeatother % as in the paper"
+                    .into(),
+            );
+        }
         if self.stiff || self.has_long_maths(text) {
             // One such line is enough.
             self.preamble.retain(|d| !d.contains("\\emergencystretch"));
@@ -253,10 +303,22 @@ impl Writer<'_> {
                 "\\setlength{\\emergencystretch}{6em} % keeps long formulas in the text out of the margin"
                     .into(),
             );
+        } else if has_long_compound(text)
+            && !self
+                .preamble
+                .iter()
+                .any(|d| d.contains("\\emergencystretch"))
+        {
+            // TeX divides such words nowhere but at the hyphen.
+            self.setup.push(
+                "\\setlength{\\emergencystretch}{3em} % for lines with long-hyphenated words"
+                    .into(),
+            );
         }
 
         // Characters that need a definition, wherever they ended up.
-        let mut texts = vec![text, block.as_str()];
+        let setup = self.setup.join("\n");
+        let mut texts = vec![text, block.as_str(), setup.as_str()];
         let bibs: Vec<String> = self
             .paper
             .bib
@@ -409,6 +471,11 @@ impl Writer<'_> {
         })
     }
 
+    /// Whether the class's fixed words are in the paper's language.
+    pub(super) fn translates(&self) -> bool {
+        self.lang() == "vi" || babel_name(self.lang()).is_some()
+    }
+
     /// Whether a title that these classes set in capitals has letters outside
     /// ASCII.
     fn has_accented_capitals(&self) -> bool {
@@ -422,6 +489,82 @@ impl Writer<'_> {
             })
     }
 
+    /// The class prints a dozen spaces before each table, and takes the
+    /// commands for notes away.
+    fn mend_aastex(&mut self, text: &str) {
+        if text.contains("\\begin{tabular}") {
+            self.need("etoolbox");
+            self.setup.push(
+                "\\makeatletter % no stray spaces beside tables\n\
+                 \\pretocmd\\@array@array@new{\\edef\\@tempspace{\\the\\spaceskip}\\spaceskip0pt plus1sp\\relax}{}{}\n\
+                 \\patchcmd\\@array@array@new{\\@arrayleft}{\\spaceskip\\@tempspace\\relax\\@arrayleft}{}{}\n\
+                 \\makeatother"
+                    .into(),
+            );
+        }
+        if text.contains("\\footnotemark") {
+            self.setup.push(
+                "\\makeatletter\\let\\old@foot@note@mark\\footnotemark\n\
+                 \\let\\old@foot@note@text\\footnotetext\\makeatother % the class loses them"
+                    .into(),
+            );
+        }
+    }
+
+    /// Physical Review and AIP print a rule, Nature nothing.
+    pub(super) fn prints_reference_heading(&self) -> bool {
+        match self.journal.class {
+            "revtex4-2" => self.journal.id == "rmp",
+            class => class != "nature",
+        }
+    }
+
+    /// The author's title of the reference list, where it says more than the
+    /// class's own.
+    fn reference_heading(&mut self) {
+        let title = self.paper.body.iter().find_map(|block| match block {
+            Block::Bibliography { title } => title.as_ref(),
+            _ => None,
+        });
+        let Some(title) = title.filter(|_| self.prints_reference_heading()) else {
+            return;
+        };
+        let words = crate::journals::parts::text_of(title);
+        let words = words.trim().trim_end_matches([':', '.']);
+        let lang = self.lang().to_string();
+        let own = match lang.as_str() {
+            "de" => "Literatur",
+            "fr" => "Références",
+            "es" => "Referencias",
+            "pt" => "Referências",
+            "it" => "Riferimenti bibliografici",
+            "ru" => "Список литературы",
+            "vi" => "Tài liệu",
+            _ => "",
+        };
+        let own = own.to_lowercase() == words.to_lowercase();
+        let plain = crate::lower::bib::is_reference_word(words);
+        if words.is_empty() || own || lang == "en" && plain {
+            return;
+        }
+        let words = self.keep_case(crate::tex::escape(words));
+        self.free_reference_heading();
+        self.setup.push(format!(
+            "\\AddToHook{{begindocument/end}}{{\\def\\refname{{{words}}}}} % as in the text"
+        ));
+    }
+
+    /// Two classes print `REFERENCES` whatever `\refname` says.
+    fn free_reference_heading(&mut self) {
+        if matches!(self.journal.class, "aastex631" | "spie") {
+            self.need("etoolbox");
+            self.setup.push(
+                "\\makeatletter\\patchcmd{\\thebibliography}{REFERENCES}{\\MakeUppercase{\\refname}}{}{}\\makeatother"
+                    .into(),
+            );
+        }
+    }
+
     /// Fixed words of the class that babel leaves in English.
     fn class_words(&mut self) {
         let lang = self.lang().to_string();
@@ -431,8 +574,14 @@ impl Writer<'_> {
         let word = self.keywords_word();
         let word = self.keep_case(crate::tex::escape(&word));
         let mut lines = Vec::new();
+        let translated = self.translates();
         let and = crate::journals::parts::and(self);
         let colon = crate::journals::parts::colon(self);
+        // Most classes print the colon themselves; French has a space there.
+        let word = match self.journal.class {
+            "IEEEtran" | "amsart" | "amsproc" | "smfart" | "revtex4-2" => word,
+            _ => word + colon.trim_end_matches(':'),
+        };
         if and != "and" && self.packages.contains_key("authblk") {
             lines.push(format!(
                 "\\renewcommand{{\\Authand}}{{ {and} }}\\renewcommand{{\\Authands}}{{ {and} }}"
@@ -444,29 +593,88 @@ impl Writer<'_> {
                 "\\makeatletter\\patchcmd{{\\{command}}}{{{from}}}{{{to}}}{{}}{{}}\\makeatother % the paper's own word"
             ));
         };
-        let abstract_ = if babel_name(&lang).is_some() || self.paper.cjk.is_some() {
-            "\\abstractname"
+        let abstract_ = if translated || self.paper.cjk.is_some() {
+            "\\abstractname{}"
         } else {
             "Abstract"
         };
+        let appendix = "\\MakeUppercase{\\appendixname}";
         match self.journal.class {
             "mnras" => {
+                patch("@sect", "APPENDIX", appendix);
                 patch("@abstract", "ABSTRACT", abstract_);
                 patch("@keywords", "Key words", &word);
             }
             "jmlr" => {
                 patch("abstract", "Abstract", abstract_);
                 patch("keywords", "Keywords", &word);
+                patch("appendix", "Appendix", "\\appendixname{}");
             }
             "spie" => {
+                patch("NR@sect", "APPENDIX", appendix);
                 patch("abstract", "ABSTRACT", abstract_);
                 patch("keywords", "Keywords", &word);
             }
-            "itaxpf" | "worlddev" | "ecca" => patch("endabstract", "Key words", &word),
-            "oup-authoring-template" => patch("keywords", "Key words", &word),
+            "itaxpf" => {
+                patch("abstract", "Abstract", abstract_);
+                patch("endabstract", "Key words", &word);
+            }
+            "worlddev" => {
+                patch("abstract", "Summary", abstract_);
+                patch("endabstract", "Key words", &word);
+            }
+            "ecca" => {
+                patch("endabstract", "Key words", &word);
+            }
+            "aastex631" => {
+                patch("HyOrg@appendix", "APPENDIX", appendix);
+                patch("HyOrg@appendix", "APPENDIX", appendix);
+            }
+            // The part of the command behind its optional argument.
+            "nature" => lines.push(
+                "\\makeatletter\\expandafter\\patchcmd\\csname\\string\\NAT@figcaption\\endcsname{Figure}{\\figurename{}}{}{}\\makeatother"
+                    .into(),
+            ),
+            "ltugboat" => patch("abstract", "Abstract", abstract_),
+            "oup-authoring-template" => {
+                patch("@maketitle", "{\\color{jnlclr} Abstract}", &format!("{{\\color{{jnlclr}}{abstract_}}}"));
+                patch("authorandsep", "and ", &format!("{and} "));
+                patch("keywords", "Key words", &word);
+            }
             "aomart" => patch("@setkeywords", "Keywords", &word),
-            "achemso" => patch("acs@keywords@print", "Keywords", &word),
+            "achemso" => {
+                patch("acs@keywords@print", "Keywords", &word);
+                patch("acs@author@list@and", "and", and);
+            }
+            "quantumarticle" => patch("@printauthor", "{ and }{, and }", &format!("{{ {and} }}{{ {and} }}")),
             _ => {}
+        }
+        if self.journal.class == "ecca" {
+            lines.insert(
+                0,
+                "\\makeatletter\\AddToHook{cmd/appendix/after}{\\def\\thesection{\\appendixname~\\@Alph\\c@section}}\\makeatother"
+                    .into(),
+            );
+        }
+        self.free_reference_heading();
+        // These set their own words once more when the document starts.
+        let resets = match self.journal.class {
+            "mnras" | "oup-authoring-template" => true,
+            "smfart" => lang != "fr",
+            _ => false,
+        };
+        if let (true, Some(name)) = (resets, babel_name(&lang)) {
+            lines.insert(
+                0,
+                // This class takes the hyphenation back to English, too.
+                if self.journal.class == "smfart" {
+                    format!("\\makeatletter\\AddToHook{{begindocument/end}}{{\\let\\@smflanguage\\relax\\let\\@smfaltlanguage\\relax\\selectlanguage{{{name}}}}}\\makeatother")
+                } else {
+                    format!(
+                        "\\AddToHook{{begindocument/end}}{{\\csname captions{name}\\endcsname}}"
+                    )
+                },
+            );
         }
         if lines.last().is_some_and(|l| l.contains("\\patchcmd")) {
             self.need("etoolbox");
@@ -474,6 +682,10 @@ impl Writer<'_> {
         match self.journal.class {
             "IEEEtran" => lines.push(format!("\\def\\IEEEkeywordsname{{{word}}}")),
             "acmart" => lines.push(format!("\\def\\keywordsname{{{word}}}")),
+            "mnras" | "oup-authoring-template" => lines.push(
+                "\\makeatletter\\def\\fnum@figure{\\figurename~\\thefigure}\\def\\fnum@table{\\tablename~\\thetable}\\makeatother"
+                    .into(),
+            ),
             "revtex4-2" => {
                 lines.push(format!(
                     "\\makeatletter\\def\\@keys@name{{{word}{colon} }}\\makeatother % heading of the keywords"
@@ -495,7 +707,7 @@ impl Writer<'_> {
             "ascelike" => lines.push(format!("\\def\\KeyWordName{{{word}}}")),
             "elsarticle" => {
                 lines.push(format!("\\keywordtitle{{{word}}}"));
-                if self.paper.cjk.is_some() || babel_name(self.lang()).is_some() {
+                if self.paper.cjk.is_some() || translated {
                     lines.push("\\abstracttitle{\\abstractname}".into());
                 }
             }
@@ -514,23 +726,43 @@ impl Writer<'_> {
             }
             "llncs" => {
                 lines.push(format!("\\def\\keywordname{{\\textbf{{{word}:}}}}"));
-                let mut seen = HashSet::new();
-                for block in &self.paper.body {
-                    let Block::Theorem(theorem) = block else {
-                        continue;
-                    };
-                    let kind = theorem.kind.as_str();
-                    if self.journal.theorems.contains(&kind) && seen.insert(kind) {
-                        let word = crate::tex::escape(&theorem.word);
-                        lines.push(format!("\\def\\{kind}name{{{word}}}"));
-                    }
-                }
             }
             // With even spaces after full stops, as babel sets them, the cite
             // package drops the full stop after a raised number.
             "spie" | "aiaa-tc" => lines.push(
                 "\\AddToHook{begindocument/end}{\\sfcode`\\.=1001 } % for the cite package".into(),
             ),
+            _ => {}
+        }
+        // The word between two authors, where the class fixes it.
+        let command = match self.journal.class {
+            "amsart" | "amsproc" | "acmart" | "ijmart" => "@@and",
+            "aomart" => "@aom@and",
+            "apa7" => "lastauthorseparator",
+            "aastex631" => "andname",
+            _ => "",
+        };
+        if and != "and" && !command.is_empty() {
+            lines.push(format!(
+                "\\makeatletter\\AddToHook{{begindocument/end}}{{\\def\\{command}{{{and}}}}}\\makeatother"
+            ));
+        }
+        let by = match lang.as_str() {
+            "de" => "Von",
+            "fr" => "Par",
+            "es" | "pt" => "Por",
+            // Without a preposition in this place.
+            "ru" | "uk" | "vi" => "",
+            _ => "By",
+        };
+        match self.journal.class {
+            "aomart" if by != "By" => lines.push(format!(
+                "\\makeatletter\\AddToHook{{begindocument/end}}{{\\def\\@aom@by{{{by}}}}}\\makeatother"
+            )),
+            "smfart" if by != "By" => lines.push(format!(
+                "\\AddToHook{{begindocument/end}}{{\\def\\smfbyname{{{}}}}}",
+                by.to_lowercase()
+            )),
             _ => {}
         }
         // apacite's words use commands of babel's older language files.
@@ -549,6 +781,14 @@ impl Writer<'_> {
             let Some(own) = float_word(&self.paper.body, kind) else {
                 continue;
             };
+            // The class's own word comes from the caption package.
+            if self.journal.class == "acmart" && self.paper.cjk.is_none() && kind == "figure" {
+                let own = crate::tex::escape(&own);
+                lines.push(format!(
+                    "\\AddToHook{{begindocument/end}}{{\\captionsetup[figure]{{name={{{own}}}}}}} % as in the text"
+                ));
+                continue;
+            }
             // An abbreviation stands for the same word.
             if self.paper.cjk.is_some() || own.ends_with('.') || same_word(&own, theirs) {
                 continue;
@@ -599,6 +839,21 @@ impl Writer<'_> {
         };
         let guests = self.languages.iter().copied();
         let mut languages: Vec<&str> = guests.filter(|l| Some(*l) != main).collect();
+        if let (false, Some(main)) = (self.journal.babel, main) {
+            // The class loads babel for English, and sets some of its words
+            // once more when the document starts.
+            let page = match self.journal.class {
+                "itaxpf" => "\\let\\plainrefname\\refname\\def\\refname{\\clearpage\\plainrefname}",
+                _ => "",
+            };
+            self.setup.insert(
+                0,
+                format!(
+                    "\\babelprovide[import,main]{{{main}}}\n\
+                     \\AddToHook{{begindocument/end}}{{\\csname captions{main}\\endcsname{page}}}"
+                ),
+            );
+        }
         if !self.journal.babel || (main.is_none() && languages.is_empty()) || self.few_foreign {
             return;
         }
@@ -651,4 +906,25 @@ impl Writer<'_> {
         packages.sort_by_key(|(name, _)| (rank(name), name.to_string()));
         packages
     }
+}
+
+/// Whether there is a word like `propensity-score`, which TeX would not divide
+/// but at its hyphen.
+fn has_long_compound(text: &str) -> bool {
+    text.split(|c: char| !(c.is_alphabetic() || c == '-'))
+        .any(|word| {
+            let parts: Vec<usize> = word.split('-').map(|p| p.chars().count()).collect();
+            // Not a dash, nor a name in a command.
+            parts.len() > 1 && !parts.contains(&0) && parts.iter().any(|n| *n > 8)
+        })
+}
+
+/// Whether something in the text moves to its own place.
+fn has_float(text: &str) -> bool {
+    ["figure", "table", "algorithm", "listing"]
+        .iter()
+        .any(|kind| {
+            text.contains(&format!("\\begin{{{kind}}}"))
+                || text.contains(&format!("\\begin{{{kind}*}}"))
+        })
 }

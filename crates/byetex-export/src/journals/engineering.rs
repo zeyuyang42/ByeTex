@@ -67,13 +67,16 @@ fn aiaa(w: &mut Writer) -> String {
     let mut notes =
         parts::thanks_behind(w, parts::Say::ALL, before, "\\textsuperscript{,}").into_iter();
     for group in parts::groups(&front.authors) {
+        let breaks = parts::name_breaks(group.iter().copied(), 75);
         let names: Vec<String> = group
             .iter()
-            .map(|a| {
+            .zip(breaks)
+            .map(|(a, next)| {
+                let gap = if next { "\\\\\n  " } else { "" };
                 let thanks = notes.next().unwrap_or_default();
                 // The command would swallow the space after it.
                 let end = if thanks.is_empty() { "" } else { "{}" };
-                format!("{}{thanks}{end}", w.name(&a.name))
+                format!("{gap}{}{thanks}{end}", w.name(&a.name))
             })
             .collect();
         let mut block = parts::enumerate(w, &names);
@@ -82,7 +85,7 @@ fn aiaa(w: &mut Writer) -> String {
             .iter()
             .map(|&i| w.affiliation(i))
             .collect();
-        for place in places {
+        for place in places.iter().flat_map(|p| parts::in_lines(p, 90)) {
             block.push_str(&format!("\\\\\n  {{\\normalsize\\itshape {place}}}"));
         }
         blocks.push(block);
@@ -95,7 +98,10 @@ fn aiaa(w: &mut Writer) -> String {
     out.push_str(&parts::abstract_env(w));
     if let Some(keywords) = parts::keywords(w, ", ") {
         let word = w.keywords_word();
-        out.push_str(&format!("\\noindent\\textbf{{{word}:}} {keywords}\n\n"));
+        let colon = parts::colon(w);
+        out.push_str(&format!(
+            "\\noindent\\textbf{{{word}{colon}}} {keywords}\n\n"
+        ));
     }
     out.push_str(&parts::unplaced(w));
     out
@@ -105,7 +111,11 @@ fn asce(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
     let mut out = String::new();
-    let short = parts::short_authors(w);
+    let mut short = parts::short_authors(w);
+    if short.chars().count() > 36 && front.authors.len() > 1 {
+        // The line at the foot has the number of the page in its middle.
+        short = format!("{} et al.", parts::short_name(w, &front.authors[0]));
+    }
     out.push_str(&format!("\\NameTag{{{short}}}\n"));
     let title = parts::title(w);
     out.push_str(&format!("\\title{{{title}}}\n"));

@@ -105,6 +105,7 @@ pub fn reference(
 
 /// The words in `Fig. 3a`, `Eq. (2.1)`, `(4)`; `None` when there is no number.
 fn words_before_number(text: &str) -> Option<String> {
+    let text = text.replace('§', "§ ");
     let text = text.trim();
     let is_number = |token: &str| {
         let core = token.trim_matches(|c: char| "()[].,;:§".contains(c));
