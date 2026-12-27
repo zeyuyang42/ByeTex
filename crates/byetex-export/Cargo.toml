@@ -13,6 +13,7 @@ categories = ["text-processing"]
 
 [dependencies]
 biblatex = "0.12"
+codex = "0.3"
 comemo = "0.5"
 ecow = "0.2"
 serde_yaml = "0.9"
@@ -26,6 +27,8 @@ typst-pdf = "=0.15.1"
 typst-realize = "=0.15.1"
 typst-syntax = "=0.15.1"
 unicode-normalization = "0.1"
+unicode-math-class = "0.1"
+unicode-segmentation = "1"
 
 [dev-dependencies]
 tempfile.workspace = true

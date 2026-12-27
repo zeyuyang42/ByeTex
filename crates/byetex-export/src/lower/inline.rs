@@ -13,6 +13,7 @@ use typst::routines::Pair;
 use typst::text::{
     HighlightElem, LinebreakElem, OverlineElem, RawElem, SmallcapsElem, SmartQuoteElem,
     SmartQuoter, SmartQuotes, SpaceElem, StrikeElem, SubElem, SuperElem, TextElem, UnderlineElem,
+    WeightDelta,
 };
 use typst::visualize::ImageElem;
 use typst_html::HtmlElem;
@@ -65,7 +66,10 @@ pub fn inlines(ctx: &mut Ctx, pairs: &[Pair], locator: &mut SplitLocator) -> Sou
         let Some(end) = elem.location().and_then(|loc| end_of(pairs, i, loc)) else {
             continue;
         };
-        element(ctx, &elem, pairs[end].1, locator, &mut out)?;
+        let styles = super::math::styles_inside(&pairs[i..end])
+            .filter(|_| elem.is::<EquationElem>())
+            .unwrap_or(pairs[end].1);
+        element(ctx, &elem, styles, locator, &mut out)?;
         for (inner, _) in &pairs[i..=end] {
             if let Some(tag) = inner.to_packed::<TagElem>() {
                 ctx.tag(&tag.tag);
@@ -83,6 +87,9 @@ pub fn inlines(ctx: &mut Ctx, pairs: &[Pair], locator: &mut SplitLocator) -> Sou
                     out.push(Inline::Anchor(name));
                 } else if is_semantic(elem) {
                     if let Some(end) = elem.location().and_then(|loc| end_of(pairs, i + 1, loc)) {
+                        let styles = super::math::styles_inside(&pairs[i + 1..end])
+                            .filter(|_| elem.is::<EquationElem>())
+                            .unwrap_or(styles);
                         element(ctx, elem, styles, locator, &mut out)?;
                         for (inner, _) in &pairs[i + 1..=end] {
                             if let Some(tag) = inner.to_packed::<TagElem>() {
@@ -158,7 +165,11 @@ pub fn element(
             out.extend(ctx.inlines(body, locator, styles)?);
         }
     } else if let Some(elem) = child.to_packed::<StrongElem>() {
-        let body = ctx.inlines(&elem.body, locator, styles)?;
+        // Maths in it is bold too.
+        let delta = TextElem::delta
+            .set(WeightDelta(elem.delta.get(styles)))
+            .wrap();
+        let body = ctx.inlines(&elem.body, locator, styles.chain(&delta))?;
         out.push(Inline::Strong(body));
     } else if let Some(elem) = child.to_packed::<EmphElem>() {
         let body = ctx.inlines(&elem.body, locator, styles)?;
@@ -189,11 +200,7 @@ pub fn element(
     } else if let Some(elem) = child.to_packed::<EquationElem>() {
         if elem.block.get(styles) {
             let eq = super::math::display(ctx, elem, locator, styles)?;
-            let rows: Vec<_> = eq.rows.into_iter().map(|r| r.tex).collect();
-            out.push(Inline::Math(format!(
-                "\\displaystyle {}",
-                rows.join(" \\quad ")
-            )));
+            out.push(Inline::Math(super::math::in_line(&eq)));
         } else {
             out.push(Inline::Math(super::math::inline(
                 ctx, elem, locator, styles,
@@ -261,11 +268,7 @@ pub fn flatten(blocks: Vec<crate::ir::Block>) -> Inlines {
             Block::Par(body) | Block::Heading { body, .. } => body,
             Block::Align(_, inner) | Block::Boxed(inner) => flatten(inner),
             Block::Graphic(graphic) => vec![Inline::Graphic(graphic)],
-            Block::Equation(eq) => eq
-                .rows
-                .into_iter()
-                .map(|r| Inline::Math(r.tex.replace('&', "")))
-                .collect(),
+            Block::Equation(eq) => vec![Inline::Math(super::math::in_line(&eq))],
             Block::Code { text, .. } => vec![Inline::Code(text)],
             Block::List(list) => list
                 .items

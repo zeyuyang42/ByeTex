@@ -58,6 +58,8 @@ pub struct Ctx<'a, 'e> {
     pub drawn: HashMap<u128, usize>,
     /// Notes for reading the title page.
     pub watch: front::Watch,
+    /// See [`ir::Paper::math_parts`].
+    pub math_parts: Vec<ir::Inlines>,
 }
 
 /// The visible text properties we turn into markup.
@@ -119,6 +121,7 @@ pub fn document(
         in_appendix: false,
         drawn: HashMap::new(),
         watch: front::Watch::default(),
+        math_parts: Vec::new(),
     };
     let mut info = DocumentInfo::default();
     info.populate(styles);
@@ -144,6 +147,7 @@ pub fn document(
         assets: std::mem::take(&mut ctx.assets),
         lang: info.locale.unwrap_or_default().rfc_3066().to_string(),
         warnings: std::mem::take(&mut ctx.warnings),
+        math_parts: std::mem::take(&mut ctx.math_parts),
     };
     Ok((paper, ctx.nodes))
 }

@@ -144,6 +144,19 @@ pub fn blocks(
                     out.push(Block::Par(vec![ir::Inline::Anchor(name)]));
                 } else if is_semantic(elem) {
                     match elem.location().and_then(|loc| end_of(pairs, i + 1, loc)) {
+                        Some(end) if elem.is::<EquationElem>() => {
+                            super::math::block(
+                                ctx,
+                                elem,
+                                &pairs[i + 1..end],
+                                styles,
+                                locator,
+                                &mut out,
+                            )?;
+                            // Its end tag is next.
+                            i = end;
+                            continue;
+                        }
                         Some(end) => {
                             // Lower the element itself; keep the tags inside.
                             block(ctx, elem, styles, locator, &mut out)?;
