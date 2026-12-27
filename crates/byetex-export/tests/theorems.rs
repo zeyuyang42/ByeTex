@@ -307,3 +307,35 @@ fn a_theorem_is_not_the_papers_template() {
     );
     has(&out, &["\\title{On sums}", "\\begin{theorem}"]);
 }
+
+#[test]
+fn springer_counts_as_the_author_does() {
+    let source = "#set heading(numbering: \"1.\")\n= One\n*Theorem 1.1.* _Let $x$._\n\n\
+         *Assumption 1.2.* _Let $y$._\n\n= Two\n*Lemma 2.1.* _Let $z$._\n\n#block[*Remark.* Fine.]";
+    let out = run_for(source, "lncs");
+    has(
+        &out,
+        &[
+            "envcountsect,envcountsame",
+            "\\spnewtheorem{assumption}[theorem]{Assumption}{\\bfseries}{\\rmfamily}",
+        ],
+    );
+    lacks(&out, &["\\setcounter", "\\renewcommand{\\the"]);
+    let own = run_for(
+        "#set heading(numbering: \"1.\")\n= One\n*Theorem 1.* _Let $x$._\n\n*Lemma 1.* _Let $z$._\n\n*Lemma 2.* _Let $z$._",
+        "lncs",
+    );
+    lacks(&own, &["envcount", "\\spnewtheorem"]);
+    // This class counts by section, unless told otherwise.
+    let acm = run_for(
+        "#set heading(numbering: \"1.\")\n= One\n*Theorem 1.* _Let $x$._\n\n*Lemma 1.* _Let $z$._\n\n*Lemma 2.* _Let $z$._",
+        "acm-sigconf",
+    );
+    has(
+        &acm,
+        &[
+            "\\newtheorem{theorem}{Theorem}\n",
+            "\\newtheorem{lemma}{Lemma}\n",
+        ],
+    );
+}

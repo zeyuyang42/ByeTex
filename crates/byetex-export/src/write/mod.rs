@@ -198,6 +198,9 @@ impl<'a> Writer<'a> {
     fn document(&mut self) -> String {
         let paper = self.paper;
         self.number_equations();
+        for option in self.theorem_plan.options.clone() {
+            self.option(option);
+        }
         let front = (self.journal.front)(self);
         let body = self.blocks(&paper.body);
         let has_bib = paper
