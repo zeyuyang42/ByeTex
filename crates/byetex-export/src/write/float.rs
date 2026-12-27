@@ -475,6 +475,7 @@ impl Writer<'_> {
         };
         let letter = match figure.letters {
             Letters::Upper => format!("\\Alph{{{part}}}"),
+            Letters::Roman => format!("\\roman{{{part}}}"),
             Letters::Cyrillic => {
                 let letters = (0..captioned.count()).filter_map(|i| Letters::Cyrillic.get(i));
                 let letters: String = letters.map(|c| format!("\\or {c}")).collect();

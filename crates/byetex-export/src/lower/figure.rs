@@ -767,8 +767,8 @@ fn split_caption(body: Vec<Block>) -> (Vec<Block>, Option<Inlines>) {
 /// Takes the author's letters off the captions of the panels, since the class
 /// prints its own. Returns the alphabet they were from.
 fn take_letters(panels: &mut [ir::Panel]) -> ir::Letters {
-    use ir::Letters::{Cyrillic, Lower, Upper};
-    let style = [Lower, Upper, Cyrillic].into_iter().find(|style| {
+    use ir::Letters::{Cyrillic, Lower, Roman, Upper};
+    let style = [Lower, Upper, Roman, Cyrillic].into_iter().find(|style| {
         let captions = panels.iter().enumerate();
         let captions = captions.filter_map(|(i, p)| Some((i, p.caption.as_ref()?)));
         let hits: Vec<bool> = captions
@@ -791,7 +791,7 @@ fn take_letters(panels: &mut [ir::Panel]) -> ir::Letters {
 }
 
 /// Where the text starts behind "(a)", "a)", "a." or a bold "a".
-fn letter_end(caption: &[Inline], letter: char) -> Option<usize> {
+fn letter_end(caption: &[Inline], letter: &str) -> Option<usize> {
     let mut text = String::new();
     let mut set_off = 0;
     for (i, inline) in caption.iter().take(2).enumerate() {
@@ -820,7 +820,7 @@ fn letter_end(caption: &[Inline], letter: char) -> Option<usize> {
     let mark = marks.iter().find(|m| rest.starts_with(m.as_str()));
     let mut end = match mark {
         Some(mark) => start + mark.len(),
-        None if text[..set_off].trim() == letter.to_string() => set_off,
+        None if text[..set_off].trim() == letter => set_off,
         None => return None,
     };
     while text[end..].starts_with([' ', '.', ':', ',', '\u{a0}']) {

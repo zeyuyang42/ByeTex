@@ -842,6 +842,8 @@ fn letters_of_panels_are_printed_once() {
         &run_for(&russian, "jmlr"),
         &["\\renewcommand{\\figurepartletter}"],
     );
+    let out = run(&grid("[(i) Growth]", "[(ii) Cells]", "Two."));
+    has(&out, &["{\\roman{subfigure}}", "\\subfloat[Cells]"]);
     // A name, not a letter.
     let out = run(&grid("[A. thaliana]", "[E. coli]", "Two."));
     has(&out, &["\\subfloat[A. thaliana]"]);
@@ -891,4 +893,19 @@ fn wide_floats_stay_out_of_the_abstract_and_near_their_neighbours() {
     let at = |s: &str| tex.find(s).unwrap_or_else(|| panic!("no {s}\n{tex}"));
     assert!(at("caption{First") > at("Methods}"), "{tex}");
     assert!(at("caption{First") < at("caption{Second"), "{tex}");
+}
+
+#[test]
+fn a_share_of_the_line_in_a_row() {
+    let part =
+        |c: &str| format!("figure(image(\"a.png\", width: 45%), numbering: none, caption: [{c}])");
+    let source = format!(
+        "#figure(stack(dir: ltr, spacing: 1em, {}, {}), caption: [Two.])",
+        part("(a) Left"),
+        part("(b) Right")
+    );
+    has(
+        &run_for(&source, "elsevier"),
+        &["\\subfloat[Left]{\\includegraphics[width=0.44"],
+    );
 }

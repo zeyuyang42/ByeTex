@@ -597,3 +597,11 @@ fn theorems_by_section_need_numbered_sections() {
     let source = "#set heading(numbering: \"1\")\n= One\n#block[*Theorem 1.1.* _A._]\n= Two\n#block[*Theorem 2.1.* _B._]";
     has(&run_for(source, "prl"), &["\\setcounter{secnumdepth}{3}"]);
 }
+
+#[test]
+fn sketches_in_other_languages() {
+    for word in ["Esquisse de la preuve", "Beweisidee", "Idea of the proof"] {
+        let source = format!("#block[_{word}._ Clear. #h(1fr) $square$]");
+        has(&run(&source), &[&format!("\\begin{{proof}}[{word}]")]);
+    }
+}

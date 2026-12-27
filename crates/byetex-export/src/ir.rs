@@ -314,17 +314,19 @@ pub enum Letters {
     #[default]
     Lower,
     Upper,
+    Roman,
     Cyrillic,
 }
 
 impl Letters {
-    pub fn get(self, i: usize) -> Option<char> {
+    pub fn get(self, i: usize) -> Option<&'static str> {
         let all = match self {
-            Self::Lower => "abcdefghijklmnopqrstuvwxyz",
-            Self::Upper => "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
-            Self::Cyrillic => "абвгдежзиклмнп",
+            Self::Lower => "a b c d e f g h i j k l m n o p q r s t u v w x y z",
+            Self::Upper => "A B C D E F G H I J K L M N O P Q R S T U V W X Y Z",
+            Self::Roman => "i ii iii iv v vi vii viii ix x xi xii",
+            Self::Cyrillic => "а б в г д е ж з и к л м н п",
         };
-        all.chars().nth(i)
+        all.split(' ').nth(i)
     }
 }
 
