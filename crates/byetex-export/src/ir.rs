@@ -14,6 +14,9 @@ pub struct Paper {
     /// Characters no LaTeX font can be expected to have.
     pub glyphs: Option<Glyphs>,
     pub warnings: Vec<String>,
+    /// Text-level content inside formulas. LaTeX maths in this model refers to
+    /// entry `n` as [`MATH_PART`]` n `[`MATH_PART_END`].
+    pub math_parts: Vec<Inlines>,
 }
 
 /// Characters drawn as pictures, one per page of a PDF.
@@ -23,6 +26,9 @@ pub struct Glyphs {
     /// Index into [`Paper::assets`].
     pub asset: usize,
 }
+/// See [`Paper::math_parts`].
+pub const MATH_PART: char = '\u{e000}';
+pub const MATH_PART_END: char = '\u{e001}';
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BibFile {
@@ -113,6 +119,16 @@ pub enum Block {
     Bibliography {
         title: Option<Inlines>,
     },
+    /// A reference list that the author typed, with a label on each entry.
+    References(Vec<Reference>),
+}
+
+#[derive(Debug, Clone)]
+pub struct Reference {
+    pub key: String,
+    /// The label the author printed, unless it is just the entry's number.
+    pub label: Option<String>,
+    pub body: Inlines,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -146,6 +162,12 @@ pub struct Equation {
     pub rows: Vec<EquationRow>,
     pub numbered: bool,
     pub label: Option<String>,
+    /// The number as the author sees it, e.g. `(2.3)`.
+    pub number: Option<String>,
+    /// Every row carries its own number, see [`EquationRow::numbered`].
+    pub per_row: bool,
+    /// What follows starts a new paragraph.
+    pub ends_par: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -154,6 +176,48 @@ pub struct EquationRow {
     /// Set by packages that number rows one by one.
     pub label: Option<String>,
     pub tag: Option<String>,
+    /// Only meaningful when rows are numbered one by one.
+    pub numbered: bool,
+    pub number: Option<String>,
+    /// Estimated width in thousandths of an em.
+    pub width: u32,
+    /// What stands between the `&`s.
+    pub cells: Vec<EquationCell>,
+    /// Where the row may be broken if it is too long for the column.
+    pub breaks: Vec<Break>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EquationCell {
+    pub width: u32,
+    /// Starts with a relation or an operator.
+    pub sign: bool,
+}
+
+/// A place in a formula where a line may end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Break {
+    /// Byte offset into the row; the next line starts here.
+    pub at: usize,
+    /// Width of what comes before.
+    pub width: u32,
+    pub kind: BreakKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BreakKind {
+    /// Between two statements set apart by a wide space.
+    Clause,
+    /// After a comma that separates two statements.
+    Comma,
+    /// Before `=`, `\leq`, …
+    Relation,
+    /// Before `+`, `-`, …
+    Binary,
+    /// Between two factors.
+    Factor,
+    /// Before an operator inside brackets.
+    Inner,
 }
 
 #[derive(Debug, Clone)]

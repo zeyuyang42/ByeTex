@@ -44,9 +44,9 @@ pub static JOURNALS: &[Journal] = &[Journal {
 fn llncs(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
-    let mut out = parts::date_comment(w);
+    let mut out = String::new();
     let title = w.inlines(&front.title);
-    let funding = parts::funding_thanks(w);
+    let funding = parts::notes_thanks(w);
     out.push_str(&format!("\\title{{{title}{funding}}}\n"));
     let subtitle = w.inlines(&front.subtitle);
     if !subtitle.is_empty() {

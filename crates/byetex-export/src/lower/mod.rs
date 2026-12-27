@@ -24,7 +24,7 @@ use std::collections::HashMap;
 
 use typst::diag::SourceResult;
 use typst::engine::Engine;
-use typst::foundations::{Content, Func, StyleChain};
+use typst::foundations::{Content, StyleChain};
 use typst::introspection::{Location, Locator, SplitLocator, Tag, TagElem};
 use typst::model::DocumentInfo;
 use typst::routines::{Arenas, FragmentKind, Pair, RealizationKind};
@@ -36,8 +36,9 @@ use crate::ir;
 
 /// Things found while the paper was evaluated.
 pub struct Captured {
-    /// The function in `#show: paper.with(…)`, with its arguments.
-    pub template: Option<Func>,
+    /// Calls that may carry the title page, such as `#show: paper.with(…)`,
+    /// the most telling one first.
+    pub calls: Vec<front::call::Call>,
 }
 
 /// Shared state for lowering one paper.
@@ -57,6 +58,10 @@ pub struct Ctx<'a, 'e> {
     pub drawn: HashMap<u128, usize>,
     /// Labels that links and references point at; filled on first use.
     pub jumps: Option<std::collections::HashSet<String>>,
+    /// Notes for reading the title page.
+    pub watch: front::Watch,
+    /// See [`ir::Paper::math_parts`].
+    pub math_parts: Vec<ir::Inlines>,
 }
 
 /// The visible text properties we turn into markup.
@@ -118,6 +123,8 @@ pub fn document(
         in_appendix: false,
         drawn: HashMap::new(),
         jumps: None,
+        watch: front::Watch::default(),
+        math_parts: Vec::new(),
     };
     let mut info = DocumentInfo::default();
     info.populate(styles);
@@ -145,6 +152,7 @@ pub fn document(
         assets: std::mem::take(&mut ctx.assets),
         lang: info.locale.unwrap_or_default().rfc_3066().to_string(),
         warnings: std::mem::take(&mut ctx.warnings),
+        math_parts: std::mem::take(&mut ctx.math_parts),
     };
     Ok((paper, ctx.nodes))
 }

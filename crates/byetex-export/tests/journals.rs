@@ -24,10 +24,14 @@ fn paper() -> Paper {
                     orcid: Some("0000-0002-1825-0097".into()),
                     affiliations: vec![0, 1],
                     corresponding: true,
-                    ..Default::default()
+                    equal_contribution: true,
+                    url: Some("https://ada.example.org".into()),
+                    note: Some(text("Now at home.")),
                 },
                 Author {
                     name: "Charles Babbage".into(),
+                    equal_contribution: true,
+                    note: Some(text("On leave.")),
                     affiliations: vec![0],
                     ..Default::default()
                 },
@@ -38,7 +42,10 @@ fn paper() -> Paper {
             ],
             abstract_: vec![byetex_export::ir::Block::Par(text("What we did."))],
             keywords: vec![text("engines"), text("notes")],
-            ..Default::default()
+            subtitle: text("Beneath the title"),
+            date: text("3 May 1843"),
+            thanks: vec![text("Paid by the Crown.")],
+            unplaced: vec![text("MSC codes: 11A05"), text("Draft of a memoir")],
         },
         ..Default::default()
     }
@@ -68,8 +75,12 @@ fn ids_are_unique_and_many() {
 #[test]
 fn every_journal_prints_everything_the_title_page_has() {
     let paper = paper();
+    let mut lost = Vec::new();
     for journal in all() {
         let tex = print(journal.id, &paper);
+        let printed = |l: &&str| !l.trim_start().starts_with('%');
+        let tex: Vec<&str> = tex.lines().filter(printed).collect();
+        let tex = tex.join("\n");
         for needle in [
             "A title",
             "Lovelace",
@@ -80,8 +91,19 @@ fn every_journal_prints_everything_the_title_page_has() {
             "engines",
             "notes",
             "0000-0002-1825-0097",
+            "eneath the title",
+            "3 May 1843",
+            "Paid by the Crown.",
+            "MSC codes: 11A05",
+            "Draft of a memoir",
+            "Now at home.",
+            "On leave.",
+            "ada.example.org",
+            "ontributed equally",
         ] {
-            assert!(tex.contains(needle), "{}: no {needle}\n{tex}", journal.id);
+            if !tex.contains(needle) {
+                lost.push(format!("{}: {needle}", journal.id));
+            }
         }
         assert!(
             tex.contains("ada_l@example.org")
@@ -91,6 +113,7 @@ fn every_journal_prints_everything_the_title_page_has() {
             journal.id
         );
     }
+    assert!(lost.is_empty(), "{}", lost.join("\n"));
 }
 
 #[test]

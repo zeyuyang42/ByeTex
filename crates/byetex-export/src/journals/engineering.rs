@@ -58,9 +58,9 @@ pub static JOURNALS: &[Journal] = &[
 fn aiaa(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
-    let mut out = parts::date_comment(w);
+    let mut out = String::new();
     let title = parts::title(w);
-    let funding = parts::funding_thanks(w);
+    let funding = parts::notes_thanks(w);
     out.push_str(&format!("\\title{{{title}{funding}}}\n"));
     let mut blocks = Vec::new();
     for group in parts::groups(&front.authors) {
@@ -98,13 +98,13 @@ fn aiaa(w: &mut Writer) -> String {
 fn asce(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
-    let mut out = parts::date_comment(w);
+    let mut out = String::new();
     let short = parts::short_authors(w);
     out.push_str(&format!("\\NameTag{{{short}}}\n"));
     let title = parts::title(w);
     out.push_str(&format!("\\title{{{title}}}\n"));
     let mut names = Vec::new();
-    let funding = parts::funding_thanks(w);
+    let funding = parts::notes_thanks(w);
     for author in &front.authors {
         let mut say: Vec<String> = author
             .affiliations
@@ -134,7 +134,7 @@ fn asce(w: &mut Writer) -> String {
 fn spie(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
-    let mut out = parts::date_comment(w);
+    let mut out = String::new();
     out.push_str(&format!("\\title{{{}}}\n", parts::title(w)));
     let names: Vec<String> = front
         .authors
@@ -165,7 +165,7 @@ fn spie(w: &mut Writer) -> String {
             info.push(format!("{name}: {}", notes.join(" ")));
         }
     }
-    info.extend(parts::funding(w));
+    info.extend(parts::notes(w));
     if !info.is_empty() {
         out.push_str(&format!("\\authorinfo{{{}}}\n", info.join("\\\\\n")));
     }

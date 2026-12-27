@@ -1,0 +1,1027 @@
+//! From template arguments to the title page.
+
+use typst::diag::SourceResult;
+use typst::foundations::{Datetime, StyleChain, Value};
+use typst::introspection::SplitLocator;
+
+use super::call::Call;
+use super::people::{self, People, Person};
+use super::text::{self, plain, squeeze};
+use super::words::{self, Role};
+use super::{lower_blocks, lower_inlines};
+use crate::ir::{self, Affiliation, Inline, Inlines};
+use crate::lower::Ctx;
+
+/// An argument with its content lowered.
+#[derive(Debug, Clone)]
+pub enum Data {
+    None,
+    Bool(bool),
+    Num(i64),
+    Text(Inlines),
+    Date(String),
+    List(Vec<Data>),
+    Map(Vec<(String, Data)>),
+}
+
+impl Data {
+    pub fn read(
+        ctx: &mut Ctx,
+        value: &Value,
+        locator: &mut SplitLocator,
+        styles: StyleChain,
+    ) -> SourceResult<Self> {
+        Ok(match value {
+            Value::Bool(b) => Self::Bool(*b),
+            Value::Int(n) => Self::Num(*n),
+            Value::Float(n) => Self::text(&n.to_string()),
+            Value::Str(s) => Self::text(s.as_str()),
+            Value::Symbol(s) => Self::text(s.get()),
+            Value::Label(l) => Self::text(l.resolve().as_str()),
+            Value::Datetime(date) => Self::Date(long_date(date)),
+            Value::Content(content) => Self::Text(lower_inlines(ctx, content, locator, styles)?),
+            Value::Array(array) => Self::List(
+                array
+                    .iter()
+                    .map(|v| Self::read(ctx, v, locator, styles))
+                    .collect::<SourceResult<_>>()?,
+            ),
+            Value::Dict(dict) => Self::Map(
+                dict.iter()
+                    .map(|(k, v)| Ok((k.to_string(), Self::read(ctx, v, locator, styles)?)))
+                    .collect::<SourceResult<_>>()?,
+            ),
+            Value::Args(args) => Self::List(
+                args.items
+                    .iter()
+                    .map(|a| Self::read(ctx, &a.value.v, locator, styles))
+                    .collect::<SourceResult<_>>()?,
+            ),
+            _ => Self::None,
+        })
+    }
+
+    fn text(s: &str) -> Self {
+        Self::Text(vec![Inline::Text(s.to_string())])
+    }
+
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Self::None => true,
+            Self::Text(t) => text::is_blank(t),
+            Self::List(l) => l.iter().all(Self::is_empty),
+            Self::Map(m) => m.iter().all(|(_, v)| v.is_empty()),
+            _ => false,
+        }
+    }
+
+    /// All text in it, parts set apart by commas.
+    pub fn plain(&self) -> String {
+        match self {
+            Self::None | Self::Bool(_) => String::new(),
+            Self::Num(n) => n.to_string(),
+            Self::Text(t) => squeeze(&plain(t)),
+            Self::Date(d) => d.clone(),
+            Self::List(l) => join(l.iter().map(Self::plain)),
+            Self::Map(m) => join(m.iter().map(|(_, v)| v.plain())),
+        }
+    }
+
+    pub fn inlines(self) -> Inlines {
+        match self {
+            Self::Text(t) => t,
+            other => {
+                let text = other.plain();
+                if text.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![Inline::Text(text)]
+                }
+            }
+        }
+    }
+}
+
+fn join(parts: impl Iterator<Item = String>) -> String {
+    parts
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn long_date(date: &Datetime) -> String {
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    match (date.day(), date.month(), date.year()) {
+        (Some(d), Some(m), Some(y)) => {
+            let month = MONTHS.get(usize::from(m).saturating_sub(1)).unwrap_or(&"");
+            format!("{month} {d}, {y}")
+        }
+        _ => String::new(),
+    }
+}
+
+/// Fills the title page from a call. Thanks are left to the caller, which
+/// knows where the template prints them.
+pub fn fill(
+    ctx: &mut Ctx,
+    call: &Call,
+    locator: &mut SplitLocator,
+    styles: StyleChain,
+    front: &mut ir::Front,
+) -> SourceResult<Vec<Inlines>> {
+    let mut authors = None;
+    let mut affiliations = Data::None;
+    let mut mails = Vec::new();
+    let mut corresponding = Data::None;
+    let mut thanks = Vec::new();
+    // A second language comes after the first one.
+    let mut args: Vec<&(String, Value)> = call.args.iter().collect();
+    args.sort_by_key(|(name, _)| words::is_translation(name));
+    for (name, value) in args {
+        let Some(role) = words::role(name) else {
+            continue;
+        };
+        if role == Role::Abstract {
+            let mut more = abstracts(ctx, value, locator, styles)?;
+            if !front.abstract_.is_empty() {
+                let word = words::abstract_word(name);
+                if let Some(ir::Block::Par(body)) = more.first_mut() {
+                    body.insert(0, Inline::Text(" ".into()));
+                    body.insert(0, Inline::Strong(vec![Inline::Text(word)]));
+                }
+            }
+            front.abstract_.append(&mut more);
+            continue;
+        }
+        let data = Data::read(ctx, value, locator, styles)?;
+        if data.is_empty() {
+            continue;
+        }
+        match role {
+            Role::Title if front.title.is_empty() => {
+                // `title: (main: …, sub: …)` or one title per language.
+                match data {
+                    Data::Map(parts) => {
+                        for (key, value) in parts {
+                            if front.title.is_empty() {
+                                front.title = value.inlines();
+                            } else if key.contains("sub") {
+                                front.subtitle = value.inlines();
+                            }
+                        }
+                    }
+                    Data::List(mut parts) if !parts.is_empty() => {
+                        front.title = parts.remove(0).inlines();
+                        if let Some(sub) = parts.into_iter().next() {
+                            front.subtitle = sub.inlines();
+                        }
+                    }
+                    data => front.title = data.inlines(),
+                }
+            }
+            Role::Subtitle => front.subtitle = data.inlines(),
+            Role::Authors if authors.is_none() => authors = Some(data),
+            Role::Affiliations => affiliations = data,
+            Role::Keywords if front.keywords.is_empty() => front.keywords = keywords(data),
+            Role::Date => front.date = data.inlines(),
+            Role::Email => mails.extend(words::emails(&data.plain()).0),
+            Role::Corresponding => corresponding = data,
+            Role::Thanks | Role::Note => match data {
+                Data::List(items) => thanks.extend(items.into_iter().map(Data::inlines)),
+                data => thanks.push(data.inlines()),
+            },
+            _ => {}
+        }
+    }
+
+    let mut people = People::default();
+    // `authors: (list, affiliations)`, taken apart by the template.
+    if let Some(Data::List(parts)) = &authors {
+        if let [list, table] = parts.as_slice() {
+            let is_list = matches!(list, Data::List(l) if l.iter().all(|p| matches!(p, Data::Map(_)))
+                && !l.is_empty());
+            if is_list && matches!(table, Data::Map(_) | Data::List(_)) && affiliations.is_empty() {
+                affiliations = table.clone();
+                authors = Some(list.clone());
+            }
+        }
+    }
+    table(&mut people, affiliations);
+    if let Some(authors) = authors {
+        crowd(&mut people, authors);
+    }
+    people.share();
+    notes(&mut people);
+    let mut open = people.mails(mails, None);
+    correspondence(&mut people, corresponding, &mut open);
+    people.finish(front);
+    front
+        .unplaced
+        .extend(open.into_iter().map(|m| vec![Inline::Text(m)]));
+    Ok(thanks)
+}
+
+/// The abstract as blocks. Several, by language or part, follow each other.
+fn abstracts(
+    ctx: &mut Ctx,
+    value: &Value,
+    locator: &mut SplitLocator,
+    styles: StyleChain,
+) -> SourceResult<Vec<ir::Block>> {
+    Ok(match value {
+        Value::Content(content) => lower_blocks(ctx, content, locator, styles)?,
+        Value::Str(s) => s
+            .as_str()
+            .split("\n\n")
+            .map(squeeze)
+            .filter(|p| !p.is_empty())
+            .map(|p| text::par(&p))
+            .collect(),
+        Value::Array(items) => {
+            let mut out = Vec::new();
+            for item in items.iter() {
+                out.extend(abstracts(ctx, item, locator, styles)?);
+            }
+            out
+        }
+        Value::Dict(parts) => {
+            let mut out = Vec::new();
+            for (key, part) in parts.iter() {
+                let mut blocks = abstracts(ctx, part, locator, styles)?;
+                // `(background: …, methods: …)` keeps its headings.
+                if !matches!(key.as_str(), "body" | "content" | "text" | "title" | "lang")
+                    && key.chars().count() > 3
+                {
+                    if let Some(ir::Block::Par(body)) = blocks.first_mut() {
+                        body.insert(0, Inline::Strong(vec![Inline::Text(capital(key) + ".")]));
+                        body.insert(1, Inline::Text(" ".into()));
+                    }
+                }
+                out.extend(blocks);
+            }
+            out
+        }
+        _ => Vec::new(),
+    })
+}
+
+fn capital(word: &str) -> String {
+    let word = word.replace(['-', '_'], " ");
+    let mut chars = word.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// Keywords, one by one, from a list or a line.
+pub fn keywords(data: Data) -> Vec<Inlines> {
+    match data {
+        Data::List(items) => items.into_iter().flat_map(keywords_item).collect(),
+        Data::Map(items) => items.into_iter().flat_map(|(_, v)| keywords(v)).collect(),
+        data => keyword_line(data.inlines()),
+    }
+}
+
+fn keywords_item(data: Data) -> Vec<Inlines> {
+    match data {
+        Data::List(_) | Data::Map(_) => keywords(data),
+        data => {
+            let item = data.inlines();
+            (!text::is_blank(&item))
+                .then_some(item)
+                .into_iter()
+                .collect()
+        }
+    }
+}
+
+pub fn keyword_line(line: Inlines) -> Vec<Inlines> {
+    let all = plain(&line);
+    // The strongest mark in use separates them.
+    let marks: &[char] = if all.contains(';') {
+        &[';']
+    } else if all.contains(['·', '•', '|', '∙']) {
+        &['·', '•', '|', '∙']
+    } else {
+        &[',', '，', '、', '\n', text::GAP]
+    };
+    text::split(&line, &|c| marks.contains(&c), true)
+        .into_iter()
+        .map(|k| text::trim(k, &[',', ';', '.', '—', '–', ':']))
+        .filter(|k| !text::is_blank(k))
+        .collect()
+}
+
+/// The affiliation table: a list, or a dictionary by key.
+fn table(people: &mut People, data: Data) {
+    match data {
+        Data::None | Data::Bool(_) => {}
+        Data::List(items) => {
+            for (i, item) in items.into_iter().enumerate() {
+                let mut ids = Vec::new();
+                if let Data::Map(fields) = &item {
+                    const IDS: &[&str] = &[
+                        "id", "key", "number", "num", "mark", "label", "symbol", "index", "ref",
+                        "short", "tag", "nr", "no", "idx", "n",
+                    ];
+                    ids.extend(
+                        fields
+                            .iter()
+                            .filter(|(key, _)| IDS.contains(&key.as_str()))
+                            .map(|(_, value)| value.plain()),
+                    );
+                }
+                // `("1", "University of X")`.
+                let item = match item {
+                    Data::List(mut pair)
+                        if pair.len() == 2 && pair[0].plain().chars().count() <= 3 =>
+                    {
+                        ids.push(pair.remove(0).plain());
+                        pair.remove(0)
+                    }
+                    item => item,
+                };
+                if ids.is_empty() {
+                    let line = item.plain();
+                    let (mark, rest) = super::page::leading_mark(&line);
+                    if let Some(mark) = mark {
+                        people.affiliation(words::affiliation(&rest), vec![mark]);
+                        continue;
+                    }
+                    ids.push((i + 1).to_string());
+                }
+                if let Some(affiliation) = one_affiliation(people, item) {
+                    people.affiliation(affiliation, ids);
+                }
+            }
+        }
+        Data::Map(fields) => {
+            let is_one = fields.iter().any(|(key, value)| {
+                field(key).is_some() && !matches!(value, Data::Map(_) | Data::List(_))
+            });
+            if is_one {
+                if let Some(a) = one_affiliation(people, Data::Map(fields)) {
+                    people.affiliation(a, Vec::new());
+                }
+                return;
+            }
+            for (key, value) in fields {
+                if let Some(a) = one_affiliation(people, value) {
+                    people.affiliation(a, vec![key]);
+                }
+            }
+        }
+        data => {
+            // Several lines, or one for everybody.
+            let lines = text::split(&data.inlines(), &|_| false, true);
+            super::page::affiliation_lines(people, lines);
+        }
+    }
+}
+
+/// Parts of an affiliation given one by one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Department,
+    Institution,
+    Address,
+    City,
+    Region,
+    Postcode,
+    Country,
+}
+
+fn field(key: &str) -> Option<Field> {
+    let key: String = key
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect();
+    Some(match key.as_str() {
+        "department" | "dept" | "departments" | "division" | "group" | "lab" | "laboratory"
+        | "faculty" | "fakultät" | "abteilung" | "département" | "departamento"
+        | "subdepartment" | "institut" | "unit" | "section" => Field::Department,
+        "institution" | "organization" | "organisation" | "org" | "name" | "university"
+        | "company" | "institute" | "affiliation" | "school" | "universität" | "université"
+        | "universidad" | "institución" | "organizations" | "employer" | "full" | "text"
+        | "body" | "value" | "inst" => Field::Institution,
+        "address" | "addr" | "street" | "streetaddress" | "adresse" | "addressline"
+        | "dirección" => Field::Address,
+        "city" | "town" | "location" | "place" | "stadt" | "ville" | "ciudad" | "ort" => {
+            Field::City
+        }
+        "region" | "state" | "province" | "stateprovince" => Field::Region,
+        "postcode" | "zip" | "zipcode" | "postalcode" | "plz" => Field::Postcode,
+        "country" | "land" | "pays" | "país" | "nation" => Field::Country,
+        _ => return None,
+    })
+}
+
+/// Reads one affiliation, whatever its shape.
+fn one_affiliation(people: &mut People, data: Data) -> Option<Affiliation> {
+    let _ = &people;
+    match data {
+        Data::Map(fields) => {
+            let mut out = Affiliation::default();
+            let mut spare = Vec::new();
+            for (key, value) in fields {
+                if value.is_empty() || matches!(value, Data::Bool(_)) {
+                    continue;
+                }
+                let text = value.plain();
+                let add = |slot: &mut Option<String>| match slot {
+                    Some(old) => old.push_str(&format!(", {text}")),
+                    None => *slot = Some(text.clone()),
+                };
+                match field(&key) {
+                    Some(Field::Department) => add(&mut out.department),
+                    Some(Field::Institution) if out.institution.is_empty() => {
+                        out.institution = text
+                    }
+                    Some(Field::Institution) => add(&mut out.department),
+                    Some(Field::Address) => add(&mut out.address),
+                    Some(Field::City) => add(&mut out.city),
+                    Some(Field::Region) => add(&mut out.region),
+                    Some(Field::Postcode) => add(&mut out.postcode),
+                    Some(Field::Country) => add(&mut out.country),
+                    None if text.contains('@') || text.starts_with("http") => {}
+                    None if text.chars().count() > 3 => spare.push(text),
+                    None => {}
+                }
+            }
+            if out.institution.is_empty() {
+                out.institution = match out.department.take() {
+                    Some(department) => department,
+                    None => spare.join(", "),
+                };
+            }
+            // Unit and house in one string.
+            if out.department.is_none() && out.institution.contains(", ") && has_place(&out) {
+                let split = words::affiliation(&out.institution);
+                if split.department.is_some() && !has_place(&split) {
+                    out.department = split.department;
+                    out.institution = split.institution;
+                }
+            }
+            tidy_place(&mut out);
+            (!people::describe(&out).is_empty()).then_some(out)
+        }
+        Data::List(parts) => {
+            let line = Data::List(parts).plain();
+            (!line.is_empty()).then(|| words::affiliation(&line))
+        }
+        data => {
+            let line = data.plain();
+            (!line.is_empty()).then(|| words::affiliation(&line))
+        }
+    }
+}
+
+fn has_place(a: &Affiliation) -> bool {
+    a.address.is_some() || a.city.is_some() || a.region.is_some() || a.country.is_some()
+}
+
+/// Takes `Oslo, Norway` in one field apart.
+fn tidy_place(a: &mut Affiliation) {
+    let line = match (&a.city, &a.address) {
+        (Some(city), _) => city.clone(),
+        (None, Some(address)) if a.country.is_none() => address.clone(),
+        _ => {
+            // A whole address may sit in the name.
+            if a.country.is_none() && a.department.is_none() && a.institution.contains(", ") {
+                *a = words::affiliation(&a.institution);
+            }
+            return;
+        }
+    };
+    if a.country.is_some() || a.region.is_some() || a.postcode.is_some() {
+        return;
+    }
+    let mut parts: Vec<&str> = line.split(", ").map(str::trim).collect();
+    let mut out = Affiliation::default();
+    if parts.len() < 2 && !parts.first().is_some_and(|p| words::is_country(p)) {
+        return;
+    }
+    if parts.last().is_some_and(|p| words::is_country(p)) {
+        out.country = parts.pop().map(str::to_string);
+    }
+    words::place(&parts, &mut out);
+    if a.city.is_some() {
+        if let Some(more) = out.address.take() {
+            a.address = Some(match a.address.take() {
+                Some(old) => format!("{old}, {more}"),
+                None => more,
+            });
+        }
+    } else {
+        a.address = out.address;
+    }
+    a.city = out.city;
+    a.region = out.region;
+    a.country = out.country;
+}
+
+/// All authors, whatever shape the list has.
+fn crowd(people: &mut People, data: Data) {
+    match data {
+        Data::Map(fields) => {
+            if fields.iter().any(|(key, _)| is_name_key(key)) {
+                person(people, fields);
+                return;
+            }
+            // Keyed by name, or by an id that stands for a record.
+            for (key, value) in fields {
+                match value {
+                    Data::Map(mut fields) => {
+                        if !fields.iter().any(|(k, _)| is_name_key(k)) {
+                            fields.insert(0, ("name".into(), Data::text(&key)));
+                        }
+                        person(people, fields);
+                    }
+                    Data::None | Data::Bool(_) => {
+                        person(people, vec![("name".into(), Data::text(&key))])
+                    }
+                    value if value.plain().contains('@') && !matches!(value, Data::List(_)) => {
+                        person(
+                            people,
+                            vec![("name".into(), Data::text(&key)), ("email".into(), value)],
+                        )
+                    }
+                    value => person(
+                        people,
+                        vec![
+                            ("name".into(), Data::text(&key)),
+                            ("affiliation".into(), value),
+                        ],
+                    ),
+                }
+            }
+        }
+        Data::List(items) => {
+            // `("Jane Doe", "Univ. of X", "jane@x.org")` for a single author.
+            if items.len() > 1
+                && items.iter().all(|i| matches!(i, Data::Text(_)))
+                && items[1..].iter().any(|i| {
+                    let text = i.plain();
+                    text.contains('@') || words::is_place(&text)
+                })
+                && words::is_name(&items[0].plain())
+            {
+                record(people, items);
+                return;
+            }
+            for item in items {
+                match item {
+                    Data::Map(fields) => {
+                        if fields.iter().any(|(key, _)| is_name_key(key)) {
+                            person(people, fields);
+                        } else {
+                            crowd(people, Data::Map(fields));
+                        }
+                    }
+                    Data::List(parts) => {
+                        let nested = parts.iter().all(|p| {
+                            matches!(p, Data::Map(_) | Data::List(_)) || words::is_name(&p.plain())
+                        });
+                        if nested && !parts.is_empty() {
+                            crowd(people, Data::List(parts));
+                        } else {
+                            record(people, parts);
+                        }
+                    }
+                    Data::Text(line) => names(people, &line),
+                    _ => {}
+                }
+            }
+        }
+        Data::Text(line) => names(people, &line),
+        _ => {}
+    }
+}
+
+/// Authors written as text.
+fn names(people: &mut People, line: &Inlines) {
+    // Lines below the names may give affiliations and addresses.
+    let lines = text::split(line, &|_| false, true);
+    let mut found = Vec::new();
+    for line in lines {
+        let plain = squeeze(&plain(&line));
+        if plain.is_empty() {
+            continue;
+        }
+        if !found.is_empty() && (words::is_place(&plain) || plain.contains('@')) {
+            let (mails, rest) = words::emails(&plain);
+            let from = people.persons.len();
+            people.persons.append(&mut found);
+            people.mails(mails, None);
+            let rest = squeeze(&rest);
+            if !rest.is_empty() {
+                let a = people.affiliation(words::affiliation(&rest), Vec::new());
+                for person in &mut people.persons[from..] {
+                    person.author.affiliations.push(a);
+                }
+            }
+        } else {
+            found.extend(people::persons(&line));
+        }
+    }
+    people.persons.append(&mut found);
+}
+
+/// A tuple: name first, then affiliation, address or marks in any order.
+fn record(people: &mut People, parts: Vec<Data>) {
+    let mut fields = Vec::new();
+    for (i, part) in parts.into_iter().enumerate() {
+        let text = part.plain();
+        let key = if i == 0 {
+            "name"
+        } else if text.contains('@') {
+            "email"
+        } else if words::orcid(&text).is_some() {
+            "orcid"
+        } else if matches!(part, Data::Bool(_)) {
+            "corresponding"
+        } else {
+            "affiliation"
+        };
+        fields.push((key.to_string(), part));
+    }
+    person(people, fields);
+}
+
+fn is_name_key(key: &str) -> bool {
+    matches!(
+        key.to_lowercase().replace(['-', '_', ' '], "").as_str(),
+        "name"
+            | "fullname"
+            | "author"
+            | "nom"
+            | "nombre"
+            | "names"
+            | "first"
+            | "last"
+            | "given"
+            | "family"
+            | "firstname"
+            | "lastname"
+            | "givenname"
+            | "familyname"
+            | "surname"
+            | "givennames"
+            | "vorname"
+            | "nachname"
+            | "prénom"
+            | "prenom"
+            | "forename"
+            | "literal"
+    )
+}
+
+fn person(people: &mut People, fields: Vec<(String, Data)>) {
+    let mut who = Person::default();
+    let (mut whole, mut given, mut family) = (Vec::new(), String::new(), String::new());
+    let mut parts = Vec::new();
+    let mut places = Vec::new();
+    for (key, value) in fields {
+        let flat = key.to_lowercase().replace(['-', '_', ' '], "");
+        if value.is_empty() {
+            continue;
+        }
+        match flat.as_str() {
+            "first" | "given" | "firstname" | "givenname" | "givennames" | "vorname" | "prénom"
+            | "prenom" | "forename"
+                if !matches!(value, Data::Bool(_)) =>
+            {
+                given = value.plain();
+                continue;
+            }
+            "last" | "family" | "lastname" | "familyname" | "surname" | "nachname" => {
+                family = value.plain();
+                continue;
+            }
+            // `name: (given: …, family: …)`.
+            _ if is_name_key(&flat) && !matches!(value, Data::Bool(_)) => {
+                match value {
+                    Data::Map(inner) => {
+                        for (key, value) in inner {
+                            match key.to_lowercase().as_str() {
+                                "last" | "family" | "surname" => family = value.plain(),
+                                _ => given = squeeze(&format!("{given} {}", value.plain())),
+                            }
+                        }
+                    }
+                    value => whole = value.inlines(),
+                }
+                continue;
+            }
+            _ => {}
+        }
+        match words::role(&key) {
+            Some(Role::Email) => {
+                let text = value.plain();
+                let (found, _) = words::emails(&text);
+                who.author.email = found.into_iter().next().or(Some(text));
+            }
+            Some(Role::Orcid) => {
+                let text = value.plain();
+                who.author.orcid = words::orcid(&text).or(Some(text));
+            }
+            Some(Role::Url) => {
+                let url = match &value {
+                    Data::Text(t) => t.iter().find_map(|i| match i {
+                        Inline::Link { url, .. } => Some(url.clone()),
+                        _ => None,
+                    }),
+                    _ => None,
+                };
+                who.author.url = url.or_else(|| Some(value.plain()));
+            }
+            Some(Role::Corresponding) => {
+                who.author.corresponding = !matches!(value, Data::Bool(false));
+                let (found, _) = words::emails(&value.plain());
+                if who.author.email.is_none() {
+                    who.author.email = found.into_iter().next();
+                }
+            }
+            Some(Role::Equal) => {
+                who.author.equal_contribution = !matches!(value, Data::Bool(false))
+            }
+            Some(Role::Note | Role::Thanks) if !matches!(value, Data::Bool(_) | Data::Num(_)) => {
+                who.author.note = Some(value.inlines());
+            }
+            Some(Role::Affiliations) => places.push((key, value)),
+            _ if matches!(
+                flat.as_str(),
+                "degree"
+                    | "degrees"
+                    | "credentials"
+                    | "qualification"
+                    | "qualifications"
+                    | "suffix"
+            ) =>
+            {
+                let suffix = value.inlines();
+                match &mut who.author.note {
+                    Some(note) => {
+                        note.push(Inline::Text(", ".into()));
+                        note.extend(suffix);
+                    }
+                    slot => *slot = Some(suffix),
+                }
+            }
+            _ if field(&key).is_some() => parts.push((key, value)),
+            // `at: "a,b"`, `ref: 1`: any name will do for a known key.
+            _ if is_known(people, &value) => places.push((key, value)),
+            _ if matches!(flat.as_str(), "marks" | "mark" | "symbol" | "symbols") => {
+                who.marks.extend(people::marks_of(&value.plain()));
+            }
+            // Elsevier: the first author with `id: "a"` tells the address.
+            Some(_) | None
+                if matches!(flat.as_str(), "id" | "key" | "ref" | "group")
+                    && value.plain().chars().count() <= 3 =>
+            {
+                who.marks.push(value.plain());
+            }
+            _ => {}
+        }
+    }
+    // The name may carry marks or a footnote of its own.
+    let named = if whole.is_empty() {
+        vec![Inline::Text(squeeze(&format!("{given} {family}")))]
+    } else {
+        whole
+    };
+    let whole = squeeze(&text::plain_no_marks(&named));
+    let mut found = people::persons(&named);
+    if found.len() == 1 {
+        let one = found.remove(0);
+        who.author.name = one.author.name;
+        who.marks.extend(one.marks);
+        who.author.note = who.author.note.or(one.author.note);
+        who.author.email = who.author.email.or(one.author.email);
+        who.author.orcid = who.author.orcid.or(one.author.orcid);
+        who.author.url = who.author.url.or(one.author.url);
+    } else {
+        who.author.name = whole;
+    }
+    if who.author.name.is_empty() {
+        return;
+    }
+
+    // `department`, `organization`, `location` side by side make one address.
+    if !parts.is_empty() {
+        let simple = |d: &Data| matches!(d, Data::Text(_));
+        for (key, value) in std::mem::take(&mut places) {
+            if simple(&value) && people.find(&value.plain()).is_none() {
+                parts.push((key, value));
+            } else {
+                places.push((key, value));
+            }
+        }
+        // `address: "Department of X, University of Y"` is all there is.
+        let line = Data::Map(parts.clone()).plain();
+        let affiliation = if parts.len() == 1 {
+            Some(words::affiliation(&line))
+        } else {
+            one_affiliation(people, Data::Map(parts))
+        };
+        if let Some(a) = affiliation {
+            let a = people.affiliation(a, Vec::new());
+            who.author.affiliations.push(a);
+        }
+    }
+    for (_, value) in places {
+        for a in resolve(people, value, &mut who) {
+            if !who.author.affiliations.contains(&a) {
+                who.author.affiliations.push(a);
+            }
+        }
+    }
+    people.persons.push(who);
+}
+
+/// Whether a value holds nothing but keys of the affiliation table.
+fn is_known(people: &People, data: &Data) -> bool {
+    match data {
+        Data::Num(n) => people.find(&n.to_string()).is_some(),
+        Data::Text(_) => {
+            let line = data.plain();
+            let mut marks = line
+                .split([',', ';', ' '])
+                .filter(|m| !m.is_empty())
+                .peekable();
+            marks.peek().is_some() && marks.all(|m| people.find(m).is_some())
+        }
+        Data::List(items) => !items.is_empty() && items.iter().all(|i| is_known(people, i)),
+        _ => false,
+    }
+}
+
+/// The affiliations that an author's entry means: numbers, keys, text or
+/// whole records.
+fn resolve(people: &mut People, data: Data, who: &mut Person) -> Vec<usize> {
+    match data {
+        Data::None | Data::Bool(_) | Data::Date(_) => Vec::new(),
+        Data::Num(n) => {
+            let known = people.find(&n.to_string());
+            known.into_iter().collect()
+        }
+        Data::Map(fields) => {
+            let mails: Vec<String> = fields
+                .iter()
+                .filter(|(key, _)| words::role(key) == Some(Role::Email))
+                .flat_map(|(_, value)| words::emails(&value.plain()).0)
+                .collect();
+            // A group address of the institute belongs to its members.
+            if who.author.email.is_none() {
+                let mut one = People {
+                    persons: vec![who.clone()],
+                    ..Default::default()
+                };
+                let single = mails.len() == 1;
+                let left = one.mails(mails, None);
+                if left.is_empty() || !single {
+                    who.author.email = one.persons.remove(0).author.email;
+                }
+            }
+            one_affiliation(people, Data::Map(fields))
+                .map(|a| people.affiliation(a, Vec::new()))
+                .into_iter()
+                .collect()
+        }
+        Data::List(items) => {
+            let known = |people: &People, d: &Data| {
+                matches!(d, Data::Num(_) | Data::Map(_) | Data::List(_))
+                    || people.find(&d.plain()).is_some()
+            };
+            let texts = items.iter().filter(|d| !known(people, d)).count();
+            // Several organisations, or the lines of one address?
+            let lines: Vec<String> = items.iter().map(Data::plain).collect();
+            let several = texts < 2
+                || lines.iter().all(|l| words::is_place(l))
+                    && !(words::is_unit_only(&lines[0]) && !words::is_unit_only(&lines[1]));
+            if several {
+                items
+                    .into_iter()
+                    .flat_map(|item| resolve(people, item, who))
+                    .collect()
+            } else {
+                one_affiliation(people, Data::List(items))
+                    .map(|a| people.affiliation(a, Vec::new()))
+                    .into_iter()
+                    .collect()
+            }
+        }
+        Data::Text(body) => {
+            let line = squeeze(&plain(&body));
+            if let Some(i) = people.find(&line) {
+                return vec![i];
+            }
+            // `1,2` or `inst1, inst2`.
+            let marks: Vec<String> = line
+                .split([',', ';', ' '])
+                .map(str::trim)
+                .filter(|m| !m.is_empty())
+                .map(str::to_string)
+                .collect();
+            let known: Vec<usize> = marks.iter().filter_map(|m| people.find(m)).collect();
+            if known.len() == marks.len() {
+                return known;
+            }
+            if marks
+                .iter()
+                .all(|m| people.find(m).is_some() || people::is_symbol(m))
+            {
+                who.marks
+                    .extend(marks.into_iter().filter(|m| people::is_symbol(m)));
+                return known;
+            }
+            let (mails, rest) = words::emails(&line);
+            if who.author.email.is_none() {
+                who.author.email = mails.into_iter().next();
+            }
+            if squeeze(&rest).is_empty() || line.chars().all(|c| c.is_ascii_digit()) {
+                return Vec::new();
+            }
+            // Lines of one address.
+            let joined = text::split(&body, &|_| false, true)
+                .iter()
+                .map(|l| squeeze(&plain(l)).trim_end_matches(',').to_string())
+                .filter(|l| !l.is_empty())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let (_, rest) = words::emails(&joined);
+            vec![people.affiliation(words::affiliation(&rest), Vec::new())]
+        }
+    }
+}
+
+/// Reads what the notes behind the names say.
+pub fn notes(people: &mut People) {
+    for i in 0..people.persons.len() {
+        for mark in people.persons[i].marks.clone() {
+            if mark == "✉" {
+                people.persons[i].author.corresponding = true;
+            }
+        }
+        let mut found = Vec::new();
+        people::read_note(&mut people.persons[i], &mut found);
+        for (affiliation, _) in found {
+            let a = people.affiliation(affiliation, Vec::new());
+            people.persons[i].author.affiliations.push(a);
+        }
+    }
+}
+
+/// `corresponding-author: "Jane Doe"`, `"jane@x.org"` or a record.
+fn correspondence(people: &mut People, data: Data, open: &mut Vec<String>) {
+    if data.is_empty() {
+        return;
+    }
+    let line = data.plain();
+    let folded = text::fold(&line);
+    let (mails, _) = words::emails(&line);
+    let mut hit = false;
+    for person in &mut people.persons {
+        let named = folded.contains(&text::fold(&person.author.name));
+        let mailed = person
+            .author
+            .email
+            .as_ref()
+            .is_some_and(|m| mails.contains(m));
+        if named || mailed {
+            person.author.corresponding = true;
+            hit = true;
+            if named && person.author.email.is_none() {
+                person.author.email = mails.first().cloned();
+            }
+        }
+    }
+    if !hit {
+        open.extend(people.mails(mails, None));
+        if open.is_empty() {
+            if let Some(person) = people.persons.iter_mut().find(|p| {
+                p.author
+                    .email
+                    .as_ref()
+                    .is_some_and(|m| line.contains(m.as_str()))
+            }) {
+                person.author.corresponding = true;
+            }
+        }
+    }
+}

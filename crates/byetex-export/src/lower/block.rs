@@ -15,9 +15,10 @@ use typst::model::{
 };
 use typst::routines::Pair;
 use typst::text::{RawElem, SpaceElem};
-use typst::visualize::{ImageElem, LineElem};
+use typst::visualize::{ImageElem, LineElem, RectElem};
 use typst_html::HtmlElem;
 
+use super::front::{BOX_CLOSE, BOX_OPEN};
 use super::{end_of, label_name, started, Ctx};
 use crate::engine::{BODY_END, BODY_START};
 use crate::ir::{self, Block};
@@ -54,6 +55,8 @@ pub fn split_document(
 fn flatten(blocks: Vec<Block>, stage: &mut usize, parts: &mut Parts) {
     for block in blocks {
         if is_marker(&block, BODY_START) {
+            // With several show rules in a row, the last one is the innermost.
+            parts.before.append(&mut parts.body);
             *stage = 1;
             continue;
         }
@@ -61,15 +64,34 @@ fn flatten(blocks: Vec<Block>, stage: &mut usize, parts: &mut Parts) {
             *stage = 2;
             continue;
         }
-        if contains_marker(&block) {
-            match block {
-                Block::Align(_, inner) | Block::Boxed(inner) => {
-                    flatten(inner, stage, parts);
-                    continue;
-                }
-                _ => {}
+        let block = match block {
+            Block::Align(_, inner) | Block::Boxed(inner) if inner.iter().any(has_marker) => {
+                flatten(inner, stage, parts);
+                continue;
             }
-        }
+            // Text that starts on the marker's own line.
+            Block::Par(body) if body.iter().any(is_marker_inline) => {
+                let mut line = Vec::new();
+                let mut pieces = Vec::new();
+                for inline in body {
+                    if is_marker_inline(&inline) {
+                        pieces.push(std::mem::take(&mut line));
+                        pieces.push(vec![inline]);
+                    } else {
+                        line.push(inline);
+                    }
+                }
+                pieces.push(line);
+                let blocks = pieces
+                    .into_iter()
+                    .filter(|p| !p.is_empty())
+                    .map(Block::Par)
+                    .collect();
+                flatten(blocks, stage, parts);
+                continue;
+            }
+            block => block,
+        };
         match stage {
             0 => parts.before.push(block),
             1 => parts.body.push(block),
@@ -83,12 +105,25 @@ fn is_marker(block: &Block, name: &str) -> bool {
         if matches!(body.as_slice(), [ir::Inline::Anchor(label)] if label == name))
 }
 
-fn contains_marker(block: &Block) -> bool {
+fn is_marker_inline(inline: &ir::Inline) -> bool {
+    matches!(inline, ir::Inline::Anchor(name) if name == BODY_START || name == BODY_END)
+}
+
+fn has_marker(block: &Block) -> bool {
     match block {
-        Block::Align(_, inner) | Block::Boxed(inner) => inner
-            .iter()
-            .any(|b| is_marker(b, BODY_START) || is_marker(b, BODY_END) || contains_marker(b)),
+        Block::Align(_, inner) | Block::Boxed(inner) => inner.iter().any(has_marker),
+        Block::Par(body) => body.iter().any(is_marker_inline),
         _ => false,
+    }
+}
+
+/// The name of a body marker, if this is one.
+pub fn marker(elem: &Content) -> Option<String> {
+    match &elem.to_packed::<MetadataElem>()?.value {
+        typst::foundations::Value::Str(s) if s.as_str() == BODY_START || s.as_str() == BODY_END => {
+            Some(s.to_string())
+        }
+        _ => None,
     }
 }
 
@@ -105,14 +140,23 @@ pub fn blocks(
         if let Some(tag) = child.to_packed::<TagElem>() {
             ctx.tag(&tag.tag);
             if let Some(elem) = started(child) {
-                if let Some(meta) = elem.to_packed::<MetadataElem>() {
-                    if let typst::foundations::Value::Str(s) = &meta.value {
-                        if s.as_str() == BODY_START || s.as_str() == BODY_END {
-                            out.push(Block::Par(vec![ir::Inline::Anchor(s.to_string())]));
-                        }
-                    }
+                if let Some(name) = marker(elem) {
+                    out.push(Block::Par(vec![ir::Inline::Anchor(name)]));
                 } else if is_semantic(elem) {
                     match elem.location().and_then(|loc| end_of(pairs, i + 1, loc)) {
+                        Some(end) if elem.is::<EquationElem>() => {
+                            super::math::block(
+                                ctx,
+                                elem,
+                                &pairs[i + 1..end],
+                                styles,
+                                locator,
+                                &mut out,
+                            )?;
+                            // Its end tag is next.
+                            i = end;
+                            continue;
+                        }
                         Some(end) => {
                             // Lower the element itself; keep the tags inside.
                             block(ctx, elem, styles, locator, &mut out)?;
@@ -170,6 +214,7 @@ pub fn block(
             ctx.in_appendix = true;
             out.push(Block::AppendixStart);
         }
+        ctx.watch.heading(&body);
         out.push(Block::Heading {
             level,
             body,
@@ -210,8 +255,7 @@ pub fn block(
             out.push(Block::Graphic(graphic));
         }
     } else if let Some(elem) = child.to_packed::<BibliographyElem>() {
-        let title = super::bib::bibliography(ctx, elem, styles, locator)?;
-        out.push(Block::Bibliography { title });
+        out.extend(super::bib::bibliography(ctx, elem, styles, locator)?);
     } else if let Some(elem) = child.to_packed::<RawElem>() {
         if elem.block.get(styles) {
             out.push(Block::Code {
@@ -280,6 +324,10 @@ pub fn block(
         out.push(Block::Terms(items));
     } else if let Some(elem) = child.to_packed::<BlockElem>() {
         match elem.body.get_ref(styles) {
+            // Our own wrapping; realizing it again would wrap it again.
+            Some(BlockBody::Content(body)) if body.is::<QuoteElem>() => {
+                block(ctx, body, styles, locator, out)?;
+            }
             Some(BlockBody::Content(body)) => {
                 let framed = elem.fill.get_ref(styles).is_some()
                     || elem
@@ -290,8 +338,14 @@ pub fn block(
                 let inner = ctx.blocks(body, locator, styles)?;
                 if framed && !inner.is_empty() {
                     out.push(Block::Boxed(inner));
-                } else {
+                } else if elem.inset.get_cloned(styles).unwrap_or_default() == Default::default()
+                    && elem.width.get(styles).is_auto()
+                {
                     out.extend(inner);
+                } else {
+                    ctx.watch.mark(out, BOX_OPEN);
+                    out.extend(inner);
+                    ctx.watch.mark(out, BOX_CLOSE);
                 }
             }
             Some(_) => draw(ctx, child, styles, locator, out)?,
@@ -313,7 +367,19 @@ pub fn block(
             out.push(Block::Align(align, inner));
         }
     } else if let Some(elem) = child.to_packed::<PadElem>() {
+        ctx.watch.mark(out, BOX_OPEN);
         out.extend(ctx.blocks(&elem.body, locator, styles)?);
+        ctx.watch.mark(out, BOX_CLOSE);
+    } else if let Some(body) = child
+        .to_packed::<RectElem>()
+        .filter(|r| r.height.get(styles).is_auto())
+        .and_then(|r| r.body.get_ref(styles).as_ref())
+    {
+        // A frame around text, not a drawing.
+        let inner = ctx.blocks(body, locator, styles)?;
+        if !inner.is_empty() {
+            out.push(Block::Boxed(inner));
+        }
     } else if let Some(elem) = child.to_packed::<ColumnsElem>() {
         out.extend(ctx.blocks(&elem.body, locator, styles)?);
     } else if let Some(elem) = child.to_packed::<MoveElem>() {

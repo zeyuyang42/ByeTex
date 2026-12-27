@@ -166,7 +166,8 @@ impl Writer<'_> {
             let part = match inline {
                 Inline::Break => " ".to_string(),
                 Inline::Math(math) if self.known.hyperref => {
-                    format!("\\texorpdfstring{{${math}$}}{{{}}}", tex::plain_math(math))
+                    let math = self.math(math);
+                    format!("\\texorpdfstring{{${math}$}}{{{}}}", tex::plain_math(&math))
                 }
                 Inline::Footnote { .. } => {
                     notes = true;
@@ -266,6 +267,7 @@ impl Writer<'_> {
                 ));
             }
             Inline::Math(math) => {
+                let math = self.math(math);
                 if !math.trim().is_empty() {
                     // `$$` would open a display.
                     if out.ends_with('$') && !out.ends_with("\\$") {

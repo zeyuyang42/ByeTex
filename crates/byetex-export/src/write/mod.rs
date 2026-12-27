@@ -3,6 +3,7 @@
 mod block;
 mod float;
 mod inline;
+mod math;
 mod preamble;
 mod table;
 
@@ -43,6 +44,7 @@ pub struct Writer<'a> {
     /// sentence, e.g. the inside of `\emph`.
     before: Option<String>,
     known: Known,
+    equation_numbers: math::Numbering,
 }
 
 /// What a first pass over the paper found out, for decisions that depend on
@@ -112,12 +114,14 @@ impl<'a> Writer<'a> {
             targets: HashSet::new(),
             before: None,
             known,
+            equation_numbers: Default::default(),
         }
     }
 
     /// The whole `.tex` file.
     fn document(&mut self) -> String {
         let paper = self.paper;
+        self.number_equations();
         let front = (self.journal.front)(self);
         let body = self.blocks(&paper.body);
         let has_bib = paper

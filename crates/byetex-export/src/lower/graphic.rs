@@ -128,7 +128,7 @@ pub fn glyphs(
     styles: StyleChain,
 ) -> SourceResult<Option<ir::Glyphs>> {
     // Every string of the paper shows up in its debug text.
-    let mut text = format!("{front:?}{body:?}");
+    let mut text = format!("{front:?}{body:?}{:?}", ctx.math_parts);
     for bib in &ctx.bib {
         text.push_str(&bib.text);
     }

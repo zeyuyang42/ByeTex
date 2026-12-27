@@ -6,8 +6,8 @@ use typst::foundations::{Content, NativeElement, Selector, Smart, StyleChain, Va
 use typst::introspection::{QueryIntrospection, SplitLocator};
 use typst::math::EquationElem;
 use typst::model::{
-    BibliographyElem, CitationForm, CiteElem, CiteGroup, Destination, FigureElem, FootnoteElem,
-    HeadingElem, LinkElem, LinkTarget, RefElem, RefForm, Supplement,
+    BibliographyElem, CitationForm, CiteElem, CiteGroup, Destination, FigureElem, FigureKind,
+    FootnoteElem, HeadingElem, LinkElem, LinkTarget, RefElem, RefForm, Supplement,
 };
 
 use super::{label_name, Ctx};
@@ -75,7 +75,7 @@ pub fn reference(
             }
             Some(_) => {}
             // It prints no number at all, e.g. the title of the section.
-            None if !shown.text.trim().is_empty() => {
+            None if shown.text.chars().any(char::is_alphabetic) => {
                 let body = match shown.body {
                     // The rule links by itself.
                     body if matches!(body.as_slice(), [Inline::Jump { .. }]) => body,
@@ -144,6 +144,15 @@ pub fn is_jump_target(ctx: &mut Ctx, label: typst::foundations::Label) -> bool {
         .is_some_and(|jumps| jumps.contains(&label_name(label)))
 }
 
+/// Packages that number the rows of an equation set an empty figure next to
+/// each, which carries the label.
+fn numbers_a_row(figure: &Packed<FigureElem>) -> bool {
+    matches!(
+        figure.kind.get_ref(StyleChain::default()),
+        Smart::Custom(FigureKind::Elem(elem)) if *elem == EquationElem::ELEM
+    )
+}
+
 /// What kind of thing a label sits on.
 fn classify(_: &Ctx, target: &Content) -> RefTarget {
     if let Some(heading) = target.to_packed::<HeadingElem>() {
@@ -161,9 +170,14 @@ fn classify(_: &Ctx, target: &Content) -> RefTarget {
         } else {
             RefTarget::Heading { level }
         }
-    } else if target.is::<EquationElem>() {
+    } else if target.is::<EquationElem>()
+        || target.to_packed::<FigureElem>().is_some_and(numbers_a_row)
+    {
         RefTarget::Equation
-    } else if let Some(figure) = target.to_packed::<FigureElem>() {
+    } else if let Some(figure) = target
+        .to_packed::<FigureElem>()
+        .filter(|f| !numbers_a_row(f))
+    {
         match super::figure::role(figure) {
             super::figure::Role::Theorem(kind) => RefTarget::Theorem(kind),
             super::figure::Role::Algorithm => RefTarget::Algorithm,
