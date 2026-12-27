@@ -414,9 +414,10 @@ impl Writer<'_> {
                 // row.
                 let tall = ["\\dfrac", "\\displaystyle", "matrix}"];
                 if !wraps && tall.iter().any(|t| body.contains(t)) {
-                    body = format!(
-                        "\\raisebox{{0pt}}[\\dimexpr\\height+3pt][\\dimexpr\\depth+3pt]{{{body}}}"
+                    self.define(
+                        "\\newcommand{\\roomy}[1]{\\raisebox{0pt}[\\dimexpr\\height+3pt][\\dimexpr\\depth+3pt]{#1}}",
                     );
+                    body = format!("\\roomy{{{body}}}");
                 }
                 if let Some(fill) = cell.fill.filter(|_| fill.is_none()) {
                     self.need("xcolor");

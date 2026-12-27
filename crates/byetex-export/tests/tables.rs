@@ -363,7 +363,10 @@ fn tall_formulas_in_rows_keep_their_distance() {
          [$ (d + e) / f $], [$x_1$])");
     has(
         &out,
-        &["\\raisebox{0pt}[\\dimexpr\\height+3pt][\\dimexpr\\depth+3pt]{$\\displaystyle \\frac{a + b}{c}$} & text"],
+        &[
+            "\\roomy{$\\displaystyle \\frac{a + b}{c}$} & text",
+            "\\newcommand{\\roomy}",
+        ],
     );
-    assert_eq!(out.tex.matches("\\raisebox").count(), 2, "{}", out.tex);
+    assert_eq!(out.tex.matches("\\roomy{$").count(), 2, "{}", out.tex);
 }

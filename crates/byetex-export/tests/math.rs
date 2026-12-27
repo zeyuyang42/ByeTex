@@ -317,7 +317,7 @@ fn everywhere_in_a_paper() {
     for needle in [
         "\\section*{On $x^2$}",
         "\\item first\n\\begin{equation*}\na = 1\n\\end{equation*}\n\\end{enumerate}",
-        "$x$ & $\\displaystyle \\frac{a}{b}$",
+        "$x$ & \\roomy{$\\displaystyle \\frac{a}{b}$}",
         "Of $\\alpha$ and $\\displaystyle \\beta$",
         "\\footnote{See $y$.}",
         "\\textbf{Bold $\\boldsymbol{z}$}",
