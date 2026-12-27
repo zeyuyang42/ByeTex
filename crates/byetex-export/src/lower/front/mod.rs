@@ -431,7 +431,9 @@ pub fn resolve(
         let told = words::is_permission(&squeeze(&plain(line)));
         if told {
             let lines = text::split(line, &|_| false, true);
-            front.asides.extend(lines.iter().map(|l| squeeze(&plain(l))));
+            front
+                .asides
+                .extend(lines.iter().map(|l| squeeze(&plain(l))));
         }
         !told
     });
@@ -857,11 +859,17 @@ fn lost(front: &mut ir::Front, items: &[Item], kept: &[Block], body: &[String]) 
         }
         // `* Correspondence: a@b.org; Tel.: +1-555-0100`
         let digits = |t: &str| t.chars().filter(char::is_ascii_digit).collect::<String>();
-        let calls = line.split([';', ',']).map(str::trim).filter(|p| words::is_phone(p));
+        let calls = line
+            .split([';', ','])
+            .map(str::trim)
+            .filter(|p| words::is_phone(p));
         let calls: Vec<String> = calls.map(str::to_string).collect();
         for call in &calls {
             let number = digits(call);
-            if !front_texts(&seen).iter().any(|t| digits(&t.concat()).contains(&number)) {
+            if !front_texts(&seen)
+                .iter()
+                .any(|t| digits(&t.concat()).contains(&number))
+            {
                 aside(front, call.trim_end_matches('.'));
             }
         }
@@ -869,7 +877,9 @@ fn lost(front: &mut ir::Front, items: &[Item], kept: &[Block], body: &[String]) 
         let inlines = item.line().map(|l| l.body.clone()).unwrap_or_default();
         let bare = squeeze(&text::plain_no_marks(&inlines));
         let from = words::lead_prefix(&bare).map(|(_, at)| at);
-        let from = from.or(words::head_prefix(&bare).map(|(_, at)| at)).unwrap_or(0);
+        let from = from
+            .or(words::head_prefix(&bare).map(|(_, at)| at))
+            .unwrap_or(0);
         let words: Vec<String> = tokens(bare.get(from..).unwrap_or(&bare));
         let unmarked = |w: &str| {
             let sign = |c: char| !c.is_alphabetic() || ('Ⓐ'..='ⓩ').contains(&c);

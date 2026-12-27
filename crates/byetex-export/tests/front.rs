@@ -1550,7 +1550,10 @@ fn authors_and_addresses_beside_the_title() {
     let p = one("#grid(columns: (4.5cm, 1fr), gutter: 6mm, [#text(8pt)[*Authors*\\ Ann Bee#super[1]\\ Cid Dee#super[2]\\\n#v(2mm)\n\
          *Affiliations*\\ #super[1] North University, Leeds, UK\\ #super[2] South Museum, Lyon, France\\\n#v(2mm)\n\
          *Corresponding author*\\ Cid Dee\\ cid\\@south.org]],\n[#text(19pt)[*Why Shirts Button on Different Sides*]\n\n*Abstract*\\ Something short is shown here.])\n\n= One\nText.");
-    assert_eq!(words(&p.front.title), "Why Shirts Button on Different Sides");
+    assert_eq!(
+        words(&p.front.title),
+        "Why Shirts Button on Different Sides"
+    );
     assert_eq!(homes(&p, 0), ["North University, Leeds, UK"]);
     assert_eq!(homes(&p, 1), ["South Museum, Lyon, France"]);
     assert!(p.front.authors[1].corresponding);
@@ -1571,10 +1574,17 @@ fn notes_by_initials_under_a_bold_summary() {
          *Shoppers smile at cashiers. We filmed 1,900 shoppers in eight shops. At self-checkout they smiled a quarter as often as elsewhere.*\n\n\
          #text(7pt)[#super[1]A.B. and C.D. contributed equally to this work.\\ #super[2]To whom correspondence may be addressed. Email: cid\\@inst.org.]\n\n\
          Shops are changing.\n\n= Results\nText.");
-    assert_eq!(homes(&p, 0), ["Department of Psychology, Harbour University"]);
+    assert_eq!(
+        homes(&p, 0),
+        ["Department of Psychology, Harbour University"]
+    );
     assert!(p.front.authors[0].equal_contribution && p.front.authors[1].equal_contribution);
     assert_eq!(p.front.authors[1].email.as_deref(), Some("cid@inst.org"));
-    assert!(format!("{:?}", p.body).contains("Shops are changing"), "{:?}", p.front.asides);
+    assert!(
+        format!("{:?}", p.body).contains("Shops are changing"),
+        "{:?}",
+        p.front.asides
+    );
 }
 
 #[test]
@@ -1582,8 +1592,16 @@ fn what_nobody_owns_is_told() {
     let p = one("#align(center)[#text(16pt)[*A Fine Title*]\n\nAnn Bee#super[1], Cid Dee#super[2]\n\n\
          #super[1] North University, Oslo\\ #super[2] South College, Lyon]\n\nQuux Institute of Blargh, Frobtown and more\n\n\
          #super[\\*] Correspondence: ann\\@north.org; Tel.: +1-555-0100\n\n*Abstract.* Short.\n\n= One\nText.");
-    assert!(p.front.asides.iter().any(|a| a.contains("Quux")), "{:?}", p.front.asides);
-    assert!(p.front.asides.iter().any(|a| a.contains("555-0100")), "{:?}", p.front.asides);
+    assert!(
+        p.front.asides.iter().any(|a| a.contains("Quux")),
+        "{:?}",
+        p.front.asides
+    );
+    assert!(
+        p.front.asides.iter().any(|a| a.contains("555-0100")),
+        "{:?}",
+        p.front.asides
+    );
     assert!(!p.front.asides.iter().any(|a| a.contains("Ann Bee")));
 }
 

@@ -815,7 +815,8 @@ pub fn is_permission(text: &str) -> bool {
     let line = words.iter().take(9).cloned().collect::<Vec<_>>().join(" ");
     line.starts_with("permission to make digital or hard copies")
         || line.starts_with("permission to copy")
-        || words.len() <= 25 && text.trim_start().starts_with('©')
+        || words.len() <= 25
+            && text.trim_start().starts_with('©')
             && (line.contains("copyright held by") || text.contains("reserved"))
 }
 
@@ -1170,7 +1171,14 @@ pub fn history(line: &str) -> Option<(String, Vec<HistoryDate>)> {
         }
         // `Поступила в редакцию`, `Published online`
         let more = [
-            "в", "редакцию", "к", "печати", "после", "online", "tarihi", "tarih",
+            "в",
+            "редакцию",
+            "к",
+            "печати",
+            "после",
+            "online",
+            "tarihi",
+            "tarih",
         ];
         if let Some(step) = found.last_mut().filter(|s| s.date.is_empty()) {
             if more.contains(&bare.as_str()) {
@@ -1370,7 +1378,9 @@ pub fn sentences(text: &str) -> Vec<&str> {
         let initials = letters > 0
             && letters <= 3
             && (letters == 1 || word.contains('.'))
-            && word.chars().all(|c| c.is_uppercase() || matches!(c, '.' | '-'));
+            && word
+                .chars()
+                .all(|c| c.is_uppercase() || matches!(c, '.' | '-'));
         if !initials {
             out.push(&text[from..at]);
             from = at + 2;

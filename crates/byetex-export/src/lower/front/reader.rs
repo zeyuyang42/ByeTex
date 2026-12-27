@@ -277,7 +277,10 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
     while start > 1
         && looks[start - 1].ordinary
         && !looks[start - 1].old
-        && matches!(tags[start - 1], Tag::Label | Tag::Note | Tag::Place | Tag::Names)
+        && matches!(
+            tags[start - 1],
+            Tag::Label | Tag::Note | Tag::Place | Tag::Names
+        )
         && tags[..start - 1].contains(&Tag::Abstract)
     {
         start -= 1;
@@ -341,13 +344,6 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
     }
 
     let above = titles_above(items, &mut tags, start);
-    if std::env::var_os("BYETEX_LOOK").is_some() { for l in &looks { eprintln!("{}", format!("{l:?}").split(", ").filter(|p| !p.ends_with("false") && !p.ends_with("None")).collect::<Vec<_>>().join(", ")); } } // DEBUG
-    if std::env::var_os("BYETEX_TAGS").is_some() { // DEBUG
-        for (i, item) in items.iter().enumerate() { // DEBUG
-            let l = item.line(); // DEBUG
-            eprintln!("{i:3} {:9} {:4.1} {}{}{} par{} cell{:?} box{:?} {}", format!("{:?}", tags[i]), l.map_or(0.0, |l| l.size), if l.is_some_and(|l| l.bold) {"B"} else {"-"}, if item.centered {"C"} else {"-"}, if item.set_off {"S"} else {"-"}, item.par, item.cell, item.boxes, match &item.what { What::Block(b) => format!("[{}] {}", format!("{b:?}").chars().take(18).collect::<String>(), text::block_text(b)), _ => format!("h{:?} {}", l.and_then(|l| l.heading), item.text()) }.chars().take(150).collect::<String>().replace('\n', "/")); // DEBUG
-        } // DEBUG
-    } // DEBUG
     let mut other_title = Inlines::new();
     let title: Vec<usize> = first_run(&tags, items, Tag::Title);
     if joined(items, &title)
@@ -911,9 +907,10 @@ fn crowd(
         }
         if looks[at].head.is_some_and(|(_, bare)| bare) {
             // `* Corresponding author` and nothing else.
-            let carried = looks[at].mark.as_ref().is_some_and(|m| {
-                people.persons.iter().any(|p| p.marks.contains(m))
-            });
+            let carried = looks[at]
+                .mark
+                .as_ref()
+                .is_some_and(|m| people.persons.iter().any(|p| p.marks.contains(m)));
             if carried && words::says_corresponding(&looks[at].text) {
                 for (mark, part) in page::marked_parts(&line.body.clone()) {
                     page::marked(&mut people, mark, part, &mut mails);

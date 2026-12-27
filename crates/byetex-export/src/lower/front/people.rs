@@ -981,7 +981,9 @@ fn cut_text(text: &str, out: &mut Vec<Piece>) {
     // `Kenta YAMAMOTO　　Aoi SASAKI`
     let latin = kept.contains(|c: char| c.is_ascii_alphabetic());
     let kept = match latin || kept.contains("\u{3000}\u{3000}") {
-        true => kept.replace("\u{3000}\u{3000}", &GAP.to_string()).replace('\u{3000}', &GAP.to_string()),
+        true => kept
+            .replace("\u{3000}\u{3000}", &GAP.to_string())
+            .replace('\u{3000}', &GAP.to_string()),
         false => kept,
     };
     // Set apart by commas, semicolons, dots, gaps or the word `and`.
@@ -1071,7 +1073,14 @@ pub fn read_note(person: &mut Person, people_affiliations: &mut Vec<(Affiliation
     let rest = match words::orcid(&rest) {
         Some(id) if person.author.orcid.is_none() => {
             let mut left = rest.replace(&id, "");
-            for word in ["https://orcid.org/", "orcid.org/", "ORCID iD", "ORCID", "ORCiD", "Orcid"] {
+            for word in [
+                "https://orcid.org/",
+                "orcid.org/",
+                "ORCID iD",
+                "ORCID",
+                "ORCiD",
+                "Orcid",
+            ] {
                 left = left.replace(word, "");
             }
             person.author.orcid = Some(id);

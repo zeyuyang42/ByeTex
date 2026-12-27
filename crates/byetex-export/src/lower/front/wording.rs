@@ -89,7 +89,10 @@ fn corresponding(front: &Front, line: &str) -> Option<String> {
 /// The whole sentence, because it may name what was equal.
 fn equal(line: &str) -> Option<String> {
     let line = page::leading_mark(line).1;
-    let sentence = words::sentences(&line).into_iter().find(|s| words::says_equal(s))?.trim();
+    let sentence = words::sentences(&line)
+        .into_iter()
+        .find(|s| words::says_equal(s))?
+        .trim();
     let sentence = sentence.trim_start_matches(|c: char| !c.is_alphanumeric());
     let short = sentence.split_whitespace().count() <= 20;
     short.then(|| match sentence.ends_with(['.', '!']) {

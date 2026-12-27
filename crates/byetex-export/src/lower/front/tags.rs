@@ -232,7 +232,9 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 line.is_some() && words::is_talk(&i.text()) && tokens(&i.text()).len() >= 20
             };
             let below = |i: &Item| {
-                let line = i.line().filter(|l| !l.bold && lead(l).is_none() && l.size > usual * 0.95);
+                let line = i
+                    .line()
+                    .filter(|l| !l.bold && lead(l).is_none() && l.size > usual * 0.95);
                 i.from_body && line.is_some() && words::is_talk(&i.text())
             };
             let begins = below(item) && items[..at].iter().any(bold);
