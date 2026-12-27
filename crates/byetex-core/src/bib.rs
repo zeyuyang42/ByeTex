@@ -118,6 +118,8 @@ pub fn preprocess_bib_with_seen(
             // Already collected; preserve content so Typst sees a valid (if
             // unused) @string block — but normalised to brace delimiters.
             braced(&mut out);
+        } else if entry_type == "preamble" && body.contains('#') {
+            // Only for LaTeX, and Typst's parser stops at the joined strings.
         } else if entry_type == "preamble" || entry_type == "comment" {
             // Pass through (brace-normalised).
             braced(&mut out);
@@ -848,5 +850,13 @@ mod tests {
         let src = "% this is a comment\n@preamble{ \"\\newcommand{\\foo}{bar}\" }\n@article{x, year=2024}\n";
         let out = preprocess_bib(src);
         assert!(out.contains("@preamble"), "preamble dropped: {}", out);
+    }
+
+    #[test]
+    fn a_preamble_of_joined_strings_goes() {
+        let bib = "@PREAMBLE{\n \"\\providecommand{\\noopsort}[1]{}\"\n # \"%\"\n}\n@book{a, title={T}}";
+        let out = preprocess_bib(bib);
+        assert!(!out.to_lowercase().contains("preamble"), "{out}");
+        assert!(out.contains("@book{a"), "{out}");
     }
 }

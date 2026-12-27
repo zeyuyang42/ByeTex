@@ -227,6 +227,22 @@ pub(in crate::emit) fn should_split_math_word(s: &str) -> bool {
     true
 }
 
+/// What follows the first letters of a word in math, `12xy3`: letters there are
+/// variables of their own, too.
+pub(in crate::emit) fn split_math_tail(tail: &str) -> String {
+    let mut out = String::with_capacity(tail.len());
+    let mut before = ' ';
+    for c in tail.chars() {
+        let fuses = before.is_ascii_alphabetic() && c.is_ascii_alphanumeric();
+        if fuses {
+            out.push(' ');
+        }
+        out.push(c);
+        before = c;
+    }
+    out
+}
+
 /// LaTeX math operators that Typst does NOT provide as built-in upright
 /// identifiers (sin/cos/… exist; these don't), so a bare `cov` parses as an
 /// unknown variable. Emitted via `op("…")` (upright, like `\operatorname`).

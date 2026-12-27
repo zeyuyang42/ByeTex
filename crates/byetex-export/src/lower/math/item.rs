@@ -228,6 +228,7 @@ pub enum Raw {
     },
     Break,
     Align,
+    Mark(super::walk::Mark),
     /// A label on this row, as row-numbering packages write them.
     Label(String),
     /// Something invisible, e.g. `metadata`.
@@ -579,7 +580,7 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                 space = false;
                 tight = true;
             }
-            Raw::Break | Raw::Align | Raw::Label(_) | Raw::Marker => {}
+            Raw::Break | Raw::Align | Raw::Label(_) | Raw::Marker | Raw::Mark(_) => {}
             Raw::Skip { em, weak } => {
                 if weak {
                     // TeX leaves the same thin gap here by itself.

@@ -184,6 +184,12 @@ impl<'a> Emitter<'a> {
             let rest = self.src[switch_end..content_end].to_string();
             let rendered = self.render_in_sub_emitter(&rest, false, false);
             let rendered = rendered.trim();
+            // Cells are escaped afterwards, so markup has to be a function there.
+            let wrap = match wrap.0 {
+                "*" if self.in_table_cell => ("#strong[", "]"),
+                "_" if self.in_table_cell => ("#emph[", "]"),
+                _ => wrap,
+            };
             if !rendered.is_empty() {
                 self.out.push_str(wrap.0);
                 self.out.push_str(rendered);

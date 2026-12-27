@@ -140,6 +140,7 @@ impl<'a> Emitter<'a> {
             // a real key — its placeholder `[cite: missing key `*`]` left a lone
             // `*` (an unclosed bold marker, corpus 2605.30843). Drop the wildcard;
             // any real `\nocite` keys still register via `#cite(form: none)`.
+            self.cites_all |= keys.iter().any(|k| k == "*");
             keys.retain(|k| k != "*");
         }
         if keys.is_empty() {
@@ -804,6 +805,10 @@ impl<'a> Emitter<'a> {
         // 71 corpus papers. `\chapter` usage is the robust book signal the
         // emitter already relies on elsewhere.
         let title = self.bibliography_title();
+        let path_arg = match self.for_export && self.cites_all {
+            true => format!("{path_arg}, full: true"),
+            false => path_arg,
+        };
         match (mapped, title) {
             (Some(s), Some(t)) => {
                 let _ = write!(
@@ -887,7 +892,9 @@ pub(in crate::emit) fn extract_citation_keys(node: Node<'_>, src: &str) -> Vec<S
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
         if child.kind() == "curly_group_text_list" {
-            let inner = src[child.start_byte() + 1..child.end_byte() - 1].to_string();
+            let inner = src
+                .get(child.start_byte() + 1..child.end_byte() - 1)
+                .unwrap_or_default();
             for k in inner.split(',') {
                 let t = k.trim();
                 if !t.is_empty() {
@@ -911,7 +918,7 @@ fn normalize_cite_command(command: &str) -> &str {
 fn brack_inner(node: Node<'_>, field: &str, src: &str) -> Option<String> {
     let g = node.child_by_field_name(field)?;
     // `brack_group` spans the `[` … `]`; take the inner slice.
-    let inner = &src[g.start_byte() + 1..g.end_byte() - 1];
+    let inner = src.get(g.start_byte() + 1..g.end_byte() - 1).unwrap_or_default();
     Some(normalize_supplement_spacing(&inner.replace('~', " ")))
 }
 

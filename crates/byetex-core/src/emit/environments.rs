@@ -44,6 +44,12 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
+        if self.for_export {
+            let around = self.sub_equations.replace(0);
+            let end = self.emit_environment_body(env);
+            self.sub_equations = around;
+            return end;
+        }
         self.emit_environment_body(env)
     }
 
@@ -820,7 +826,7 @@ impl<'a> Emitter<'a> {
         self.ensure_paragraph_break();
         // `#h(1fr)` pushes the open-square tombstone to the right margin of the
         // final proof line.
-        let _ = write!(self.out, "*{}.* {} #h(1fr) $square$", title, inner.trim());
+        let _ = write!(self.out, "*{}.* {} #h(1fr) $square$\n\n", title, inner.trim());
         env.end_byte()
     }
 

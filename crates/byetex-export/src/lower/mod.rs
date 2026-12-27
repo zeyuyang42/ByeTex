@@ -182,6 +182,7 @@ pub fn document(
         lang,
         warnings: std::mem::take(&mut ctx.warnings),
         math_parts: std::mem::take(&mut ctx.math_parts),
+        own: None,
     };
     Ok((paper, ctx.nodes))
 }
