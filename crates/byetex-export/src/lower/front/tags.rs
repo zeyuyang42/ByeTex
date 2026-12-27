@@ -366,7 +366,10 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
     romanised(items, &mut looks);
     below_word(items, &mut looks);
     // `Ann Bee (North College), Cid Dee (Huttenet)` may be long.
-    for look in looks.iter_mut().filter(|l| l.byline && l.count >= 45) {
+    for look in looks
+        .iter_mut()
+        .filter(|l| l.byline && (l.prose || l.count >= 45))
+    {
         if people::bracketed(&look.text).is_some() {
             look.prose = false;
             look.plain = 0;

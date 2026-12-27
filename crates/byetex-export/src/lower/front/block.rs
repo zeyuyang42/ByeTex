@@ -351,7 +351,9 @@ fn lines_of(items: &[Item], looks: &[Look], tags: &[Tag]) -> Vec<usize> {
         )
     });
     let end = end.unwrap_or(tags.len());
-    let title = tags[..end]
+    // What is tagged so among the authors is none.
+    let first = tags[..end].iter().position(|t| *t == Tag::Names);
+    let title = tags[..first.unwrap_or(end)]
         .iter()
         .rposition(|t| matches!(t, Tag::Title | Tag::Subtitle));
     let from = title.map_or(0, |t| t + 1);
@@ -369,7 +371,7 @@ fn lines_of(items: &[Item], looks: &[Look], tags: &[Tag]) -> Vec<usize> {
                 && !(look.text.trim_end().ends_with('.') && look.count > 5)
                 && !look.text.contains(": ")
                 && tags[from..at].contains(&Tag::Names)
-                && (at + 1..end).any(|o| sure(o) && items[o].par <= items[at].par + 1);
+                && (at + 1..end).any(|o| sure(o) && items[o].par <= items[at].par + 3);
             let last = at > from
                 && look.count <= 8
                 && tags[at - 1] == Tag::Names
@@ -636,6 +638,10 @@ fn cost(sheet: &Sheet, heads: &[bool]) -> f64 {
         let more = pieces.get(pair[1] + 1).is_some_and(|p| p.inside);
         if below && (a.who.len() > 1 || a.inside) && b.who.len() == 1 && !more {
             out += 0.8;
+        }
+        // `Ann Bee` and below her `Red Kite, Oslo`
+        if below && more && !a.inside && a.who.len() == 1 && !heads[pair[1] + 1] {
+            out += 0.6;
         }
     }
     out -= sheet.openers(heads);

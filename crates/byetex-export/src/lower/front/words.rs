@@ -1543,7 +1543,9 @@ pub fn sentences(text: &str) -> Vec<&str> {
             "ul", "al", "pl", "os", "str", "av", "dr", "prof", "st", "dept", "univ", "inst", "no",
             "nr", "tel", "vol", "bldg", "c", "ing", "bd", "sr", "ул", "пр", "д", "г",
         ];
-        let short = SHORT.contains(&word.to_lowercase().as_str());
+        let word = word.to_lowercase();
+        // `Hafenstr. 12`
+        let short = SHORT.contains(&word.as_str()) || word.ends_with("str");
         if !initials && !short {
             out.push(&text[from..at]);
             from = at + 2;
@@ -2327,6 +2329,9 @@ pub fn is_post(text: &str) -> bool {
     {
         return true;
     }
+    if is_independent(text) && !text.contains(' ') {
+        return false;
+    }
     let post = |w: Option<&String>| w.is_some_and(|w| POSTS.contains(&w.as_str()));
     let inside = words.iter().any(|w| POSTS.contains(&w.as_str())) && text.contains(" of ");
     words.len() <= 12 && (post(words.first()) || post(words.last()) || inside)
@@ -2995,6 +3000,40 @@ pub fn language(text: &str) -> Option<&'static str> {
     }
 }
 
+/// `Independent, Porto`, `Self-employed`, `Independent scholar`: what stands
+/// where others have their institution.
+pub fn is_independent(text: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "independent",
+        "self-employed",
+        "unabhängig",
+        "selbständig",
+        "selbstständig",
+        "independiente",
+        "indépendant",
+        "indépendante",
+    ];
+    let first = text
+        .split(',')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+    let mut words = first.split_whitespace();
+    let one = words.next().is_some_and(|w| WORDS.contains(&w));
+    let rest: Vec<&str> = words.collect();
+    let role = [
+        "scholar",
+        "researcher",
+        "scientist",
+        "forscher",
+        "forscherin",
+    ];
+    let role = |w: &&str| role.contains(w);
+    one && text.starts_with(char::is_uppercase)
+        && (rest.is_empty() || rest.len() == 1 && rest.iter().all(role))
+}
+
 /// Whether some text names an organisation.
 pub fn is_place(text: &str) -> bool {
     const HAN: &[&str] = &[
@@ -3019,6 +3058,9 @@ pub fn is_place(text: &str) -> bool {
     let office = ["課", "部", "科", "局", "センター", "과", "센터"];
     let end = text.trim().rsplit([' ', '　']).next().unwrap_or_default();
     if text.trim() != end && text.chars().count() <= 24 && office.iter().any(|w| end.ends_with(w)) {
+        return true;
+    }
+    if is_independent(text) {
         return true;
     }
     let words = tokens(text);
@@ -3053,7 +3095,10 @@ pub fn is_place(text: &str) -> bool {
         .filter(|t| !t.starts_with("centered"))
         .any(|t| {
             PLACES.iter().any(|p| {
-                if p.chars().count() <= 4 {
+                if *p == "khoa" {
+                    // `Bui Van Khoa` is a person.
+                    words[0] == *p
+                } else if p.chars().count() <= 4 {
                     t == p
                 } else {
                     t.starts_with(p)
@@ -3501,7 +3546,7 @@ pub fn is_firm(text: &str) -> bool {
         w.contains('.')
             && matches!(
                 &*form,
-                "srl" | "sa" | "bv" | "nv" | "sl" | "spa" | "ev" | "co"
+                "srl" | "sa" | "kk" | "bv" | "nv" | "sl" | "spa" | "ev" | "co"
             )
     };
     let short = text.trim().rsplit_once(' ').is_some_and(|(_, w)| form(w));
