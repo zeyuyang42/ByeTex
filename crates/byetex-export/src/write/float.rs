@@ -175,6 +175,16 @@ impl Writer<'_> {
             caption = caption.replacen("\\caption{", &format!("\\{command}{{{env}}}{{"), 1);
         }
         let above = env == "table" && self.journal.caption_above_table;
+        // The defaults of LaTeX are made for captions below.
+        let tight = matches!(
+            self.journal.class,
+            "article" | "elsarticle" | "spie" | "ltugboat" | "philosophersimprint"
+        );
+        if above && tight && !caption.is_empty() && !self.in_box {
+            self.define(
+                "\\setlength{\\belowcaptionskip}{6pt} % keeps captions off the tables under them",
+            );
+        }
         let (first, second) = if above {
             (caption, body)
         } else {

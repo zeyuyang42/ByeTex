@@ -963,3 +963,13 @@ fn a_prompt_in_a_box_keeps_its_frame() {
     );
     has(&out, &["\\fbox{\\parbox", "\\textbf{System:} You are"]);
 }
+
+#[test]
+fn captions_keep_clear_of_the_table_under_them() {
+    let table = "#figure(table(columns: 2)[a][b], caption: [T.])";
+    has(
+        &run_for(table, "elsevier"),
+        &["\\setlength{\\belowcaptionskip}{6pt}"],
+    );
+    lacks(&run_for(table, "ieee"), &["belowcaptionskip"]);
+}
