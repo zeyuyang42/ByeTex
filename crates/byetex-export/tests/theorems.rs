@@ -229,3 +229,10 @@ fn names_that_latex_uses_itself() {
     );
     has(&out, &["\\newtheorem{ruleenv}{Rule}", "\\begin{ruleenv}"]);
 }
+
+#[test]
+fn a_sign_that_latex_lacks_ends_a_proof() {
+    let out = run("#block[_Proof._ Trivial. #h(1fr) $ballot$]");
+    has(&out, &["\\begin{proof}\nTrivial.\n\\end{proof}"]);
+    lacks(&out, &["\\includegraphics"]);
+}
