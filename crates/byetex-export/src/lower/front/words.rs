@@ -878,7 +878,9 @@ pub fn says_thanks(text: &str) -> bool {
 /// `plain-summary`, `lay_abstract`: not the abstract, but one more text.
 pub fn is_plain_summary(name: &str) -> bool {
     let words = tokens(&name.replace(['-', '_'], " "));
-    words.iter().any(|w| ["plain", "lay", "popular", "graphical"].contains(&w.as_str()))
+    words
+        .iter()
+        .any(|w| ["plain", "lay", "popular", "graphical"].contains(&w.as_str()))
 }
 
 /// Recognises a run-in heading, given without its closing mark.
@@ -999,11 +1001,18 @@ pub const FILLER: &[&str] = &[
 pub fn says_corresponding(text: &str) -> bool {
     let text = text.to_lowercase();
     [
-        "correspond", "korrespond", "to whom", "contact author", "通信作者", "通讯作者",
-        "通訊作者", "責任著者", "교신저자",
+        "correspond",
+        "korrespond",
+        "to whom",
+        "contact author",
+        "通信作者",
+        "通讯作者",
+        "通訊作者",
+        "責任著者",
+        "교신저자",
     ]
-        .iter()
-        .any(|w| text.contains(w))
+    .iter()
+    .any(|w| text.contains(w))
 }
 
 pub const STAGES: &[(&str, Stage)] = &[
@@ -1097,9 +1106,16 @@ pub fn history(line: &str) -> Option<(String, Vec<HistoryDate>)> {
     }
     // `Received 3 May; in original form 8 April`: what came first is the last.
     let lower = spaced.to_lowercase();
-    if let Some(at) = lower.find("in original form").filter(|_| lower.len() == spaced.len()) {
+    if let Some(at) = lower
+        .find("in original form")
+        .filter(|_| lower.len() == spaced.len())
+    {
         let end = at + "in original form".len();
-        spaced = format!("{} Received {}", spaced[..at].replacen("Received", "Revised", 1), &spaced[end..]);
+        spaced = format!(
+            "{} Received {}",
+            spaced[..at].replacen("Received", "Revised", 1),
+            &spaced[end..]
+        );
     }
     for word in spaced.split_whitespace() {
         let bare = word.trim_matches(|c: char| !c.is_alphanumeric());
@@ -1134,7 +1150,8 @@ pub fn history(line: &str) -> Option<(String, Vec<HistoryDate>)> {
         }
         // `on 3 June`, `am 3. Juni`
         let small = [
-            "on", "am", "le", "el", "il", "em", "and", "und", "et", "y", "fecha", "de", "data", "date",
+            "on", "am", "le", "el", "il", "em", "and", "und", "et", "y", "fecha", "de", "data",
+            "date",
         ];
         // `Fecha de recepción: 3 de marzo de 2025`
         let inside = bare == "de" && found.last().is_some_and(|s| !s.date.is_empty());
@@ -1159,7 +1176,10 @@ pub fn history(line: &str) -> Option<(String, Vec<HistoryDate>)> {
     let marks = |c: char| c.is_whitespace() || ":;,.()[]/·|–—-".contains(c);
     for step in &mut found {
         let date = step.date.trim_matches(marks);
-        let date = date.strip_suffix(" г").or(date.strip_suffix(" de")).unwrap_or(date);
+        let date = date
+            .strip_suffix(" г")
+            .or(date.strip_suffix(" de"))
+            .unwrap_or(date);
         step.date = date.trim_matches(marks).to_string();
     }
     let all = !found.is_empty() && found.iter().all(|s| date(&s.date).is_some());
@@ -1264,30 +1284,45 @@ fn is_issue(line: &str) -> bool {
     let year = |w: &String| w.len() == 4 && (w.starts_with("19") || w.starts_with("20"));
     let words = tokens(line);
     // `v. 11, n. 3, set./dez. 2025`
-    const PARTS: &[&str] = &["v", "vol", "volume", "n", "nr", "no", "núm", "num", "issue", "iss", "jg", "heft", "tome", "nº", "т", "№"];
+    const PARTS: &[&str] = &[
+        "v", "vol", "volume", "n", "nr", "no", "núm", "num", "issue", "iss", "jg", "heft", "tome",
+        "nº", "т", "№",
+    ];
     let digits = |w: &String| w.len() <= 4 && w.parse::<u32>().is_ok();
-    let parts = words.windows(2).filter(|w| PARTS.contains(&w[0].as_str()) && digits(&w[1]));
+    let parts = words
+        .windows(2)
+        .filter(|w| PARTS.contains(&w[0].as_str()) && digits(&w[1]));
     if parts.count() > 1 && words.len() <= 16 {
         return true;
     }
     // `nr 44 (2025), s. 5–12`
-    let pages = line.split(|c: char| c.is_whitespace() || c == ',').any(|w| {
-        w.trim_end_matches('.').split_once(['–', '-']).is_some_and(|(a, b)| {
-            let digits = |s: &str| !s.is_empty() && s.len() < 6 && s.chars().all(|c| c.is_ascii_digit());
-            digits(a) && digits(b)
-        })
-    });
+    let pages = line
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .any(|w| {
+            w.trim_end_matches('.')
+                .split_once(['–', '-'])
+                .is_some_and(|(a, b)| {
+                    let digits = |s: &str| {
+                        !s.is_empty() && s.len() < 6 && s.chars().all(|c| c.is_ascii_digit())
+                    };
+                    digits(a) && digits(b)
+                })
+        });
     let bracket = line.split(['(', ')']).skip(1).step_by(2);
-    let dated = bracket.clone().any(|t| t.len() == 4 && t.chars().all(|c| c.is_ascii_digit()));
+    let dated = bracket
+        .clone()
+        .any(|t| t.len() == 4 && t.chars().all(|c| c.is_ascii_digit()));
     if pages && dated && words.len() <= 16 && !line.contains(':') {
         return true;
     }
     let numbered = line.split_whitespace().any(|w| {
         let w = w.trim_end_matches([',', ':', '.', ';']);
-        w.strip_suffix(')').and_then(|w| w.split_once('(')).is_some_and(|(a, b)| {
-            let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
-            digits(a) && digits(b) && a.len() <= 3 && b.len() <= 3
-        })
+        w.strip_suffix(')')
+            .and_then(|w| w.split_once('('))
+            .is_some_and(|(a, b)| {
+                let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+                digits(a) && digits(b) && a.len() <= 3 && b.len() <= 3
+            })
     });
     numbered && words.len() <= 16 && words.iter().any(year)
 }
@@ -1300,9 +1335,17 @@ pub fn is_about_text(word: &str) -> bool {
 /// `ACM Reference Format:`, `How to cite`: how this very paper is cited.
 pub fn is_citation(line: &str) -> bool {
     let line = tokens(line).join(" ");
-    ["acm reference format", "acm citation format", "how to cite", "cite this", "to cite this", "recommended citation", "suggested citation"]
-        .iter()
-        .any(|w| line.starts_with(w))
+    [
+        "acm reference format",
+        "acm citation format",
+        "how to cite",
+        "cite this",
+        "to cite this",
+        "recommended citation",
+        "suggested citation",
+    ]
+    .iter()
+    .any(|w| line.starts_with(w))
 }
 
 /// `Received` and the like alone.
@@ -1338,21 +1381,43 @@ pub fn is_kind_of_text(line: &str) -> bool {
     let before = tokens(before).join(" ");
     // `DRAFT v0.3, not for circulation`
     let first = tokens(line).into_iter().next().unwrap_or_default();
-    let draft = ["draft", "entwurf", "borrador", "brouillon", "bozza", "черновик"];
+    let draft = [
+        "draft",
+        "entwurf",
+        "borrador",
+        "brouillon",
+        "bozza",
+        "черновик",
+    ];
     if draft.contains(&first.as_str()) && tokens(line).len() <= 10 {
         return true;
     }
     // `Digital Object Identifier 10.1109/…`; `Boletín de Ecología, 14(2), 2025`
     const YEARS: &[&str] = &[
-        "anno accademico", "academic year", "année universitaire", "année académique",
-        "curso académico", "studienjahr", "ano letivo", "учебный год", "a a 20",
+        "anno accademico",
+        "academic year",
+        "année universitaire",
+        "année académique",
+        "curso académico",
+        "studienjahr",
+        "ano letivo",
+        "учебный год",
+        "a a 20",
     ];
     let whole = tokens(line).join(" ");
-    const PEOPLE: &[&str] = &["communicated by ", "edited by ", "handled by ", "recommended by "];
+    const PEOPLE: &[&str] = &[
+        "communicated by ",
+        "edited by ",
+        "handled by ",
+        "recommended by ",
+    ];
     if words_start(&whole, PEOPLE) && tokens(line).len() <= 12 {
         return true;
     }
-    if words_start(&before, YEARS) || before.starts_with("digital object identifier") || is_issue(line) {
+    if words_start(&before, YEARS)
+        || before.starts_with("digital object identifier")
+        || is_issue(line)
+    {
         return true;
     }
     // `Matrikelnummer 1234567`
@@ -1471,7 +1536,9 @@ pub fn is_kind_of_text(line: &str) -> bool {
         || words.len() <= 30 && words.iter().any(asked) && words.iter().any(|w| w == "of")
         || words.len() <= 14
             && line.trim_start().starts_with('©')
-            && words.last().is_some_and(|w| w.len() == 4 && w.parse::<u32>().is_ok())
+            && words
+                .last()
+                .is_some_and(|w| w.len() == 4 && w.parse::<u32>().is_ok())
     {
         return true;
     }
@@ -1540,20 +1607,94 @@ const HEADS: &[(Head, &[&str])] = &[
     (
         Head::Names,
         &[
-            "author", "authors", "by", "autor", "autores", "autora", "autoras", "auteur",
-            "auteurs", "autoren", "autorin", "autorinnen", "verfasser", "autore", "autori",
-            "verfasserin", "verfasserinnen", "autor innen", "autor:innen", "autor*innen",
-            "verfasser*innen", "författare", "forfatter", "forfattere", "tekijä", "tekijät",
-            "yazar", "yazarlar", "autorzy", "autoři", "szerző", "szerzők", "autrice",
-            "autrices", "autrici", "автори", "συγγραφείς", "tác giả", "저자", "penulis",
-            "автор", "авторы", "выполнил", "выполнили", "作者", "著者", "name", "names",
-            "candidato", "candidata", "candidate", "laureando", "laureanda", "student", "studente",
-            "студент", "студентка", "étudiant", "étudiante", "submitted by the student",
-            "words by", "text by", "story by", "data by", "photos by", "illustrated by",
-            "research by", "reported by", "a paper by", "an essay by",
-            "written by", "prepared by", "vorgelegt von", "eingereicht von", "submitted by",
-            "presented by", "présenté par", "presentado por", "presentata da", "apresentado por", "von", "par", "por", "investigators", "study team",
-            "the authors", "about the authors", "research team",
+            "author",
+            "authors",
+            "by",
+            "autor",
+            "autores",
+            "autora",
+            "autoras",
+            "auteur",
+            "auteurs",
+            "autoren",
+            "autorin",
+            "autorinnen",
+            "verfasser",
+            "autore",
+            "autori",
+            "verfasserin",
+            "verfasserinnen",
+            "autor innen",
+            "autor:innen",
+            "autor*innen",
+            "verfasser*innen",
+            "författare",
+            "forfatter",
+            "forfattere",
+            "tekijä",
+            "tekijät",
+            "yazar",
+            "yazarlar",
+            "autorzy",
+            "autoři",
+            "szerző",
+            "szerzők",
+            "autrice",
+            "autrices",
+            "autrici",
+            "автори",
+            "συγγραφείς",
+            "tác giả",
+            "저자",
+            "penulis",
+            "автор",
+            "авторы",
+            "выполнил",
+            "выполнили",
+            "作者",
+            "著者",
+            "name",
+            "names",
+            "candidato",
+            "candidata",
+            "candidate",
+            "laureando",
+            "laureanda",
+            "student",
+            "studente",
+            "студент",
+            "студентка",
+            "étudiant",
+            "étudiante",
+            "submitted by the student",
+            "words by",
+            "text by",
+            "story by",
+            "data by",
+            "photos by",
+            "illustrated by",
+            "research by",
+            "reported by",
+            "a paper by",
+            "an essay by",
+            "written by",
+            "prepared by",
+            "vorgelegt von",
+            "eingereicht von",
+            "submitted by",
+            "presented by",
+            "présenté par",
+            "presentado por",
+            "presentata da",
+            "apresentado por",
+            "von",
+            "par",
+            "por",
+            "investigators",
+            "study team",
+            "the authors",
+            "about the authors",
+            "research team",
         ],
     ),
     (
@@ -1636,8 +1777,23 @@ const HEADS: &[(Head, &[&str])] = &[
     (
         Head::Date,
         &[
-            "date", "dates", "released", "release date", "date of issue", "issued", "datum",
-            "fecha", "дата", "päiväys", "日期", "日付", "status", "version", "revision", "published", "last updated",
+            "date",
+            "dates",
+            "released",
+            "release date",
+            "date of issue",
+            "issued",
+            "datum",
+            "fecha",
+            "дата",
+            "päiväys",
+            "日期",
+            "日付",
+            "status",
+            "version",
+            "revision",
+            "published",
+            "last updated",
         ],
     ),
 ];
@@ -1649,7 +1805,10 @@ pub fn head(text: &str) -> Option<Head> {
     }
     let text = squeeze(text).to_lowercase().replace(['\'', '’'], "");
     let text = text.trim_matches(|c: char| !c.is_alphanumeric());
-    let text = text.strip_suffix("(s)").or(text.strip_suffix("(s")).unwrap_or(text);
+    let text = text
+        .strip_suffix("(s)")
+        .or(text.strip_suffix("(s"))
+        .unwrap_or(text);
     HEADS
         .iter()
         .find(|(_, words)| words.contains(&text))
@@ -1664,9 +1823,22 @@ pub fn head_prefix(line: &str) -> Option<(Head, usize)> {
     // Words that say it only with a colon: `Data` is also a section.
     let weak = || {
         const PLACES: &[&str] = &[
-            "einrichtung", "institut", "institute", "department", "faculty", "university",
-            "hochschule", "universität", "institución", "instituição", "istituto",
-            "établissement", "instelling", "организация", "учреждение", "kurum",
+            "einrichtung",
+            "institut",
+            "institute",
+            "department",
+            "faculty",
+            "university",
+            "hochschule",
+            "universität",
+            "institución",
+            "instituição",
+            "istituto",
+            "établissement",
+            "instelling",
+            "организация",
+            "учреждение",
+            "kurum",
         ];
         let word = squeeze(word).to_lowercase();
         match word.trim_matches(|c: char| !c.is_alphanumeric()) {
@@ -1683,16 +1855,20 @@ const DEGREES: &[&str] = &[
     "jr", "sr", "ii", "iii", "iv", "phd", "drphil", "md", "msc", "bsc", "ma", "ms", "ba", "bs",
     "mph", "mphil", "dphil", "dsc", "scd", "pharmd", "dnp", "rn", "mba", "meng", "beng", "edd",
     "jd", "llm", "llb", "psyd", "mbbs", "mbchb", "mbbch", "frcp", "frcs", "dds", "dmd", "dvm",
-    "mres", "msw", "mha", "msn", "bsn", "np", "pt", "dpt", "facp", "facs", "faan", "habil",
-    "cpa", "pe", "ieee", "esq", "ret", "mstat", "mpp", "mpa", "mfa", "aprn", "fnp", "cand",
+    "mres", "msw", "mha", "msn", "bsn", "np", "pt", "dpt", "facp", "facs", "faan", "habil", "cpa",
+    "pe", "ieee", "esq", "ret", "mstat", "mpp", "mpa", "mfa", "aprn", "fnp", "cand",
 ];
 
 /// Whether all of this only qualifies the name before it.
 pub fn is_degree(text: &str) -> bool {
-    const MEMBERS: &[&str] = &["member", "fellow", "student", "senior", "life", "graduate", "ieee"];
+    const MEMBERS: &[&str] = &[
+        "member", "fellow", "student", "senior", "life", "graduate", "ieee",
+    ];
     let words = text.split_whitespace().map(|w| {
         let w = w.to_lowercase();
-        w.chars().filter(|c| c.is_alphanumeric()).collect::<String>()
+        w.chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect::<String>()
     });
     let words: Vec<String> = words.filter(|w| !w.is_empty()).collect();
     !words.is_empty()
@@ -1703,7 +1879,14 @@ pub fn is_degree(text: &str) -> bool {
 /// Whether some words are a grade in a society: `Senior Member, IEEE`.
 pub fn is_membership(text: &str) -> bool {
     const GRADES: &[&str] = &[
-        "member", "fellow", "student", "senior", "life", "graduate", "associate", "ieee",
+        "member",
+        "fellow",
+        "student",
+        "senior",
+        "life",
+        "graduate",
+        "associate",
+        "ieee",
     ];
     let words = tokens(text);
     words.iter().any(|w| w == "member" || w == "fellow")
@@ -1713,11 +1896,52 @@ pub fn is_membership(text: &str) -> bool {
 /// Takes the title in front of a name off: `Prof. Dr.-Ing. Eva Moll`.
 pub fn without_title(name: &str) -> &str {
     const TITLES: &[&str] = &[
-        "prof", "dr", "dring", "ing", "dipl", "diplphys", "diplmath", "diplinform", "diplchem",
-        "diplbiol", "diplpsych", "rer", "nat", "med", "phil", "habil", "mag", "univprof", "pd",
-        "privdoz", "oec", "pol", "iur", "theol", "sc", "techn", "mr", "mrs", "ms", "sir", "dame",
-        "dott", "dottssa", "profdr", "profdring", "drhabil", "hc", "assoc", "asst", "rev",
-        "docent", "inż", "hab", "mgr", "проф", "др",
+        "prof",
+        "dr",
+        "dring",
+        "ing",
+        "dipl",
+        "diplphys",
+        "diplmath",
+        "diplinform",
+        "diplchem",
+        "diplbiol",
+        "diplpsych",
+        "rer",
+        "nat",
+        "med",
+        "phil",
+        "habil",
+        "mag",
+        "univprof",
+        "pd",
+        "privdoz",
+        "oec",
+        "pol",
+        "iur",
+        "theol",
+        "sc",
+        "techn",
+        "mr",
+        "mrs",
+        "ms",
+        "sir",
+        "dame",
+        "dott",
+        "dottssa",
+        "profdr",
+        "profdring",
+        "drhabil",
+        "hc",
+        "assoc",
+        "asst",
+        "rev",
+        "docent",
+        "inż",
+        "hab",
+        "mgr",
+        "проф",
+        "др",
     ];
     let mut rest = name.trim_start();
     while let Some((first, more)) = rest.split_once(char::is_whitespace) {
@@ -1740,20 +1964,81 @@ pub fn without_title(name: &str) -> &str {
 /// Acoustics`, `Postdoctoral Fellow`.
 pub fn is_post(text: &str) -> bool {
     const POSTS: &[&str] = &[
-        "professor", "professorin", "profesor", "profesora", "professeur", "fellow", "lecturer",
-        "researcher", "student", "scientist", "engineer", "director", "curator", "keeper",
-        "reader", "candidate", "postdoc", "librarian", "manager", "head", "doctorant",
-        "doctorante", "doktorand", "doktorandin", "доцент", "профессор", "аспирант", "independent",
-        "analyst", "consultant", "assistant", "associate", "investigator", "investigators",
-        "statistician", "partner", "coordinator", "chair", "lead", "doutoranda", "doutorando",
-        "mestranda", "mestrando", "professora", "pesquisador", "pesquisadora", "docente",
-        "investigador", "investigadora", "becario", "becaria", "dottoranda", "dottorando",
-        "ricercatore", "ricercatrice", "chercheur", "chercheuse",
+        "professor",
+        "professorin",
+        "profesor",
+        "profesora",
+        "professeur",
+        "fellow",
+        "lecturer",
+        "researcher",
+        "student",
+        "scientist",
+        "engineer",
+        "director",
+        "curator",
+        "keeper",
+        "reader",
+        "candidate",
+        "postdoc",
+        "librarian",
+        "manager",
+        "head",
+        "doctorant",
+        "doctorante",
+        "doktorand",
+        "doktorandin",
+        "доцент",
+        "профессор",
+        "аспирант",
+        "independent",
+        "analyst",
+        "consultant",
+        "assistant",
+        "associate",
+        "investigator",
+        "investigators",
+        "statistician",
+        "partner",
+        "coordinator",
+        "chair",
+        "lead",
+        "doutoranda",
+        "doutorando",
+        "mestranda",
+        "mestrando",
+        "professora",
+        "pesquisador",
+        "pesquisadora",
+        "docente",
+        "investigador",
+        "investigadora",
+        "becario",
+        "becaria",
+        "dottoranda",
+        "dottorando",
+        "ricercatore",
+        "ricercatrice",
+        "chercheur",
+        "chercheuse",
     ];
     // `Doutor em Física (UFCY)`
     const GRADES: &[&str] = &[
-        "doutor", "doutora", "mestre", "mestra", "doctor", "doctora", "licenciado", "licenciada",
-        "graduado", "graduada", "bacharel", "especialista", "máster", "magíster", "ingeniero",
+        "doutor",
+        "doutora",
+        "mestre",
+        "mestra",
+        "doctor",
+        "doctora",
+        "licenciado",
+        "licenciada",
+        "graduado",
+        "graduada",
+        "bacharel",
+        "especialista",
+        "máster",
+        "magíster",
+        "ingeniero",
         "ingeniera",
     ];
     let words = tokens(text);
@@ -1772,8 +2057,19 @@ pub fn is_post(text: &str) -> bool {
 /// Whether a line gives a number to call or a room to knock at.
 pub fn is_phone(text: &str) -> bool {
     const WORDS: &[&str] = &[
-        "phone", "telephone", "tel", "fax", "mobile", "telefon", "teléfono", "téléphone",
-        "telefono", "tlf", "тел", "телефон", "room",
+        "phone",
+        "telephone",
+        "tel",
+        "fax",
+        "mobile",
+        "telefon",
+        "teléfono",
+        "téléphone",
+        "telefono",
+        "tlf",
+        "тел",
+        "телефон",
+        "room",
     ];
     let words = tokens(text);
     words.len() <= 20
@@ -1785,10 +2081,32 @@ pub fn is_phone(text: &str) -> bool {
 pub fn is_dedication(text: &str) -> bool {
     let lower = text.to_lowercase();
     let starts = [
-        "to the memory", "in memory of", "in memoriam", "dedicated to", "to my ", "to our ",
-        "für meine", "für unsere", "zum gedenken", "dem andenken", "gewidmet", "à la mémoire",
-        "à mon ", "à ma ", "à mes ", "dédié", "a la memoria", "a mi ", "a mis ", "dedicado",
-        "alla memoria", "памяти", "посвящается", "in honor of", "in honour of", "for my ",
+        "to the memory",
+        "in memory of",
+        "in memoriam",
+        "dedicated to",
+        "to my ",
+        "to our ",
+        "für meine",
+        "für unsere",
+        "zum gedenken",
+        "dem andenken",
+        "gewidmet",
+        "à la mémoire",
+        "à mon ",
+        "à ma ",
+        "à mes ",
+        "dédié",
+        "a la memoria",
+        "a mi ",
+        "a mis ",
+        "dedicado",
+        "alla memoria",
+        "памяти",
+        "посвящается",
+        "in honor of",
+        "in honour of",
+        "for my ",
     ];
     tokens(text).len() <= 30 && starts.iter().any(|s| lower.trim_start().starts_with(s))
 }
@@ -1796,17 +2114,50 @@ pub fn is_dedication(text: &str) -> bool {
 /// Whether a line is the street, the box or the town of an address.
 pub fn is_street(text: &str) -> bool {
     const WORDS: &[&str] = &[
-        "box", "postbus", "postfach", "bp", "apartado", "street", "road", "avenue", "ave",
-        "strasse", "straße", "str", "rue", "via", "calle", "ул", "просп", "проспект", "prospekt",
-        "campus", "drive", "lane", "boulevard", "blvd", "plaza", "place", "weg", "laan", "straat",
-        "gatan", "vej", "улица", "building", "quai", "allee",
+        "box",
+        "postbus",
+        "postfach",
+        "bp",
+        "apartado",
+        "street",
+        "road",
+        "avenue",
+        "ave",
+        "strasse",
+        "straße",
+        "str",
+        "rue",
+        "via",
+        "calle",
+        "ул",
+        "просп",
+        "проспект",
+        "prospekt",
+        "campus",
+        "drive",
+        "lane",
+        "boulevard",
+        "blvd",
+        "plaza",
+        "place",
+        "weg",
+        "laan",
+        "straat",
+        "gatan",
+        "vej",
+        "улица",
+        "building",
+        "quai",
+        "allee",
     ];
     let words = tokens(text);
     let number = |w: &String| {
         let digits = w.chars().filter(char::is_ascii_digit).count();
         digits >= 1 && w.chars().count() <= 8
     };
-    let street = words.iter().any(|w| WORDS.contains(&w.as_str()) || w.ends_with("straße"));
+    let street = words
+        .iter()
+        .any(|w| WORDS.contains(&w.as_str()) || w.ends_with("straße"));
     let code = words.iter().any(|w| {
         let digits = w.chars().filter(char::is_ascii_digit).count();
         (4..=6).contains(&digits) && digits == w.chars().count()
@@ -1822,12 +2173,15 @@ pub fn is_street(text: &str) -> bool {
 const PARTICLES: &[&str] = &[
     "de", "da", "do", "dos", "das", "di", "del", "della", "der", "den", "des", "du", "la", "le",
     "van", "von", "vom", "zu", "zur", "ten", "ter", "el", "al", "bin", "ibn", "ben", "af", "av",
-    "y", "e", "und", "st", "san", "op", "'t", "‘t", "’t", "ní", "ó", "zum", "d", "l", "al-", "dalla", "dello",
+    "y", "e", "und", "st", "san", "op", "'t", "‘t", "’t", "ní", "ó", "zum", "d", "l", "al-",
+    "dalla", "dello",
 ];
 
 /// Two sentences or more in which most words are small.
 pub fn is_talk(text: &str) -> bool {
-    let words = text.split_whitespace().filter_map(|w| w.chars().find(|c| c.is_alphabetic()));
+    let words = text
+        .split_whitespace()
+        .filter_map(|w| w.chars().find(|c| c.is_alphabetic()));
     let (small, large): (Vec<char>, Vec<char>) = words.partition(|c| c.is_lowercase());
     let ends = text.matches(['.', '?', '!']).count();
     let stop = text.trim_end().ends_with(['.', '?', '!']);
@@ -1837,8 +2191,20 @@ pub fn is_talk(text: &str) -> bool {
 /// `Dear Editor,` begins the text of a letter.
 pub fn is_salutation(text: &str) -> bool {
     const WORDS: &[&str] = &[
-        "dear", "sehr", "liebe", "lieber", "cher", "chère", "chers", "estimado", "estimada",
-        "gentile", "egregio", "prezado", "уважаемый", "уважаемая",
+        "dear",
+        "sehr",
+        "liebe",
+        "lieber",
+        "cher",
+        "chère",
+        "chers",
+        "estimado",
+        "estimada",
+        "gentile",
+        "egregio",
+        "prezado",
+        "уважаемый",
+        "уважаемая",
     ];
     let words = tokens(text);
     words.len() <= 8
@@ -1848,7 +2214,9 @@ pub fn is_salutation(text: &str) -> bool {
 
 /// Whether most words are small, as in a sentence and not in an address.
 pub fn is_plain_talk(text: &str) -> bool {
-    let words = text.split_whitespace().filter_map(|w| w.chars().find(|c| c.is_alphabetic()));
+    let words = text
+        .split_whitespace()
+        .filter_map(|w| w.chars().find(|c| c.is_alphabetic()));
     let (small, large): (Vec<char>, Vec<char>) = words.partition(|c| c.is_lowercase());
     small.len() > large.len() && !text.contains(", ")
 }
@@ -1860,7 +2228,9 @@ pub fn is_name(text: &str) -> bool {
     let text = match text.split_once(" (").or(text.split_once('（')) {
         Some((name, other)) if text.ends_with([')', '）']) => {
             let other = other.trim_end_matches([')', '）']);
-            if !other.chars().all(|c| c.is_alphabetic() || " .-'’\u{ad}".contains(c))
+            if !other
+                .chars()
+                .all(|c| c.is_alphabetic() || " .-'’\u{ad}".contains(c))
                 || is_place(other)
             {
                 return false;
@@ -1889,17 +2259,42 @@ pub fn is_name(text: &str) -> bool {
     }
     // `Revista Brasileira de Redes`
     const JOURNALS: &[&str] = &[
-        "revista", "journal", "annals", "zeitschrift", "bulletin", "boletín", "boletim", "revue",
-        "rivista", "zeszyty", "proceedings", "transactions", "archives", "anais", "acta",
-        "dergisi", "časopis", "tidsskrift", "tidskrift", "tijdschrift", "czasopismo", "вестник",
-        "журнал", "archiv", "magazine", "quarterly",
+        "revista",
+        "journal",
+        "annals",
+        "zeitschrift",
+        "bulletin",
+        "boletín",
+        "boletim",
+        "revue",
+        "rivista",
+        "zeszyty",
+        "proceedings",
+        "transactions",
+        "archives",
+        "anais",
+        "acta",
+        "dergisi",
+        "časopis",
+        "tidsskrift",
+        "tidskrift",
+        "tijdschrift",
+        "czasopismo",
+        "вестник",
+        "журнал",
+        "archiv",
+        "magazine",
+        "quarterly",
     ];
     let edge = |w: Option<&&str>| w.is_some_and(|w| JOURNALS.contains(&w.to_lowercase().as_str()));
     if words.len() > 1 && (edge(words.first()) || edge(words.last())) {
         return false;
     }
     // `TRAM VIBRATIONS IN CURVES`
-    const SMALL: &[&str] = &["IN", "OF", "THE", "ON", "FOR", "WITH", "AND", "TO", "AT", "FROM", "BY", "В", "НА", "О", "С", "У", "ДЛЯ", "ПО", "UND", "DAS", "ZU", "NEL"];
+    const SMALL: &[&str] = &[
+        "IN", "OF", "THE", "ON", "FOR", "WITH", "AND", "TO", "AT", "FROM", "BY", "В", "НА", "О",
+        "С", "У", "ДЛЯ", "ПО", "UND", "DAS", "ZU", "NEL",
+    ];
     if words.iter().any(|w| SMALL.contains(w)) {
         return false;
     }
@@ -2071,16 +2466,35 @@ const PLACES: &[&str] = &[
 /// Whether a line is the heading of the paper's first section, typed by hand.
 pub fn is_section(text: &str) -> bool {
     const FIRST: &[&str] = &[
-        "introduction", "einleitung", "einführung", "introducción", "introduzione", "introdução",
-        "введение", "wstęp", "inleiding", "inledning", "innledning", "indledning", "giriş",
-        "bevezetés", "úvod", "main", "引言", "はじめに", "서론", "background and motivation",
+        "introduction",
+        "einleitung",
+        "einführung",
+        "introducción",
+        "introduzione",
+        "introdução",
+        "введение",
+        "wstęp",
+        "inleiding",
+        "inledning",
+        "innledning",
+        "indledning",
+        "giriş",
+        "bevezetés",
+        "úvod",
+        "main",
+        "引言",
+        "はじめに",
+        "서론",
+        "background and motivation",
     ];
     let bare = text.trim().trim_start_matches(|c: char| {
         c.is_ascii_digit() || matches!(c, '.' | ')' | ' ' | 'I' | '§' | '\u{a0}')
     });
     let whole = text.trim().to_lowercase();
     let bare = bare.to_lowercase();
-    FIRST.iter().any(|w| whole == *w || bare == *w || format!("i{bare}") == *w)
+    FIRST
+        .iter()
+        .any(|w| whole == *w || bare == *w || format!("i{bare}") == *w)
 }
 
 /// Whether a line gives the place of the paper in a journal: `J. Chem. 12(3),
@@ -2088,16 +2502,20 @@ pub fn is_section(text: &str) -> bool {
 pub fn is_reference(text: &str) -> bool {
     let lower = text.to_lowercase();
     let words = tokens(text);
-    let years = |w: &String| {
-        w.len() == 4 && w.parse::<i32>().is_ok_and(|y| (1900..2100).contains(&y))
-    };
-    let numbers = words.iter().filter(|w| w.starts_with(|c: char| c.is_ascii_digit())).count();
+    let years =
+        |w: &String| w.len() == 4 && w.parse::<i32>().is_ok_and(|y| (1900..2100).contains(&y));
+    let numbers = words
+        .iter()
+        .filter(|w| w.starts_with(|c: char| c.is_ascii_digit()))
+        .count();
     let marks = ["doi", "vol.", "vol ", "pp.", "núm.", "no. ", "issue", "bd."];
     words.len() <= 40
         && words.iter().any(years)
         && numbers >= 3
         && (marks.iter().any(|m| lower.contains(m))
-            || text.contains(");") || text.contains("):") || text.contains(';') && text.contains('('))
+            || text.contains(");")
+            || text.contains("):")
+            || text.contains(';') && text.contains('('))
         || words.len() <= 60 && lower.contains("doi.org/") && words.iter().any(years)
 }
 
@@ -2106,10 +2524,28 @@ pub fn is_reference(text: &str) -> bool {
 pub fn is_status(text: &str) -> bool {
     let lower = text.trim().to_lowercase();
     [
-        "now at", "present address", "current address", "currently at", "on leave", "deceased",
-        "lead contact", "work done", "work was done", "this work was", "jetzt", "verstorben",
-        "adresse actuelle", "dirección actual", "also at", "former", "permanent address",
-        "current affiliation", "present affiliation", "visiting", "retired", "emeritus",
+        "now at",
+        "present address",
+        "current address",
+        "currently at",
+        "on leave",
+        "deceased",
+        "lead contact",
+        "work done",
+        "work was done",
+        "this work was",
+        "jetzt",
+        "verstorben",
+        "adresse actuelle",
+        "dirección actual",
+        "also at",
+        "former",
+        "permanent address",
+        "current affiliation",
+        "present affiliation",
+        "visiting",
+        "retired",
+        "emeritus",
         "freelance",
     ]
     .iter()
@@ -2120,8 +2556,17 @@ pub fn is_status(text: &str) -> bool {
 /// Consortium`, `for the Y Study Group`.
 pub fn is_group(text: &str) -> bool {
     const GROUPS: &[&str] = &[
-        "consortium", "collaboration", "group", "network", "investigators", "team", "initiative",
-        "committee", "collaborators", "konsortium", "gruppe",
+        "consortium",
+        "collaboration",
+        "group",
+        "network",
+        "investigators",
+        "team",
+        "initiative",
+        "committee",
+        "collaborators",
+        "konsortium",
+        "gruppe",
     ];
     let words = tokens(text);
     (2..=9).contains(&words.len())
@@ -2134,7 +2579,14 @@ pub fn says_removed(text: &str) -> bool {
     let words = tokens(text);
     let has = |list: &[&str]| words.iter().any(|w| list.iter().any(|l| w.starts_with(l)));
     words.len() <= 16
-        && has(&["removed", "omitted", "withheld", "hidden", "suppressed", "blinded"])
+        && has(&[
+            "removed",
+            "omitted",
+            "withheld",
+            "hidden",
+            "suppressed",
+            "blinded",
+        ])
         && has(&["review", "anonym", "blind"])
 }
 
@@ -2147,13 +2599,48 @@ pub fn is_east_asian(c: char) -> bool {
 /// The language of a title or a sentence, by its small words or its script.
 pub fn language(text: &str) -> Option<&'static str> {
     const SMALL: &[(&str, &[&str])] = &[
-        ("en", &["the", "of", "and", "in", "for", "with", "from", "to", "on", "by", "is", "an"]),
-        ("es", &["el", "los", "las", "del", "y", "en", "una", "con", "por", "para", "la", "de"]),
-        ("fr", &["le", "les", "des", "du", "et", "une", "dans", "pour", "sur", "la", "de", "au"]),
-        ("de", &["der", "die", "das", "und", "im", "von", "mit", "für", "auf", "ein", "eine", "zur"]),
-        ("pt", &["os", "das", "dos", "e", "uma", "com", "para", "na", "no", "em", "do", "da"]),
-        ("it", &["il", "gli", "della", "del", "e", "un", "con", "per", "nella", "di", "la", "le"]),
-        ("nl", &["het", "een", "van", "en", "voor", "met", "op", "de", "in", "door", "bij", "te"]),
+        (
+            "en",
+            &[
+                "the", "of", "and", "in", "for", "with", "from", "to", "on", "by", "is", "an",
+            ],
+        ),
+        (
+            "es",
+            &[
+                "el", "los", "las", "del", "y", "en", "una", "con", "por", "para", "la", "de",
+            ],
+        ),
+        (
+            "fr",
+            &[
+                "le", "les", "des", "du", "et", "une", "dans", "pour", "sur", "la", "de", "au",
+            ],
+        ),
+        (
+            "de",
+            &[
+                "der", "die", "das", "und", "im", "von", "mit", "für", "auf", "ein", "eine", "zur",
+            ],
+        ),
+        (
+            "pt",
+            &[
+                "os", "das", "dos", "e", "uma", "com", "para", "na", "no", "em", "do", "da",
+            ],
+        ),
+        (
+            "it",
+            &[
+                "il", "gli", "della", "del", "e", "un", "con", "per", "nella", "di", "la", "le",
+            ],
+        ),
+        (
+            "nl",
+            &[
+                "het", "een", "van", "en", "voor", "met", "op", "de", "in", "door", "bij", "te",
+            ],
+        ),
     ];
     let han = |c: char| ('\u{4E00}'..='\u{9FFF}').contains(&c);
     let kana = |c: char| ('\u{3040}'..='\u{30FF}').contains(&c);
@@ -2189,22 +2676,36 @@ pub fn language(text: &str) -> Option<&'static str> {
 /// Whether some text names an organisation.
 pub fn is_place(text: &str) -> bool {
     const HAN: &[&str] = &[
-        "大学", "学院", "研究所", "研究院", "大學", "學院", "病院", "医院", "实验室", "研究室",
-        "대학교", "연구소", "대학",
+        "大学",
+        "学院",
+        "研究所",
+        "研究院",
+        "大學",
+        "學院",
+        "病院",
+        "医院",
+        "实验室",
+        "研究室",
+        "대학교",
+        "연구소",
+        "대학",
     ];
     if HAN.iter().any(|w| text.contains(w)) {
         return true;
     }
     let words = tokens(text);
-    words.iter().filter(|t| !t.starts_with("centered")).any(|t| {
-        PLACES.iter().any(|p| {
-            if p.chars().count() <= 4 {
-                t == p
-            } else {
-                t.starts_with(p)
-            }
+    words
+        .iter()
+        .filter(|t| !t.starts_with("centered"))
+        .any(|t| {
+            PLACES.iter().any(|p| {
+                if p.chars().count() <= 4 {
+                    t == p
+                } else {
+                    t.starts_with(p)
+                }
+            })
         })
-    })
 }
 
 /// Takes `Lab X and School Y` apart; `School of Arts and Sciences` is one.
@@ -2404,7 +2905,13 @@ pub fn is_with(text: &str) -> Option<(&str, &str)> {
 
 /// Whether a list of names, possibly shortened to `J. Doe`, has this person.
 pub fn mentions(names: &str, person: &str) -> bool {
-    let all = ["the authors", "both authors", "all authors", "authors", "all the authors"];
+    let all = [
+        "the authors",
+        "both authors",
+        "all authors",
+        "authors",
+        "all the authors",
+    ];
     if all.contains(&names.trim().to_lowercase().as_str()) {
         return true;
     }
@@ -2419,16 +2926,44 @@ pub fn mentions(names: &str, person: &str) -> bool {
 /// `8`, `ул. Лесная`, `Am Weg 3`: a part of an address that is no town.
 fn is_no_town(part: &str) -> bool {
     const WORDS: &[&str] = &[
-        "ул", "улица", "пр", "проспект", "пер", "д", "rue", "calle", "via", "viale", "avenue",
-        "ave", "av", "avenida", "rua", "street", "st", "road", "rd", "lane", "drive", "box",
-        "postbus", "postfach", "str", "ul", "blvd", "boulevard",
+        "ул",
+        "улица",
+        "пр",
+        "проспект",
+        "пер",
+        "д",
+        "rue",
+        "calle",
+        "via",
+        "viale",
+        "avenue",
+        "ave",
+        "av",
+        "avenida",
+        "rua",
+        "street",
+        "st",
+        "road",
+        "rd",
+        "lane",
+        "drive",
+        "box",
+        "postbus",
+        "postfach",
+        "str",
+        "ul",
+        "blvd",
+        "boulevard",
     ];
     let lower = part.to_lowercase();
-    let mut words = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
+    let mut words = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty());
     let digit = part.contains(|c: char| c.is_ascii_digit());
     !part.contains(char::is_alphabetic)
         || lower.starts_with("ул.")
-        || digit && words.any(|w| WORDS.contains(&w) || w.ends_with("straße") || w.ends_with("strasse"))
+        || digit
+            && words.any(|w| WORDS.contains(&w) || w.ends_with("straße") || w.ends_with("strasse"))
 }
 
 /// Reads what follows the organisation: street, town, region.
@@ -2463,8 +2998,17 @@ pub fn place(parts: &[&str], out: &mut Affiliation) {
 /// Whether this is a whole organisation rather than a part of one.
 pub fn is_house(text: &str) -> bool {
     const HOUSES: &[&str] = &[
-        "universi", "uniwersy", "универси", "college", "polytechn", "politech", "hochschule",
-        "academy", "akadem", "hospital", "museum",
+        "universi",
+        "uniwersy",
+        "универси",
+        "college",
+        "polytechn",
+        "politech",
+        "hochschule",
+        "academy",
+        "akadem",
+        "hospital",
+        "museum",
     ];
     let text = text.to_lowercase();
     HOUSES.iter().any(|h| text.contains(h))
@@ -2473,17 +3017,73 @@ pub fn is_house(text: &str) -> bool {
 /// `MA`, `CA 94305`, `NSW`.
 fn is_region(text: &str) -> bool {
     const NAMES: &[&str] = &[
-        "England", "Scotland", "Wales", "Northern Ireland", "Ontario", "Quebec", "Québec",
-        "British Columbia", "Alberta", "Manitoba", "Saskatchewan", "Nova Scotia",
-        "New Brunswick", "New South Wales", "Queensland", "Victoria", "Tasmania",
-        "South Australia", "Western Australia", "Alabama", "Alaska", "Arizona", "Arkansas",
-        "California", "Colorado", "Connecticut", "Delaware", "Florida", "Georgia", "Hawaii",
-        "Idaho", "Illinois", "Indiana", "Iowa", "Kansas", "Kentucky", "Louisiana", "Maine",
-        "Maryland", "Massachusetts", "Michigan", "Minnesota", "Mississippi", "Missouri",
-        "Montana", "Nebraska", "Nevada", "New Hampshire", "New Jersey", "New Mexico",
-        "North Carolina", "North Dakota", "Ohio", "Oklahoma", "Oregon", "Pennsylvania",
-        "Rhode Island", "South Carolina", "South Dakota", "Tennessee", "Texas", "Utah",
-        "Vermont", "Virginia", "West Virginia", "Wisconsin", "Wyoming",
+        "England",
+        "Scotland",
+        "Wales",
+        "Northern Ireland",
+        "Ontario",
+        "Quebec",
+        "Québec",
+        "British Columbia",
+        "Alberta",
+        "Manitoba",
+        "Saskatchewan",
+        "Nova Scotia",
+        "New Brunswick",
+        "New South Wales",
+        "Queensland",
+        "Victoria",
+        "Tasmania",
+        "South Australia",
+        "Western Australia",
+        "Alabama",
+        "Alaska",
+        "Arizona",
+        "Arkansas",
+        "California",
+        "Colorado",
+        "Connecticut",
+        "Delaware",
+        "Florida",
+        "Georgia",
+        "Hawaii",
+        "Idaho",
+        "Illinois",
+        "Indiana",
+        "Iowa",
+        "Kansas",
+        "Kentucky",
+        "Louisiana",
+        "Maine",
+        "Maryland",
+        "Massachusetts",
+        "Michigan",
+        "Minnesota",
+        "Mississippi",
+        "Missouri",
+        "Montana",
+        "Nebraska",
+        "Nevada",
+        "New Hampshire",
+        "New Jersey",
+        "New Mexico",
+        "North Carolina",
+        "North Dakota",
+        "Ohio",
+        "Oklahoma",
+        "Oregon",
+        "Pennsylvania",
+        "Rhode Island",
+        "South Carolina",
+        "South Dakota",
+        "Tennessee",
+        "Texas",
+        "Utah",
+        "Vermont",
+        "Virginia",
+        "West Virginia",
+        "Wisconsin",
+        "Wyoming",
     ];
     if NAMES.contains(&text) {
         return true;
@@ -2522,7 +3122,11 @@ pub fn emails(text: &str) -> (Vec<String>, String) {
             let group: String = chars[from + 1..to].iter().collect();
             if chars[from] == '{' && chars[to] == '}' && shared.starts_with('.') {
                 let parts = group.split([',', ';']).map(str::trim);
-                found.extend(parts.filter(|p| p.contains('@')).map(|p| format!("{p}{shared}")));
+                found.extend(
+                    parts
+                        .filter(|p| p.contains('@'))
+                        .map(|p| format!("{p}{shared}")),
+                );
                 rest.extend(&chars[kept..from]);
                 kept = to + 1 + shared.chars().count();
                 i = kept;

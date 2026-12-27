@@ -4,8 +4,8 @@
 //! with the most points in total wins.
 
 use super::page::{lead, Item, What};
-use super::reader::Known;
 use super::people;
+use super::reader::Known;
 use super::text::{self, fold, plain, squeeze, tokens};
 use super::words::{self, Head, Lead};
 use crate::ir::{Block, Inline};
@@ -163,14 +163,21 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
     let long_count = items.iter().filter(long).count();
     let short_count = items.iter().filter(|i| ordinary(i)).count();
     // Without sections below, every sentence may be the paper's own.
-    let plain_count = if known.closed { long_count } else { short_count };
+    let plain_count = if known.closed {
+        long_count
+    } else {
+        short_count
+    };
     let mut looks: Vec<Look> = items
         .iter()
         .enumerate()
         .map(|(at, item)| {
             let Some(line) = item.line() else {
                 // `We show that` before a formula.
-                let before = at.checked_sub(1).map(|n| items[n].text()).unwrap_or_default();
+                let before = at
+                    .checked_sub(1)
+                    .map(|n| items[n].text())
+                    .unwrap_or_default();
                 let inside = text::count(&before) >= 6 && !before.ends_with(['.', '。', '!', '?']);
                 return Look {
                     inside,
@@ -205,9 +212,12 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 found.iter().any(|p| !p.marks.is_empty())
             };
             let own = super::page::marked_parts(&line.body);
-            let own = own.iter().filter(|(m, p)| m.is_some() && words::is_place(&plain(p)));
+            let own = own
+                .iter()
+                .filter(|(m, p)| m.is_some() && words::is_place(&plain(p)));
             let first = |i: &Item| {
-                i.line().is_some_and(|l| opens_part(l) && !l.bold && starts_paper(&i.text()))
+                i.line()
+                    .is_some_and(|l| opens_part(l) && !l.bold && starts_paper(&i.text()))
             };
             let unlabelled = |i: &Item| {
                 i.line().is_some_and(|l| {
@@ -262,8 +272,9 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 status: words::is_status(&super::page::leading_mark(&text).1),
                 orcid,
                 // `La Quebrada, Perú` below a name is no person.
-                byline: people::byline(&text)
-                    .is_some_and(|b| item.cell.is_none() || b.iter().any(|(_, p)| words::is_place(p))),
+                byline: people::byline(&text).is_some_and(|b| {
+                    item.cell.is_none() || b.iter().any(|(_, p)| words::is_place(p))
+                }),
                 post: words::is_post(&text),
                 anonymous: super::shown::says_anonymous(&text) && count < 14,
                 street: !orcid && words::is_street(&rest),
@@ -287,7 +298,9 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 talk: count >= 20 && !text.contains('@') && words::is_talk(&text),
                 prose: count >= 12
                     && names < 0.9
-                    && (text.ends_with(['.', ':', '?', '!', '。']) || text.contains(". ") || count > 45),
+                    && (text.ends_with(['.', ':', '?', '!', '。'])
+                        || text.contains(". ")
+                        || count > 45),
                 thanks: words::says_thanks(&text),
                 // `© 2026 A. Bee, C. Dee` is how some journals name them.
                 licence: words::is_licence(&text) && !(names > 0.9 && count < 40),
@@ -309,14 +322,18 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
 fn initials(looks: &mut [Look]) {
     let initial = |w: &str| {
         let letters: Vec<char> = w.chars().filter(|c| c.is_alphabetic()).collect();
-        w.ends_with('.') && w.contains('.') && letters.len() <= 3 && letters.iter().all(|c| c.is_uppercase())
+        w.ends_with('.')
+            && w.contains('.')
+            && letters.len() <= 3
+            && letters.iter().all(|c| c.is_uppercase())
     };
     let signed = |look: &Look| {
         let who = look.text.split([',', ';']).filter(|p| !p.trim().is_empty());
         let who: Vec<&str> = who.collect();
         look.names > 0.9 && who.iter().all(|p| p.split_whitespace().any(initial))
     };
-    let shouts = |l: &Look| l.count >= 3 && is_shouted(&l.text) && !l.text.split_whitespace().any(initial);
+    let shouts =
+        |l: &Look| l.count >= 3 && is_shouted(&l.text) && !l.text.split_whitespace().any(initial);
     if !looks.iter().any(signed) {
         return;
     }
@@ -348,7 +365,8 @@ fn beside(items: &[Item], looks: &mut [Look]) {
         let line = |i: usize| items[i].line().is_some();
         let one = |i: usize| line(i) && looks[i].names > 0.9 && looks[i].count <= 5;
         let first = (0..items.len()).find(|&i| one(i)).unwrap_or(items.len());
-        for at in (first..items.len()).take_while(|&i| line(i) && items[i].par == items[first].par) {
+        for at in (first..items.len()).take_while(|&i| line(i) && items[i].par == items[first].par)
+        {
             match cells.last_mut() {
                 Some(cell) if !one(at) => cell.push(at),
                 _ => cells.push(vec![at]),
@@ -357,7 +375,9 @@ fn beside(items: &[Item], looks: &mut [Look]) {
     }
     for cell in &cells {
         for (n, &at) in cell.iter().enumerate().skip(1) {
-            let others = cells.iter().filter(|c| c.len() == cell.len() && c[0] != cell[0]);
+            let others = cells
+                .iter()
+                .filter(|c| c.len() == cell.len() && c[0] != cell[0]);
             let others: Vec<usize> = others.map(|c| c[n]).collect();
             let places = others.iter().filter(|&&o| looks[o].place).count();
             let named = looks[cell[0]].names > 0.9;
@@ -387,8 +407,8 @@ fn opens_part(line: &super::page::Line) -> bool {
         }
         Some(Inline::Text(t)) => {
             let head = t.split([':', '.', '—', '–']).next().unwrap_or_default();
-            let capitals = head.chars().any(char::is_alphabetic)
-                && !head.chars().any(char::is_lowercase);
+            let capitals =
+                head.chars().any(char::is_alphabetic) && !head.chars().any(char::is_lowercase);
             (capitals || head.len() < t.len()) && words::is_part(head)
         }
         _ => false,
@@ -456,7 +476,8 @@ fn starts_paper(text: &str) -> bool {
 /// `2. Methods`
 /// `*1. Introduction.* Let C be …`: a heading typed into the paragraph.
 fn runs_in(line: &super::page::Line) -> bool {
-    let (Some(Inline::Strong(b) | Inline::Emph(b)), true) = (line.body.first(), line.body.len() > 1)
+    let (Some(Inline::Strong(b) | Inline::Emph(b)), true) =
+        (line.body.first(), line.body.len() > 1)
     else {
         return false;
     };
@@ -473,7 +494,9 @@ fn numbered_word(text: &str) -> bool {
     let rest = text.trim_start_matches(|c: char| c.is_ascii_digit());
     let number = text.len() - rest.len();
     (1..=2).contains(&number)
-        && rest.trim_start_matches(['.', ' ']).starts_with(char::is_uppercase)
+        && rest
+            .trim_start_matches(['.', ' '])
+            .starts_with(char::is_uppercase)
         && rest.starts_with(['.', ' '])
 }
 
@@ -481,10 +504,15 @@ fn is_web(text: &str) -> bool {
     let lower = text.to_lowercase();
     let start = ["http", "www.", "doi", "arxiv", "issn", "isbn"];
     let host = |w: &str| {
-        let end = w.trim_end_matches('/').rsplit('.').next().unwrap_or_default();
+        let end = w
+            .trim_end_matches('/')
+            .rsplit('.')
+            .next()
+            .unwrap_or_default();
         w.len() > 6
             && w.contains('.')
-            && w.chars().all(|c| c.is_ascii_alphanumeric() || "./-_".contains(c))
+            && w.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "./-_".contains(c))
             && w.starts_with(|c: char| c.is_ascii_lowercase())
             && (2..=5).contains(&end.len())
             && end.chars().all(|c| c.is_ascii_lowercase())
@@ -504,7 +532,10 @@ fn is_listed(text: &str) -> bool {
         let parts: Vec<&str> = text.split(*m).map(str::trim).collect();
         parts.len() > 2
             && parts.iter().all(|p| {
-                let small = p.split_whitespace().skip(1).filter(|w| w.starts_with(char::is_lowercase));
+                let small = p
+                    .split_whitespace()
+                    .skip(1)
+                    .filter(|w| w.starts_with(char::is_lowercase));
                 (1..=4).contains(&p.split_whitespace().count())
                     && !p.contains(|c: char| c.is_ascii_digit() || c == '@')
                     && (p.starts_with(char::is_lowercase) || small.count() > 0)
@@ -756,9 +787,7 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 - flag(heading, 6.0)
         }
         Abstract => {
-            flag(look.part, 5.0)
-                + flag(look.summary, 9.0)
-                - flag(look.places > 1, 6.0)
+            flag(look.part, 5.0) + flag(look.summary, 9.0) - flag(look.places > 1, 6.0)
                 + flag(look.prose, 2.0)
                 + flag(words > 45.0, 2.0)
                 + flag(look.plain == 1 && known.closed, 3.0)
@@ -786,7 +815,9 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 - 1.0
         }
         Extra => {
-            flag(look.prose, 1.0) - flag(contact, 2.0) - flag(look.known_names, 3.0)
+            flag(look.prose, 1.0)
+                - flag(contact, 2.0)
+                - flag(look.known_names, 3.0)
                 - flag(size > 0.6, 5.0)
         }
         Body => {
@@ -868,7 +899,11 @@ fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 
         (Body, _) => -100.0,
         // Below a heading there is what it announces.
         (Abstract, x)
-            if x != Abstract && la.part && la.count <= 5 && a.boxes == b.boxes && lb.lead.is_none() =>
+            if x != Abstract
+                && la.part
+                && la.count <= 5
+                && a.boxes == b.boxes
+                && lb.lead.is_none() =>
         {
             -12.0
         }
@@ -1043,8 +1078,7 @@ fn alike(a: &Item, b: &Item) -> bool {
             let size = (x.size - y.size).abs() < 0.05;
             let left = match (&a.spot, &b.spot) {
                 (Some(p), Some(q)) if !a.centered && !b.centered && p.page == q.page => {
-                    (p.x.start - q.x.start).abs() < 25.0
-                        || a.par == b.par
+                    (p.x.start - q.x.start).abs() < 25.0 || a.par == b.par
                 }
                 _ => true,
             };
@@ -1065,8 +1099,13 @@ fn set_off(item: &Item) -> bool {
 pub fn by_far(items: &[Item], looks: &[Look]) -> Option<usize> {
     let size = |i: usize| items[i].line().map_or(0.0, |l| l.size);
     let fits = |&i: &usize| looks[i].count <= 45 && looks[i].count >= 2 && looks[i].lead.is_none();
-    let best = (0..items.len()).filter(fits).max_by(|&a, &b| size(a).total_cmp(&size(b)))?;
-    let second = (0..items.len()).filter(|&i| i != best).map(size).fold(0.0, f64::max);
+    let best = (0..items.len())
+        .filter(fits)
+        .max_by(|&a, &b| size(a).total_cmp(&size(b)))?;
+    let second = (0..items.len())
+        .filter(|&i| i != best)
+        .map(size)
+        .fold(0.0, f64::max);
     let sure = size(best) > second * 1.15 && !looks[best].section && !looks[best].known_names;
     sure.then_some(best)
 }
@@ -1108,7 +1147,10 @@ pub fn read(
                 .iter()
                 .enumerate()
                 .map(|(p, &t)| {
-                    (p, best[p] + step((&items[at - 1], &looks[at - 1], t), here, above))
+                    (
+                        p,
+                        best[p] + step((&items[at - 1], &looks[at - 1], t), here, above),
+                    )
                 })
                 .fold((0, f64::NEG_INFINITY), |a, b| if b.1 > a.1 { b } else { a });
             next.push(score + own);
@@ -1117,8 +1159,7 @@ pub fn read(
         best = next;
         from.push(back);
     }
-    let mut at = (0..TAGS.len())
-        .fold(0, |a, b| if best[b] > best[a] { b } else { a });
+    let mut at = (0..TAGS.len()).fold(0, |a, b| if best[b] > best[a] { b } else { a });
     let mut out = Vec::with_capacity(items.len());
     for back in from.iter().rev() {
         out.push(TAGS[at]);

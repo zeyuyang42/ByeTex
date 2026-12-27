@@ -370,12 +370,14 @@ pub fn refers(text: &str, name: &str) -> bool {
         rest.peek().is_none()
     };
     initials.chars().count() >= 2
-        && text.split(|c: char| c.is_whitespace() || ",;&/".contains(c)).any(|w| {
-            let letters: String = w.chars().filter(|c| c.is_alphabetic()).collect();
-            letters.chars().count() >= 2
-                && letters.chars().all(char::is_uppercase)
-                && part(&letters)
-        })
+        && text
+            .split(|c: char| c.is_whitespace() || ",;&/".contains(c))
+            .any(|w| {
+                let letters: String = w.chars().filter(|c| c.is_alphabetic()).collect();
+                letters.chars().count() >= 2
+                    && letters.chars().all(char::is_uppercase)
+                    && part(&letters)
+            })
 }
 
 /// `Ann Bee (North College, UK), Cid Dee (South College)`
@@ -398,7 +400,8 @@ fn bracketed(line: &str) -> Option<Vec<(String, String)>> {
         rest = more.trim();
     }
     let place = |p: &String| words::is_place(p) || p.contains(", ");
-    (out.iter().any(|(_, p)| words::is_place(p)) && out.iter().all(|(_, p)| place(p))).then_some(out)
+    (out.iter().any(|(_, p)| words::is_place(p)) && out.iter().all(|(_, p)| place(p)))
+        .then_some(out)
 }
 
 /// Reads names and places in running text: `By A. Bee of the Old Museum and
@@ -415,8 +418,14 @@ pub fn byline(line: &str) -> Option<Vec<(String, String)>> {
     });
     let headed = two.is_some() || words::head(first) == Some(words::Head::Names);
     let rest = two.map_or(rest, |(_, rest)| rest);
-    let mut rest = if headed { rest.to_string() } else { line.clone() };
-    let joint = [" and ", " und ", " et "].iter().find(|w| rest.contains(**w));
+    let mut rest = if headed {
+        rest.to_string()
+    } else {
+        line.clone()
+    };
+    let joint = [" and ", " und ", " et "]
+        .iter()
+        .find(|w| rest.contains(**w));
     let joint = joint.unwrap_or(&" and ").to_string();
     for word in [
         " with an appendix by ",
@@ -434,7 +443,10 @@ pub fn byline(line: &str) -> Option<Vec<(String, String)>> {
         let others = place.replace(" and ", ", ");
         let other = |p: &str| words::is_name(p.trim()) && p.trim().contains(' ');
         let company = place.split([',', ' ']).any(|w| {
-            matches!(w.trim_end_matches('.').to_lowercase().as_str(), "ltd" | "inc" | "gmbh" | "llc" | "corp" | "co" | "plc" | "ag" | "srl")
+            matches!(
+                w.trim_end_matches('.').to_lowercase().as_str(),
+                "ltd" | "inc" | "gmbh" | "llc" | "corp" | "co" | "plc" | "ag" | "srl"
+            )
         });
         let one = company && others.split(',').filter(|p| other(p)).count() <= 1;
         if one && place.contains(" and ") && words::is_name(name) && name.contains(' ') {
@@ -453,17 +465,30 @@ pub fn byline(line: &str) -> Option<Vec<(String, String)>> {
             continue;
         }
         // `Exam Results in Secondary School` is a title.
-        let within = headed || words::is_name(part.split(" in ").next().unwrap_or_default()) && line.contains(',');
-        let cut = [" of the ", " of ", " at ", " from ", " in ", " aus ", " vom ", " von der ", " de l’", " de la ", " à "]
-            .iter()
-            .filter(|w| within || **w != " in ")
-            .filter_map(|w| {
-                let (name, place) = part.split_once(w)?;
-                let fits = words::is_name(name) && name.contains(' ')
-                    && place.starts_with(char::is_uppercase);
-                fits.then(|| (name.to_string(), place.to_string()))
-            })
-            .next();
+        let within = headed
+            || words::is_name(part.split(" in ").next().unwrap_or_default()) && line.contains(',');
+        let cut = [
+            " of the ",
+            " of ",
+            " at ",
+            " from ",
+            " in ",
+            " aus ",
+            " vom ",
+            " von der ",
+            " de l’",
+            " de la ",
+            " à ",
+        ]
+        .iter()
+        .filter(|w| within || **w != " in ")
+        .filter_map(|w| {
+            let (name, place) = part.split_once(w)?;
+            let fits =
+                words::is_name(name) && name.contains(' ') && place.starts_with(char::is_uppercase);
+            fits.then(|| (name.to_string(), place.to_string()))
+        })
+        .next();
         match (cut, out.last_mut()) {
             (Some(found), _) => out.push(found),
             (None, Some(_)) if next => return None,
@@ -609,9 +634,6 @@ pub fn is_symbol_char(c: char) -> bool {
             | '●'
             | '◦'
             | '∥'
-            | '♠'
-            | '♣'
-            | '♥'
             | '⊥'
             | '☆'
             | '△'
@@ -698,7 +720,19 @@ fn is_and(text: &str) -> bool {
 /// A name without what is left of the addresses and icons beside it.
 fn tidy(name: &str) -> String {
     let mut name = squeeze(name);
-    for empty in ["(ORCID: )", "(ORCID )", "(ORCID)", "[ORCID]", "ORCID:", "()", "( )", "[]", "<>", "(,", "✉"] {
+    for empty in [
+        "(ORCID: )",
+        "(ORCID )",
+        "(ORCID)",
+        "[ORCID]",
+        "ORCID:",
+        "()",
+        "( )",
+        "[]",
+        "<>",
+        "(,",
+        "✉",
+    ] {
         name = name.replace(empty, "");
     }
     squeeze(&name)
@@ -709,9 +743,7 @@ fn goes_on(person: &Person, text: &str) -> bool {
     let behind = person.author.name.rsplit_once(", ").map(|(_, d)| d);
     let short = |max: usize| (2..=max).contains(&text.chars().count()) && !text.contains(' ');
     let capitals = |n: usize| text.chars().take(n).filter(|c| c.is_uppercase()).count() == n;
-    behind.is_some_and(words::is_degree)
-        && short(8)
-        && text.chars().skip(1).any(char::is_uppercase)
+    behind.is_some_and(words::is_degree) && short(8) && text.chars().skip(1).any(char::is_uppercase)
         || person.author.name.contains(' ') && short(6) && capitals(2)
 }
 
@@ -739,7 +771,10 @@ pub fn persons(body: &[Inline]) -> Vec<Person> {
         let text = tidy(name);
         let (text, pronouns) = without_pronouns(&text);
         if let Some(pronouns) = pronouns {
-            current.author.note.get_or_insert(vec![Inline::Text(pronouns)]);
+            current
+                .author
+                .note
+                .get_or_insert(vec![Inline::Text(pronouns)]);
         }
         let text = text.trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '|'));
         if is_and(text) {
@@ -749,7 +784,8 @@ pub fn persons(body: &[Inline]) -> Vec<Person> {
             }
         } else if words::is_degree(text)
             || words::is_membership(text)
-            || out.last().is_some_and(|p| goes_on(p, text)) {
+            || out.last().is_some_and(|p| goes_on(p, text))
+        {
             if let Some(last) = out.last_mut() {
                 last.author.name.push_str(&format!(", {text}"));
                 last.marks.append(&mut current.marks);
@@ -937,7 +973,9 @@ fn cut_text(text: &str, out: &mut Vec<Piece>) {
     let handle = |w: &&str| w.len() > 2 && w.starts_with('@') && !w.contains('.');
     let handles: Vec<&str> = text.split_whitespace().filter(handle).collect();
     for word in &handles {
-        out.push(Piece::Note(vec![Block::Par(vec![Inline::Text(word.to_string())])]));
+        out.push(Piece::Note(vec![Block::Par(vec![Inline::Text(
+            word.to_string(),
+        )])]));
     }
     let kept = handles.iter().fold(text.clone(), |t, w| t.replace(w, ""));
     // Set apart by commas, semicolons, dots, gaps or the word `and`.
@@ -945,7 +983,9 @@ fn cut_text(text: &str, out: &mut Vec<Piece>) {
     for word in ["and", "AND", "und", "UND", "et", "ET", "with", "&"] {
         text = text.replace(&format!(" {word} "), &format!(" {GAP} "));
     }
-    for word in ["y", "e", "og", "och", "en", "a", "i", "és", "ja", "ve", "și", "и", "і", "та", "И", "Y"] {
+    for word in [
+        "y", "e", "og", "och", "en", "a", "i", "és", "ja", "ve", "și", "и", "і", "та", "И", "Y",
+    ] {
         // These also stand inside names, as in `Ortega y Gasset`.
         let at = format!(" {word} ");
         if let Some((before, after)) = text.clone().split_once(&at) {
@@ -1110,8 +1150,7 @@ pub fn only_filler(text: &str) -> bool {
                 t.as_str(),
                 "correspondante" | "autrice" | "a" | "the" | "for" | "for2" | "first" | "co"
             )
-    }) || (words::says_corresponding(text) || words::says_equal(text))
-        && text::count(text) <= 8
+    }) || (words::says_corresponding(text) || words::says_equal(text)) && text::count(text) <= 8
 }
 
 #[cfg(test)]

@@ -110,7 +110,11 @@ impl Writer<'_> {
     /// Height of the title and the abstract in lines of a column.
     fn title_lines(&self) -> f64 {
         let front = &self.paper.front;
-        25.0 + front.abstract_.iter().map(|b| self.height(b, false)).sum::<f64>()
+        25.0 + front
+            .abstract_
+            .iter()
+            .map(|b| self.height(b, false))
+            .sum::<f64>()
     }
 
     /// Rough height in lines of a column.

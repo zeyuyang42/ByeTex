@@ -106,7 +106,10 @@ impl Layout {
         let mut sizes: Vec<(f64, usize)> = Vec::new();
         for print in &out.prints {
             let weight = print.text.len();
-            match sizes.iter_mut().find(|(s, _)| (*s - print.size).abs() < 0.05) {
+            match sizes
+                .iter_mut()
+                .find(|(s, _)| (*s - print.size).abs() < 0.05)
+            {
                 Some((_, w)) => *w += weight,
                 None => sizes.push((print.size, weight)),
             }
@@ -244,7 +247,10 @@ impl Layout {
             let print = &self.prints[self.of[at]];
             bold += usize::from(print.bold);
             italic += usize::from(print.italic);
-            match sizes.iter_mut().find(|(s, _)| (*s - print.size).abs() < 0.05) {
+            match sizes
+                .iter_mut()
+                .find(|(s, _)| (*s - print.size).abs() < 0.05)
+            {
                 Some((_, w)) => *w += 1,
                 None => sizes.push((print.size, 1)),
             }
@@ -294,9 +300,10 @@ impl Layout {
         let repeats = |print: &Print| {
             print.text.chars().count() >= 3
                 && (print.y < self.height * 0.13 || print.y > self.height * 0.87)
-                && self.prints.iter().any(|p| {
-                    p.page == 1 && (p.y - print.y).abs() < 0.5 && p.text == print.text
-                })
+                && self
+                    .prints
+                    .iter()
+                    .any(|p| p.page == 1 && (p.y - print.y).abs() < 0.5 && p.text == print.text)
         };
         for (index, print) in self.prints.iter().enumerate() {
             let outside = print.y < edge.clamp(60.0, 72.0)
@@ -305,8 +312,8 @@ impl Layout {
             if print.page > 0 || !outside && !repeats(print) {
                 continue;
             }
-            let range = self.of.partition_point(|o| *o < index)
-                ..self.of.partition_point(|o| *o <= index);
+            let range =
+                self.of.partition_point(|o| *o < index)..self.of.partition_point(|o| *o <= index);
             let open = covered[range.clone()].iter().filter(|c| !**c).count();
             let same = |row: &&mut Row| (row.y - print.y).abs() < 2.0;
             match rows.last_mut().filter(same) {

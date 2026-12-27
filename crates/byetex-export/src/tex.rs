@@ -1106,7 +1106,8 @@ pub fn extras(
         } else if let Some(page) = page {
             drawn = true;
             // A line may end between Korean syllables, not within `Vượng`.
-            let latin = ('\u{c0}'..='\u{24f}').contains(&c) || ('\u{1e00}'..='\u{1eff}').contains(&c);
+            let latin =
+                ('\u{c0}'..='\u{24f}').contains(&c) || ('\u{1e00}'..='\u{1eff}').contains(&c);
             let tie = if latin { "\\nobreak" } else { "" };
             format!("{tie}\\glyphpicture{{{}}}", page + 1)
         } else {

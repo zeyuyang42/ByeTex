@@ -202,10 +202,7 @@ pub fn resolve(
         title: info.title.as_deref().unwrap_or_default().to_string(),
         authors,
         anonymous: shown.anonymous && front.authors.is_empty(),
-        heading_title: body[..end]
-            .iter()
-            .filter(|_| lone)
-            .find_map(heading_level),
+        heading_title: body[..end].iter().filter(|_| lone).find_map(heading_level),
         template: by_template,
         closed: end < body.len(),
         usual: usual.or(usual_size(&runs)).unwrap_or(10.0),
@@ -239,7 +236,10 @@ pub fn resolve(
         item.used = true;
     }
     if front.affiliations.is_empty() && !front.anonymous {
-        let from = items.get(start).filter(|i| i.from_body).map_or(end, |i| i.top);
+        let from = items
+            .get(start)
+            .filter(|i| i.from_body)
+            .map_or(end, |i| i.top);
         if !below_text(&mut front, &mut body, from, &reading.marks) {
             signature(&mut front, &mut body, from, &known, layout, &runs);
         }
@@ -276,7 +276,9 @@ pub fn resolve(
     for at in 0..front.authors.len() {
         // Only the old society wants to know.
         let name = front.authors[at].name.clone();
-        let cut = name.match_indices(", ").find(|(i, _)| words::is_membership(&name[i + 2..]));
+        let cut = name
+            .match_indices(", ")
+            .find(|(i, _)| words::is_membership(&name[i + 2..]));
         if let Some((cut, _)) = cut {
             front.authors[at].name.truncate(cut);
             aside(&mut front, &name);
@@ -294,7 +296,10 @@ pub fn resolve(
         // `A. Bee is with North College`, which the classes print themselves.
         let own = words::is_with(&plain(&note)).is_some_and(|(_, place)| {
             let place = tokens(place);
-            front.affiliations.iter().any(|a| contains(&tokens(&people::describe(a)), &place))
+            front
+                .affiliations
+                .iter()
+                .any(|a| contains(&tokens(&people::describe(a)), &place))
         });
         let known = known || coverage(&words, &front_texts(&front)) >= words.len();
         if on_page && !known && !own && !words.is_empty() {
@@ -515,9 +520,7 @@ fn heads_paper(body: &[Block], at: usize) -> bool {
     named
         && lines.take(8).any(|i| {
             let text = i.text();
-            text.contains('@')
-                || words::is_place(&text)
-                || i.line().and_then(page::lead).is_some()
+            text.contains('@') || words::is_place(&text) || i.line().and_then(page::lead).is_some()
         })
 }
 
@@ -804,16 +807,24 @@ fn lost(front: &mut ir::Front, items: &[Item], kept: &[Block], body: &[String]) 
     let mut at = 0;
     seen.affiliations.retain(|_| {
         at += 1;
-        front.authors.iter().any(|a| a.affiliations.contains(&(at - 1)))
+        front
+            .authors
+            .iter()
+            .any(|a| a.affiliations.contains(&(at - 1)))
     });
-    let mut bag: std::collections::HashSet<String> = front_texts(&seen).into_iter().flatten().collect();
+    let mut bag: std::collections::HashSet<String> =
+        front_texts(&seen).into_iter().flatten().collect();
     bag.extend(front.unplaced.iter().flat_map(|l| text::words(l)));
     bag.extend(kept.iter().flat_map(text::block_words));
     for step in &front.history {
         bag.extend(tokens(&step.word));
     }
     if let Some(e) = &front.event {
-        bag.extend([&e.year, &e.doi, &e.isbn, &e.journal].into_iter().flat_map(|t| tokens(t)));
+        bag.extend(
+            [&e.year, &e.doi, &e.isbn, &e.journal]
+                .into_iter()
+                .flat_map(|t| tokens(t)),
+        );
     }
     let all = bag.iter().map(String::as_str).collect::<Vec<_>>().join(" ");
     for item in items.iter().filter(|i| i.used && i.line().is_some()) {
@@ -840,7 +851,6 @@ fn lost(front: &mut ir::Front, items: &[Item], kept: &[Block], body: &[String]) 
     }
 }
 
-
 fn heading_level(block: &Block) -> Option<usize> {
     match block {
         Block::Heading { level, .. } => Some(*level),
@@ -851,13 +861,14 @@ fn heading_level(block: &Block) -> Option<usize> {
 
 /// Whether a smaller heading stands right below the title: `=== In Two Parts`.
 fn subtitled(rest: &[Block]) -> usize {
-    let blank = |b: &&Block| {
-        matches!(b, Block::Par(p) if matches!(p.as_slice(), [Inline::Anchor(_)]))
-    };
+    let blank =
+        |b: &&Block| matches!(b, Block::Par(p) if matches!(p.as_slice(), [Inline::Anchor(_)]));
     let skip = rest.iter().take_while(blank).count();
     match (rest.get(skip), rest.get(skip + 1)) {
         (Some(Block::Heading { level, body, .. }), Some(Block::Par(_) | Block::Align(..)))
-            if *level > 1 && !words::is_section(&plain(body)) && words::lead(&plain(body)).is_none() =>
+            if *level > 1
+                && !words::is_section(&plain(body))
+                && words::lead(&plain(body)).is_none() =>
         {
             skip + 1
         }
@@ -960,15 +971,22 @@ fn leftovers(
                 at + more.count()
             }
         };
-        let run: Vec<Item> = items[from..end].iter().filter(|i| !i.used).cloned().collect();
+        let run: Vec<Item> = items[from..end]
+            .iter()
+            .filter(|i| !i.used)
+            .cloned()
+            .collect();
         if tag == Tag::Extra {
             at = end;
             // `Article history:` and its dates
             let lines = || run.iter().filter_map(Item::line);
             let named = lines().next().and_then(page::lead);
-            let dates = named.is_some_and(|(_, rest)| text::is_blank(&rest)) && run.len() > 1
+            let dates = named.is_some_and(|(_, rest)| text::is_blank(&rest))
+                && run.len() > 1
                 && lines().count() == run.len()
-                && lines().skip(1).all(|l| words::history(&squeeze(&plain(&l.body))).is_some());
+                && lines()
+                    .skip(1)
+                    .all(|l| words::history(&squeeze(&plain(&l.body))).is_some());
             if dates {
                 for line in lines().skip(1) {
                     old_text(front, &line.body);
@@ -977,7 +995,10 @@ fn leftovers(
             }
             // `ACM Reference Format:` tells how the old layout wants to be
             // cited.
-            if lines().next().is_some_and(|l| words::is_citation(&plain(&l.body))) {
+            if lines()
+                .next()
+                .is_some_and(|l| words::is_citation(&plain(&l.body)))
+            {
                 let line = run.iter().map(Item::text).collect::<Vec<_>>().join(" ");
                 aside(front, &squeeze(&line));
                 continue;
@@ -1018,7 +1039,9 @@ fn leftovers(
         }
         // `Funding information`, whose text has found its place.
         let line = plain(&body);
-        let below = items.get(end).is_some_and(|i| i.used && reading.tags.get(end) == Some(&tag));
+        let below = items
+            .get(end)
+            .is_some_and(|i| i.used && reading.tags.get(end) == Some(&tag));
         if below && (words::lead(&line).is_some() || words::head(&line).is_some()) {
             continue;
         }
@@ -1052,12 +1075,14 @@ fn furniture(line: &str) -> String {
     let words = tokens(bare);
     // `Page 1 of 9`
     let page = words.len() <= 4
-        && words
-            .iter()
-            .all(|w| ["page", "of", "seite", "von", "sur"].contains(&w.as_str()) || w.parse::<u32>().is_ok());
+        && words.iter().all(|w| {
+            ["page", "of", "seite", "von", "sur"].contains(&w.as_str()) || w.parse::<u32>().is_ok()
+        });
     // A footnote that reaches down here.
     let note = line.starts_with(|c: char| c.is_ascii_digit())
-        && line.trim_start_matches(|c: char| c.is_ascii_digit()).starts_with(char::is_alphabetic);
+        && line
+            .trim_start_matches(|c: char| c.is_ascii_digit())
+            .starts_with(char::is_alphabetic);
     if !word || page || note || words.len() > 60 {
         return String::new();
     }
@@ -1087,7 +1112,10 @@ fn below_text(
     };
     // Also above the bibliography or an acknowledgement.
     let tail = body.len().saturating_sub(8).max(from + 1);
-    let Some(last) = (tail..body.len()).rev().find(|&i| !is_end(&body[i]) && is_marked(&body[i])) else {
+    let Some(last) = (tail..body.len())
+        .rev()
+        .find(|&i| !is_end(&body[i]) && is_marked(&body[i]))
+    else {
         return false;
     };
     let mut first = last;
@@ -1125,12 +1153,14 @@ fn signature(
 ) {
     let is_end = |b: &Block| match b {
         Block::Bibliography { .. } | Block::Rule => true,
-        Block::Par(p) => {
-            p.is_empty() || matches!(p.as_slice(), [Inline::Anchor(_)])
-        }
+        Block::Par(p) => p.is_empty() || matches!(p.as_slice(), [Inline::Anchor(_)]),
         _ => false,
     };
-    let Some(last) = body.iter().rposition(|b| !is_end(b)).filter(|at| *at > from) else {
+    let Some(last) = body
+        .iter()
+        .rposition(|b| !is_end(b))
+        .filter(|at| *at > from)
+    else {
         return;
     };
     // The whole block has to be about people.
@@ -1200,7 +1230,9 @@ fn count_out(front: &mut ir::Front) {
         && words.iter().any(|w| w.starts_with("word"))
         && words.iter().any(|w| w.chars().all(|c| c.is_ascii_digit()));
     if count {
-        let line = last.trim_matches(['(', ')', '[', ']', '\n', ' ']).to_string();
+        let line = last
+            .trim_matches(['(', ')', '[', ']', '\n', ' '])
+            .to_string();
         let whole = at == 0;
         t.truncate(at);
         *body = text::trim(std::mem::take(body), &[]);
@@ -1226,7 +1258,8 @@ fn hidden_fields(front: &mut ir::Front) {
                 .filter_map(|w| lower[from..].find(w).map(|at| (from + at, w.len())))
                 .min()
         };
-        let Some((start, len)) = at(0, &["keywords:", "key words:", "keywords and phrases:"]) else {
+        let Some((start, len)) = at(0, &["keywords:", "key words:", "keywords and phrases:"])
+        else {
             kept.push(note);
             continue;
         };
@@ -1361,7 +1394,10 @@ fn restore(items: &[Item]) -> Vec<Block> {
 fn old_text(front: &mut ir::Front, line: &Inlines) -> bool {
     let line = squeeze(&plain(line).replace(text::GAP, " "));
     if let Some((before, found)) = words::history(&line) {
-        let said = !matches!(before.to_lowercase().as_str(), "manuscript" | "paper" | "article");
+        let said = !matches!(
+            before.to_lowercase().as_str(),
+            "manuscript" | "paper" | "article"
+        );
         if said && !before.is_empty() && !front.asides.contains(&before) {
             front.asides.push(before);
         }

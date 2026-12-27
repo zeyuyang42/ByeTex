@@ -62,7 +62,10 @@ fn corresponding(front: &Front, line: &str) -> Option<String> {
     }
     let (_, rest) = words::emails(line);
     let phrase = rest
-        .split(|c| matches!(c, ':' | '：' | ';' | '；' | ',' | '，' | '.' | '(') || people::is_symbol_char(c))
+        .split(|c| {
+            matches!(c, ':' | '：' | ';' | '；' | ',' | '，' | '.' | '(')
+                || people::is_symbol_char(c)
+        })
         .map(trimmed)
         .find(|p| words::says_corresponding(p))?;
     let named = front
@@ -75,7 +78,11 @@ fn corresponding(front: &Front, line: &str) -> Option<String> {
         .iter()
         .any(|w| phrase.ends_with(w));
     // `Address correspondence to M. O'Dowd` is cut within the name.
-    let open = open || phrase.split_whitespace().last().is_some_and(|w| w.chars().count() == 1);
+    let open = open
+        || phrase
+            .split_whitespace()
+            .last()
+            .is_some_and(|w| w.chars().count() == 1);
     (short && !named && !open).then(|| data::capital(phrase))
 }
 

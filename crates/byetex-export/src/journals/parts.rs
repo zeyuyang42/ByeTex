@@ -1,7 +1,7 @@
 //! Title-page pieces that many classes share.
 
-use crate::lower::front::words as names;
 use crate::ir::{Affiliation, Author, Inline, Inlines};
+use crate::lower::front::words as names;
 use crate::lower::front::words;
 use crate::write::Writer;
 
@@ -77,7 +77,9 @@ pub fn short_title(w: &mut Writer, max: usize) -> Option<String> {
     }
     if let Some((head, _)) = plain.split_once(": ") {
         // `Erratum to: …`
-        let open = [" to", " on", " of", " zu", " à", " a"].iter().any(|w| head.ends_with(w));
+        let open = [" to", " on", " of", " zu", " à", " a"]
+            .iter()
+            .any(|w| head.ends_with(w));
         if head.contains(' ') && !open && head.chars().count() <= max {
             let head = w.text(head);
             return Some(w.keep_case(head));
@@ -167,10 +169,10 @@ fn words(body: &Inlines, out: &mut String) {
 pub fn split_name(name: &str) -> (String, String) {
     const PARTICLES: &[&str] = &[
         "van", "von", "de", "der", "den", "del", "della", "di", "da", "dos", "du", "la", "le",
-        "ten", "ter", "zu", "bin", "al", "el", "af", "av", "ould", "ibn", "Van", "Von", "De", "Del",
-        "Della", "Di", "La", "El", "Al", "Ó", "Ní", "Mac",
-        "'t", "‘t", "’t", "op", "Du", "Le", "Den", "Der", "Ten", "Ter", "Dos", "Da", "St.", "Lo", "DE",
-        "LA", "VAN", "VON", "DER", "DEL", "DELLA", "DI", "DA", "DU", "LE", "DEN", "DOS", "EL", "LO",
+        "ten", "ter", "zu", "bin", "al", "el", "af", "av", "ould", "ibn", "Van", "Von", "De",
+        "Del", "Della", "Di", "La", "El", "Al", "Ó", "Ní", "Mac", "'t", "‘t", "’t", "op", "Du",
+        "Le", "Den", "Der", "Ten", "Ter", "Dos", "Da", "St.", "Lo", "DE", "LA", "VAN", "VON",
+        "DER", "DEL", "DELLA", "DI", "DA", "DU", "LE", "DEN", "DOS", "EL", "LO",
     ];
     if names::is_group(name) {
         return (String::new(), name.trim().into());
@@ -178,7 +180,9 @@ pub fn split_name(name: &str) -> (String, String) {
     let name = names::without_title(name);
     // `沈 若溪` has the family in front.
     if name.chars().any(names::is_east_asian) && !name.starts_with(|c: char| c.is_ascii()) {
-        let mut words = name.split_whitespace().take_while(|w| !w.starts_with(['(', '（']));
+        let mut words = name
+            .split_whitespace()
+            .take_while(|w| !w.starts_with(['(', '（']));
         let family = words.next().unwrap_or(name).to_string();
         return (words.collect(), family);
     }
@@ -201,7 +205,9 @@ pub fn split_name(name: &str) -> (String, String) {
     let mut parts: Vec<&str> = name.split_whitespace().collect();
     // `Ann Bee MD PhD`
     while parts.len() > 2
-        && parts.last().is_some_and(|w| is_degree(w) && names::is_degree(w) && !is_roman(w))
+        && parts
+            .last()
+            .is_some_and(|w| is_degree(w) && names::is_degree(w) && !is_roman(w))
     {
         parts.pop();
     }
@@ -243,13 +249,20 @@ pub fn initials(name: &str) -> String {
 /// has two family names.
 fn initials_with(name: &str, mail: Option<&str>) -> String {
     // Names in these scripts are short and have no initials.
-    let bare = name.split([' ', '\u{a0}']).take_while(|w| !w.starts_with(['(', '（']));
+    let bare = name
+        .split([' ', '\u{a0}'])
+        .take_while(|w| !w.starts_with(['(', '（']));
     let bare: Vec<&str> = bare.collect();
-    if bare.iter().any(|w| w.chars().any(crate::lower::front::words::is_east_asian)) {
+    if bare
+        .iter()
+        .any(|w| w.chars().any(crate::lower::front::words::is_east_asian))
+    {
         return bare.concat();
     }
     let (mut given, mut family) = split_name(name);
-    let mail = mail.and_then(|m| m.split_once('@')).map(|(m, _)| crate::lower::front::text::fold(m));
+    let mail = mail
+        .and_then(|m| m.split_once('@'))
+        .map(|(m, _)| crate::lower::front::text::fold(m));
     if let Some((first, second)) = given.clone().rsplit_once(' ') {
         let has = |word: &str| {
             let word = crate::lower::front::text::fold(word);
@@ -901,7 +914,11 @@ pub fn old_text(w: &mut Writer, printed: &str) -> String {
     if let Some(event) = &front.event {
         let mut missing = |t: &&String| !t.is_empty() && !printed.contains(&w.text(t));
         let place = [&event.name, &event.short, &event.date, &event.place];
-        let place: Vec<&str> = place.into_iter().filter(&mut missing).map(String::as_str).collect();
+        let place: Vec<&str> = place
+            .into_iter()
+            .filter(&mut missing)
+            .map(String::as_str)
+            .collect();
         lines.extend(Some(place.join(", ")).filter(|p| !p.is_empty()));
         for (word, number) in [("DOI", &event.doi), ("ISBN", &event.isbn)] {
             if missing(&number) {
@@ -1005,13 +1022,21 @@ mod tests {
     fn names_get_short() {
         for (name, mail, short) in [
             ("Ann Bee, MD, PhD", None, "A. Bee"),
-            ("Prof. Dr.-Ing. Hannelore von der Aue", None, "H. von der Aue"),
+            (
+                "Prof. Dr.-Ing. Hannelore von der Aue",
+                None,
+                "H. von der Aue",
+            ),
             ("Mary-Beth St. Clair, Sr.", None, "M.-B. St. Clair Sr."),
             ("George K. Papadakis MD PhD", None, "G. K. Papadakis"),
             ("Cassius P. Underhill III", None, "C. P. Underhill III"),
             ("Máire Ó Cinnéide", None, "M. Ó Cinnéide"),
             ("Pilar Agüero y Sáenz", None, "P. Agüero y Sáenz"),
-            ("Íñigo Echegoyen Larrañaga", Some("i.echegoyen@x.org"), "Í. Echegoyen Larrañaga"),
+            (
+                "Íñigo Echegoyen Larrañaga",
+                Some("i.echegoyen@x.org"),
+                "Í. Echegoyen Larrañaga",
+            ),
             ("沈 若溪 (SHEN Ruoxi)", None, "沈若溪"),
             ("the Toast Consortium", None, "the Toast Consortium"),
         ] {

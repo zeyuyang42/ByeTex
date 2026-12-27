@@ -215,13 +215,17 @@ pub fn keep_back(front: &mut ir::Front, shown: &Shown, hidden: &mut Hidden) {
         front.unplaced.clear();
         return;
     }
-    let (writes, equal) = (shown.any(&words::says_corresponding), shown.any(&words::says_equal));
+    let (writes, equal) = (
+        shown.any(&words::says_corresponding),
+        shown.any(&words::says_equal),
+    );
     for author in &mut front.authors {
         let marked = |l: &str| {
             l.contains(|c| c == '✉' || people::is_symbol_char(c)) && has_name(l, &author.name)
         };
         let writes = writes || shown.any(&marked);
-        if author.corresponding && !writes && !author.email.as_ref().is_some_and(|m| shown.mail(m)) {
+        if author.corresponding && !writes && !author.email.as_ref().is_some_and(|m| shown.mail(m))
+        {
             author.corresponding = false;
             hidden.notes += 1;
         }

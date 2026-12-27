@@ -104,7 +104,10 @@ pub fn count(text: &str) -> usize {
     if signs < 4 {
         return tokens(text).len();
     }
-    let rest: String = text.chars().map(|c| if sign(&c) { ' ' } else { c }).collect();
+    let rest: String = text
+        .chars()
+        .map(|c| if sign(&c) { ' ' } else { c })
+        .collect();
     signs / 2 + tokens(&rest).len()
 }
 

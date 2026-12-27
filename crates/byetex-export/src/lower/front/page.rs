@@ -6,8 +6,8 @@ use std::ops::Range;
 use super::layout::Spot;
 use super::people::{self, People};
 use super::reader::{run_end, Mails, Reading};
-use super::tags::Tag;
 use super::shown;
+use super::tags::Tag;
 use super::text::{self, plain, squeeze, tokens};
 use super::words::{self, Lead};
 use super::{Run, BOX_CLOSE, BOX_OPEN, CELL, CELLS_END};
@@ -157,7 +157,10 @@ impl Lines {
                         self.par += 1;
                         continue;
                     }
-                    for (n, part) in split_leads(line).into_iter().flat_map(split_roles).enumerate()
+                    for (n, part) in split_leads(line)
+                        .into_iter()
+                        .flat_map(split_roles)
+                        .enumerate()
                     {
                         let len = self.items.len();
                         self.line(part, None, top, from_body, centered, runs);
@@ -203,7 +206,11 @@ impl Lines {
                 let lines: Option<Vec<_>> = items
                     .iter()
                     .map(|(word, body)| {
-                        let text = body.iter().map(text::block_text).collect::<Vec<_>>().join(" ");
+                        let text = body
+                            .iter()
+                            .map(text::block_text)
+                            .collect::<Vec<_>>()
+                            .join(" ");
                         Some((squeeze(&plain(word)), people::placed(&squeeze(&text))?))
                     })
                     .collect();
@@ -292,15 +299,18 @@ fn address_list(list: &ir::List) -> Option<Vec<Inlines>> {
         if list.ordered {
             let number = item.number.unwrap_or(list.start + at as u64);
             let mark = item.mark.clone().unwrap_or_else(|| number.to_string());
-            let mark = mark.trim_matches(|c: char| !c.is_alphanumeric()).to_string();
+            let mark = mark
+                .trim_matches(|c: char| !c.is_alphanumeric())
+                .to_string();
             line.push(Inline::Super(vec![Inline::Text(mark)]));
         }
         line.extend(text::one_line(body.clone()));
         lines.push(line);
     }
-    let house = list.items.iter().any(|i| {
-        i.body.iter().any(|b| words::is_place(&text::block_text(b)))
-    });
+    let house = list
+        .items
+        .iter()
+        .any(|i| i.body.iter().any(|b| words::is_place(&text::block_text(b))));
     (house && places == lines.len()).then_some(lines)
 }
 
@@ -327,14 +337,20 @@ fn summaries(table: &ir::Table) -> Option<Vec<Vec<Inlines>>> {
         let mut line = cell.first().cloned().unwrap_or_default();
         text::trim_start(&mut line, &[]);
         let word = match line.first() {
-            Some(Inline::Strong(b) | Inline::Emph(b) | Inline::SmallCaps(b)) => words::lead(&plain(b)),
+            Some(Inline::Strong(b) | Inline::Emph(b) | Inline::SmallCaps(b)) => {
+                words::lead(&plain(b))
+            }
             _ => None,
         };
         word.or(words::lead(&plain(&line))) == Some(Lead::Abstract)
     };
     let filled = || cells.iter().filter(|c| !c.is_empty());
     let good = filled().count() > 0 && filled().all(opens);
-    good.then(|| filled().map(|c| c.iter().cloned().flat_map(split_leads).collect()).collect())
+    good.then(|| {
+        filled()
+            .map(|c| c.iter().cloned().flat_map(split_leads).collect())
+            .collect()
+    })
 }
 
 /// A table of the authors, one by one: each in a cell, a row or a column of
@@ -438,7 +454,9 @@ fn pairs(table: &ir::Table) -> Option<Vec<Vec<Inlines>>> {
 fn by_size(line: Inlines, runs: &[Run]) -> Vec<Inlines> {
     let text = plain(&line);
     let count = |s: &str| s.chars().filter(|c| !c.is_whitespace()).count();
-    let has_math = line.iter().any(|i| matches!(i, Inline::Math(_) | Inline::Ref { .. }));
+    let has_math = line
+        .iter()
+        .any(|i| matches!(i, Inline::Math(_) | Inline::Ref { .. }));
     let bare = |s: &str| -> String { s.chars().filter(|c| !c.is_whitespace()).collect() };
     let whole = bare(&text);
     // The runs that open the line, all in one size, and the one behind them.
@@ -488,9 +506,14 @@ fn turns(line: &str) -> Option<usize> {
     let label = |at: usize| {
         let rest = &line[at..];
         let word = rest.split(':').next().unwrap_or_default();
-        rest.len() > word.len() && word.split_whitespace().count() <= 4 && words::lead(word).is_some()
+        rest.len() > word.len()
+            && word.split_whitespace().count() <= 4
+            && words::lead(word).is_some()
     };
-    if let Some((at, _)) = line.match_indices(". ").find(|(at, _)| known && label(at + 2)) {
+    if let Some((at, _)) = line
+        .match_indices(". ")
+        .find(|(at, _)| known && label(at + 2))
+    {
         return Some(count(&line[..at + 1]));
     }
     // `Vera Lindholm, 12 Jan 2026`
@@ -517,9 +540,14 @@ fn labelled(line: Inlines) -> Vec<Inlines> {
         }
     }
     let plain_line = plain(&line);
-    let has_math = line.iter().any(|i| matches!(i, Inline::Math(_) | Inline::Ref { .. }));
+    let has_math = line
+        .iter()
+        .any(|i| matches!(i, Inline::Math(_) | Inline::Ref { .. }));
     if let Some(far) = turns(&plain_line).filter(|_| !has_math) {
-        return cut_behind(line, far).into_iter().map(|p| text::trim(p, &[','])).collect();
+        return cut_behind(line, far)
+            .into_iter()
+            .map(|p| text::trim(p, &[',']))
+            .collect();
     }
     let parts = text::split(&line, &|c| matches!(c, ';' | '；'), false);
     let word = |part: &Inlines| {
@@ -615,7 +643,9 @@ pub fn split_leads(line: Inlines) -> Vec<Inlines> {
         };
         // `2020 Mathematics Subject Classification` has its year in front.
         let filled = parts.last().is_some_and(|p| {
-            plain(p).chars().any(|c| !c.is_whitespace() && !c.is_ascii_digit())
+            plain(p)
+                .chars()
+                .any(|c| !c.is_whitespace() && !c.is_ascii_digit())
         });
         if starts && filled {
             parts.push(Vec::new());
@@ -641,7 +671,10 @@ fn person_row(line: &Inlines) -> Option<Vec<Inlines>> {
     let (first, rest) = parts.split_first()?;
     let one = people::persons(first);
     let named = matches!(one.as_slice(), [p] if words::is_name(&p.author.name));
-    let about = rest.iter().map(|p| plain(p)).any(|t| words::is_place(&t) || t.contains('@'));
+    let about = rest
+        .iter()
+        .map(|p| plain(p))
+        .any(|t| words::is_place(&t) || t.contains('@'));
     let short = parts.iter().all(|p| tokens(&plain(p)).len() <= 16);
     (named && about && short).then_some(parts)
 }
@@ -815,13 +848,16 @@ pub fn without_head(body: &mut Inlines) {
     // `By Jane Doe`, `Von Jan Moll`, `Written by Jane Doe`
     let bare = line.trim_start();
     let mut spaces = bare.match_indices(' ').map(|(i, _)| i);
-    let two = spaces.nth(1).map(|at| &bare[..at]).filter(|two| {
-        two.contains(|c: char| c == ' ') && words::head(two) == Some(words::Head::Names)
-    });
+    let two = spaces
+        .nth(1)
+        .map(|at| &bare[..at])
+        .filter(|two| two.contains(' ') && words::head(two) == Some(words::Head::Names));
     let first = two.unwrap_or_else(|| bare.split(' ').next().unwrap_or_default());
     let next = line.trim_start()[first.len()..].trim_start();
     let small = ["di", "de", "av", "af", "door", "przez", "od", "van"].contains(&first);
-    if (two.is_some() || small || ["by", "von", "par", "por"].contains(&first.to_lowercase().as_str()))
+    if (two.is_some()
+        || small
+        || ["by", "von", "par", "por"].contains(&first.to_lowercase().as_str()))
         && next.starts_with(char::is_uppercase)
     {
         text::trim_start(body, &[]);
@@ -861,17 +897,14 @@ pub fn title_above(items: &[Item], at: usize, tags: &[Tag]) -> Option<Range<usiz
                 && !item.text().contains('@')
         })
     };
-    let end = items[..at]
-        .iter()
-        .enumerate()
-        .rposition(|(n, i)| {
-            let people = match tags.get(n) {
-                Some(Tag::Names | Tag::Place | Tag::Contact | Tag::Codes) => true,
-                Some(Tag::Label) => !is_title(i),
-                _ => false,
-            };
-            !matches!(i.what, What::Block(Block::Rule)) && !people
-        })?;
+    let end = items[..at].iter().enumerate().rposition(|(n, i)| {
+        let people = match tags.get(n) {
+            Some(Tag::Names | Tag::Place | Tag::Contact | Tag::Codes) => true,
+            Some(Tag::Label) => !is_title(i),
+            _ => false,
+        };
+        !matches!(i.what, What::Block(Block::Rule)) && !people
+    })?;
     let last = items.get(end).filter(|i| is_title(i))?;
     let above = items[..end].iter().rev();
     let more = above.take_while(|i| i.par == last.par && is_title(i));
@@ -1043,8 +1076,12 @@ fn typed_marks(text: &str) -> Inlines {
 fn counted(body: &Inlines) -> Option<Inlines> {
     // `(1) North College`, whatever comes behind.
     if let [Inline::Text(line), rest @ ..] = body.as_slice() {
-        let mark = line.trim_start().strip_prefix('(').and_then(|l| l.split_once(") "));
-        let fits = |m: &str| m.parse::<u8>().is_ok() || m.len() == 1 && m.contains(char::is_alphabetic);
+        let mark = line
+            .trim_start()
+            .strip_prefix('(')
+            .and_then(|l| l.split_once(") "));
+        let fits =
+            |m: &str| m.parse::<u8>().is_ok() || m.len() == 1 && m.contains(char::is_alphabetic);
         if let Some((mark, place)) = mark.filter(|(m, p)| fits(m) && p.trim().len() > 2) {
             let mut out = vec![Inline::Super(vec![Inline::Text(mark.to_string())])];
             out.push(Inline::Text(place.to_string()));
@@ -1114,8 +1151,14 @@ fn body_text(body: &Inlines) -> String {
 pub fn marked_parts(body: &Inlines) -> Vec<(Option<String>, Inlines)> {
     let mut out: Vec<(Option<String>, Inlines)> = Vec::new();
     // An address line is often all in italics.
-    let set = body.iter().any(|i| matches!(i, Inline::Strong(b) if is_bare_mark(&plain(b))));
-    let body = if set { body.clone() } else { text::unstyled(text::trim(body.clone(), &[])) };
+    let set = body
+        .iter()
+        .any(|i| matches!(i, Inline::Strong(b) if is_bare_mark(&plain(b))));
+    let body = if set {
+        body.clone()
+    } else {
+        text::unstyled(text::trim(body.clone(), &[]))
+    };
     let body = counted(&body).unwrap_or(body);
     // `#super[$dagger$]`, `$""^dagger$`
     let body = body.into_iter().map(|inline| match &inline {
@@ -1149,7 +1192,10 @@ pub fn marked_parts(body: &Inlines) -> Vec<(Option<String>, Inlines)> {
             }
             // `**1** North College **2** South College`
             Inline::Strong(b) if is_bare_mark(&plain(b)) => {
-                out.push((Some(people::marks_of(&squeeze(&plain(b))).join(",")), Vec::new()));
+                out.push((
+                    Some(people::marks_of(&squeeze(&plain(b))).join(",")),
+                    Vec::new(),
+                ));
                 continue;
             }
             Inline::Emph(b) | Inline::Strong(b)
@@ -1282,7 +1328,9 @@ pub fn without_empty(line: &str) -> String {
         // `(A.B.)` behind an address says whose it is.
         let initials = inside.len() <= 12
             && inside.contains('.')
-            && inside.chars().all(|c| c.is_uppercase() || matches!(c, '.' | '-' | ' ' | ','));
+            && inside
+                .chars()
+                .all(|c| c.is_uppercase() || matches!(c, '.' | '-' | ' ' | ','));
         if !initials && !people::only_filler(inside) {
             out.push_str(&format!("({inside})"));
         }
@@ -1322,7 +1370,14 @@ pub fn line_mails(body: &[Inline]) -> (Vec<String>, String) {
         // `South College. E-mail: ` without what followed.
         let end = rest.trim_end_matches(|c: char| !c.is_alphanumeric() && c != ')');
         let lower = end.to_lowercase();
-        let word = ["e-mails", "e-mail", "emails", "email", "courriel", "correo electrónico"];
+        let word = [
+            "e-mails",
+            "e-mail",
+            "emails",
+            "email",
+            "courriel",
+            "correo electrónico",
+        ];
         if let Some(word) = word.iter().find(|w| lower.ends_with(*w)) {
             if lower.len() == end.len() && end.len() > word.len() {
                 rest = end[..end.len() - word.len()]
@@ -1362,7 +1417,8 @@ pub fn marked(
     // `² South College. Correspondence to: Ann Bee <ann@x.org>`
     let whole = squeeze(&plain(&part));
     let more = whole.match_indices(". ").map(|(at, _)| at).find(|&at| {
-        (words::is_place(&whole[..at]) || words::is_plain_talk(&whole[..at]) && whole[at..].contains('@'))
+        (words::is_place(&whole[..at])
+            || words::is_plain_talk(&whole[..at]) && whole[at..].contains('@'))
             && !words::says_corresponding(&whole[..at])
             && words::says_corresponding(&whole[at..])
     });
@@ -1371,7 +1427,8 @@ pub fn marked(
         let start: String = whole[at + 2..].chars().take(12).collect();
         cut_start(&mut contact, plain(&part).find(&start).unwrap_or(at + 2));
         let place = vec![Inline::Text(whole[..at].to_string())];
-        return marked(people, mark, place, mails) & super::reader::write_to(people, &contact, mails);
+        return marked(people, mark, place, mails)
+            & super::reader::write_to(people, &contact, mails);
     }
     let (found, rest) = line_mails(&part);
     let rest = squeeze(&rest);
@@ -1390,7 +1447,14 @@ pub fn marked(
     let (rest, bare) = match (words::orcid(&bare), who.as_slice()) {
         (Some(id), &[one]) => {
             let mut left = bare.replace(&id, "");
-            for word in ["https://orcid.org/", "orcid.org/", "ORCID iD", "ORCID", "ORCiD", "Orcid"] {
+            for word in [
+                "https://orcid.org/",
+                "orcid.org/",
+                "ORCID iD",
+                "ORCID",
+                "ORCiD",
+                "Orcid",
+            ] {
                 left = left.replace(word, "");
             }
             let left = without_empty(&left);

@@ -88,10 +88,7 @@ fn front(path: &str) -> String {
     field("history", list(steps.map(|s| quoted(&s))));
     field("event", quoted(&format!("{:?}", f.event)));
     field("body", blocks(paper.body.iter().take(12)));
-    field(
-        "warnings",
-        list(paper.warnings.iter().map(|w| quoted(w))),
-    );
+    field("warnings", list(paper.warnings.iter().map(|w| quoted(w))));
     out.push('}');
     out
 }
