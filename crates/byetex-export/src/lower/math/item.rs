@@ -737,12 +737,16 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                 if wide {
                     let mut done = false;
                     // `5 "GHz"`, `"mol" "K"`
-                    let thin = is_unit(&item)
-                        && prev.is_some_and(|p| {
-                            is_unit(p)
-                                || matches!(&p.body, Body::Tex(t)
+                    // `"kg" "m"^(-3)`
+                    let raised = matches!(&item.body, Body::Tex(t) if t.starts_with("\\mathrm{"))
+                        && prev.is_some_and(is_unit);
+                    let thin = raised
+                        || is_unit(&item)
+                            && prev.is_some_and(|p| {
+                                is_unit(p)
+                                    || matches!(&p.body, Body::Tex(t)
                                     if t.ends_with(|c: char| c.is_ascii_digit()))
-                        });
+                            });
                     space &= !thin;
                     if thin {
                         // As a space of its own, below.
@@ -1269,7 +1273,7 @@ fn write(out: &mut Group, token: &Token, compact: bool, depth: &mut usize) {
                 && !compact
                 && token.infix.is_none()
                 && (out.after_tall && matches!(item.class, MathClass::Large | MathClass::Opening)
-                    || closed && tex.starts_with("\\frac"));
+                    || closed && (tex.starts_with("\\frac") || item.class == MathClass::Opening));
             if factor {
                 out.breaks.push(Break {
                     at: out.tex.len(),

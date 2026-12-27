@@ -1013,3 +1013,14 @@ fn rows_with_dotted_numbers() {
     );
     assert!(!tex.contains("numberwithin"), "{tex}");
 }
+
+#[test]
+fn units_with_powers_stand_apart() {
+    check(
+        "powers",
+        &[
+            ("\"kg\" \"m\"^(-3)", "\\mathrm{kg} \\,\\mathrm{m}^{-3}"),
+            ("5 \"W\" \"m\"^(-2)", "5 \\,\\mathrm{W} \\,\\mathrm{m}^{-2}"),
+        ],
+    );
+}
