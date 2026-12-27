@@ -170,7 +170,8 @@ fn ams_title(w: &mut Writer) -> String {
     format!("\\title{short}{{{}}}\n", parts::title(w))
 }
 
-fn ams_end(w: &mut Writer) -> String {
+/// The end of the title page, and what the class has no place for.
+fn ams_end(w: &mut Writer) -> (String, String) {
     let mut out = String::new();
     let date = parts::date(w);
     let notes = if w.journal.class == "amsproc" {
@@ -185,21 +186,38 @@ fn ams_end(w: &mut Writer) -> String {
     for note in notes {
         out.push_str(&format!("\\thanks{{{note}}}\n"));
     }
+    let heads = [
+        "msc",
+        "msc codes",
+        "msc 2020",
+        "msc2020",
+        "mathematics subject classification",
+        "mathematics subject classifications",
+        "mathematics subject classification (2020)",
+        "ams subject classification",
+        "ams subject classifications",
+    ];
+    let (codes, rest) = parts::codes(w, &heads);
+    out.push_str(&match codes {
+        Some(codes) => format!("\\subjclass[2020]{{{codes}}}\n"),
+        None => "% \\subjclass[2020]{} % TODO: AMS subject codes, https://msc2020.org\n".into(),
+    });
     out.push_str(&parts::keywords_command(w, ", "));
     out.push('\n');
-    out
+    (out, rest)
 }
 
 fn ams(w: &mut Writer) -> String {
     let mut out = ams_title(w);
     out.push_str(&ams_authors(w, false));
-    out.push_str(&ams_end(w));
+    let (end, rest) = ams_end(w);
+    out.push_str(&end);
     out.push_str(&parts::abstract_env(w));
     out.push_str("\\maketitle\n\n");
     if w.journal.class == "ijmart" {
         out.push_str(&parts::keywords_line(w));
     }
-    out.push_str(&parts::unplaced(w));
+    out.push_str(&rest);
     out
 }
 
@@ -207,11 +225,12 @@ fn annals(w: &mut Writer) -> String {
     // The class takes authors only in the preamble.
     let mut top = ams_title(w);
     top.push_str(&ams_authors(w, true));
-    top.push_str(&ams_end(w));
+    let (end, rest) = ams_end(w);
+    top.push_str(&end);
     w.title_block(top.trim_end());
     let mut out = parts::abstract_env(w);
     out.push_str("\\maketitle\n\n");
-    out.push_str(&parts::unplaced(w));
+    out.push_str(&rest);
     out
 }
 
@@ -222,10 +241,11 @@ fn smf(w: &mut Writer) -> String {
     }
     let mut out = ams_title(w);
     out.push_str(&ams_authors(w, false));
-    out.push_str(&ams_end(w));
+    let (end, rest) = ams_end(w);
+    out.push_str(&end);
     out.push_str(&parts::abstract_env(w));
     out.push_str("\\maketitle\n\n");
-    out.push_str(&parts::unplaced(w));
+    out.push_str(&rest);
     out
 }
 

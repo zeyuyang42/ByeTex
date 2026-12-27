@@ -1,7 +1,7 @@
 //! Text-level printing.
 
 use super::Writer;
-use crate::ir::{Cite, CiteForm, CiteItem, FigureKind, Inline, Ref, RefTarget};
+use crate::ir::{Cite, CiteForm, CiteItem, Color, FigureKind, Inline, Ref, RefTarget};
 use crate::journals::Citations;
 use crate::tex;
 
@@ -281,12 +281,9 @@ impl Writer<'_> {
             Inline::Sub(b) => self.wrap("textsubscript", b, before, out),
             Inline::Super(b) => self.wrap("textsuperscript", b, before, out),
             Inline::Colored(c, b) => {
-                self.need("xcolor");
                 let body = self.nested(b, before, out);
-                out.push_str(&format!(
-                    "\\textcolor[HTML]{{{:02X}{:02X}{:02X}}}{{{body}}}",
-                    c.r, c.g, c.b
-                ));
+                let color = self.color(*c);
+                out.push_str(&format!("\\textcolor{{{color}}}{{{body}}}"));
             }
             Inline::Highlight(b) => {
                 let body = self.nested(b, before, out);
@@ -446,6 +443,40 @@ impl Writer<'_> {
         }
     }
 
+    /// The name of a colour, defined in the preamble unless xcolor has it.
+    fn color(&mut self, c: Color) -> String {
+        self.need("xcolor");
+        let known = match (c.r, c.g, c.b) {
+            (0, 0, 0) => "black",
+            (255, 255, 255) => "white",
+            (255, 0, 0) => "red",
+            (0, 255, 0) => "green",
+            (0, 0, 255) => "blue",
+            _ => "",
+        };
+        if !known.is_empty() {
+            return known.into();
+        }
+        let at = match self.colors.iter().position(|x| *x == c) {
+            Some(at) => at,
+            None => {
+                self.colors.push(c);
+                self.colors.len() - 1
+            }
+        };
+        let hue = hue(c);
+        let same = self.colors[..at].iter().filter(|x| self::hue(**x) == hue);
+        let name = match same.count() {
+            0 => format!("text{hue}"),
+            n => format!("text{hue}{}", n + 1),
+        };
+        self.define(&format!(
+            "\\definecolor{{{name}}}{{HTML}}{{{:02X}{:02X}{:02X}}}",
+            c.r, c.g, c.b
+        ));
+        name
+    }
+
     /// `\url{…}` for an address.
     pub fn url(&mut self, url: &str) -> String {
         let mut out = String::new();
@@ -548,8 +579,21 @@ impl Writer<'_> {
         if from < cite.items.len() {
             runs.push(&cite.items[from..]);
         }
-        let prose =
+        let mut prose =
             cite.form == CiteForm::Prose || (author_year && in_sentence(&format!("{before}{out}")));
+        if author_year && cite.form == CiteForm::Normal {
+            // `see Ref. [3]` is `see Knuth (1984)` in this style.
+            for word in ["Ref.", "Refs.", "Reference", "References"] {
+                let text = out.trim_end_matches(['~', ' ', '\n']);
+                let cut = text.strip_suffix(word).map(str::len);
+                let alone = |at: &usize| out[..*at].ends_with([' ', '\n', '(']) || *at == 0;
+                if let (true, Some(at)) = (text.len() < out.len(), cut.filter(alone)) {
+                    out.truncate(at);
+                    prose = true;
+                    break;
+                }
+            }
+        }
         if !prose {
             tie(out);
         }
@@ -684,6 +728,32 @@ impl Writer<'_> {
             self.need("amsmath");
         }
         out.push_str(&format!("\\{command}{{{label}}}"));
+    }
+}
+
+/// What people call a colour.
+fn hue(c: Color) -> &'static str {
+    let [r, g, b] = [c.r, c.g, c.b].map(i32::from);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let span = max - min;
+    if span < 24 {
+        return "gray";
+    }
+    let sixth = if max == r {
+        (g - b) * 60 / span
+    } else if max == g {
+        120 + (b - r) * 60 / span
+    } else {
+        240 + (r - g) * 60 / span
+    };
+    match sixth.rem_euclid(360) {
+        15..=44 => "orange",
+        45..=69 => "yellow",
+        70..=164 => "green",
+        165..=199 => "cyan",
+        200..=259 => "blue",
+        260..=329 => "purple",
+        _ => "red",
     }
 }
 

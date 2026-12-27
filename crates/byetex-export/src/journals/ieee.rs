@@ -283,7 +283,21 @@ fn with_article(place: String) -> String {
         "School of",
         "University of",
     ];
-    if NEEDS_ARTICLE.iter().any(|w| place.starts_with(w)) {
+    // `Machine Learning Group`, `Paul Scherrer Institute`.
+    const ENDS: &[&str] = &[
+        "Centre",
+        "Center",
+        "Department",
+        "Division",
+        "Group",
+        "Institute",
+        "Lab",
+        "Laboratory",
+        "Unit",
+    ];
+    let first = place.split(',').next().unwrap_or_default();
+    let last = first.rsplit(' ').next().unwrap_or_default();
+    if NEEDS_ARTICLE.iter().any(|w| place.starts_with(w)) || ENDS.contains(&last) && first != last {
         format!("the {place}")
     } else {
         place

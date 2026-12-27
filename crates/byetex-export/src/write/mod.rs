@@ -66,6 +66,8 @@ pub struct Writer<'a> {
     /// The work now cited is cited again in the same paragraph.
     cited_later: bool,
     known: Known,
+    /// Colours of text, in the order of their names.
+    colors: Vec<crate::ir::Color>,
     /// Languages of foreign words, by babel's names.
     languages: BTreeSet<&'static str>,
 }
@@ -184,6 +186,7 @@ impl<'a> Writer<'a> {
             before: None,
             cited_later: false,
             known,
+            colors: Vec::new(),
             languages: BTreeSet::new(),
         }
     }

@@ -374,3 +374,47 @@ fn an_equation_number_has_one_pair_of_parentheses() {
     );
     has(&refs("elsevier", body), &["model (Eq.~\\eqref{eq}) says"]);
 }
+
+#[test]
+fn author_year_styles_need_no_reference_word() {
+    let body = "See Ref. @knuth for this, and Ref. @knuth.\n#bibliography(\"refs.bib\")";
+    let tex = text("jmlr", body);
+    has(&tex, &["See \\citet{knuth} for this, and \\citet{knuth}."]);
+    has(&text("prl", body), &["See Ref.~\\cite{knuth} for"]);
+}
+
+#[test]
+fn colours_have_names() {
+    let body =
+        "#text(fill: rgb(\"#1a7f37\"))[a] #text(fill: rgb(\"#1a7f37\"))[b] #text(fill: red)[c]";
+    let tex = text("ieee", body);
+    has(
+        &tex,
+        &[
+            "\\textcolor{textgreen}{a} \\textcolor{textgreen}{b}",
+            "\\textcolor{textred}{c}",
+        ],
+    );
+    let whole = run("ieee", body).tex;
+    assert_eq!(
+        whole
+            .matches("\\definecolor{textgreen}{HTML}{1A7F37}")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn acknowledgements_in_the_class_environment() {
+    let body = "= One\nText.\n#heading(numbering: none)[Acknowledgements]\nThanks to all.\n\nAnd more.\n= Two\nEnd.";
+    let tex = text("acm-sigconf", body);
+    has(
+        &tex,
+        &["\\begin{acks}\nThanks to all.\n\nAnd more.\n\\end{acks}\n\n\\section*{Two}"],
+    );
+    has(
+        &run("acm-sigconf", body).tex,
+        &["\\renewcommand{\\acksname}{Acknowledgements}"],
+    );
+    has(&text("ieee", body), &["\\section*{Acknowledgements}"]);
+}

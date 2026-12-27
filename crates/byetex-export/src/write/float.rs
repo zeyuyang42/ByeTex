@@ -153,7 +153,7 @@ impl Writer<'_> {
             // These classes print the placement; nature's figures do not float.
             let place = match (self.journal.class, env.as_str()) {
                 ("nature", "figure") => "\\leavevmode\\par".to_string(),
-                ("nature", "table") | ("mnras", "figure" | "table") => String::new(),
+                ("nature", "table") | ("mnras" | "apa7", "figure" | "table") => String::new(),
                 _ => format!("[{place}]"),
             };
             out.push_str(&format!(
@@ -406,6 +406,14 @@ impl Writer<'_> {
                     caption.unwrap_or_default()
                 ));
             } else {
+                if self.journal.class == "tufte-handout" && !label.is_empty() {
+                    // The class keeps back the labels of a float but one.
+                    self.need("etoolbox");
+                    self.define(
+                        "\\makeatletter\n\\patchcmd{\\sf@subfloat}{\\let\\sf@oldlabel=\\label}\
+                         {\\let\\sf@oldlabel=\\@tufte@orig@label}{}{}\n\\makeatother",
+                    );
+                }
                 let caption = caption.unwrap_or_default();
                 let caption = if caption.contains(['[', ']']) {
                     format!("{{{caption}}}")

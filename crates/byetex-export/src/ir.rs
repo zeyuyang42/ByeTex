@@ -57,6 +57,20 @@ pub struct Front {
     /// Title-page text whose role we could not tell. Printed, never dropped.
     pub unplaced: Vec<Inlines>,
     pub wording: Wording,
+    pub event: Option<Event>,
+}
+
+/// The conference a paper goes to, as ACM's templates ask for it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Event {
+    pub name: String,
+    /// `CHI '25`.
+    pub short: String,
+    pub date: String,
+    pub place: String,
+    pub year: String,
+    pub doi: String,
+    pub isbn: String,
 }
 
 /// What the paper itself calls things on its title page, where it says so.

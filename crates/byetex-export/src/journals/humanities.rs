@@ -235,6 +235,11 @@ fn econ(w: &mut Writer) -> String {
     let date = if date.is_empty() { "~" } else { &date };
     out.push_str(&format!("\\date{{{date}}}\n"));
     out.push_str(&parts::keywords_command(w, ", "));
+    let heads = ["jel", "jel codes", "jel classification", "jel code"];
+    let (codes, rest) = parts::codes(w, &heads);
+    if let Some(codes) = codes {
+        out.push_str(&format!("\\jelclass{{{codes}}}\n"));
+    }
     out.push_str("\\maketitle\n\n");
     out.push_str(&parts::abstract_env(w));
     // The classes print no notes, and one no date, on the title page.
@@ -244,7 +249,7 @@ fn econ(w: &mut Writer) -> String {
         parts::funding(w)
     };
     out.push_str(&parts::spelled_notes(w, notes, parts::Say::ALL));
-    out.push_str(&parts::unplaced(w));
+    out.push_str(&rest);
     out
 }
 

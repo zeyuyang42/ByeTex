@@ -95,7 +95,7 @@ fn every_journal_prints_everything_the_title_page_has() {
             "eneath the title",
             "3 May 1843",
             "Paid by the Crown",
-            "MSC codes: 11A05",
+            "11A05",
             "Draft of a memoir",
             "Now at home.",
             "On leave.",
@@ -311,4 +311,63 @@ fn mnras_floats_take_no_placement() {
     };
     let tex = export(&path, &options).unwrap().tex;
     has(&tex, &["\\begin{figure}\n", "\\begin{table}\n"]);
+}
+
+#[test]
+fn acm_prints_its_own_conference_data() {
+    let mut paper = paper();
+    let line = |t: &str| vec![Inline::Text(t.into())];
+    paper.front.unplaced = vec![
+        vec![
+            Inline::Text("CCS Concepts: • ".into()),
+            Inline::Strong(line("Human-centered computing")),
+            Inline::Text(" → ".into()),
+            Inline::Emph(line("Touch screens")),
+            Inline::Text("; Field studies.".into()),
+        ],
+        line("Ada B. Lovelace. 1843. A title. In Proceedings of Engines (ENG '43)."),
+        line("Draft of a memoir"),
+    ];
+    let tex = print("acm-sigconf", &paper);
+    has(
+        &tex,
+        &[
+            "[sigconf,pbalance,nonacm]",
+            "\\settopmatter{printccs=true}",
+            "\\ccsdesc[300]{Human-centered computing~Touch screens}",
+            "\\ccsdesc[500]{Human-centered computing~Field studies}",
+        ],
+    );
+    paper.front.event = Some(byetex_export::ir::Event {
+        name: "Proceedings of Engines".into(),
+        short: "ENG '43".into(),
+        date: "June 2–5".into(),
+        place: "London".into(),
+        year: "1843".into(),
+        doi: "10.1/x".into(),
+        ..Default::default()
+    });
+    let tex = print("acm-sigconf", &paper);
+    has(
+        &tex,
+        &[
+            "[sigconf,pbalance]",
+            "\\acmConference[ENG '43]{Engines}{June 2--5, 1843}{London}",
+            "\\acmDOI{10.1/x}",
+            "Draft of a memoir",
+        ],
+    );
+    assert!(!tex.contains("1843. A title"), "{tex}");
+    // Elsewhere all of it stays text.
+    has(&print("ieee", &paper), &["1843. A title"]);
+}
+
+#[test]
+fn codes_go_into_their_command() {
+    let paper = paper();
+    has(
+        &print("ams", &paper),
+        &["\\subjclass[2020]{11A05}", "\\noindent Draft of a memoir"],
+    );
+    has(&print("ieee", &paper), &["\\noindent MSC codes: 11A05"]);
 }

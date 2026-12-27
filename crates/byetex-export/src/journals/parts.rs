@@ -70,11 +70,34 @@ pub fn short_title(w: &mut Writer, max: usize) -> Option<String> {
     Some(format!("{}\\ldots", w.keep_case(short)))
 }
 
+/// The bare text of a line.
+pub fn text_of(line: &Inlines) -> String {
+    let mut out = String::new();
+    words(line, &mut out);
+    // Arrows between concepts are formulas in some templates.
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Everything in italics in a line.
+pub fn emphasised(line: &Inlines, out: &mut String) {
+    for inline in line {
+        match inline {
+            Inline::Emph(b) => {
+                words(b, out);
+                out.push(';');
+            }
+            Inline::Strong(b) | Inline::Colored(_, b) => emphasised(b, out),
+            _ => {}
+        }
+    }
+}
+
 fn words(body: &Inlines, out: &mut String) {
     for inline in body {
         match inline {
             Inline::Text(t) | Inline::Code(t) => out.push_str(t),
             Inline::Break | Inline::NoBreakSpace => out.push(' '),
+            Inline::Math(math) if math.contains("arrow") => out.push('→'),
             Inline::Strong(b)
             | Inline::Emph(b)
             | Inline::SmallCaps(b)
@@ -156,6 +179,19 @@ pub fn short_authors(w: &mut Writer) -> String {
     };
     let line = w.text(&line);
     w.keep_case(line)
+}
+
+/// Family names for a running head: `Turing and Hopper`, `Turing et al.`
+pub fn surnames(w: &mut Writer) -> String {
+    let and = and(w);
+    let authors = &w.paper.front.authors;
+    let names: Vec<String> = authors.iter().map(|a| split_name(&a.name).1).collect();
+    let line = match names.as_slice() {
+        [one, two] => format!("{one} {and} {two}"),
+        [one, _, ..] => format!("{one} et al."),
+        names => names.concat(),
+    };
+    w.name(&line)
 }
 
 /// The word `and` in the paper's language.
@@ -518,10 +554,15 @@ pub fn stop(text: &str) -> String {
     }
 }
 
-/// An address in typewriter type that may break. It is not a link, because
-/// some classes read author commands before hyperref is ready.
+/// An address in typewriter type; a long one may break. It is not a link,
+/// because some classes read author commands before hyperref is ready.
 pub fn email(address: &str) -> String {
-    format!("\\texttt{{{}}}", crate::tex::code(address.trim()))
+    let address = address.trim();
+    if address.chars().count() <= 32 {
+        format!("\\texttt{{{}}}", crate::tex::escape(address))
+    } else {
+        format!("\\texttt{{{}}}", crate::tex::code(address))
+    }
 }
 
 /// Funding and acknowledgement notes, one string each.
@@ -565,8 +606,36 @@ pub fn spelled_notes(w: &mut Writer, mut notes: Vec<String>, say: Say) -> String
 /// Title-page text without a role, as paragraphs.
 pub fn unplaced(w: &mut Writer) -> String {
     let paper = w.paper;
+    spelled(w, &paper.front.unplaced)
+}
+
+/// Codes that a class has a command for, such as `MSC codes: 11A05`, and the
+/// rest of [`unplaced`]. `heads` are in lower case.
+pub fn codes(w: &mut Writer, heads: &[&str]) -> (Option<String>, String) {
+    let paper = w.paper;
+    let mut found = None;
+    let mut rest = Vec::new();
+    for line in &paper.front.unplaced {
+        let text = text_of(line);
+        let split = text.split_once(':').or_else(|| text.split_once(". "));
+        let code = split.filter(|(head, _)| {
+            let head = head.trim_start_matches(|c: char| c.is_ascii_digit() || c == ' ');
+            heads.contains(&head.to_lowercase().as_str())
+        });
+        match code {
+            Some((_, code)) if found.is_none() => {
+                found = Some(w.text(code.trim().trim_end_matches('.')));
+            }
+            _ => rest.push(line.clone()),
+        }
+    }
+    (found, spelled(w, &rest))
+}
+
+/// Lines as paragraphs.
+pub fn spelled(w: &mut Writer, lines: &[Inlines]) -> String {
     let mut out = String::new();
-    for text in &paper.front.unplaced {
+    for text in lines {
         let text = w.inlines(text);
         if !text.trim().is_empty() {
             out.push_str(&format!("\\noindent {}\n\n", text.trim()));

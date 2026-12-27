@@ -119,7 +119,8 @@ fn address(w: &mut Writer, a: &Affiliation) -> String {
 fn elsarticle(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
-    let mut out = String::from("\\begin{frontmatter}\n\n");
+    let mut out =
+        String::from("% \\journal{} % TODO: name of the journal\n\n\\begin{frontmatter}\n\n");
     let funding = parts::funding(w);
     let marks: Vec<String> = (1..=funding.len()).map(|i| format!("t{i}")).collect();
     let mut title = parts::title(w);

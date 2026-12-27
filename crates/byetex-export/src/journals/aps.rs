@@ -215,7 +215,12 @@ fn front(w: &mut Writer) -> String {
         w.option("showkeys");
         out.push_str(&keywords);
     }
+    let (pacs, rest) = parts::codes(w, &["pacs", "pacs numbers", "pacs number", "pacs codes"]);
+    if let Some(pacs) = pacs {
+        w.option("showpacs");
+        out.push_str(&format!("\\pacs{{{pacs}}}\n"));
+    }
     out.push_str("\\maketitle\n\n");
-    out.push_str(&parts::unplaced(w));
+    out.push_str(&rest);
     out
 }

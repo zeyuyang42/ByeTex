@@ -179,6 +179,7 @@ fn oup(w: &mut Writer) -> String {
     out.push_str(&format!("\\title{short}{{{}}}\n", parts::title(w)));
     let mut notes = parts::notes(w);
     let say = parts::Say {
+        email: false,
         corresponding: false,
         ..parts::Say::ALL
     };
@@ -208,32 +209,44 @@ fn oup(w: &mut Writer) -> String {
         }
         fields.push(format!("\\orgname{{{}}}", w.text(&a.institution)));
         let place: Vec<String> = [
-            ("street", a.address.as_ref().or(a.city.as_ref())),
+            ("street", a.address.as_ref()),
+            ("", a.city.as_ref()),
             ("postcode", a.postcode.as_ref()),
             ("state", a.region.as_ref()),
             ("country", a.country.as_ref()),
         ]
         .into_iter()
-        .filter_map(|(k, v)| Some(format!("\\{k}{{{}}}", w.text(v?))))
+        .filter_map(|(k, v)| {
+            let v = w.text(v?);
+            // The class has no command for a city.
+            Some(if k.is_empty() {
+                v
+            } else {
+                format!("\\{k}{{{v}}}")
+            })
+        })
         .collect();
         if !place.is_empty() {
             fields.push(format!("\\orgaddress{{{}}}", place.join(", ")));
         }
         out.push_str(&format!("\\address[{}]{{{}}}\n", i + 1, fields.join(", ")));
     }
-    let mails: Vec<String> = front
-        .authors
-        .iter()
-        .filter(|a| a.corresponding)
-        .filter_map(|a| a.email.as_deref())
-        .map(|m| format!("\\href{{mailto:{}}}{{{}}}", crate::tex::url(m), w.text(m)))
-        .collect();
+    let mails = |w: &mut Writer, to: bool| -> Vec<String> {
+        let authors = front.authors.iter().filter(|a| a.corresponding == to);
+        authors
+            .filter_map(|a| a.email.as_deref())
+            .map(|m| format!("\\href{{mailto:{}}}{{{}}}", crate::tex::url(m), w.text(m)))
+            .collect()
+    };
     if front.authors.iter().any(|a| a.corresponding) {
         let word = parts::corresponding(w);
-        out.push_str(&format!(
-            "\\corresp[$\\ast$]{{{word}. {}}}\n",
-            mails.join(", ")
-        ));
+        let mails = mails(w, true).join(", ");
+        out.push_str(&format!("\\corresp[$\\ast$]{{{word}. {mails}}}\n"));
+    }
+    let others = mails(w, false).join(", ");
+    if !others.is_empty() {
+        let word = parts::mail_word(w);
+        out.push_str(&format!("\\corresp{{{word}{others}}}\n"));
     }
     // The class wants one, even an empty one.
     let body = parts::abstract_text(w).unwrap_or_default();
