@@ -6,7 +6,6 @@ mod code;
 mod float;
 mod inline;
 mod math;
-mod math;
 mod measure;
 mod preamble;
 mod table;
