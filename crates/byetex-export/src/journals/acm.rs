@@ -318,13 +318,31 @@ fn affiliation(w: &mut Writer, a: &crate::ir::Affiliation) -> String {
     if country.is_none() && a.city.is_none() {
         // `ETH Zurich, Zurich, Switzerland` in one string.
         if let Some((rest, last)) = institution.rsplit_once(", ") {
-            institution = rest;
             if words::is_country(last) {
+                institution = rest;
                 country = Some(last);
-            } else {
+            } else if !words::is_place(last) && !words::is_unit(last) {
+                institution = rest;
                 city = Some(last);
             }
         }
+    }
+    // `North University, Coastal Data Group` goes from the large to the small.
+    let mut department = a.department.as_deref();
+    if let (None, Some((house, unit))) = (department, institution.rsplit_once(", ")) {
+        if words::is_small(unit) {
+            department = Some(unit);
+            institution = house;
+        }
+    }
+    // `000025 Town, High Street, 8`
+    let mut address = a.address.clone();
+    if let Some((town, street)) = city.and_then(|c| c.split_once(", ")) {
+        city = Some(town);
+        address = Some(match address {
+            Some(before) => format!("{before}, {street}"),
+            None => street.to_string(),
+        });
     }
     let mut field = |w: &mut Writer, name: &str, value: Option<&str>| {
         if let Some(value) = value.filter(|v| !v.is_empty()) {
@@ -336,10 +354,10 @@ fn affiliation(w: &mut Writer, a: &crate::ir::Affiliation) -> String {
             out.push_str(&format!("  \\{name}{{{}}}\n", w.text(value)));
         }
     };
-    field(w, "department", a.department.as_deref());
+    field(w, "department", department);
     field(w, "institution", Some(institution));
     // The class has given up `\streetaddress`.
-    field(w, "", a.address.as_deref());
+    field(w, "", address.as_deref());
     field(w, "city", city);
     field(w, "state", a.region.as_deref());
     field(w, "postcode", a.postcode.as_deref());

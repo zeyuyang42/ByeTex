@@ -325,6 +325,9 @@ pub fn resolve(
         }
     }
 
+    // The classes print the steps one by one.
+    front.history.sort_by_key(|step| step.stage as u8);
+
     let mut text = kept;
     if !whole {
         take_out(&mut body, &items, start);

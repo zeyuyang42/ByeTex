@@ -76,7 +76,9 @@ pub fn short_title(w: &mut Writer, max: usize) -> Option<String> {
         return Some(w.keep_case(head));
     }
     if let Some((head, _)) = plain.split_once(": ") {
-        if head.contains(' ') && head.chars().count() <= max {
+        // `Erratum to: …`
+        let open = [" to", " on", " of", " zu", " à", " a"].iter().any(|w| head.ends_with(w));
+        if head.contains(' ') && !open && head.chars().count() <= max {
             let head = w.text(head);
             return Some(w.keep_case(head));
         }
@@ -173,6 +175,12 @@ pub fn split_name(name: &str) -> (String, String) {
         return (String::new(), name.trim().into());
     }
     let name = names::without_title(name);
+    // `沈 若溪` has the family in front.
+    if name.chars().any(names::is_east_asian) && !name.starts_with(|c: char| c.is_ascii()) {
+        let mut words = name.split_whitespace().take_while(|w| !w.starts_with(['(', '（']));
+        let family = words.next().unwrap_or(name).to_string();
+        return (words.collect(), family);
+    }
     // `Ann Bee, MD, PhD`, `Lin Yucheng (林宇澄)`
     let name = match name.split_once(" (") {
         Some((name, rest)) if rest.ends_with(')') => name,

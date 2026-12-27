@@ -422,7 +422,10 @@ fn split_leads(line: Inlines) -> Vec<Inlines> {
             }
             _ => false,
         };
-        let filled = parts.last().is_some_and(|p| !text::is_blank(p));
+        // `2020 Mathematics Subject Classification` has its year in front.
+        let filled = parts.last().is_some_and(|p| {
+            plain(p).chars().any(|c| !c.is_whitespace() && !c.is_ascii_digit())
+        });
         if starts && filled {
             parts.push(Vec::new());
         }

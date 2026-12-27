@@ -1063,7 +1063,9 @@ pub fn history(line: &str) -> Option<(String, Vec<HistoryDate>)> {
     }
     let marks = |c: char| c.is_whitespace() || ":;,.()[]/·|–—-".contains(c);
     for step in &mut found {
-        step.date = step.date.trim_matches(marks).to_string();
+        let date = step.date.trim_matches(marks);
+        let date = date.strip_suffix(" г").unwrap_or(date);
+        step.date = date.trim_matches(marks).to_string();
     }
     let all = !found.is_empty() && found.iter().all(|s| date(&s.date).is_some());
     let before = before.trim_matches(marks).to_string();
@@ -1885,6 +1887,9 @@ const UNITS: &[&str] = &[
     "fachgebiet",
     "arbeitsgruppe",
     "dipartimento",
+    "zentrum",
+    "centro",
+    "branch",
 ];
 
 const ORGS: &[&str] = &[
@@ -1912,8 +1917,14 @@ fn starts_with_any(text: &str, words: &[&str]) -> bool {
         .any(|t| words.iter().any(|w| t.starts_with(w)))
 }
 
-fn is_unit(text: &str) -> bool {
+pub fn is_unit(text: &str) -> bool {
     tokens(text).iter().any(|t| UNITS.contains(&t.as_str()))
+}
+
+/// `Coastal Data Group`: smaller than whatever stands next to it.
+pub fn is_small(text: &str) -> bool {
+    let last = tokens(text).pop().unwrap_or_default();
+    ["group", "unit", "team", "lab", "section", "branch"].contains(&last.as_str())
 }
 
 /// Part of a larger house for sure, unlike an institute.
@@ -1966,7 +1977,7 @@ pub fn affiliation(text: &str) -> Affiliation {
     // Everything up to the last organisation belongs to the institution.
     let last_org = parts
         .iter()
-        .rposition(|p| starts_with_any(p, ORGS) || is_place(p))
+        .rposition(|p| starts_with_any(p, ORGS) || is_place(p) || is_unit(p))
         .unwrap_or(0);
     let rest = parts.split_off(last_org + 1);
     let first_org = parts.len() - 1;
@@ -1977,7 +1988,8 @@ pub fn affiliation(text: &str) -> Affiliation {
         place(&rest[1..], &mut out);
         return out;
     }
-    if first_org > 0 && is_unit(parts[0]) {
+    let turned = first_org == 1 && is_small(parts[1]) && !is_small(parts[0]);
+    if first_org > 0 && is_unit(parts[0]) && !(turned && !is_department(parts[0])) {
         out.department = Some(parts[..first_org].join(", "));
         out.institution = parts[first_org].to_string();
     } else {
@@ -2008,9 +2020,31 @@ pub fn mentions(names: &str, person: &str) -> bool {
         .is_some_and(|family| list.contains(family))
 }
 
+/// `8`, `ул. Лесная`, `Am Weg 3`: a part of an address that is no town.
+fn is_no_town(part: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "ул", "улица", "пр", "проспект", "пер", "д", "rue", "calle", "via", "viale", "avenue",
+        "ave", "av", "avenida", "rua", "street", "st", "road", "rd", "lane", "drive", "box",
+        "postbus", "postfach", "str", "ul", "blvd", "boulevard",
+    ];
+    let lower = part.to_lowercase();
+    let mut words = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
+    let digit = part.contains(|c: char| c.is_ascii_digit());
+    !part.contains(char::is_alphabetic)
+        || lower.starts_with("ул.")
+        || digit && words.any(|w| WORDS.contains(&w) || w.ends_with("straße") || w.ends_with("strasse"))
+}
+
 /// Reads what follows the organisation: street, town, region.
 pub fn place(parts: &[&str], out: &mut Affiliation) {
     let own = |s: &str| Some(s.to_string());
+    // `000025 Town, ул. Лесная, 8` has the town in front.
+    let town = parts.iter().rposition(|p| !is_no_town(p));
+    if let Some(at) = town.filter(|&at| at + 1 < parts.len()) {
+        out.address = (at > 0).then(|| parts[..at].join(", "));
+        out.city = Some(parts[at..].join(", "));
+        return;
+    }
     match parts {
         [] => {}
         [city] => out.city = own(city),
@@ -2042,6 +2076,22 @@ pub fn is_house(text: &str) -> bool {
 
 /// `MA`, `CA 94305`, `NSW`.
 fn is_region(text: &str) -> bool {
+    const NAMES: &[&str] = &[
+        "England", "Scotland", "Wales", "Northern Ireland", "Ontario", "Quebec", "Québec",
+        "British Columbia", "Alberta", "Manitoba", "Saskatchewan", "Nova Scotia",
+        "New Brunswick", "New South Wales", "Queensland", "Victoria", "Tasmania",
+        "South Australia", "Western Australia", "Alabama", "Alaska", "Arizona", "Arkansas",
+        "California", "Colorado", "Connecticut", "Delaware", "Florida", "Georgia", "Hawaii",
+        "Idaho", "Illinois", "Indiana", "Iowa", "Kansas", "Kentucky", "Louisiana", "Maine",
+        "Maryland", "Massachusetts", "Michigan", "Minnesota", "Mississippi", "Missouri",
+        "Montana", "Nebraska", "Nevada", "New Hampshire", "New Jersey", "New Mexico",
+        "North Carolina", "North Dakota", "Ohio", "Oklahoma", "Oregon", "Pennsylvania",
+        "Rhode Island", "South Carolina", "South Dakota", "Tennessee", "Texas", "Utah",
+        "Vermont", "Virginia", "West Virginia", "Wisconsin", "Wyoming",
+    ];
+    if NAMES.contains(&text) {
+        return true;
+    }
     let mut words = text.split_whitespace();
     let code = words.next().unwrap_or_default();
     (2..=3).contains(&code.len())
