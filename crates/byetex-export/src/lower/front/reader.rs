@@ -408,7 +408,9 @@ fn abstracts(
         };
         let mut blocks = gather(&items[from..end], items[at].par, rest);
         let words: Vec<String> = blocks.iter().flat_map(text::block_words).collect();
-        let told = given && super::coverage(&words, &printed) * 10 >= words.len() * 8;
+        let told = given
+            && (super::coverage(&words, &printed) * 10 >= words.len() * 8
+                || printed.iter().all(|p| super::contains(&words, p)));
         if !told && !blocks.is_empty() {
             if !front.abstract_.is_empty() && !word.is_empty() {
                 // The abstract in a second language keeps its word.

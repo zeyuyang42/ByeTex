@@ -59,6 +59,8 @@ pub struct Look {
     pub post: bool,
     /// `Anonymous Author(s)`
     pub anonymous: bool,
+    /// A block in the middle of a sentence.
+    pub inside: bool,
     pub street: bool,
     pub dedication: bool,
     /// Words of somebody else, or where they come from.
@@ -161,7 +163,13 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
         .enumerate()
         .map(|(at, item)| {
             let Some(line) = item.line() else {
-                return Look::default();
+                // `We show that` before a formula.
+                let before = at.checked_sub(1).map(|n| items[n].text()).unwrap_or_default();
+                let inside = text::count(&before) >= 6 && !before.ends_with(['.', '。', '!', '?']);
+                return Look {
+                    inside,
+                    ..Look::default()
+                };
             };
             let text = squeeze(&plain(&line.body));
             let count = text::count(&text);
@@ -208,6 +216,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
             let codes = words::is_codes(&text) && !text.ends_with('.')
                 || found.as_ref().is_some_and(|_| words::is_codes(&text));
             Look {
+                inside: false,
                 ratio: line.size / usual,
                 largest: line.size > 0.0 && (line.size - top).abs() < 0.05,
                 part: opens_part(line),
@@ -389,7 +398,14 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 Body => -1.0,
                 _ => 0.0,
             },
-            Body if item.from_body && matches!(block, Block::Equation(_)) => 4.0,
+            // Hardly any title page has a formula of its own.
+            Body if item.from_body && matches!(block, Block::Equation(_)) => {
+                if look.inside || !item.boxes.is_empty() {
+                    2.0
+                } else {
+                    25.0
+                }
+            }
             Body if item.from_body => 1.5,
             Body => -20.0,
             Abstract | Extra => 1.0,
@@ -415,7 +431,14 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
             Lead::Other if look.codes => tag == Codes,
             Lead::Other => tag == Extra,
         };
-        return if fits { 12.0 } else { -6.0 };
+        // At the end of a paper without sections there may be one, too.
+        let late = !known.closed && matches!(what, Lead::Other | Lead::Thanks);
+        return match (fits, tag) {
+            (true, _) if late => 3.0,
+            (true, _) => 12.0,
+            (false, Body) if late => 0.0,
+            _ => -6.0,
+        };
     }
     if let Some((what, bare)) = look.head {
         let fits = match what {
@@ -659,7 +682,8 @@ pub fn is_title_page(items: &[Item], looks: &[Look], tags: &[Tag], sure: bool) -
         let title = tags[i] == Title
             && (looks[i].ratio > 1.15
                 || line.heading.is_some()
-                || (line.bold || items[i].centered) && (looks[i].count > 2 || people()));
+                || (line.bold || items[i].centered)
+                    && (looks[i].count > 2 && !looks[i].text.ends_with('.') || people()));
         title || lead(&looks[i]) || !items[i].from_body
     }) || people()
 }

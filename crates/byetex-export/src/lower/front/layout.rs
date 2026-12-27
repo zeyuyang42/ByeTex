@@ -66,6 +66,8 @@ pub struct Layout {
     /// The size most of the text has.
     pub usual: f64,
     height: f64,
+    /// Width of the margins beside the text.
+    beside: f64,
     /// Where lines of ordinary text begin, by page side or column.
     margins: Vec<f64>,
 }
@@ -92,6 +94,7 @@ impl Layout {
             out.walk(&sheet.frame, Point::zero(), page);
             if page == 0 {
                 out.height = sheet.frame.height().to_pt();
+                out.beside = sheet.frame.width().to_pt() * 0.119;
             }
         }
         for (at, print) in out.prints.iter().enumerate() {
@@ -133,6 +136,10 @@ impl Layout {
         let most = edges.first().map_or(0, |e| e.1);
         let edges = edges.iter().take(2).filter(|(_, n)| *n * 3 >= most);
         out.margins = edges.map(|(x, _)| *x).collect();
+        if most >= 5 {
+            let left = out.margins.iter().copied().fold(f64::INFINITY, f64::min);
+            out.beside = left.min(out.beside * 2.0);
+        }
         out
     }
 
@@ -280,13 +287,22 @@ impl Layout {
             }
         }
         let mut rows: Vec<Row> = Vec::new();
+        // Only what stands in the margins is not part of the text. How wide
+        // they are above and below shows only from those beside it.
+        let left = self.beside;
+        let edge = left.max(50.0);
+        let repeats = |print: &Print| {
+            print.text.chars().count() >= 3
+                && (print.y < self.height * 0.13 || print.y > self.height * 0.87)
+                && self.prints.iter().any(|p| {
+                    p.page == 1 && (p.y - print.y).abs() < 0.5 && p.text == print.text
+                })
+        };
         for (index, print) in self.prints.iter().enumerate() {
-            // Only what stands at the edges is not part of the text.
-            let left = self.margins.iter().copied().fold(f64::INFINITY, f64::min);
-            let edge = print.y < self.height * 0.12
-                || print.y > self.height * 0.88
+            let outside = print.y < edge.clamp(60.0, 72.0)
+                || print.y > self.height - edge * 0.97
                 || print.x.start < left - 10.0;
-            if print.page > 0 || !edge {
+            if print.page > 0 || !outside && !repeats(print) {
                 continue;
             }
             let range = self.of.partition_point(|o| *o < index)

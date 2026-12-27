@@ -756,7 +756,10 @@ fn cut(body: &[Inline], out: &mut Vec<Piece>) {
                     None => out.push(Piece::Mark(mark)),
                 }
             }
-            Inline::Math(m) => out.push(Piece::Mark(math_mark(m))),
+            Inline::Math(m) => match raised(m).or(Some(math_mark(m)).filter(|m| is_symbol(m))) {
+                Some(mark) => out.push(Piece::Mark(mark)),
+                None => out.push(Piece::Text(m.clone())),
+            },
             Inline::Footnote { body, label } => {
                 out.push(Piece::Note(body.clone()));
                 out.extend(label.clone().map(|l| Piece::Key(format!("note {l}"))));
