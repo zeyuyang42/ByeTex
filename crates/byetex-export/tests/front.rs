@@ -788,3 +788,67 @@ fn a_contact_line_below_the_text_names_the_author() {
     );
     assert!(matches!(p.body[1], Block::Equation(_)), "{:?}", p.body);
 }
+
+/// Everything about a second language stands together, in this order.
+#[track_caller]
+fn second_language(p: &Paper) {
+    assert!(p.front.unplaced.is_empty(), "{:?}", p.front.unplaced);
+    assert_eq!(said(&p.body), "Einleitung\nText.\n");
+    assert_eq!(p.front.keywords.len(), 2, "{:?}", p.front.keywords);
+    for journal in byetex_export::journals::all() {
+        let tex = byetex_export::write::write(p, journal).tex;
+        let mut from = 0;
+        for part in [
+            "Wir zeigen",
+            "\\textbf{A Second Title: the Rest}",
+            "\\textbf{Abstract.}",
+            "We show",
+            "\\textbf{Keywords.}",
+            "yaw",
+        ] {
+            let found = tex[from..].find(part);
+            assert!(found.is_some(), "{}: {part} in\n{tex}", journal.id);
+            from += found.unwrap_or(0);
+        }
+        assert_eq!(tex.matches("Second Title").count(), 1, "{}", journal.id);
+    }
+}
+
+#[test]
+fn a_second_language_from_a_template() {
+    second_language(&with_template(
+        r#"#let paper(titel: none, title-en: none, autoren: (), zusammenfassung: none, abstract-en: none, schlagworte: (), keywords-en: (), body) = {
+  text(17pt, strong(titel)); parbreak()
+  autoren.join(", "); parbreak()
+  [*Zusammenfassung* #h(.5em) #zusammenfassung]; v(1em)
+  text(weight: "bold", title-en); linebreak()
+  [*Abstract* #h(.5em) #abstract-en]; v(1em)
+  [*Schlüsselwörter:* #schlagworte.join(" · ")]; parbreak()
+  [*Keywords:* #keywords-en.join(" · ")]; parbreak()
+  body
+}"#,
+        r#"#import "template.typ": paper
+#show: paper.with(titel: "Ein Titel", title-en: "A Second Title: the Rest", autoren: ("Ann Bee",),
+  zusammenfassung: [Wir zeigen hier etwas sehr Kurzes für alle.], abstract-en: [We show something short here for everybody.],
+  schlagworte: ("Windpark", "Gierwinkel"), keywords-en: ("wind farm", "yaw"))
+= Einleitung
+Text."#,
+    ));
+}
+
+#[test]
+fn a_second_language_by_hand() {
+    for boxed in [true, false] {
+        let (open, close) = if boxed { ("#block[", "]") } else { ("", "") };
+        for title in [
+            "*A Second Title: the Rest*",
+            "#text(14pt)[A Second Title: the Rest]",
+        ] {
+            second_language(&one(&format!(
+                "#align(center)[#text(17pt)[*Ein Titel*]\n\nAnn Bee]\n\n{open}\n*Zusammenfassung.* Wir zeigen hier etwas sehr Kurzes für alle.\n\n\
+                 *Schlüsselwörter:* Windpark, Gierwinkel\n\n{title}\n\n*Abstract* We show something short here for everybody.\n\n\
+                 *Keywords:* wind farm, yaw\n{close}\n\n= Einleitung\nText."
+            )));
+        }
+    }
+}

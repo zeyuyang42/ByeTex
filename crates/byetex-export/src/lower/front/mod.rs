@@ -179,6 +179,7 @@ pub fn resolve(
     let mut items = lines.items;
     let start = page::read(&mut front, &mut items, &known);
     contacts(&mut front, &mut items[..start]);
+    page::translations(&mut front, &mut items[..start]);
     let titled = !front.title.is_empty();
     fall_back(&mut front, info, &known);
     if front.authors.is_empty() && (hidden.any_author() || known.anonymous) {
@@ -821,8 +822,12 @@ fn clean(front: &mut ir::Front, body: &mut Vec<Block>) {
         }
     };
     // An abstract set in bold as a whole: the class does that, or does not.
-    for block in &mut front.abstract_ {
-        if let Block::Par(body) = block {
+    for at in 0..front.abstract_.len() {
+        // Except for the title over an abstract in a second language.
+        let title = matches!(front.abstract_.get(at + 1),
+            Some(Block::Par(next)) if next.len() > 1 && matches!(next[0], Inline::Strong(_)));
+        let short = text::block_words(&front.abstract_[at]).len() <= 40;
+        if let (Block::Par(body), false) = (&mut front.abstract_[at], title && short) {
             *body = text::unbold(std::mem::take(body));
         }
     }

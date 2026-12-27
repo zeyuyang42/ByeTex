@@ -1,6 +1,8 @@
 //! Reads a title page that the paper prints itself: a large title, names with
 //! marks or in a grid, affiliations, an abstract, keywords.
 
+use std::ops::Range;
+
 use super::data;
 use super::people::{self, People};
 use super::shown;
@@ -415,18 +417,20 @@ pub fn read(front: &mut ir::Front, items: &mut [Item], known: &Known) -> usize {
             at += 1;
             continue;
         };
-        let end = extent(&items[..start], at, &rest, &title_boxes, what, known.closed);
+        let mut end = extent(&items[..start], at, &rest, &title_boxes, what, known.closed);
+        if let (Lead::Abstract, true) = (what, end < start) {
+            // The title over the next abstract is no part of this one.
+            end = title_above(items, end).map_or(end, |t| t.start.max(at + 1));
+        }
         match what {
             Lead::Abstract => {
                 let first = front.abstract_.is_empty();
                 if first || from_page {
+                    // The abstract in a second language keeps its word.
+                    let word = items[at].line().map(|l| lead_word(l, &rest));
+                    let word = word.unwrap_or_default();
                     let mut blocks = gather(&items[at + 1..end], items[at].par, rest);
                     if !first {
-                        // The abstract in a second language keeps its word.
-                        let word = items[at]
-                            .line()
-                            .map(|l| lead_word(&l.body))
-                            .unwrap_or_default();
                         if let Some(Block::Par(body)) = blocks.first_mut() {
                             body.insert(0, Inline::Text(" ".into()));
                             body.insert(0, Inline::Strong(vec![Inline::Text(word)]));
@@ -439,23 +443,7 @@ pub fn read(front: &mut ir::Front, items: &mut [Item], known: &Known) -> usize {
             }
             Lead::Keywords => {
                 if front.keywords.is_empty() {
-                    let mut line = rest;
-                    for item in &items[at + 1..end] {
-                        match &item.what {
-                            What::Line(next) => {
-                                if !text::is_blank(&line) {
-                                    line.push(Inline::Text(", ".into()));
-                                }
-                                line.extend(next.body.clone());
-                            }
-                            What::Block(block) => {
-                                if !text::is_blank(&line) {
-                                    line.push(Inline::Text(", ".into()));
-                                }
-                                line.push(Inline::Text(squeeze(&text::block_text(block))));
-                            }
-                        }
-                    }
+                    let line = keyword_text(rest, &items[at + 1..end]);
                     front.keywords = data::keyword_line(line);
                     items[at..end].iter_mut().for_each(|i| i.used = true);
                 } else {
@@ -540,6 +528,12 @@ fn text_start(
             at = extent(items, at, &rest, title_boxes, what, known.closed).max(at + 1);
             continue;
         }
+        let next = items[at..].iter().position(|i| i.par != item.par);
+        let above = |n: usize| title_above(items, n).is_some_and(|t| t.contains(&at));
+        if (at + 1..=at + next.unwrap_or(1) + 1).any(above) {
+            at += 1;
+            continue;
+        }
         let text = item.text();
         let count = tokens(&text).len();
         let own_box = item.boxes.iter().find(|b| !title_boxes.contains(b));
@@ -620,10 +614,122 @@ fn nobody(front: &mut ir::Front, items: &mut [Item]) {
     }
 }
 
-fn lead_word(body: &[Inline]) -> String {
-    let all = plain(body);
-    let end = all.find(['.', ':', '—', '–']).unwrap_or(all.len());
-    format!("{}.", squeeze(&all[..end]))
+/// The word of a run-in heading, without the `rest` of its line.
+fn lead_word(line: &Line, rest: &[Inline]) -> String {
+    let (all, rest) = (plain(&line.body), plain(rest));
+    let word = all.trim_end().strip_suffix(rest.trim_end()).unwrap_or(&all);
+    let marks = |c: char| c.is_whitespace() || matches!(c, '.' | ':' | '—' | '–' | '-');
+    format!("{}.", squeeze(word.trim_matches(marks)))
+}
+
+/// Keywords below each other as one line.
+fn keyword_text(mut line: Inlines, items: &[Item]) -> Inlines {
+    for item in items {
+        if !text::is_blank(&line) {
+            line.push(Inline::Text(", ".into()));
+        }
+        match &item.what {
+            What::Line(next) => line.extend(next.body.clone()),
+            What::Block(block) => line.push(Inline::Text(squeeze(&text::block_text(block)))),
+        }
+    }
+    line
+}
+
+/// The lines right above the abstract at `at` that give the title in its
+/// language.
+fn title_above(items: &[Item], at: usize) -> Option<Range<usize>> {
+    let below = items.get(at)?.line()?;
+    if lead(below)?.0 != Lead::Abstract {
+        return None;
+    }
+    let is_title = |item: &Item| {
+        item.line().is_some_and(|line| {
+            let count = tokens(&item.text()).len();
+            !item.used
+                && (1..=40).contains(&count)
+                && (line.bold || line.heading.is_some() || line.size > below.size + 0.5)
+                && lead(line).is_none()
+                && !item.text().contains('@')
+        })
+    };
+    let end = items[..at]
+        .iter()
+        .rposition(|i| !matches!(i.what, What::Block(Block::Rule)))?;
+    let last = items.get(end).filter(|i| is_title(i))?;
+    let above = items[..end].iter().rev();
+    let more = above.take_while(|i| i.par == last.par && is_title(i));
+    Some(end - more.count()..end + 1)
+}
+
+/// Puts the title and the keywords in the language of a second abstract next
+/// to it: the title in bold above, the keywords below.
+pub fn translations(front: &mut ir::Front, items: &mut [Item]) {
+    let leads: Vec<(usize, Lead, Inlines)> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(at, item)| {
+            let (what, rest) = lead(item.line()?)?;
+            matches!(what, Lead::Abstract | Lead::Keywords).then_some((at, what, rest))
+        })
+        .collect();
+    let main: Vec<Vec<String>> = front.keywords.iter().map(|k| text::words(k)).collect();
+    let mut end = front.abstract_.len();
+    let mut keywords = Vec::new();
+    // From the end, so that the places before stay as they are.
+    for (at, what, rest) in leads.into_iter().rev() {
+        if what == Lead::Keywords {
+            let stop = extent(items, at, &rest, &[], what, false);
+            let word = items[at].line().map(|l| lead_word(l, &rest));
+            let line = text::trim(keyword_text(rest, &items[at + 1..stop]), &[]);
+            let words = text::words(&line);
+            let given = |k: &Vec<String>| k.is_empty() || words.windows(k.len()).any(|w| w == k);
+            if !items[at].used && !words.is_empty() && !main.iter().all(given) {
+                keywords.push((at..stop, word.unwrap_or_default(), line));
+            }
+            continue;
+        }
+        let mut start = text::words(&rest);
+        if start.is_empty() {
+            let next = items.get(at + 1).and_then(Item::line);
+            start = next.map(|l| text::words(&l.body)).unwrap_or_default();
+        }
+        start.truncate(6);
+        let place = front.abstract_[..end].iter().position(|b| {
+            text::block_words(b)
+                .windows(start.len().max(1))
+                .any(|w| w == start)
+        });
+        let Some(place) = place.filter(|p| *p > 0) else {
+            // These belong to the paper's own language, or to nothing here.
+            keywords.clear();
+            continue;
+        };
+        for (used, word, line) in keywords.drain(..) {
+            let mut body = vec![
+                Inline::Strong(vec![Inline::Text(word)]),
+                Inline::Text(" ".into()),
+            ];
+            body.extend(line);
+            front.abstract_.insert(end, Block::Par(body));
+            items[used].iter_mut().for_each(|i| i.used = true);
+        }
+        end = place;
+        if let Some(title) = title_above(items, at) {
+            let mut line = Inlines::new();
+            for item in &mut items[title] {
+                item.used = true;
+                if let What::Line(part) = &item.what {
+                    if !line.is_empty() {
+                        line.push(Inline::Text(" ".into()));
+                    }
+                    line.extend(text::unstyled(part.body.clone()));
+                }
+            }
+            let line = vec![Inline::Strong(text::trim(line, &[]))];
+            front.abstract_.insert(place, Block::Par(line));
+        }
+    }
 }
 
 /// The addresses in a line that has nothing else to say, `Contact: ann@x.org`.
