@@ -174,7 +174,7 @@ fn elsarticle(w: &mut Writer) -> String {
     out.push('\n');
     out.push_str(&parts::abstract_env(w));
     out.push_str(&parts::keywords_env(w, "keyword", " \\sep "));
-    out.push_str("\\end{frontmatter}\n\n");
+    out.push_str("\\end{frontmatter}\n\\suppressfloats[t] % no figure above the title\n\n");
     out.push_str(&parts::unplaced(w));
     out
 }
