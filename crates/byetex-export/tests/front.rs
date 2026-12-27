@@ -2910,3 +2910,39 @@ fn the_licence_beside_the_abstract_is_told_alone() {
     );
     assert_eq!(tex.matches("The Authors").count(), 1, "{tex}");
 }
+
+#[test]
+fn countries_in_their_own_language() {
+    for (place, town, country) in [
+        (
+            "Кафедра общего языкознания, Университет Приморья, Батуми, Грузия",
+            "Батуми",
+            "Грузия",
+        ),
+        (
+            "Institutt for biologi, Universitetet i Nordvik, Bergen, Norge",
+            "Bergen",
+            "Norge",
+        ),
+        (
+            "Institut für Biologie, Universität Kleinstadt, Graz, Österreich",
+            "Graz",
+            "Österreich",
+        ),
+        (
+            "Laboratoire de Physique, Université du Littoral, Lausanne, Suisse",
+            "Lausanne",
+            "Suisse",
+        ),
+        (
+            "Wydział Fizyki, Uniwersytet Leśny, Lublin, Polska",
+            "Lublin",
+            "Polska",
+        ),
+    ] {
+        let p = one(&format!("#align(center)[#text(17pt)[*A Fine Title*]\n\nAnn Bee\n\n{place}]\n\n*Abstract.* Moss is green, and we measured how green it is in nine gardens.\n\n= One\nSnails are slow, and this text says so at some length for a whole paragraph."));
+        let a = &p.front.affiliations[0];
+        assert_eq!(a.country.as_deref(), Some(country), "{a:?}");
+        assert_eq!(a.city.as_deref(), Some(town), "{a:?}");
+    }
+}
