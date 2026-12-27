@@ -187,7 +187,16 @@ impl Writer<'_> {
             .split(',')
             .filter(|o| !o.is_empty())
             .collect();
-        options.extend(self.options.iter().map(String::as_str));
+        let own = self.paper.own.as_ref().filter(|own| own.fits(journal));
+        if let Some(own) = own {
+            options = own.options.iter().map(String::as_str).collect();
+            options.retain(|o| !o.is_empty());
+        }
+        for option in &self.options {
+            if !options.contains(&option.as_str()) {
+                options.push(option);
+            }
+        }
         let options = if options.is_empty() {
             String::new()
         } else {
@@ -227,6 +236,10 @@ impl Writer<'_> {
         }
         out.push_str(&self.theorem_definitions());
         for line in &self.preamble {
+            out.push_str(line);
+            out.push('\n');
+        }
+        for line in self.paper.own.iter().flat_map(|own| own.lines(journal)) {
             out.push_str(line);
             out.push('\n');
         }

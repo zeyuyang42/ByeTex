@@ -120,6 +120,38 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
     }
 }
 
+/// `(\eqref{a}, \eqref{b})` → `(\ref{a}, \ref{b})`, `(\eqref{a})` →
+/// `\eqref{a}`: the author's parentheses are the ones around the number.
+fn without_double_parens(text: &str) -> String {
+    const OPEN: &str = "(\\eqref{";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(OPEN) {
+        let (before, from) = rest.split_at(at);
+        out.push_str(before);
+        let list = from[1..].split_once(')').map_or("", |(list, _)| list);
+        let only_numbers = !list.contains('\n')
+            && list.split("\\eqref{").skip(1).all(|part| {
+                part.split_once('}').is_some_and(|(_, between)| {
+                    let between = between.trim_matches([' ', '~', ',', '-', '–', ';']);
+                    matches!(between, "" | "and" | "or" | "to")
+                })
+            });
+        if !only_numbers || out.ends_with('\\') {
+            out.push_str(OPEN);
+            rest = &from[OPEN.len()..];
+            continue;
+        }
+        if list.matches("\\eqref{").count() == 1 {
+            out.push_str(list);
+        } else {
+            out.push_str(&format!("({})", list.replace("\\eqref{", "\\ref{")));
+        }
+        rest = &from[list.len() + 2..];
+    }
+    out + rest
+}
+
 /// ascelike.bst stops at a thesis without an address, but takes an empty one.
 fn with_addresses(bib: &str) -> String {
     let entry = |entry: &str| {
@@ -189,7 +221,7 @@ impl<'a> Writer<'a> {
             // bibliography breakable.
             self.need("hyperref");
         }
-        let mut text = format!("{front}{body}{tail}");
+        let mut text = without_double_parens(&format!("{front}{body}{tail}"));
         if let Some(family) = paper.cjk.filter(|_| self.need("CJKutf8")) {
             if self.journal.class == "achemso" {
                 // The class prints the title page before the text starts.

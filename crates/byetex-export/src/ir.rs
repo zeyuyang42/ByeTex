@@ -21,6 +21,8 @@ pub struct Paper {
     /// Text-level content inside formulas. LaTeX maths in this model refers to
     /// entry `n` as [`MATH_PART`]` n `[`MATH_PART_END`].
     pub math_parts: Vec<Inlines>,
+    /// The class this paper had in LaTeX.
+    pub own: Option<crate::Own>,
 }
 
 /// See [`Paper::math_parts`].

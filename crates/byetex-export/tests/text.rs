@@ -152,6 +152,18 @@ fn typed_words_are_not_doubled() {
 }
 
 #[test]
+fn parentheses_around_equation_numbers_are_not_doubled() {
+    let tex = refs(
+        "ieee",
+        "By (@eq[]), Eqs. (@eq[], @eq[]) and Eqs. (@eq[])--(@eq[]) (see @one[]).",
+    );
+    has(
+        &tex,
+        &["By \\eqref{eq}, Eqs. (\\ref{eq}, \\ref{eq}) and Eqs. \\eqref{eq}--\\eqref{eq} (see \\ref{one})."],
+    );
+}
+
+#[test]
 fn the_authors_own_supplement_stays() {
     let tex = refs("ieee", "In @one[Panel] and @two[Tables].");
     has(&tex, &["In Panel~\\ref{one} and Tables~\\ref{two}."]);

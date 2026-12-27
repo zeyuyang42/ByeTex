@@ -574,6 +574,10 @@ pub fn read_note(person: &mut Person, people_affiliations: &mut Vec<(Affiliation
         if sentence.is_empty() {
             continue;
         }
+        if words::says_equal(sentence) {
+            // The flag says it.
+            continue;
+        }
         if words::is_place(sentence)
             && sentence.split_whitespace().count() <= 16
             && !is_sentence(sentence)

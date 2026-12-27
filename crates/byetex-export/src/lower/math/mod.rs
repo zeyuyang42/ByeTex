@@ -71,7 +71,8 @@ pub fn display(
     };
     let rows = walk::split(raw, env);
     let single = rows.len() == 1;
-    let rows: Vec<ir::EquationRow> = rows
+    let marks: Vec<walk::Mark> = rows.iter().flat_map(|r| r.marks.clone()).collect();
+    let mut rows: Vec<ir::EquationRow> = rows
         .into_iter()
         .map(|row| {
             let mut tex = row.tex();
@@ -113,11 +114,33 @@ pub fn display(
             }
         })
         .collect();
-    let per_row = numbering.is_some() && rows.iter().any(|r| r.label.is_some());
+    let per_row = numbering.is_some()
+        && (marks.contains(&walk::Mark::Rows) || rows.iter().any(|r| r.label.is_some()));
+    let mut number = number;
+    for mark in &marks {
+        let walk::Mark::Letter(from) = *mark else {
+            continue;
+        };
+        let letter = |i: usize| {
+            let at = b'a'.checked_add(from)?.checked_add(u8::try_from(i).ok()?)?;
+            at.is_ascii_lowercase()
+                .then(|| format!("(1{})", char::from(at)))
+        };
+        if per_row {
+            for (i, row) in rows.iter_mut().filter(|r| r.numbered).enumerate() {
+                row.number = letter(i);
+            }
+        } else {
+            number = letter(0).or(number);
+        }
+    }
     Ok(ir::Equation {
         rows,
         numbered: numbering.is_some(),
-        label: elem.label().map(label_name),
+        label: elem
+            .label()
+            .map(label_name)
+            .filter(|l| !l.starts_with("byetex:")),
         number,
         per_row,
         ends_par: ends_par(ctx, elem),

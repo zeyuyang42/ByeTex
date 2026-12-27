@@ -178,6 +178,7 @@ pub fn document(
         lang: info.locale.unwrap_or_default().rfc_3066().to_string(),
         warnings: std::mem::take(&mut ctx.warnings),
         math_parts: std::mem::take(&mut ctx.math_parts),
+        own: None,
     };
     Ok((paper, ctx.nodes))
 }

@@ -19,6 +19,7 @@ pub mod engine;
 pub mod ir;
 pub mod journals;
 pub mod lower;
+mod own;
 pub mod tex;
 pub mod world;
 pub mod write;
@@ -26,6 +27,7 @@ pub mod write;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub use own::Own;
 pub use typst::foundations::Bytes;
 
 /// What to export and how.
@@ -38,6 +40,9 @@ pub struct Options {
     /// Where `@preview`/`@local` packages are looked up, before the standard
     /// Typst directories. Nothing is ever downloaded.
     pub package_path: Option<PathBuf>,
+    /// The class of the paper, if it was LaTeX before. Exported to the same
+    /// journal it keeps its options.
+    pub own: Option<Own>,
 }
 
 impl Default for Options {
@@ -46,6 +51,7 @@ impl Default for Options {
             root: None,
             journal: "ieee".into(),
             package_path: None,
+            own: None,
         }
     }
 }
@@ -112,7 +118,9 @@ impl std::error::Error for Error {}
 
 /// Reads a Typst paper into the neutral model.
 pub fn read(input: &Path, options: &Options) -> Result<ir::Paper, Error> {
-    read_world(&world::ExportWorld::new(input, options)?)
+    let mut paper = read_world(&world::ExportWorld::new(input, options)?)?;
+    paper.own = options.own.clone();
+    Ok(paper)
 }
 
 fn read_world(world: &world::ExportWorld) -> Result<ir::Paper, Error> {

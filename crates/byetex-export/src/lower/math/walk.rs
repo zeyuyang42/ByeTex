@@ -140,6 +140,17 @@ pub struct Row {
     pub label: Option<String>,
     /// Something invisible was put here, e.g. a "no number" mark.
     pub marked: bool,
+    /// Marks for the whole display, from `byetex-core`.
+    pub marks: Vec<Mark>,
+}
+
+/// What Typst has no words for, in formulas that were LaTeX before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    /// Every row has its own number.
+    Rows,
+    /// Numbers go `(1a)`, `(1b)`, …; this many letters are gone already.
+    Letter(u8),
 }
 
 impl Row {
@@ -194,6 +205,7 @@ pub fn split_cells(raw: Vec<Raw>, around: Env, apart: bool) -> Vec<Row> {
             }
             Raw::Label(label) => row.label = Some(label),
             Raw::Marker => row.marked = true,
+            Raw::Mark(mark) => row.marks.push(mark),
             mut other => {
                 // `x &"if" y` keeps its space.
                 if let (true, true, Raw::Item(item)) = (spaced, cell.is_empty(), &mut other) {
@@ -525,6 +537,15 @@ fn wrapped(
         let raw = crate::lower::raw_text(body);
         if let Some(name) = raw.strip_prefix('<').and_then(|r| r.strip_suffix('>')) {
             let ok = |c: char| c.is_alphanumeric() || "-_:.".contains(c);
+            if name == "equate:revoke" {
+                out.push(Raw::Marker);
+                return Ok(());
+            }
+            if let Some(mark) = name.strip_prefix("byetex:") {
+                let letter = mark.strip_prefix("letter.").and_then(|n| n.parse().ok());
+                out.push(Raw::Mark(letter.map_or(Mark::Rows, Mark::Letter)));
+                return Ok(());
+            }
             if !name.is_empty() && name.chars().all(ok) {
                 out.push(Raw::Label(name.to_string()));
                 return Ok(());
@@ -584,7 +605,7 @@ fn single(
 ) -> SourceResult<Item> {
     let mut raw = Vec::new();
     walk(ctx, content, locator, styles, &mut raw)?;
-    raw.retain(|r| !matches!(r, Raw::Marker | Raw::Label(_)));
+    raw.retain(|r| !matches!(r, Raw::Marker | Raw::Label(_) | Raw::Mark(_)));
     if let [Raw::Item(item)] = raw.as_slice() {
         return Ok((**item).clone());
     }
@@ -1617,7 +1638,7 @@ pub fn fenced(
 ) {
     let here = env(styles);
     let unit = scale(here.size);
-    let is_blank = |r: &Raw| matches!(r, Raw::Space | Raw::Marker | Raw::Label(_));
+    let is_blank = |r: &Raw| matches!(r, Raw::Space | Raw::Marker | Raw::Label(_) | Raw::Mark(_));
     let first = raw.iter().position(|r| !is_blank(r));
     let last = raw.iter().rposition(|r| !is_blank(r));
     let (Some(first), Some(last)) = (first, last) else {
