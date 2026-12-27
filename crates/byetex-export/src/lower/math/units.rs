@@ -15,9 +15,9 @@ const CAPITALS: &[&str] = &[
     "GB", "GJ", "GV", "GW", "MB", "MJ", "MV", "MW", "TB", "TJ", "TV", "TW",
 ];
 
-/// `GHz`, `g cm`; several stand apart.
+/// `GHz`, `g cm`, `m/s`.
 pub fn is_unit(text: &str) -> bool {
-    !text.is_empty() && text.split(' ').all(one)
+    !text.is_empty() && text.split([' ', '/']).all(one)
 }
 
 fn one(word: &str) -> bool {
