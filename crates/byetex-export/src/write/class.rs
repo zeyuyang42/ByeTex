@@ -73,11 +73,17 @@ impl Writer<'_> {
             _ if has("11pt") => 11,
             _ => base,
         };
+        let times = match self.journal.class {
+            "IEEEtran" | "nature" | "ecca" | "tufte-handout" => true,
+            _ => has("times"),
+        };
         let sizes = match base {
-            9 => [9.25, 8.5, 7.7, 7.7],
+            _ if self.journal.class == "llncs" => [10.0, 9.25, 9.25, 8.0],
+            10 if times => [10.0, 9.0, 8.0, 7.0],
+            9 => [9.3, 8.5, 8.0, 7.4],
             11 => [10.9, 10.0, 9.25, 8.5],
-            12 => [11.8, 10.9, 10.0, 8.5],
-            _ => [10.0, 9.25, 8.5, 7.7],
+            12 => [11.8, 11.0, 10.0, 8.5],
+            _ => [10.0, 9.25, 8.5, 8.0],
         };
         let typewriter = match self.journal.class {
             "IEEEtran" | "nature" | "ecca" | "ajae" => 0.6,
