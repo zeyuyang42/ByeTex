@@ -282,3 +282,23 @@ fn one_heading_over_the_list() {
         Some(Block::Bibliography { title: Some(_) })
     ));
 }
+
+#[test]
+fn undated_entries_of_the_same_authors_in_acm() {
+    let text = |entries: &str, journal: &str| {
+        let p = paper(&[
+            ("p.typ", "@a @b\n#bibliography(\"r.bib\")"),
+            ("r.bib", entries),
+        ]);
+        let journal = byetex_export::journals::find(journal).unwrap();
+        let out = byetex_export::write::write(&p, journal);
+        let bib = out.assets.iter().find(|a| a.path == "r.bib").unwrap();
+        String::from_utf8(bib.data.clone()).unwrap()
+    };
+    let two = "@misc{a, author = {Ann Bee}, title = {One}}\n@misc{b, author = {Ann Bee}, title = {Two}}\n@misc{c, author = {Ann Bee}, title = {Three}, year = {2020}}";
+    assert_eq!(text(two, "acm").matches("year = {[n. d.]}").count(), 2);
+    assert_eq!(text(two, "acm").matches("year = ").count(), 3);
+    assert_eq!(text(two, "ieee").matches("year = ").count(), 1);
+    let one = two.replacen("Ann Bee}", "Ann Bee}, year = {2001}", 1);
+    assert_eq!(text(&one, "acm").matches("year = ").count(), 2);
+}

@@ -131,6 +131,7 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
                     &[("article", "pages"), ("techreport", "institution")],
                 )
                 .into_bytes(),
+                "acmart" => undated(&text).into_bytes(),
                 _ => text.into_bytes(),
             },
         }
@@ -195,6 +196,33 @@ fn with_fields(bib: &str, needed: &[(&str, &str)]) -> String {
     };
     let entries: Vec<String> = bib.split("\n@").map(entry).collect();
     entries.join("\n@")
+}
+
+/// Says that an entry has no year, in the words of ACM's style. The style
+/// does so itself, but LaTeX stops at its label once two undated entries of
+/// the same authors get letters.
+fn undated(bib: &str) -> String {
+    let entry = |entry: &str| {
+        let has = |field: &str| entry.contains(&format!("\n  {field} = "));
+        let kind = entry.split('{').next().unwrap_or_default();
+        let kind = kind.trim_start_matches('@').to_lowercase();
+        let whole = !matches!(kind.as_str(), "string" | "preamble" | "comment");
+        match entry.find(",\n") {
+            Some(at) if whole && !["year", "date", "crossref", "xdata"].into_iter().any(has) => {
+                let (head, rest) = entry.split_at(at + 1);
+                format!("{head}\n  year = {{[n. d.]}},{rest}")
+            }
+            _ => entry.to_string(),
+        }
+    };
+    let entries: Vec<String> = bib.split("\n@").map(entry).collect();
+    // A single one gets no letter.
+    let changed = entries.iter().filter(|e| e.contains("{[n. d.]}")).count();
+    if changed > 1 {
+        entries.join("\n@")
+    } else {
+        bib.to_string()
+    }
 }
 
 impl<'a> Writer<'a> {
