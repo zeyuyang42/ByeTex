@@ -1292,6 +1292,10 @@ fn a_section_sign_may_be_the_law() {
     has(&tex, &["§~\\ref{sec-2}", "§~\\ref{sec-1}"]);
     let tex = text("elsevier", &paper("By § 2 it is so, and § 1 BGB too."));
     has(&tex, &["By § 2 it is so, and § 1 BGB"]);
+    for work in ["Guidelines of a large district, § 1", "see BGB § 1"] {
+        let tex = text("elsevier", &paper(&format!("It is so ({work}).")));
+        has(&tex, &["§ 1)."]);
+    }
 }
 
 #[test]

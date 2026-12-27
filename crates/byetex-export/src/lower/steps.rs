@@ -164,7 +164,10 @@ fn bare_comment(mut body: Inlines) -> Inlines {
             // The color ends at a formula and starts again.
             [Inline::Emph(inner) | Inline::Colored(_, inner), ..] => {
                 *inner = bare_comment(std::mem::take(inner));
-                break;
+                if !inner.is_empty() {
+                    break;
+                }
+                body.remove(0);
             }
             [Inline::Text(text), ..] => {
                 let rest = text.trim_start();

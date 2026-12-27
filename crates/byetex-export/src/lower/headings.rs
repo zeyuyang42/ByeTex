@@ -634,6 +634,16 @@ fn next_number(text: &str) -> Option<(usize, Kind)> {
 fn own_signs(text: &str, named: &dyn Fn(&[u64]) -> bool) -> bool {
     text.match_indices('§').all(|(at, sign)| {
         let rest = text[at + sign.len()..].trim_start_matches(['§', ' ', '\u{a0}', '\u{202f}']);
+        // "Guidelines of a district, § 4", "BGB § 2": a place in another work.
+        let before = text[..at].trim_end();
+        let word = before.split_whitespace().next_back().unwrap_or_default();
+        let law = word.chars().filter(|c| c.is_uppercase()).count() > 1;
+        let work = before
+            .strip_suffix(',')
+            .is_some_and(|b| !b.ends_with(|c: char| c.is_ascii_digit() || c == ')'));
+        if law || work {
+            return false;
+        }
         match number(rest, Kind::Sign) {
             Some((len, count)) => {
                 let word = rest[len..].trim_start().chars().next();

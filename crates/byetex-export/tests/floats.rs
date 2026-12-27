@@ -537,14 +537,14 @@ fn parts_keep_their_labels_in_tufte_floats() {
 fn pseudocode_in_a_table_with_line_numbers() {
     let source = "#figure(kind: \"algorithm\", supplement: [Algorithm], caption: [Search],\n\
         table(columns: (auto, 1fr), stroke: none, align: (right, left),\n\
-        [1:], [*while* $a$ *do*], [2:], pad(left: 1em)[$b$ #h(1fr) $triangle.r$ side],\n\
+        [1:], [*while* $a$ *do*], [2:], pad(left: 1em)[$b$ #h(1fr) #text(red)[\\/\\/ in] #text(red)[$S$]],\n\
         [3:], pad(left: 2em)[c], [4:], [*return* $m$]))";
     let out = run(source);
     has(
         &out,
         &[
             "\\begin{algorithmic}[1]",
-            "\\While{$a$}\n  \\State $b$ \\Comment{side}\n  \\State \\hspace{1.5em}c\n\\EndWhile\n",
+            "\\While{$a$}\n  \\State $b$ \\Comment{\\textcolor{textred}{in} $\\textcolor[HTML]{FF4136}{S}$}\n  \\State \\hspace{1.5em}c\n\\EndWhile\n",
             "\\State \\Return $m$",
         ],
     );
