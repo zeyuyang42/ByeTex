@@ -10,9 +10,13 @@ use crate::ir::{self, Block, Inline, Inlines, Ref, RefTarget};
 
 pub fn finish(paper: &mut ir::Paper) {
     bold_lines(paper);
+    let chapters = paper.body.iter().any(|b| {
+        matches!(b, Block::Heading { body, .. } if front(body).is_some()
+            && text::plain(body).split_whitespace().next().is_some_and(is_chapter))
+    });
     typed_numbers(paper);
-    raise(paper);
-    link(paper);
+    let above = raise(paper);
+    link(paper, chapters, &above);
 }
 
 /// Words over the parts of nearly every paper.
@@ -322,21 +326,34 @@ fn typed_numbers(paper: &mut ir::Paper) {
     }
 }
 
-/// Papers with their title in `=` begin their sections with `==`.
-fn raise(paper: &mut ir::Paper) {
+/// Whether this word names a chapter, which a paper seldom has: `Chapter 2` is
+/// another part of the author's thesis.
+fn is_chapter(word: &str) -> bool {
+    ["chap", "ch.", "kapitel", "capítulo", "capitol", "глав"]
+        .iter()
+        .any(|w| word.to_lowercase().starts_with(w))
+}
+
+/// Papers with their title in `=` begin their sections with `==`. Returns the
+/// number of the chapter that all of them stood in.
+fn raise(paper: &mut ir::Paper) -> Vec<u64> {
     let levels = paper.body.iter().filter_map(|b| match b {
         Block::Heading { level, .. } if *level > 0 => Some(*level),
         _ => None,
     });
     let by = levels.min().unwrap_or(1) - 1;
     if by == 0 {
-        return;
+        return Vec::new();
     }
+    let mut above: Option<Vec<u64>> = None;
     for block in &mut paper.body {
         if let Block::Heading { level, count, .. } = block {
             *level = level.saturating_sub(by);
             if count.len() > by {
-                count.drain(..by);
+                let own: Vec<u64> = count.drain(..by).collect();
+                if *above.get_or_insert_with(|| own.clone()) != own {
+                    above = Some(Vec::new());
+                }
             }
         }
     }
@@ -351,6 +368,7 @@ fn raise(paper: &mut ir::Paper) {
             }
         }
     });
+    above.filter(|own| !own.contains(&0)).unwrap_or_default()
 }
 
 const WORDS: &[&str] = &[
@@ -387,7 +405,7 @@ const WORDS: &[&str] = &[
 ];
 
 /// Section numbers typed in the text follow the number that the class prints.
-fn link(paper: &mut ir::Paper) {
+fn link(paper: &mut ir::Paper, chapters: bool, above: &[u64]) {
     let mut places: HashMap<Vec<u64>, (usize, usize)> = HashMap::new();
     let mut twice = false;
     let mut in_appendix = false;
@@ -402,6 +420,8 @@ fn link(paper: &mut ir::Paper) {
                 let mut count = count.clone();
                 if in_appendix {
                     count.insert(0, 0);
+                } else {
+                    count.splice(0..0, above.iter().copied());
                 }
                 twice |= places.insert(count, (at, *level)).is_some();
             }
@@ -463,7 +483,13 @@ fn link(paper: &mut ir::Paper) {
             // `[5], Section 2` and `Section 2 of [5]` are about another work.
             let after_cite = i > 0 && matches!(line[i - 1], Inline::Cite(_));
             let before_cite = matches!(line.get(i + 1), Some(Inline::Cite(_)));
-            out.extend(named_in(t, after_cite, before_cite, signs, &mut named));
+            out.extend(named_in(
+                t,
+                [after_cite, before_cite],
+                signs,
+                chapters,
+                &mut named,
+            ));
         }
         *line = out;
     });
@@ -488,9 +514,9 @@ enum Kind {
 /// Cuts `Sections 2 and 3.1` at its numbers.
 fn named_in(
     text: &str,
-    after_cite: bool,
-    before_cite: bool,
+    [after_cite, before_cite]: [bool; 2],
     signs: bool,
+    chapters: bool,
     named: &mut dyn FnMut(&[u64]) -> Option<Inline>,
 ) -> Inlines {
     let mut out: Inlines = Vec::new();
@@ -503,7 +529,9 @@ fn named_in(
             from = start + 1;
             continue;
         };
-        let foreign = (after_cite && start < 16) || kind == Kind::Sign && !signs || {
+        let word = text[..start].split_whitespace().next_back();
+        let chapter = !chapters && word.is_some_and(is_chapter);
+        let foreign = chapter || (after_cite && start < 16) || kind == Kind::Sign && !signs || {
             let rest = text[start + len..].trim_start();
             let other = ["of ", "in ", "von ", "de ", "der ", "des "]
                 .iter()

@@ -706,10 +706,13 @@ fn is_quotation(ctx: &Ctx, inner: &[Block]) -> bool {
     let head = match shown.next() {
         Some(Inline::Strong(_) | Inline::SmallCaps(_)) => true,
         Some(Inline::Emph(b)) => {
-            shown.next().is_some()
-                && super::front::text::plain(b)
-                    .trim_end()
-                    .ends_with(['.', ':'])
+            let closed = super::front::text::plain(b)
+                .trim_end()
+                .ends_with(['.', ':']);
+            match shown.next() {
+                Some(Inline::Text(t)) => closed || t.trim_start().starts_with(['.', ':']),
+                next => closed && next.is_some(),
+            }
         }
         _ => false,
     };
@@ -1386,8 +1389,11 @@ fn shown_number(
         .saturating_sub(title.chars().count());
     let front: String = printed.chars().take(size).collect();
     let count = count_of(&front);
-    // One that did not go on belongs to the heading before.
-    let fits = !count.is_empty() && !count.contains(&0) && count != ctx.printed;
+    // One that did not go on belongs to the heading before, also below a
+    // chapter that only the rule knows.
+    let level = elem.resolve_level(styles).get();
+    let stale = count == ctx.printed || (count.len() > level && count.ends_with(&ctx.printed));
+    let fits = !count.is_empty() && !count.contains(&0) && !stale;
     Ok(if fits {
         Shown::Extra {
             letter: front.trim_end_matches(['.', ':', ' ']).ends_with('A') && count.len() == 1,

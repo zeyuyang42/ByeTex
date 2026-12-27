@@ -1327,6 +1327,7 @@ fn text_set_in_from_both_sides_is_a_quotation() {
     for block in [
         format!("#pad(left: 2em)[{said}]"),
         format!("#pad(x: 2em)[*Assumption 1.* {said}]"),
+        format!("#pad(x: 2em)[_Proof_ : {said}]"),
         "#pad(x: 2em)[A few words.]".to_string(),
     ] {
         assert!(!paper(&block).contains("\\begin{quote}"), "{block}");
@@ -1338,4 +1339,28 @@ fn text_set_in_from_both_sides_is_a_quotation() {
     has(&first, &["\\begin{quote}"]);
     let front = format!("#align(center)[*A Title*]\n#pad(x: 2em)[{said}]\n= One\nText.");
     assert!(!text("ieee", &front).contains("\\begin{quote}"));
+}
+
+#[test]
+fn a_chapter_of_a_thesis_keeps_the_numbers_of_the_others() {
+    let paper = run(
+        "elsevier",
+        "#set heading(numbering: \"1.1\")\n#counter(heading).update(3)\nChapter 2 had the theory, and Section 3.2 has the tests.\n== Theory\nA @knuth.\n== Tests\nB. See Kapitel 1 and Section 2 there.\n== More\nC.\n#bibliography(\"refs.bib\", title: [References for Chapter 3])",
+    )
+    .tex;
+    has(
+        &paper,
+        &[
+            "Chapter 2 had",
+            "Section~\\ref{sec-3-2} has",
+            "Kapitel 1 and Section 2 there",
+            "References for Chapter 3}",
+        ],
+    );
+    // The rule counts on for the heading that has no number.
+    let rule = "#set heading(numbering: (..n) => \"3.\" + n.pos().map(str).join(\".\"))\n#show heading: it => block[#counter(heading).display() #it.body]\n= Design\nA.\n== Sites\nB.\n#heading(numbering: none)[Chapter 3 references]\nC.";
+    has(
+        &text("elsevier", rule),
+        &["\\section*{Chapter 3 references}"],
+    );
 }
