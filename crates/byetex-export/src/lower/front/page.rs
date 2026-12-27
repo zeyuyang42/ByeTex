@@ -593,14 +593,16 @@ fn look(line: &str, runs: &[Run]) -> (f64, bool) {
 
 /// Cuts a line where another run-in heading starts in the middle:
 /// `JEL: D44. Keywords: auctions`.
-fn split_leads(line: Inlines) -> Vec<Inlines> {
+pub fn split_leads(line: Inlines) -> Vec<Inlines> {
     let mut parts: Vec<Inlines> = vec![Vec::new()];
     for inline in line {
         // `*Keywords* sleep, snow    *Word count* 3204`
         let apart = matches!(inline, Inline::Strong(_))
+            && parts.iter().flatten().any(|i| {
+                matches!(i, Inline::Strong(b) if words::lead(&plain(b)).is_some())
+            })
             && parts.last().is_some_and(|p| {
-                p.iter().any(|i| matches!(i, Inline::Strong(b) if words::lead(&plain(b)).is_some()))
-                    && matches!(p.last(), Some(Inline::Text(t)) if t.trim_end_matches(' ').ends_with(text::GAP))
+                matches!(p.last(), Some(Inline::Text(t)) if t.trim_end_matches(' ').ends_with(text::GAP))
             });
         let starts = match &inline {
             _ if apart => true,

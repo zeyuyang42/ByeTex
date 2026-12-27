@@ -416,6 +416,8 @@ pub fn byline(line: &str) -> Option<Vec<(String, String)>> {
     let headed = two.is_some() || words::head(first) == Some(words::Head::Names);
     let rest = two.map_or(rest, |(_, rest)| rest);
     let mut rest = if headed { rest.to_string() } else { line.clone() };
+    let joint = [" and ", " und ", " et "].iter().find(|w| rest.contains(**w));
+    let joint = joint.unwrap_or(&" and ").to_string();
     for word in [
         " with an appendix by ",
         " mit einem Anhang von ",
@@ -426,6 +428,18 @@ pub fn byline(line: &str) -> Option<Vec<(String, String)>> {
         "; ",
     ] {
         rest = rest.replace(word, " and ");
+    }
+    // `A. J. Pemberton, Kite and String Ltd., United Kingdom`
+    if let Some((name, place)) = rest.split_once(", ") {
+        let others = place.replace(" and ", ", ");
+        let other = |p: &str| words::is_name(p.trim()) && p.trim().contains(' ');
+        let company = place.split([',', ' ']).any(|w| {
+            matches!(w.trim_end_matches('.').to_lowercase().as_str(), "ltd" | "inc" | "gmbh" | "llc" | "corp" | "co" | "plc" | "ag" | "srl")
+        });
+        let one = company && others.split(',').filter(|p| other(p)).count() <= 1;
+        if one && place.contains(" and ") && words::is_name(name) && name.contains(' ') {
+            return Some(vec![(name.to_string(), place.replace(" and ", &joint))]);
+        }
     }
     let mut out: Vec<(String, String)> = Vec::new();
     let rest = rest.replace(" and ", ", & ");

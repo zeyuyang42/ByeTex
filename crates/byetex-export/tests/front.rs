@@ -1439,3 +1439,29 @@ fn whose_address_it_is_in_brackets() {
     assert_eq!(homes(&p, 1), ["North University, Oslo, Norway"]);
     assert_eq!(p.front.authors[1].email.as_deref(), Some("cid@north.org"));
 }
+
+#[test]
+fn a_name_and_a_place_on_every_line() {
+    let p = one("#text(20pt)[*How High Do Kites Fly?*]\n\nMILENA BEE, Slovak Kite University, Slovakia\\\n\
+         ROBERTO DE LA CRUZ, Universidad del Viento, Mexico\\\nA. J. PEMBERTON, Kite and String Ltd., United Kingdom\n\n\
+         *Abstract.* Short.\n\n= One\nText.");
+    assert_eq!(names(&p.front), ["MILENA BEE", "ROBERTO DE LA CRUZ", "A. J. PEMBERTON"]);
+    assert_eq!(homes(&p, 2), ["Kite and String Ltd., United Kingdom"]);
+}
+
+#[test]
+fn keywords_in_a_note_on_the_first_page() {
+    let p = one("#align(center)[#text(16pt)[*A Fine Title*]\n\nAnn Bee]\n\n*Abstract.* Short.\n\n\
+         #footnote(numbering: _ => [])[2020 _Mathematics Subject Classification_. 78A10. _Key words and phrases_. Snow, light.]\n\n= One\nText.");
+    assert_eq!(p.front.keywords.len(), 2);
+    assert!(p.front.thanks.is_empty(), "{:?}", p.front.thanks);
+}
+
+#[test]
+fn a_turkish_title_page() {
+    let p = one("#set text(lang: \"tr\")\nAkdeniz Balık Dergisi\n\nAraştırma Makalesi\n\n\
+         #align(center)[#text(14pt)[*Balıkçı Teknelerinin Renkleri*]\n\nElif Karagöz, Mehmet Çınar]\n\n\
+         *Öz:* Balıkçı tekneleri mavidir.\n\n*Anahtar Kelimeler:* tekne, renk\n\n= Giriş\nDeniz.");
+    assert_eq!(names(&p.front), ["Elif Karagöz", "Mehmet Çınar"]);
+    assert_eq!(said(&p.front.abstract_), "Balıkçı tekneleri mavidir.\n");
+}

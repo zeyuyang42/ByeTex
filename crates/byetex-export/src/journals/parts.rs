@@ -169,7 +169,8 @@ pub fn split_name(name: &str) -> (String, String) {
         "van", "von", "de", "der", "den", "del", "della", "di", "da", "dos", "du", "la", "le",
         "ten", "ter", "zu", "bin", "al", "el", "af", "av", "ould", "ibn", "Van", "Von", "De", "Del",
         "Della", "Di", "La", "El", "Al", "Ó", "Ní", "Mac",
-        "'t", "‘t", "’t", "op", "Du", "Le", "Den", "Der", "Ten", "Ter", "Dos", "Da", "St.",
+        "'t", "‘t", "’t", "op", "Du", "Le", "Den", "Der", "Ten", "Ter", "Dos", "Da", "St.", "Lo", "DE",
+        "LA", "VAN", "VON", "DER", "DEL", "DELLA", "DI", "DA", "DU", "LE", "DEN", "DOS", "EL", "LO",
     ];
     if names::is_group(name) {
         return (String::new(), name.trim().into());

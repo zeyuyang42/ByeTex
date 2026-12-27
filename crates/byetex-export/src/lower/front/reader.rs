@@ -348,6 +348,8 @@ pub fn read(
         let heads = (0..start).filter(|&i| opens(&items[i])).count();
         let other = match (language(&front.title), language(&line)) {
             (Some(a), Some(b)) => a != b && heads > 1,
+            // `Balıkçı Teknelerinin Renkleri`
+            (None, Some("en")) => heads > 1,
             _ => false,
         };
         if other {

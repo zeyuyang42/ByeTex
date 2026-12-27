@@ -628,6 +628,29 @@ fn settle(front: &mut ir::Front) {
     if old_text(front, &front.date.clone()) {
         front.date.clear();
     }
+    // `2020 Mathematics Subject Classification. 78A10. Key words. Snow, light.`
+    // in a note on the first page, as AMS journals have it.
+    let mut found = Vec::new();
+    for note in std::mem::take(&mut front.thanks) {
+        let parts = page::split_leads(note.clone());
+        let kind = |p: &Inlines| page::lead(&page::Line::of(p.clone()));
+        let known = |p: &Inlines| {
+            matches!(kind(p), Some((words::Lead::Keywords, _))) || words::is_codes(&plain(p))
+        };
+        if !front.keywords.is_empty() || parts.is_empty() || !parts.iter().all(known) {
+            front.thanks.push(note);
+            continue;
+        }
+        for part in parts {
+            match kind(&part) {
+                Some((words::Lead::Keywords, rest)) => found.extend(data::keyword_line(rest)),
+                _ => front.unplaced.push(text::trim(part, &[])),
+            }
+        }
+    }
+    if front.keywords.is_empty() {
+        front.keywords = found;
+    }
     // `[500]Computer systems~Widgets`, ACM's classes, printed after the keywords.
     let mut classes = Vec::new();
     for keyword in &mut front.keywords {
@@ -775,6 +798,8 @@ pub fn coverage(words: &[String], texts: &[Vec<String>]) -> usize {
 /// stay as comments, because no word of the title page may get lost.
 fn lost(front: &mut ir::Front, items: &[Item], kept: &[Block], body: &[String]) {
     let mut seen = front.clone();
+    // How the old layout wants to be cited names everybody again.
+    seen.asides.retain(|a| !words::is_citation(a));
     // An address of nobody is printed nowhere.
     let mut at = 0;
     seen.affiliations.retain(|_| {
