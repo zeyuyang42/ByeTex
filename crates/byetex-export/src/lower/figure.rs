@@ -310,6 +310,8 @@ fn is_blank(block: &Block) -> bool {
     matches!(block, Block::Par(p) if p.iter().all(|i| match i {
         Inline::Text(t) => !t.chars().any(char::is_alphanumeric),
         Inline::Break | Inline::NoBreakSpace => true,
+        // Our own marks around things on the title page.
+        Inline::Anchor(name) => name.starts_with("byetex-"),
         _ => false,
     }))
 }
