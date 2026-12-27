@@ -157,30 +157,13 @@ fn ams_authors(w: &mut Writer, orcid: bool) -> String {
     out
 }
 
-/// Keeps font commands whole where a class expands its argument.
-fn protected(text: &str) -> String {
-    let mut out = text.to_string();
-    for command in [
-        "emph",
-        "textbf",
-        "textit",
-        "textsc",
-        "texttt",
-        "textsuperscript",
-        "textsubscript",
-        "underline",
-        "href",
-        "url",
-        "cite",
-        "ref",
-        "foreignlanguage",
-    ] {
-        out = out.replace(
-            &format!("\\{command}{{"),
-            &format!("\\protect\\{command}{{"),
-        );
+/// `\thanks{…}` for a class that expands the note.
+fn whole_thanks(note: &str) -> String {
+    if note.contains('\\') || !note.is_ascii() {
+        format!("\\thanks{{\\unexpanded{{{note}}}}}")
+    } else {
+        format!("\\thanks{{{note}}}")
     }
-    out
 }
 
 fn ams_title(w: &mut Writer) -> String {
@@ -251,7 +234,7 @@ fn jmlr(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
     let title = parts::title(w);
-    let funding = protected(&parts::notes_thanks(w));
+    let funding: String = parts::notes(w).iter().map(|n| whole_thanks(n)).collect();
     let short = parts::short_title(w, 60).map_or(String::new(), |s| format!("[{s}]"));
     let tag = if funding.is_empty() {
         funding
@@ -275,7 +258,7 @@ fn jmlr(w: &mut Writer) -> String {
             notes.extend(author.url.as_deref().map(|u| w.text(u) + "."));
             let note = match notes.join(" ") {
                 note if note.is_empty() => note,
-                note => format!("\\thanks{{{}}}", protected(&note)),
+                note => whole_thanks(&note),
             };
             let note = if note.is_empty() {
                 note
