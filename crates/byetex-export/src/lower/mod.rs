@@ -74,6 +74,8 @@ pub struct Ctx<'a, 'e> {
     pub math_parts: Vec<ir::Inlines>,
     /// Notes for reading the title page.
     pub watch: front::Watch,
+    /// Labels that links and references point at; filled on first use.
+    pub jumps: Option<std::collections::HashSet<String>>,
 }
 
 /// The visible text properties we turn into markup.
@@ -142,6 +144,7 @@ pub fn document(
         share: 1.0,
         math_parts: Vec::new(),
         watch: front::Watch::default(),
+        jumps: None,
     };
     let mut info = DocumentInfo::default();
     info.populate(styles);
@@ -160,9 +163,11 @@ pub fn document(
     let parts = block::split_document(&mut ctx, &pairs, &mut locator)?;
     let (front, body) = front::resolve(&mut ctx, captured, &info, parts, &mut locator, styles)?;
 
+    let glyphs = graphic::glyphs(&mut ctx, &front, &body, &mut locator, styles)?;
     let paper = ir::Paper {
         front,
         body,
+        glyphs,
         bib: std::mem::take(&mut ctx.bib),
         assets: std::mem::take(&mut ctx.assets),
         column_width: pairs

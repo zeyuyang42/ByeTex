@@ -1,28 +1,640 @@
 //! LaTeX text: escaping and Unicode.
+//!
+//! pdfLaTeX knows the accented Latin letters and a few symbols by itself, so
+//! those stay as typed. [`escape`] turns everything else that has a customary
+//! command into that command. Whatever is left over, here or in text printed
+//! elsewhere (code, bibliography files), gets a definition in the preamble from
+//! [`extras`], so that no character can stop a paper from compiling.
+
+use std::collections::BTreeSet;
+
+use unicode_normalization::char::{decompose_canonical, is_combining_mark};
+use unicode_normalization::UnicodeNormalization;
+
+/// Non-ASCII characters that LaTeX sets on its own in the T1 encoding.
+const KNOWN: &str = "\u{a0}¡¢£¤¥¦§¨©ª«¬\u{ad}®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞß\
+àáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿĀāĂăĄąĆćĈĉĊċČčĎďĐđĒēĔĕĖėĘęĚěĜĝĞğĠġĢģĤĥĨĩĪīĬĭĮįİıĲĳĴĵĶķĹĺĻļĽľŁłŃń\
+ŅņŇňŊŋŌōŎŏŐőŒœŔŕŖŗŘřŚśŜŝŞşŠšŢţŤťŨũŪūŬŭŮůŰűŲųŴŵŶŷŸŹźŻżŽžƒǍǎǏǐǑǒǓǔǢǣǦǧǨǩǪǫǰǴǵȘșȚțȲȳȷ\
+ḂḃḍḞḟḠḡḥḰḱḷṃṅṇṛṣṭẎẏẐẑẞỲỳ\u{200c}\u{2010}\u{2011}\u{2012}–—―‖‘’‚“”„†‡•‰‱‹›※‽⁄⁎⁒₡₤₦₩₫€₱℃№℗℞℠™℧℮←↑→↓␢␣◦◯♪⟨⟩\
+ﬀﬁﬂﬃﬄﬅﬆ";
+
+/// Symbols and the maths that prints them.
+const SYMBOLS: &[(char, &str)] = &[
+    ('−', "-"),
+    ('∗', "\\ast"),
+    ('∙', "\\bullet"),
+    ('⋅', "\\cdot"),
+    ('∘', "\\circ"),
+    ('∓', "\\mp"),
+    ('∕', "/"),
+    ('∖', "\\setminus"),
+    ('⁺', "^{+}"),
+    ('≤', "\\leq"),
+    ('≥', "\\geq"),
+    ('⩽', "\\leqslant"),
+    ('⩾', "\\geqslant"),
+    ('≪', "\\ll"),
+    ('≫', "\\gg"),
+    ('≠', "\\neq"),
+    ('≈', "\\approx"),
+    ('≃', "\\simeq"),
+    ('≅', "\\cong"),
+    ('≡', "\\equiv"),
+    ('≢', "\\not\\equiv"),
+    ('≲', "\\lesssim"),
+    ('≳', "\\gtrsim"),
+    ('∼', "\\sim"),
+    ('≁', "\\nsim"),
+    ('∝', "\\propto"),
+    ('≜', "\\triangleq"),
+    ('≔', ":="),
+    ('≐', "\\doteq"),
+    ('≺', "\\prec"),
+    ('≻', "\\succ"),
+    ('⪯', "\\preceq"),
+    ('⪰', "\\succeq"),
+    ('∞', "\\infty"),
+    ('∂', "\\partial"),
+    ('∇', "\\nabla"),
+    ('∆', "\\Delta"),
+    ('∅', "\\emptyset"),
+    ('⌀', "\\varnothing"),
+    ('∈', "\\in"),
+    ('∉', "\\notin"),
+    ('∋', "\\ni"),
+    ('⊂', "\\subset"),
+    ('⊃', "\\supset"),
+    ('⊆', "\\subseteq"),
+    ('⊇', "\\supseteq"),
+    ('⊊', "\\subsetneq"),
+    ('∩', "\\cap"),
+    ('∪', "\\cup"),
+    ('⊔', "\\sqcup"),
+    ('⊓', "\\sqcap"),
+    ('⊎', "\\uplus"),
+    ('∧', "\\wedge"),
+    ('∨', "\\vee"),
+    ('⊕', "\\oplus"),
+    ('⊖', "\\ominus"),
+    ('⊗', "\\otimes"),
+    ('⊘', "\\oslash"),
+    ('⊙', "\\odot"),
+    ('⊥', "\\perp"),
+    ('⊤', "\\top"),
+    ('∥', "\\parallel"),
+    ('∣', "\\mid"),
+    ('∤', "\\nmid"),
+    ('⊢', "\\vdash"),
+    ('⊣', "\\dashv"),
+    ('⊨', "\\models"),
+    ('⊩', "\\Vdash"),
+    ('∀', "\\forall"),
+    ('∃', "\\exists"),
+    ('∄', "\\nexists"),
+    ('∴', "\\therefore"),
+    ('∵', "\\because"),
+    ('∑', "\\sum"),
+    ('∏', "\\prod"),
+    ('∐', "\\coprod"),
+    ('∫', "\\int"),
+    ('∮', "\\oint"),
+    ('∬', "\\iint"),
+    ('∭', "\\iiint"),
+    ('√', "\\surd"),
+    ('∠', "\\angle"),
+    ('⌈', "\\lceil"),
+    ('⌉', "\\rceil"),
+    ('⌊', "\\lfloor"),
+    ('⌋', "\\rfloor"),
+    ('⟦', "[\\![\\,"),
+    ('⟧', "\\,]\\!]"),
+    ('⟪', "\\langle\\!\\langle"),
+    ('⟫', "\\rangle\\!\\rangle"),
+    ('←', "\\leftarrow"),
+    ('→', "\\rightarrow"),
+    ('↑', "\\uparrow"),
+    ('↓', "\\downarrow"),
+    ('↔', "\\leftrightarrow"),
+    ('↕', "\\updownarrow"),
+    ('⇐', "\\Leftarrow"),
+    ('⇒', "\\Rightarrow"),
+    ('⇔', "\\Leftrightarrow"),
+    ('⇑', "\\Uparrow"),
+    ('⇓', "\\Downarrow"),
+    ('⟵', "\\longleftarrow"),
+    ('⟶', "\\longrightarrow"),
+    ('⟷', "\\longleftrightarrow"),
+    ('⟸', "\\Longleftarrow"),
+    ('⟹', "\\Longrightarrow"),
+    ('⟺', "\\Longleftrightarrow"),
+    ('↦', "\\mapsto"),
+    ('⟼', "\\longmapsto"),
+    ('↗', "\\nearrow"),
+    ('↘', "\\searrow"),
+    ('↙', "\\swarrow"),
+    ('↖', "\\nwarrow"),
+    ('↪', "\\hookrightarrow"),
+    ('↩', "\\hookleftarrow"),
+    ('↠', "\\twoheadrightarrow"),
+    ('↣', "\\rightarrowtail"),
+    ('⇀', "\\rightharpoonup"),
+    ('⇌', "\\rightleftharpoons"),
+    ('⇄', "\\rightleftarrows"),
+    ('⇝', "\\rightsquigarrow"),
+    ('↝', "\\leadsto"),
+    ('↻', "\\circlearrowright"),
+    ('↺', "\\circlearrowleft"),
+    ('⋯', "\\cdots"),
+    ('⋮', "\\vdots"),
+    ('⋱', "\\ddots"),
+    ('⋆', "\\star"),
+    ('★', "\\bigstar"),
+    ('☆', "\\star"),
+    ('⋄', "\\diamond"),
+    ('◇', "\\Diamond"),
+    ('◆', "\\blacklozenge"),
+    ('⧫', "\\blacklozenge"),
+    ('◊', "\\lozenge"),
+    ('□', "\\square"),
+    ('▫', "\\square"),
+    ('■', "\\blacksquare"),
+    ('▪', "\\blacksquare"),
+    ('∎', "\\blacksquare"),
+    ('▲', "\\blacktriangle"),
+    ('△', "\\triangle"),
+    ('▼', "\\blacktriangledown"),
+    ('▽', "\\triangledown"),
+    ('▶', "\\blacktriangleright"),
+    ('▸', "\\blacktriangleright"),
+    ('‣', "\\blacktriangleright"),
+    ('▷', "\\triangleright"),
+    ('▹', "\\triangleright"),
+    ('◀', "\\blacktriangleleft"),
+    ('◂', "\\blacktriangleleft"),
+    ('◁', "\\triangleleft"),
+    ('○', "\\bigcirc"),
+    ('✓', "\\checkmark"),
+    ('✔', "\\checkmark"),
+    ('♠', "\\spadesuit"),
+    ('♣', "\\clubsuit"),
+    ('♥', "\\heartsuit"),
+    ('♦', "\\diamondsuit"),
+    ('♯', "\\sharp"),
+    ('♭', "\\flat"),
+    ('♮', "\\natural"),
+    ('′', "'"),
+    ('″', "''"),
+    ('‴', "'''"),
+    ('‵', "\\backprime"),
+    ('ℓ', "\\ell"),
+    ('ℏ', "\\hbar"),
+    ('ℎ', "h"),
+    ('℘', "\\wp"),
+    ('ℜ', "\\Re"),
+    ('ℑ', "\\Im"),
+    ('ℵ', "\\aleph"),
+    ('ℶ', "\\beth"),
+    ('ℂ', "\\mathbb{C}"),
+    ('ℍ', "\\mathbb{H}"),
+    ('ℕ', "\\mathbb{N}"),
+    ('ℙ', "\\mathbb{P}"),
+    ('ℚ', "\\mathbb{Q}"),
+    ('ℝ', "\\mathbb{R}"),
+    ('ℤ', "\\mathbb{Z}"),
+    ('ℬ', "\\mathcal{B}"),
+    ('ℰ', "\\mathcal{E}"),
+    ('ℱ', "\\mathcal{F}"),
+    ('ℋ', "\\mathcal{H}"),
+    ('ℐ', "\\mathcal{I}"),
+    ('ℒ', "\\mathcal{L}"),
+    ('ℳ', "\\mathcal{M}"),
+    ('ℛ', "\\mathcal{R}"),
+    ('ℊ', "\\mathcal{g}"),
+    ('ℯ', "e"),
+    ('ℴ', "o"),
+    ('⅓', "\\tfrac{1}{3}"),
+    ('⅔', "\\tfrac{2}{3}"),
+    ('⅕', "\\tfrac{1}{5}"),
+    ('⅖', "\\tfrac{2}{5}"),
+    ('⅗', "\\tfrac{3}{5}"),
+    ('⅘', "\\tfrac{4}{5}"),
+    ('⅙', "\\tfrac{1}{6}"),
+    ('⅚', "\\tfrac{5}{6}"),
+    ('⅛', "\\tfrac{1}{8}"),
+    ('⅜', "\\tfrac{3}{8}"),
+    ('⅝', "\\tfrac{5}{8}"),
+    ('⅞', "\\tfrac{7}{8}"),
+];
+
+/// Characters printed by a text command.
+const COMMANDS: &[(char, &str)] = &[
+    ('\u{ad}', "\\-"),
+    ('\u{200b}', "\\hspace{0pt}"),
+    ('\u{200d}', ""),
+    ('\u{2060}', "\\nobreak{}"),
+    ('\u{feff}', ""),
+    ('\u{2002}', "\\enspace{}"),
+    ('\u{2003}', "\\quad{}"),
+    ('\u{2004}', "\\;"),
+    ('\u{2005}', "\\:"),
+    ('\u{2006}', "\\,"),
+    ('\u{2007}', "\\enspace{}"),
+    ('\u{2008}', "\\,"),
+    ('\u{2009}', "\\,"),
+    ('\u{200a}', "\\,"),
+    ('\u{202f}', "\\,"),
+    ('\u{205f}', "\\:"),
+    ('\u{3000}', "\\quad{}"),
+    ('\u{2028}', " "),
+    ('\u{2029}', " "),
+    ('⸺', "------"),
+    ('✗', "\\ding{55}"),
+    ('✘', "\\ding{56}"),
+    ('✕', "\\ding{53}"),
+    ('❌', "\\ding{55}"),
+    ('✅', "\\ding{52}"),
+    ('☑', "\\ding{52}"),
+    ('✉', "\\ding{41}"),
+    ('📧', "\\ding{41}"),
+    ('✦', "\\ding{70}"),
+    ('✱', "\\ding{81}"),
+    ('❖', "\\ding{118}"),
+    ('➔', "\\ding{212}"),
+    ('➜', "\\ding{220}"),
+    ('☎', "\\ding{37}"),
+    ('●', "\\ding{108}"),
+    ('⚫', "\\ding{108}"),
+    ('ʼ', "'"),
+    ('ʻ', "`"),
+    ('ʹ', "$'$"),
+    ('ˈ', "\\textquotesingle{}"),
+];
+
+const SUPERSCRIPTS: &str = "⁰0¹1²2³3⁴4⁵5⁶6⁷7⁸8⁹9⁺+⁻-⁼=⁽(⁾)ⁿnⁱiᵃaᵇbᶜcᵈdᵉeᶠfᵍgʰhʲjᵏkˡlᵐmᵒoᵖpʳrˢsᵗtᵘuᵛvʷwˣxʸyᶻzᵀTᴺNᴴHᴬAᴮBᴰDᴱEᴳGᴵIᴶJᴷKᴸLᴹMᴼOᴾPᴿRᵁUᵂW";
+const SUBSCRIPTS: &str = "₀0₁1₂2₃3₄4₅5₆6₇7₈8₉9₊+₋-₌=₍(₎)ₐaₑeₒoₓxₕhₖkₗlₘmₙnₚpₛsₜtᵢiⱼjᵣrᵤuᵥv";
+
+/// Accents LaTeX can set over or under any letter.
+const ACCENTS: &[(char, &str)] = &[
+    ('\u{300}', "\\`"),
+    ('\u{301}', "\\'"),
+    ('\u{302}', "\\^"),
+    ('\u{303}', "\\~"),
+    ('\u{304}', "\\="),
+    ('\u{306}', "\\u"),
+    ('\u{307}', "\\."),
+    ('\u{308}', "\\\""),
+    ('\u{30a}', "\\r"),
+    ('\u{30b}', "\\H"),
+    ('\u{30c}', "\\v"),
+    ('\u{323}', "\\d"),
+    ('\u{327}', "\\c"),
+    ('\u{328}', "\\k"),
+    ('\u{331}', "\\b"),
+    ('\u{332}', "\\underline"),
+];
+
+const GREEK: &[(char, &str)] = &[
+    ('α', "\\alpha"),
+    ('β', "\\beta"),
+    ('γ', "\\gamma"),
+    ('δ', "\\delta"),
+    ('ε', "\\varepsilon"),
+    ('ϵ', "\\epsilon"),
+    ('ζ', "\\zeta"),
+    ('η', "\\eta"),
+    ('θ', "\\theta"),
+    ('ϑ', "\\vartheta"),
+    ('ι', "\\iota"),
+    ('κ', "\\kappa"),
+    ('ϰ', "\\varkappa"),
+    ('λ', "\\lambda"),
+    ('μ', "\\mu"),
+    ('ν', "\\nu"),
+    ('ξ', "\\xi"),
+    ('π', "\\pi"),
+    ('ϖ', "\\varpi"),
+    ('ρ', "\\rho"),
+    ('ϱ', "\\varrho"),
+    ('σ', "\\sigma"),
+    ('ς', "\\varsigma"),
+    ('τ', "\\tau"),
+    ('υ', "\\upsilon"),
+    ('φ', "\\varphi"),
+    ('ϕ', "\\phi"),
+    ('χ', "\\chi"),
+    ('ψ', "\\psi"),
+    ('ω', "\\omega"),
+    ('Γ', "\\Gamma"),
+    ('Δ', "\\Delta"),
+    ('Θ', "\\Theta"),
+    ('Λ', "\\Lambda"),
+    ('Ξ', "\\Xi"),
+    ('Π', "\\Pi"),
+    ('Σ', "\\Sigma"),
+    ('Υ', "\\Upsilon"),
+    ('Φ', "\\Phi"),
+    ('Ψ', "\\Psi"),
+    ('Ω', "\\Omega"),
+];
+
+fn lookup(table: &[(char, &'static str)], c: char) -> Option<&'static str> {
+    table.iter().find(|(k, _)| *k == c).map(|(_, v)| *v)
+}
+
+/// Looks a character up in a string of `key value` pairs.
+fn script(table: &str, c: char) -> Option<char> {
+    let mut chars = table.chars();
+    while let (Some(key), Some(value)) = (chars.next(), chars.next()) {
+        if key == c {
+            return Some(value);
+        }
+    }
+    None
+}
+
+fn is_greek(c: char) -> bool {
+    matches!(c, '\u{370}'..='\u{3ff}' | '\u{1f00}'..='\u{1fff}')
+}
+
+/// Marks without a shape of their own: variation selectors, direction marks.
+fn is_invisible(c: char) -> bool {
+    matches!(c, '\u{fe00}'..='\u{fe0f}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}'
+        | '\u{2061}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{e0100}'..='\u{e01ef}')
+        || (c.is_control() && !c.is_whitespace())
+}
+
+/// Maths letters typed as Unicode, such as `𝑥` or `𝔸`.
+fn math_letter(c: char) -> Option<String> {
+    if let Some(command) = lookup(GREEK, c) {
+        return Some(command.to_string());
+    }
+    let code = c as u32;
+    if !(0x1d400..=0x1d7ff).contains(&code) {
+        return None;
+    }
+    let base = c.to_string().nfkc().next()?;
+    let base = lookup(GREEK, base).map_or_else(|| base.to_string(), str::to_string);
+    let font = match code {
+        0x1d400..=0x1d433 | 0x1d7ce..=0x1d7d7 => "\\mathbf",
+        0x1d434..=0x1d467 | 0x1d6e2..=0x1d71b => "",
+        0x1d468..=0x1d49b | 0x1d6a8..=0x1d6e1 | 0x1d71c..=0x1d7cb => "\\boldsymbol",
+        0x1d49c..=0x1d503 => "\\mathcal",
+        0x1d504..=0x1d537 | 0x1d56c..=0x1d59f => "\\mathfrak",
+        0x1d538..=0x1d56b | 0x1d7d8..=0x1d7e1 => "\\mathbb",
+        0x1d5a0..=0x1d66f | 0x1d7e2..=0x1d7f5 => "\\mathsf",
+        _ => "\\mathtt",
+    };
+    Some(if font.is_empty() {
+        base
+    } else {
+        format!("{font}{{{base}}}")
+    })
+}
+
+/// An accented letter that has no slot of its own, e.g. `ọ` → `\d{o}`.
+fn accented(c: char) -> Option<String> {
+    let mut parts = Vec::new();
+    decompose_canonical(c, |p| parts.push(p));
+    let (base, marks) = parts.split_first()?;
+    if marks.is_empty() || !base.is_ascii_alphabetic() {
+        return None;
+    }
+    accents(base.to_string(), marks)
+}
+
+/// Puts combining marks on a letter; the ones below go outermost.
+fn accents(base: String, marks: &[char]) -> Option<String> {
+    let mut out = base;
+    let below = |m: &char| matches!(m, '\u{323}' | '\u{327}' | '\u{328}' | '\u{331}' | '\u{332}');
+    for mark in marks
+        .iter()
+        .filter(|m| !below(m))
+        .chain(marks.iter().filter(|m| below(m)))
+    {
+        out = format!("{}{{{out}}}", lookup(ACCENTS, *mark)?);
+    }
+    Some(out)
+}
+
+/// Running text under construction. Neighbouring bits of maths share one pair
+/// of dollars.
+#[derive(Default)]
+struct Text {
+    out: String,
+    math: String,
+}
+
+impl Text {
+    fn flush(&mut self) {
+        if !self.math.is_empty() {
+            let math = std::mem::take(&mut self.math);
+            self.out.push('$');
+            self.out.push_str(&math);
+            self.out.push('$');
+        }
+    }
+    fn push(&mut self, c: char) {
+        self.flush();
+        self.out.push(c);
+    }
+    fn push_str(&mut self, s: &str) {
+        self.flush();
+        self.out.push_str(s);
+    }
+    fn math(&mut self, s: &str) {
+        let word = self.math.rfind('\\').is_some_and(|i| {
+            self.math.len() > i + 1 && self.math[i + 1..].chars().all(|c| c.is_ascii_alphabetic())
+        });
+        if word && s.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            self.math.push(' ');
+        }
+        self.math.push_str(s);
+    }
+    /// Quote marks that would run together into another mark.
+    fn quote(&mut self, s: &str) {
+        self.flush();
+        let last = self.out.chars().last();
+        let clash = match s.chars().next() {
+            Some('`') => matches!(last, Some('`' | '?' | '!')),
+            Some('\'') => last == Some('\''),
+            _ => false,
+        };
+        if clash {
+            let gap = if matches!(last, Some('?' | '!')) {
+                "{}"
+            } else {
+                "\\,"
+            };
+            self.out.push_str(gap);
+        }
+        self.out.push_str(s);
+    }
+}
 
 /// Escapes plain text for running LaTeX text.
 pub fn escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 8);
-    for c in text.chars() {
+    let chars: Vec<char> = text.nfc().collect();
+    let mut t = Text::default();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        // A letter with loose accents after it.
+        let marks = chars[i + 1..]
+            .iter()
+            .take_while(|m| is_combining_mark(**m) && !is_invisible(**m))
+            .count();
+        if marks > 0 && !is_greek(c) {
+            let mut parts = Vec::new();
+            decompose_canonical(c, |p| parts.push(p));
+            parts.extend(&chars[i + 1..=i + marks]);
+            let done = parts
+                .split_first()
+                .and_then(|(base, marks)| accents(escape(&base.to_string()), marks));
+            if let Some(done) = done {
+                t.push_str(&done);
+                i += marks + 1;
+                continue;
+            }
+        }
+        if script(SUPERSCRIPTS, c).is_some() || script(SUBSCRIPTS, c).is_some() {
+            i = scripts(&chars, i, &mut t);
+            continue;
+        }
         match c {
-            '\\' => out.push_str("\\textbackslash{}"),
-            '{' => out.push_str("\\{"),
-            '}' => out.push_str("\\}"),
+            '\\' => t.push_str("\\textbackslash{}"),
+            '{' => t.push_str("\\{"),
+            '}' => t.push_str("\\}"),
             '$' | '&' | '#' | '%' | '_' => {
-                out.push('\\');
+                t.push('\\');
+                t.push(c);
+            }
+            '^' => t.push_str("\\textasciicircum{}"),
+            '~' => t.push_str("\\textasciitilde{}"),
+            '"' => t.push_str("\\textquotedbl{}"),
+            // Pairs that the font would join.
+            '-' | '<' | '>' | ',' if i > 0 && chars[i - 1] == c => {
+                t.push_str("{}");
+                t.push(c);
+            }
+            '\u{a0}' => t.push('~'),
+            '“' => t.quote("``"),
+            '”' => t.quote("''"),
+            '‘' => t.quote("`"),
+            '’' | '\'' => t.quote("'"),
+            '–' => t.push_str("--"),
+            '—' | '―' => t.push_str("---"),
+            '…' => t.push_str("\\ldots{}"),
+            '−' => {
+                t.math("-");
+                // `−5.3` is one number.
+                let glued = i > 0 && chars[i - 1].is_alphanumeric();
+                while !glued && chars.get(i + 1).is_some_and(char::is_ascii_digit) {
+                    i += 1;
+                    t.math(&chars[i].to_string());
+                    let point = chars.get(i + 1).filter(|c| **c == '.');
+                    if point.is_some() && chars.get(i + 2).is_some_and(char::is_ascii_digit) {
+                        i += 1;
+                        t.math(".");
+                    }
+                }
+            }
+            c if is_greek(c) => {
+                let word = (i > 0 && is_greek(chars[i - 1]))
+                    || chars.get(i + 1).is_some_and(|n| is_greek(*n));
+                let unit = c == 'μ' && chars.get(i + 1).is_some_and(char::is_ascii_alphabetic);
+                match lookup(GREEK, c) {
+                    _ if unit => t.push('µ'),
+                    Some(command) if !word => t.math(command),
+                    // A Greek word; `extras` loads the letters.
+                    _ => t.push(c),
+                }
+            }
+            c if c.is_ascii() => {
+                t.push(if c.is_control() { ' ' } else { c });
+            }
+            c => match lookup(COMMANDS, c) {
+                Some(command) => t.push_str(command),
+                None => match lookup(SYMBOLS, c) {
+                    Some(symbol) => t.math(symbol),
+                    None if KNOWN.contains(c) => t.push(c),
+                    None if is_invisible(c) || is_combining_mark(c) => {}
+                    None => match (accented(c), math_letter(c)) {
+                        (Some(done), _) => t.push_str(&done),
+                        (_, Some(letter)) => t.math(&letter),
+                        // Printed by a definition from `extras`.
+                        _ => t.push(c),
+                    },
+                },
+            },
+        }
+        i += 1;
+    }
+    t.flush();
+    t.out
+}
+
+/// Prints a run of Unicode superscripts or subscripts; returns where it ends.
+fn scripts(chars: &[char], from: usize, t: &mut Text) -> usize {
+    let above = script(SUPERSCRIPTS, chars[from]).is_some();
+    let table = if above { SUPERSCRIPTS } else { SUBSCRIPTS };
+    let run: String = chars[from..]
+        .iter()
+        .map_while(|c| script(table, *c))
+        .collect();
+    let end = from + run.chars().count();
+    if run.contains(['+', '-', '=']) {
+        t.math(&format!("{}{{{run}}}", if above { '^' } else { '_' }));
+    } else {
+        let command = if above {
+            "\\textsuperscript"
+        } else {
+            "\\textsubscript"
+        };
+        t.push_str(&format!("{command}{{{run}}}"));
+    }
+    end
+}
+
+/// Escapes code for `\texttt`. Long names may break after punctuation.
+pub fn code(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 8);
+    let chars: Vec<char> = text.trim_matches('\n').chars().collect();
+    let mut start = 0;
+    let mut since = 0;
+    for (i, &c) in chars.iter().enumerate() {
+        let before = i.checked_sub(1).map(|j| chars[j]);
+        if c.is_whitespace() {
+            if before.is_some_and(char::is_whitespace) || i == 0 {
+                out.push_str("\\ ");
+            } else {
+                out.push(' ');
+            }
+            start = i + 1;
+            since = 0;
+            continue;
+        }
+        let word = chars[start..]
+            .iter()
+            .take_while(|c| !c.is_whitespace())
+            .count();
+        let left = word + start - i;
+        let camel =
+            word > 16 && c.is_ascii_uppercase() && before.is_some_and(|b| b.is_ascii_lowercase());
+        let after = before.is_some_and(|b| "_/.:-=,;&?@+|)".contains(b)) && c.is_alphanumeric();
+        if word > 12 && since > 2 && left > 2 && (after || camel) {
+            out.push_str("\\allowbreak{}");
+            since = 0;
+        }
+        since += 1;
+        match c {
+            '\'' => out.push_str("\\textquotesingle{}"),
+            '`' => out.push_str("\\textasciigrave{}"),
+            '“' | '”' | '‘' | '’' | '–' | '—' => out.push(c),
+            '-' | '<' | '>' | ',' if before == Some(c) => {
+                out.push_str("{}");
                 out.push(c);
             }
-            '^' => out.push_str("\\textasciicircum{}"),
-            '~' => out.push_str("\\textasciitilde{}"),
-            '\u{a0}' => out.push('~'),
-            '“' => out.push_str("``"),
-            '”' => out.push_str("''"),
-            '‘' => out.push('`'),
-            '’' => out.push('\''),
-            '–' => out.push_str("--"),
-            '—' => out.push_str("---"),
-            '…' => out.push_str("\\ldots{}"),
-            _ => out.push(c),
+            _ => out.push_str(&escape(&c.to_string())),
         }
     }
     out
@@ -41,9 +653,165 @@ pub fn label(name: &str) -> String {
         .collect()
 }
 
-/// A URL inside `\href`.
+/// A URL inside `\href` or `\url`, safe in arguments of other commands.
 pub fn url(url: &str) -> String {
-    url.replace('\\', "/")
-        .replace('%', "\\%")
-        .replace('#', "\\#")
+    let mut out = String::with_capacity(url.len());
+    for c in url.trim().chars() {
+        match c {
+            '%' | '#' => {
+                out.push('\\');
+                out.push(c);
+            }
+            '\\' | '{' | '}' | ' ' | '^' | '"' | '<' | '>' | '`' | '|' => {
+                out.push_str(&format!("\\%{:02X}", c as u32));
+            }
+            c if c.is_ascii() => out.push(c),
+            c => {
+                for byte in c.to_string().bytes() {
+                    out.push_str(&format!("\\%{byte:02X}"));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Maths as plain words, for PDF bookmarks.
+pub fn plain_math(math: &str) -> String {
+    let mut out = String::new();
+    let mut chars = math.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                let mut name = String::from('\\');
+                while let Some(n) = chars.next_if(char::is_ascii_alphabetic) {
+                    name.push(n);
+                }
+                if name.len() == 1 {
+                    // `\,` and the like.
+                    if let Some(n) = chars.next() {
+                        if "{}%&#_$|".contains(n) {
+                            out.push(n);
+                        } else {
+                            out.push(' ');
+                        }
+                    }
+                    continue;
+                }
+                let symbol = GREEK.iter().chain(SYMBOLS).find(|(_, v)| *v == name);
+                match (symbol, name.as_str()) {
+                    (Some((c, _)), _) => out.push(*c),
+                    (_, "\\le") => out.push('≤'),
+                    (_, "\\ge") => out.push('≥'),
+                    (_, "\\to") => out.push('→'),
+                    (_, "\\times") => out.push('×'),
+                    (_, "\\pm") => out.push('±'),
+                    (_, "\\quad" | "\\qquad") => out.push(' '),
+                    // Named functions keep their name; fonts and spacing go.
+                    (
+                        _,
+                        "\\log" | "\\ln" | "\\exp" | "\\sin" | "\\cos" | "\\tan" | "\\min"
+                        | "\\max" | "\\sup" | "\\inf" | "\\lim" | "\\det" | "\\dim" | "\\ker"
+                        | "\\deg" | "\\gcd" | "\\Pr" | "\\arg",
+                    ) => out.push_str(&name[1..]),
+                    _ => {}
+                }
+                if chars.peek() == Some(&' ') {
+                    chars.next();
+                }
+            }
+            '{' | '}' | '$' | '^' | '_' | '&' => {}
+            '~' => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    escape(out.trim()).replace('$', "")
+}
+
+/// Whether a character can only be printed as a picture of itself.
+pub fn needs_picture(c: char) -> bool {
+    !c.is_ascii()
+        && !c.is_whitespace()
+        && !KNOWN.contains(c)
+        && !is_greek(c)
+        && !is_invisible(c)
+        && !is_combining_mark(c)
+        && lookup(COMMANDS, c).is_none()
+        && lookup(SYMBOLS, c).is_none()
+        && script(SUPERSCRIPTS, c).is_none()
+        && script(SUBSCRIPTS, c).is_none()
+        && accented(c).is_none()
+        && math_letter(c).is_none()
+        // Private use: no font can be expected to have it.
+        && !matches!(c, '\u{e000}'..='\u{f8ff}' | '\u{fffd}')
+}
+
+/// What the preamble must hold for the characters in the finished files.
+#[derive(Debug, Default)]
+pub struct Extras {
+    pub packages: Vec<&'static str>,
+    pub lines: Vec<String>,
+    /// Characters nobody could print.
+    pub lost: Vec<char>,
+}
+
+/// Looks through the finished LaTeX. `pictures` are the characters that were
+/// drawn, one per page of the file at `path`.
+pub fn extras(texts: &[&str], pictures: &[char], path: &str) -> Extras {
+    let mut extras = Extras::default();
+    let used: BTreeSet<char> = texts
+        .iter()
+        .flat_map(|t| t.chars())
+        .filter(|c| !c.is_ascii() && !KNOWN.contains(*c))
+        .collect();
+    if used.iter().any(|c| is_greek(*c)) {
+        extras.packages.push("alphabeta");
+    }
+    let mut drawn = false;
+    let mut lines = Vec::new();
+    for c in used {
+        if is_greek(c) {
+            continue;
+        }
+        let page = pictures.iter().position(|p| *p == c);
+        let what = if let Some(command) = lookup(COMMANDS, c) {
+            command.to_string()
+        } else if let Some(symbol) = lookup(SYMBOLS, c) {
+            format!("\\ensuremath{{{symbol}}}")
+        } else if let Some(s) = script(SUPERSCRIPTS, c) {
+            format!("\\ensuremath{{^{s}}}")
+        } else if let Some(s) = script(SUBSCRIPTS, c) {
+            format!("\\ensuremath{{_{s}}}")
+        } else if let Some(done) = accented(c) {
+            done
+        } else if let Some(letter) = math_letter(c) {
+            format!("\\ensuremath{{{letter}}}")
+        } else if let Some(page) = page {
+            drawn = true;
+            format!("\\glyphpicture{{{}}}", page + 1)
+        } else {
+            if !is_invisible(c) && !is_combining_mark(c) && !c.is_whitespace() {
+                extras.lost.push(c);
+            }
+            String::new()
+        };
+        lines.push(format!(
+            "\\DeclareUnicodeCharacter{{{:04X}}}{{{what}}}",
+            c as u32
+        ));
+    }
+    if drawn {
+        extras.packages.push("graphicx");
+        extras.lines.push(format!(
+            "% Letters that no installed font has, drawn one per page of a PDF.\n\
+             \\DeclareRobustCommand{{\\glyphpicture}}[1]{{\\hspace{{0pt}}\\raisebox{{-0.25em}}\
+             {{\\includegraphics[page=#1,height=1.25em]{{{path}}}}}}}"
+        ));
+    }
+    extras.lines.extend(lines);
+    let pifont = |t: &&str| t.contains("\\ding{");
+    if texts.iter().any(pifont) || extras.lines.iter().any(|l| l.contains("\\ding{")) {
+        extras.packages.push("pifont");
+    }
+    extras
 }

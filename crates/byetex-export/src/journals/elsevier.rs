@@ -1,0 +1,257 @@
+//! elsarticle and the CAS classes.
+
+use super::{parts, word, Citations, Journal, Words, BASE};
+use crate::ir::Affiliation;
+use crate::write::Writer;
+
+const WORDS: Words = Words {
+    figure: word("Fig.", "Fig."),
+    table: word("Table", "Table"),
+    section: word("Section", "Section"),
+    equation: word("Eq.", "Eq."),
+};
+
+const ELSARTICLE: Journal = Journal {
+    publisher: "Elsevier",
+    class: "elsarticle",
+    bib_style: "elsarticle-num",
+    citations: Citations::Natbib { author_year: false },
+    provides: &["geometry", "graphicx", "natbib"],
+    words: WORDS,
+    // Its \thesection reads `Appendix A` after \appendix.
+    appendix_word: true,
+    front: elsarticle,
+    ..BASE
+};
+
+const CAS: Journal = Journal {
+    publisher: "Elsevier",
+    citations: Citations::Natbib { author_year: true },
+    natbib: "authoryear,longnamesfirst",
+    bib_style: "cas-model2-names",
+    provides: &[
+        "amsfonts", "amsmath", "amssymb", "array", "booktabs", "colortbl", "dcolumn", "fontenc",
+        "footmisc", "graphicx", "hyperref", "makecell", "multirow", "stfloats", "wrapfig",
+        "xcolor", "xspace",
+    ],
+    words: WORDS,
+    front: cas,
+    ..BASE
+};
+
+pub static JOURNALS: &[Journal] = &[
+    Journal {
+        id: "elsevier",
+        name: "Elsevier journals, manuscript for review",
+        options: "review,12pt",
+        ..ELSARTICLE
+    },
+    Journal {
+        id: "elsevier-1p",
+        name: "Elsevier journals, small one-column layout",
+        options: "final,1p,times",
+        ..ELSARTICLE
+    },
+    Journal {
+        id: "elsevier-3p",
+        name: "Elsevier journals, wide one-column layout",
+        options: "final,3p,times",
+        ..ELSARTICLE
+    },
+    Journal {
+        id: "elsevier-5p",
+        name: "Elsevier journals, two-column layout",
+        options: "final,5p,times,twocolumn",
+        columns: 2,
+        ..ELSARTICLE
+    },
+    Journal {
+        id: "elsevier-harvard",
+        name: "Elsevier journals that cite by author and year",
+        options: "review,12pt,authoryear",
+        bib_style: "elsarticle-harv",
+        citations: Citations::Natbib { author_year: true },
+        ..ELSARTICLE
+    },
+    Journal {
+        id: "elsevier-cas",
+        name: "Elsevier Complex Article Service, one column",
+        class: "cas-sc",
+        options: "a4paper,fleqn",
+        ..CAS
+    },
+    Journal {
+        id: "elsevier-cas-2",
+        name: "Elsevier Complex Article Service, two columns",
+        class: "cas-dc",
+        options: "a4paper,fleqn",
+        columns: 2,
+        ..CAS
+    },
+];
+
+/// `organization={…}, city={…}, …`
+fn address(w: &mut Writer, a: &Affiliation) -> String {
+    let organization = match &a.department {
+        Some(d) if !d.is_empty() => format!("{d}, {}", a.institution),
+        _ => a.institution.clone(),
+    };
+    [
+        ("organization", Some(&organization)),
+        ("addressline", a.address.as_ref()),
+        ("city", a.city.as_ref()),
+        ("postcode", a.postcode.as_ref()),
+        ("state", a.region.as_ref()),
+        ("country", a.country.as_ref()),
+    ]
+    .into_iter()
+    .filter_map(|(key, value)| {
+        let value = value.filter(|v| !v.is_empty())?;
+        Some(format!("{key}={{{}}}", w.text(value)))
+    })
+    .collect::<Vec<_>>()
+    .join(",\n  ")
+}
+
+fn elsarticle(w: &mut Writer) -> String {
+    let paper = w.paper;
+    let front = &paper.front;
+    let mut out = String::from("\\begin{frontmatter}\n\n");
+    let funding = parts::funding(w);
+    let marks: Vec<String> = (1..=funding.len()).map(|i| format!("t{i}")).collect();
+    let mut title = parts::title(w);
+    if !marks.is_empty() {
+        title.push_str(&format!("\\tnoteref{{{}}}", marks.join(",")));
+    }
+    out.push_str(&format!("\\title{{{title}}}\n"));
+    for (mark, text) in marks.iter().zip(&funding) {
+        out.push_str(&format!("\\tnotetext[{mark}]{{{text}}}\n"));
+    }
+    out.push('\n');
+    let mut notes = String::new();
+    let mut count = 0;
+    for author in &front.authors {
+        let mut name = w.text(&author.name);
+        if author.corresponding {
+            name.push_str("\\corref{cor1}");
+        }
+        let say = parts::Say {
+            orcid: true,
+            ..Default::default()
+        };
+        for note in parts::remarks(w, author, say) {
+            count += 1;
+            name.push_str(&format!("\\fnref{{fn{count}}}"));
+            notes.push_str(&format!("\\fntext[fn{count}]{{{note}}}\n"));
+        }
+        let marks = parts::marks(author);
+        let marks = if marks.is_empty() {
+            marks
+        } else {
+            format!("[{marks}]")
+        };
+        out.push_str(&format!("\\author{marks}{{{name}}}\n"));
+        if let Some(email) = &author.email {
+            out.push_str(&format!("\\ead{{{}}}\n", crate::tex::url(email)));
+        }
+        if let Some(url) = &author.url {
+            out.push_str(&format!("\\ead[url]{{{}}}\n", crate::tex::url(url)));
+        }
+    }
+    if front.authors.iter().any(|a| a.corresponding) {
+        out.push_str("\\cortext[cor1]{Corresponding author}\n");
+    }
+    out.push_str(&notes);
+    out.push('\n');
+    for (i, a) in front.affiliations.iter().enumerate() {
+        let address = address(w, a);
+        out.push_str(&format!("\\affiliation[{}]{{{address}}}\n", i + 1));
+    }
+    let date = parts::date(w);
+    if !date.is_empty() {
+        out.push_str(&format!("\n\\date{{{date}}}\n"));
+    }
+    out.push('\n');
+    out.push_str(&parts::abstract_env(w));
+    out.push_str(&parts::keywords_env(w, "keyword", " \\sep "));
+    out.push_str("\\end{frontmatter}\n\n");
+    out.push_str(&parts::unplaced(w));
+    out
+}
+
+fn cas(w: &mut Writer) -> String {
+    let paper = w.paper;
+    let front = &paper.front;
+    let mut out = String::from("\\let\\WriteBookmarks\\relax\n");
+    out.push_str(&parts::date_comment(w));
+    if let Some(short) = parts::short_title(w, 60) {
+        out.push_str(&format!("\\shorttitle{{{short}}}\n"));
+    }
+    let short = parts::short_authors(w);
+    out.push_str(&format!("\\shortauthors{{{short}}}\n\n"));
+    out.push_str(&format!("\\title[mode=title]{{{}}}\n", parts::title(w)));
+    for (i, text) in parts::funding(w).iter().enumerate() {
+        let i = i + 1;
+        out.push_str(&format!("\\tnotemark[{i}]\n\\tnotetext[{i}]{{{text}}}\n"));
+    }
+    out.push('\n');
+    let mut notes = String::new();
+    let mut count = 0;
+    let mut placed = Vec::new();
+    for author in &front.authors {
+        let marks = parts::marks(author);
+        let marks = if marks.is_empty() {
+            marks
+        } else {
+            format!("[{marks}]")
+        };
+        let mut options = Vec::new();
+        if let Some(orcid) = &author.orcid {
+            options.push(format!("orcid={}", w.text(orcid)));
+        }
+        let options = if options.is_empty() {
+            String::new()
+        } else {
+            format!("[{}]", options.join(","))
+        };
+        out.push_str(&format!(
+            "\\author{marks}{{{}}}{options}\n",
+            w.text(&author.name)
+        ));
+        if author.corresponding {
+            out.push_str("\\cormark[1]\n");
+        }
+        for note in parts::remarks(w, author, parts::Say::default()) {
+            count += 1;
+            out.push_str(&format!("\\fnmark[{count}]\n"));
+            notes.push_str(&format!("\\fntext[{count}]{{{note}}}\n"));
+        }
+        if let Some(email) = &author.email {
+            out.push_str(&format!("\\ead{{{}}}\n", crate::tex::url(email)));
+        }
+        if let Some(url) = &author.url {
+            out.push_str(&format!("\\ead[url]{{{}}}\n", crate::tex::url(url)));
+        }
+        for &i in &author.affiliations {
+            if placed.contains(&i) {
+                continue;
+            }
+            placed.push(i);
+            if let Some(a) = front.affiliations.get(i) {
+                let address = address(w, a);
+                out.push_str(&format!("\\affiliation[{}]{{{address}}}\n", i + 1));
+            }
+        }
+        out.push('\n');
+    }
+    if front.authors.iter().any(|a| a.corresponding) {
+        out.push_str("\\cortext[1]{Corresponding author}\n");
+    }
+    out.push_str(&notes);
+    out.push('\n');
+    out.push_str(&parts::abstract_env(w));
+    out.push_str(&parts::keywords_env(w, "keywords", " \\sep "));
+    out.push_str("\\maketitle\n\n");
+    out.push_str(&parts::unplaced(w));
+    out
+}

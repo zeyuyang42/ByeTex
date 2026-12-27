@@ -1,0 +1,208 @@
+//! REVTeX 4.2: American Physical Society and AIP Publishing.
+
+use super::{parts, word, Citations, Journal, Words, BASE};
+use crate::write::Writer;
+
+/// The letter journals and most of AIP print section headings without numbers,
+/// and then `\ref` prints nothing at all.
+const NUMBERS: Option<&str> = Some("\\setcounter{secnumdepth}{3}");
+
+const REVTEX: Journal = Journal {
+    class: "revtex4-2",
+    columns: 2,
+    citations: Citations::Natbib { author_year: false },
+    provides: &["natbib", "url"],
+    clashes: &["caption", "subcaption", "cite"],
+    front,
+    ..BASE
+};
+
+const APS: Journal = Journal {
+    publisher: "APS",
+    words: Words {
+        figure: word("Fig.", "Figure"),
+        table: word("Table", "Table"),
+        section: word("Sec.", "Section"),
+        equation: word("Eq.", "Equation"),
+    },
+    ..REVTEX
+};
+
+const AIP: Journal = Journal {
+    publisher: "AIP",
+    words: Words {
+        figure: word("Fig.", "Figure"),
+        table: word("Table", "Table"),
+        section: word("Sec.", "Section"),
+        equation: word("Eq.", "Equation"),
+    },
+    section_numbers: NUMBERS,
+    ..REVTEX
+};
+
+pub static JOURNALS: &[Journal] = &[
+    Journal {
+        id: "prl",
+        name: "Physical Review Letters",
+        options: "aps,prl,reprint",
+        section_numbers: NUMBERS,
+        ..APS
+    },
+    Journal {
+        id: "pra",
+        name: "Physical Review A",
+        options: "aps,pra,reprint",
+        ..APS
+    },
+    Journal {
+        id: "prb",
+        name: "Physical Review B",
+        options: "aps,prb,reprint",
+        ..APS
+    },
+    Journal {
+        id: "prc",
+        name: "Physical Review C",
+        options: "aps,prc,reprint",
+        ..APS
+    },
+    Journal {
+        id: "prd",
+        name: "Physical Review D",
+        options: "aps,prd,reprint",
+        ..APS
+    },
+    Journal {
+        id: "pre",
+        name: "Physical Review E",
+        options: "aps,pre,reprint",
+        ..APS
+    },
+    Journal {
+        id: "prx",
+        name: "Physical Review X",
+        options: "aps,prx,reprint",
+        ..APS
+    },
+    Journal {
+        id: "prapplied",
+        name: "Physical Review Applied",
+        options: "aps,prapplied,reprint",
+        ..APS
+    },
+    Journal {
+        id: "prmaterials",
+        name: "Physical Review Materials",
+        options: "aps,prmaterials,reprint",
+        ..APS
+    },
+    Journal {
+        id: "prfluids",
+        name: "Physical Review Fluids",
+        options: "aps,prfluids,reprint",
+        ..APS
+    },
+    Journal {
+        id: "rmp",
+        name: "Reviews of Modern Physics",
+        options: "aps,rmp,reprint",
+        citations: Citations::Natbib { author_year: true },
+        ..APS
+    },
+    Journal {
+        id: "apl",
+        name: "Applied Physics Letters",
+        options: "aip,apl,reprint",
+        ..AIP
+    },
+    Journal {
+        id: "jap",
+        name: "Journal of Applied Physics",
+        options: "aip,jap,reprint",
+        ..AIP
+    },
+    Journal {
+        id: "jcp",
+        name: "The Journal of Chemical Physics",
+        options: "aip,jcp,reprint",
+        ..AIP
+    },
+    Journal {
+        id: "rsi",
+        name: "Review of Scientific Instruments",
+        options: "aip,rsi,reprint",
+        ..AIP
+    },
+    Journal {
+        id: "pof",
+        name: "Physics of Fluids",
+        options: "aip,pof,reprint",
+        ..AIP
+    },
+    Journal {
+        id: "pop",
+        name: "Physics of Plasmas",
+        options: "aip,pop,reprint",
+        ..AIP
+    },
+];
+
+fn front(w: &mut Writer) -> String {
+    let paper = w.paper;
+    let front = &paper.front;
+    if parts::shares(&front.authors) {
+        // Otherwise a shared address is printed again under every group.
+        w.option("superscriptaddress");
+    }
+    let mut out = format!("\\title{{{}}}\n\n", parts::title(w));
+    let mut funding = parts::funding_thanks(w);
+    for author in &front.authors {
+        out.push_str(&format!("\\author{{{}}}\n", w.text(&author.name)));
+        let say = parts::Say::default();
+        for note in parts::remarks(w, author, say) {
+            out.push_str(&format!("\\altaffiliation{{{note}}}\n"));
+        }
+        if let Some(email) = &author.email {
+            let word = if author.corresponding {
+                "[Contact author: ]"
+            } else {
+                ""
+            };
+            out.push_str(&format!("\\email{word}{{{}}}\n", w.text(email)));
+        } else if author.corresponding {
+            out.push_str("\\altaffiliation{Contact author.}\n");
+        }
+        if let Some(url) = &author.url {
+            out.push_str(&format!("\\homepage{{{}}}\n", crate::tex::url(url)));
+        }
+        if let Some(orcid) = &author.orcid {
+            out.push_str(&format!(
+                "\\homepage[ORCID: ]{{https://orcid.org/{}}}\n",
+                w.text(orcid)
+            ));
+        }
+        if !funding.is_empty() {
+            out.push_str(&std::mem::take(&mut funding));
+            out.push('\n');
+        }
+        for &i in &author.affiliations {
+            let place = w.affiliation(i);
+            out.push_str(&format!("\\affiliation{{{place}}}\n"));
+        }
+        if author.affiliations.is_empty() {
+            out.push_str("\\noaffiliation\n");
+        }
+        out.push('\n');
+    }
+    let date = parts::date(w);
+    out.push_str(&format!("\\date{{{date}}}\n\n"));
+    out.push_str(&parts::abstract_env(w));
+    let keywords = parts::keywords_command(w, ", ");
+    if !keywords.is_empty() {
+        w.option("showkeys");
+        out.push_str(&keywords);
+    }
+    out.push_str("\\maketitle\n\n");
+    out.push_str(&parts::unplaced(w));
+    out
+}

@@ -13,6 +13,8 @@ pub struct Paper {
     pub lang: String,
     /// Width of a text column in the author's layout, in points; 0 if unknown.
     pub column_width: f64,
+    /// Characters no LaTeX font can be expected to have.
+    pub glyphs: Option<Glyphs>,
     pub warnings: Vec<String>,
     /// Text-level content inside formulas. LaTeX maths in this model refers to
     /// entry `n` as [`MATH_PART`]` n `[`MATH_PART_END`].
@@ -22,6 +24,13 @@ pub struct Paper {
 /// See [`Paper::math_parts`].
 pub const MATH_PART: char = '\u{e000}';
 pub const MATH_PART_END: char = '\u{e001}';
+/// Characters drawn as pictures, one per page of a PDF.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Glyphs {
+    pub chars: Vec<char>,
+    /// Index into [`Paper::assets`].
+    pub asset: usize,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BibFile {
@@ -458,6 +467,10 @@ pub struct CiteItem {
     pub key: String,
     /// Page or section after the citation.
     pub supplement: Option<Inlines>,
+    /// What Typst prints for a form that is more than a number: the authors
+    /// (`Prose`, `Author`), the year or the full reference. For styles that
+    /// cannot print it themselves.
+    pub shown: Inlines,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

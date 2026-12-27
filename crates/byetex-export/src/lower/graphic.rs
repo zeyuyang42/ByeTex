@@ -12,6 +12,7 @@ use typst::layout::{
 };
 use typst::loading::DataSource;
 use typst::model::DocumentInfo;
+use typst::text::{BottomEdge, TextElem, TextSize, TopEdge};
 use typst::utils::hash128;
 use typst::visualize::{
     ExchangeFormat, ImageElem, ImageFit, ImageFormat, RasterFormat, VectorFormat,
@@ -295,6 +296,77 @@ fn extent(frame: &Frame, outer: Transform, ink: &mut Option<(Point, Point)>) {
     for (frame, ts) in groups {
         extent(frame, ts, ink);
     }
+}
+
+/// Draws the characters that no LaTeX font can be expected to have, one per
+/// page, so that each can be set like a letter.
+pub fn glyphs(
+    ctx: &mut Ctx,
+    front: &ir::Front,
+    body: &[ir::Block],
+    locator: &mut SplitLocator,
+    styles: StyleChain,
+) -> SourceResult<Option<ir::Glyphs>> {
+    // Every string of the paper shows up in its debug text.
+    let mut text = format!("{front:?}{body:?}");
+    for bib in &ctx.bib {
+        text.push_str(&bib.text);
+    }
+    let chars: std::collections::BTreeSet<char> = text
+        .chars()
+        .filter(|c| crate::tex::needs_picture(*c))
+        .collect();
+    let paged = TargetElem::target.set(Target::Paged).wrap();
+    let styles = styles.chain(&paged);
+    let mut found = Vec::new();
+    let mut pages = ecow::EcoVec::new();
+    for c in chars {
+        let content = TextElem::packed(c.to_string())
+            .set(TextElem::size, TextSize(Abs::pt(10.0).into()))
+            .set(TextElem::top_edge, TopEdge::Length(Abs::pt(10.0).into()))
+            .set(
+                TextElem::bottom_edge,
+                BottomEdge::Length(Abs::pt(-2.5).into()),
+            );
+        let frame = (ctx.engine.library.routines.layout_frame)(
+            ctx.engine,
+            &content,
+            locator.next(&content.span()),
+            styles,
+            Region::new(Size::splat(Abs::pt(100.0)), Axes::splat(false)),
+        )?;
+        if !has_glyphs(&frame) || frame.width().to_pt() < 0.1 {
+            continue;
+        }
+        found.push(c);
+        pages.push(Page {
+            frame,
+            bleed: Sides::splat(Abs::zero()),
+            fill: Smart::Custom(None),
+            numbering: None,
+            supplement: Content::empty(),
+            number: found.len() as u64,
+        });
+    }
+    if found.is_empty() {
+        return Ok(None);
+    }
+    let doc = PagedDocument::new(pages, DocumentInfo::default());
+    let data = typst_pdf::pdf(&doc, &typst_pdf::PdfOptions::default())?;
+    let asset = add_asset(ctx, "figures/letters.pdf", data, None);
+    Ok(Some(ir::Glyphs {
+        chars: found,
+        asset,
+    }))
+}
+
+/// Whether some font had all the characters of a drawn text.
+fn has_glyphs(frame: &Frame) -> bool {
+    frame.items().all(|(_, item)| match item {
+        FrameItem::Text(text) => text.glyphs.iter().all(|g| g.id != 0),
+        FrameItem::Group(group) => has_glyphs(&group.frame),
+        _ => true,
+    })
 }
 
 fn add_asset(ctx: &mut Ctx, path: &str, data: Vec<u8>, width_pt: Option<f64>) -> usize {

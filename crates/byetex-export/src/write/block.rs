@@ -40,15 +40,17 @@ impl Writer<'_> {
             } => {
                 let command = SECTIONS[level.saturating_sub(1).min(SECTIONS.len() - 1)];
                 let star = if *numbered { "" } else { "*" };
-                let body = self.inlines(body);
-                out.push_str(&format!("\\{command}{star}{{{body}}}"));
+                let (short, body) = self.heading(body);
+                let short = if *numbered { short } else { String::new() };
+                out.push_str(&format!("\\{command}{star}{short}{{{body}}}"));
                 if let Some(label) = label {
                     out.push_str(&format!("\n\\label{{{}}}", self.label(label)));
                 }
                 out.push_str("\n\n");
             }
             Block::AppendixStart => {
-                out.push_str("\\appendix\n");
+                out.push_str(self.journal.appendix);
+                out.push('\n');
                 out.push_str(&self.theorems_in_appendix());
                 out.push_str(self.appendix_numbers());
                 out.push('\n');

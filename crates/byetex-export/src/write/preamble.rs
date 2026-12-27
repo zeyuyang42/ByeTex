@@ -2,42 +2,150 @@
 
 use super::Writer;
 
+/// babel's name for a language, for the ones pdfLaTeX sets in Latin letters.
+fn babel_name(lang: &str) -> Option<&'static str> {
+    Some(match lang {
+        "de" => "ngerman",
+        "fr" => "french",
+        "es" => "spanish",
+        "it" => "italian",
+        "pt" => "portuguese",
+        "nl" => "dutch",
+        "ca" => "catalan",
+        "ro" => "romanian",
+        "pl" => "polish",
+        "cs" => "czech",
+        "sk" => "slovak",
+        "sl" => "slovene",
+        "hr" => "croatian",
+        "hu" => "magyar",
+        "sv" => "swedish",
+        "da" => "danish",
+        "nb" | "no" => "norsk",
+        "nn" => "nynorsk",
+        "fi" => "finnish",
+        "et" => "estonian",
+        "lv" => "latvian",
+        "lt" => "lithuanian",
+        "tr" => "turkish",
+        _ => return None,
+    })
+}
+
 impl Writer<'_> {
-    pub(super) fn finish_preamble(&mut self) -> String {
-        self.need("amsmath");
-        self.need("amssymb");
-        self.need("graphicx");
-        self.need_with("fontenc", "T1");
+    /// Prints the preamble. `text` is everything after `\begin{document}`.
+    pub(super) fn finish_preamble(&mut self, text: &str) -> String {
         let journal = self.journal;
-        let options = if journal.options.is_empty() {
+        let block = std::mem::take(&mut self.title_block);
+        let uses = |what: &str| text.contains(what) || block.contains(what);
+        if ["$", "\\[", "{equation", "{align", "{gather", "{multline"]
+            .iter()
+            .any(|m| uses(m))
+        {
+            self.need("amsmath");
+            self.need("amssymb");
+        }
+        if uses("\\includegraphics") {
+            self.need("graphicx");
+        }
+        if !self.need_with("fontenc", "T1") {
+            // The class loads it.
+        }
+        match self.lang().to_string().as_str() {
+            "en" => {}
+            lang => match babel_name(lang) {
+                Some(name) if journal.babel => {
+                    // `provide=*` takes the language from babel's own data, so
+                    // no further package has to be installed.
+                    self.need_with("babel", &format!("{name},provide=*"));
+                }
+                _ => {}
+            },
+        }
+        if let (Some(line), true) = (journal.section_numbers, self.refers_to_sections) {
+            self.setup
+                .push(format!("{line} % the text refers to sections by number"));
+        }
+
+        // Characters that need a definition, wherever they ended up.
+        let mut texts = vec![text, block.as_str()];
+        texts.extend(self.paper.bib.iter().map(|b| b.text.as_str()));
+        let glyphs = self.paper.glyphs.as_ref();
+        let chars = glyphs.map_or(&[][..], |g| &g.chars);
+        let path = glyphs
+            .and_then(|g| self.paper.assets.get(g.asset))
+            .map_or("", |a| a.path.as_str());
+        let extras = crate::tex::extras(&texts, chars, path);
+        for package in &extras.packages {
+            self.need(package);
+        }
+        if extras.lines.iter().any(|l| l.contains("\\glyphpicture{")) {
+            self.used_assets.extend(glyphs.map(|g| g.asset));
+            self.warn(
+                "Some letters (for example Chinese, Japanese or Cyrillic) are set as small \
+                 pictures, because pdfLaTeX has no font for them on every system.",
+            );
+        }
+        if !extras.lost.is_empty() {
+            let lost: Vec<String> = extras.lost.iter().map(|c| format!("“{c}”")).collect();
+            self.warn(format!(
+                "No font has these characters, so they are missing: {}.",
+                lost.join(", ")
+            ));
+        }
+
+        let mut options: Vec<&str> = journal
+            .options
+            .split(',')
+            .filter(|o| !o.is_empty())
+            .collect();
+        options.extend(self.options.iter().map(String::as_str));
+        let options = if options.is_empty() {
             String::new()
         } else {
-            format!("[{}]", journal.options)
+            format!("[{}]", options.join(","))
         };
         let mut out = format!("\\documentclass{options}{{{}}}\n", journal.class);
-        // hyperref wants to come last, cleveref after it; amsmath first.
-        let rank = |name: &str| match name {
-            "fontenc" => 0,
-            "amsmath" => 1,
-            "amssymb" => 2,
-            "amsthm" => 3,
-            "hyperref" => 98,
-            _ => 50,
-        };
-        let mut packages: Vec<_> = self.packages.iter().collect();
-        packages.sort_by_key(|(name, _)| (rank(name), name.to_string()));
-        for (name, options) in packages {
+        for (name, options) in self.packages_in_order() {
             if options.is_empty() {
                 out.push_str(&format!("\\usepackage{{{name}}}\n"));
             } else {
                 out.push_str(&format!("\\usepackage[{options}]{{{name}}}\n"));
             }
         }
+        for line in journal.setup {
+            out.push_str(&format!("{line}\n"));
+        }
+        for line in self.setup.iter().chain(&extras.lines) {
+            out.push_str(&format!("{line}\n"));
+        }
         out.push_str(&self.theorem_definitions());
         for line in &self.preamble {
             out.push_str(line);
             out.push('\n');
         }
+        if !block.is_empty() {
+            out.push_str(&format!("\n{block}"));
+        }
         out
+    }
+
+    /// hyperref wants to come last, cleveref after it; amsmath first.
+    fn packages_in_order(&self) -> Vec<(&String, &String)> {
+        let rank = |name: &str| match name {
+            "fontenc" => 0,
+            "babel" => 1,
+            "amsmath" => 2,
+            "amssymb" => 3,
+            "amsthm" => 4,
+            "hyperref" => 98,
+            "cleveref" => 99,
+            // Redefines how \url breaks, so after hyperref.
+            "xurl" => 100,
+            _ => 50,
+        };
+        let mut packages: Vec<_> = self.packages.iter().collect();
+        packages.sort_by_key(|(name, _)| (rank(name), name.to_string()));
+        packages
     }
 }

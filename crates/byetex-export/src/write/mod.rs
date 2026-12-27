@@ -10,10 +10,11 @@ mod preamble;
 mod table;
 mod theorem;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::ir::{self, Paper};
-use crate::journals::Journal;
+use crate::journals::{Citations, Journal};
 use crate::{tex, Asset, Export};
 
 /// Shared state while printing one paper for one journal.
@@ -22,11 +23,17 @@ pub struct Writer<'a> {
     pub journal: &'a Journal,
     /// Packages to load → options.
     packages: BTreeMap<String, String>,
+    /// Class options on top of the journal's own.
+    options: Vec<String>,
+    /// Lines right after the packages.
+    setup: Vec<String>,
     /// Extra preamble lines, in order, each once.
     preamble: Vec<String>,
     theorem_plan: theorem::Plan,
+    /// Title-page commands for classes that read them before the document.
+    title_block: String,
     /// Typst label → LaTeX label.
-    labels: HashMap<String, String>,
+    labels: RefCell<HashMap<String, String>>,
     used_assets: BTreeSet<usize>,
     warnings: Vec<String>,
     /// How deep we are in lists, floats and the like.
@@ -46,51 +53,50 @@ pub struct Writer<'a> {
     /// Footnotes waiting for the end of the float or table they stand in.
     held_notes: Vec<String>,
     equation_numbers: math::Numbering,
+    /// Some reference prints a section number.
+    refers_to_sections: bool,
+    /// Labels that running text points at.
+    targets: HashSet<String>,
+    /// What stands before the text being printed, when that is a part of a
+    /// sentence, e.g. the inside of `\emph`.
+    before: Option<String>,
+    known: Known,
+}
+
+/// What a first pass over the paper found out, for decisions that depend on
+/// text printed later.
+#[derive(Debug, Default)]
+struct Known {
+    /// LaTeX labels that exist; `None` during the first pass.
+    labels: Option<HashSet<String>>,
+    targets: HashSet<String>,
+    hyperref: bool,
 }
 
 pub fn write(paper: &Paper, journal: &Journal) -> Export {
-    let mut w = Writer {
-        paper,
-        journal,
-        packages: BTreeMap::new(),
-        preamble: Vec::new(),
-        theorem_plan: theorem::Plan::new(&paper.body, journal.theorems),
-        labels: HashMap::new(),
-        used_assets: BTreeSet::new(),
-        warnings: paper.warnings.clone(),
-        in_float: false,
-        in_table: false,
-        in_list: 0,
-        in_enum: 0,
-        in_box: false,
-        in_argument: false,
-        wide: false,
-        panel: None,
-        held_notes: Vec::new(),
-        equation_numbers: Default::default(),
+    let mut first = Writer::new(paper, journal, Known::default());
+    let text = first.document();
+    let known = Known {
+        labels: Some(
+            text.split("\\label{")
+                .skip(1)
+                .filter_map(|rest| rest.split_once('}'))
+                .map(|(label, _)| label.to_string())
+                .collect(),
+        ),
+        hyperref: first.packages.contains_key("hyperref") || journal.provides.contains(&"hyperref"),
+        targets: first.targets,
     };
-    w.name_labels();
-    w.number_equations();
-    let front = (journal.front)(&mut w);
-    let body = w.blocks(&paper.body);
-    let has_bib = paper
-        .body
-        .iter()
-        .any(|b| matches!(b, ir::Block::Bibliography { .. }));
-    let tail = if has_bib || paper.bib.is_empty() {
-        String::new()
-    } else {
-        w.bibliography()
-    };
-    let preamble = w.finish_preamble();
+    let mut w = Writer::new(paper, journal, known);
+    let tex = w.document();
 
-    let tex = format!("{preamble}\n\\begin{{document}}\n\n{front}{body}{tail}\\end{{document}}\n");
     let mut assets: Vec<Asset> = w
         .used_assets
         .iter()
-        .map(|&i| Asset {
-            path: paper.assets[i].path.clone(),
-            data: paper.assets[i].data.clone(),
+        .filter_map(|&i| paper.assets.get(i))
+        .map(|a| Asset {
+            path: a.path.clone(),
+            data: a.data.clone(),
         })
         .collect();
     assets.extend(paper.bib.iter().map(|b| Asset {
@@ -104,18 +110,93 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
     }
 }
 
-impl Writer<'_> {
-    /// Loads a package, unless the class does.
-    pub fn need(&mut self, package: &str) {
-        self.need_with(package, "");
+impl<'a> Writer<'a> {
+    fn new(paper: &'a Paper, journal: &'a Journal, known: Known) -> Self {
+        Self {
+            paper,
+            journal,
+            packages: BTreeMap::new(),
+            options: Vec::new(),
+            setup: Vec::new(),
+            preamble: Vec::new(),
+            title_block: String::new(),
+            theorem_plan: theorem::Plan::new(&paper.body, journal.theorems),
+            labels: RefCell::default(),
+            used_assets: BTreeSet::new(),
+            warnings: paper.warnings.clone(),
+            in_float: false,
+            in_table: false,
+            in_list: 0,
+            in_enum: 0,
+            in_box: false,
+            in_argument: false,
+            wide: false,
+            panel: None,
+            held_notes: Vec::new(),
+            equation_numbers: Default::default(),
+            refers_to_sections: false,
+            targets: HashSet::new(),
+            before: None,
+            known,
+        }
     }
 
-    pub fn need_with(&mut self, package: &str, options: &str) {
+    /// The whole `.tex` file.
+    fn document(&mut self) -> String {
+        let paper = self.paper;
+        self.number_equations();
+        let front = (self.journal.front)(self);
+        let body = self.blocks(&paper.body);
+        let has_bib = paper
+            .body
+            .iter()
+            .any(|b| matches!(b, ir::Block::Bibliography { .. }));
+        let tail = if has_bib || paper.bib.is_empty() {
+            String::new()
+        } else {
+            self.bibliography()
+        };
+        let close = self.journal.close;
+        let text = format!("{front}{body}{tail}{close}");
+        let preamble = self.finish_preamble(&text);
+        format!("{preamble}\n\\begin{{document}}\n\n{text}\\end{{document}}\n")
+    }
+}
+
+impl Writer<'_> {
+    /// Loads a package, unless the class does. False when the class cannot
+    /// live with it; the caller then has to do without.
+    pub fn need(&mut self, package: &str) -> bool {
+        self.need_with(package, "")
+    }
+
+    pub fn need_with(&mut self, package: &str, options: &str) -> bool {
+        if !self.can(package) {
+            return false;
+        }
         if !self.journal.provides.contains(&package) {
+            let options = match (package, options) {
+                // Links stay live without coloured boxes around them.
+                ("hyperref", "") => "hidelinks",
+                _ => options,
+            };
             let slot = self.packages.entry(package.to_string()).or_default();
             if slot.is_empty() {
                 *slot = options.to_string();
             }
+        }
+        true
+    }
+
+    /// Whether the class lives with a package.
+    pub fn can(&self, package: &str) -> bool {
+        !self.journal.clashes.contains(&package)
+    }
+
+    /// Adds a class option.
+    pub fn option(&mut self, option: &str) {
+        if !self.options.iter().any(|o| o == option) {
+            self.options.push(option.to_string());
         }
     }
 
@@ -123,6 +204,20 @@ impl Writer<'_> {
     pub fn define(&mut self, line: &str) {
         if !self.preamble.iter().any(|l| l == line) {
             self.preamble.push(line.to_string());
+        }
+    }
+
+    /// Title-page commands that the class reads before `\begin{document}`.
+    pub fn title_block(&mut self, text: &str) {
+        self.title_block.push_str(text);
+        self.title_block.push('\n');
+    }
+
+    /// Primary language subtag of the paper.
+    pub fn lang(&self) -> &str {
+        match self.paper.lang.split(['-', '_']).next() {
+            Some(lang) if !lang.is_empty() => lang,
+            _ => "en",
         }
     }
 
@@ -161,16 +256,22 @@ impl Writer<'_> {
         self.text(&line.join(", "))
     }
 
-    /// The LaTeX name of a label.
+    /// The LaTeX name of a label. Typst names stay as they are wherever LaTeX
+    /// can take them; two that would become the same are told apart.
     pub fn label(&self, name: &str) -> String {
-        self.labels
-            .get(name)
-            .cloned()
-            .unwrap_or_else(|| tex::label(name))
-    }
-
-    fn name_labels(&mut self) {
-        // Labels keep their Typst names wherever LaTeX can take them.
+        let mut labels = self.labels.borrow_mut();
+        if let Some(label) = labels.get(name) {
+            return label.clone();
+        }
+        let plain = tex::label(name);
+        let mut label = plain.clone();
+        let mut n = 2;
+        while labels.values().any(|l| *l == label) {
+            label = format!("{plain}-{n}");
+            n += 1;
+        }
+        labels.insert(name.to_string(), label.clone());
+        label
     }
 
     pub fn bibliography(&mut self) -> String {
@@ -185,10 +286,13 @@ impl Writer<'_> {
                     .to_string()
             })
             .collect();
-        format!(
-            "\\bibliographystyle{{{}}}\n\\bibliography{{{}}}\n\n",
-            self.journal.bib_style,
-            files.join(",")
-        )
+        if let Citations::Natbib { .. } = self.journal.citations {
+            self.need_with("natbib", self.journal.natbib);
+        }
+        let style = match self.journal.bib_style {
+            "" => String::new(),
+            style => format!("\\bibliographystyle{{{style}}}\n"),
+        };
+        format!("{style}\\bibliography{{{}}}\n\n", files.join(","))
     }
 }

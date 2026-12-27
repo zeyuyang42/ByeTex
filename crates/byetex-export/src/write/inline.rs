@@ -1,95 +1,298 @@
 //! Text-level printing.
 
 use super::Writer;
-use crate::ir::{CiteForm, Inline, Ref, RefTarget};
+use crate::ir::{Cite, CiteForm, CiteItem, FigureKind, Inline, Ref, RefTarget};
 use crate::journals::Citations;
 use crate::tex;
 
+/// Words after which a full stop does not end the sentence.
+const ABBREVIATIONS: &[&str] = &[
+    "e.g", "i.e", "cf", "vs", "al", "fig", "figs", "eq", "eqs", "sec", "secs", "sect", "ref",
+    "refs", "no", "nos", "vol", "ch", "chap", "app", "approx", "resp", "viz", "z.b", "d.h", "vgl",
+    "bzw", "abb", "tab", "gl", "kap", "p", "pp", "s", "thm", "prop", "def", "p. ex", "dr", "prof",
+];
+
+/// Words an author types before a bare number.
+const REFERENCE_WORDS: &[&str] = &[
+    "fig",
+    "figs",
+    "figure",
+    "figures",
+    "abb",
+    "abbildung",
+    "abbildungen",
+    "figura",
+    "figuras",
+    "tab",
+    "tabs",
+    "table",
+    "tables",
+    "tabelle",
+    "tabellen",
+    "tableau",
+    "tableaux",
+    "tabla",
+    "tablas",
+    "sec",
+    "secs",
+    "sect",
+    "sects",
+    "section",
+    "sections",
+    "subsection",
+    "subsections",
+    "abschnitt",
+    "abschnitte",
+    "abschnitten",
+    "abschn",
+    "kapitel",
+    "kap",
+    "sección",
+    "secciones",
+    "chapter",
+    "chapters",
+    "§",
+    "§§",
+    "appendix",
+    "appendices",
+    "app",
+    "anhang",
+    "annexe",
+    "apéndice",
+    "eq",
+    "eqs",
+    "eqn",
+    "eqns",
+    "equation",
+    "equations",
+    "gleichung",
+    "gleichungen",
+    "gl",
+    "éq",
+    "équation",
+    "équations",
+    "ecuación",
+    "ecuaciones",
+    "formula",
+    "formulas",
+    "theorem",
+    "theorems",
+    "thm",
+    "lemma",
+    "lemmas",
+    "lemmata",
+    "corollary",
+    "corollaries",
+    "proposition",
+    "propositions",
+    "prop",
+    "props",
+    "definition",
+    "definitions",
+    "def",
+    "example",
+    "examples",
+    "remark",
+    "remarks",
+    "conjecture",
+    "assumption",
+    "assumptions",
+    "claim",
+    "satz",
+    "théorème",
+    "teorema",
+    "algorithm",
+    "algorithms",
+    "alg",
+    "algorithmus",
+    "listing",
+    "listings",
+    "code",
+    "program",
+    "scheme",
+    "schemes",
+    "panel",
+    "panels",
+    "note",
+    "footnote",
+    "step",
+    "steps",
+    "line",
+    "lines",
+    "item",
+    "items",
+    "case",
+    "cases",
+];
+
 impl Writer<'_> {
     pub fn inlines(&mut self, body: &[Inline]) -> String {
+        let before = self.before.take().unwrap_or_default();
         let mut out = String::new();
         for inline in body {
-            self.inline(inline, &mut out);
+            self.inline(inline, &before, &mut out);
+        }
+        // A bracket after `\\`, `\item` and the like would be read as an option.
+        if out.starts_with('[') && before.is_empty() {
+            out.insert_str(0, "{}");
         }
         out
     }
 
-    fn wrap(&mut self, command: &str, body: &[Inline], out: &mut String) {
-        let body = self.inlines(body);
-        out.push_str(&format!("\\{command}{{{body}}}"));
+    /// Prints the inside of some markup, which goes on with the sentence.
+    fn nested(&mut self, body: &[Inline], before: &str, out: &str) -> String {
+        let tail = |s: &str| -> String {
+            let mut last: Vec<char> = s.chars().rev().take(40).collect();
+            last.reverse();
+            last.into_iter().collect()
+        };
+        let context = format!("{}{}", tail(before), tail(out));
+        // Even an empty context says that this is no paragraph of its own.
+        self.before = Some(if context.is_empty() {
+            " ".into()
+        } else {
+            context
+        });
+        self.inlines(body)
     }
 
-    fn inline(&mut self, inline: &Inline, out: &mut String) {
+    /// A section title: no line breaks, and maths with a plain twin for the
+    /// PDF bookmarks. Footnotes are kept out of the running head.
+    pub fn heading(&mut self, body: &[Inline]) -> (String, String) {
+        let mut text = String::new();
+        let mut short = String::new();
+        let mut notes = false;
+        for inline in body {
+            let part = match inline {
+                Inline::Break => " ".to_string(),
+                Inline::Math(math) if self.known.hyperref => {
+                    format!("\\texorpdfstring{{${math}$}}{{{}}}", tex::plain_math(math))
+                }
+                Inline::Footnote { .. } => {
+                    notes = true;
+                    let note = self.inlines(std::slice::from_ref(inline));
+                    text.push_str(&note);
+                    continue;
+                }
+                _ => {
+                    let mut part = String::new();
+                    self.inline(inline, &text.clone(), &mut part);
+                    part
+                }
+            };
+            text.push_str(&part);
+            short.push_str(&part);
+        }
+        let option = if notes {
+            format!("[{{{}}}]", short.trim())
+        } else {
+            String::new()
+        };
+        (option, text.trim().to_string())
+    }
+
+    fn wrap(&mut self, command: &str, body: &[Inline], before: &str, out: &mut String) {
+        let body = self.nested(body, before, out);
+        if !body.is_empty() {
+            out.push_str(&format!("\\{command}{{{body}}}"));
+        }
+    }
+
+    fn inline(&mut self, inline: &Inline, before: &str, out: &mut String) {
         match inline {
             Inline::Text(text) => {
-                let text = self.text(text);
+                let mut text = self.text(text);
+                // The end of one piece and the start of the next can meet in
+                // a ligature or run into a command's option.
+                match (out.chars().last(), text.chars().next()) {
+                    (Some('`'), Some('`')) | (Some('\''), Some('\'')) => text.insert_str(0, "\\,"),
+                    (Some('-'), Some('-')) => text.insert_str(0, "{}"),
+                    (_, Some('[' | '*')) if out.trim_end().ends_with("\\\\") => {
+                        text.insert_str(0, "{}")
+                    }
+                    _ => {}
+                }
                 out.push_str(&text);
             }
-            Inline::Break => out.push_str(" \\\\\n"),
+            Inline::Break => {
+                let len = out.trim_end().len();
+                out.truncate(len);
+                // A break with nothing before it is an error in LaTeX.
+                if !out.is_empty() && !out.ends_with("\\\\") {
+                    out.push_str(" \\\\\n");
+                }
+            }
             Inline::NoBreakSpace => out.push('~'),
-            Inline::Strong(b) => self.wrap("textbf", b, out),
-            Inline::Emph(b) => self.wrap("emph", b, out),
-            Inline::SmallCaps(b) => self.wrap("textsc", b, out),
-            Inline::Underline(b) => self.wrap("underline", b, out),
+            Inline::Strong(b) => self.wrap("textbf", b, before, out),
+            Inline::Emph(b) => self.wrap("emph", b, before, out),
+            Inline::SmallCaps(b) => self.wrap("textsc", b, before, out),
+            Inline::Underline(b) => self.wrap("underline", b, before, out),
             Inline::Strike(b) => {
                 self.need_with("ulem", "normalem");
-                self.wrap("sout", b, out)
+                self.wrap("sout", b, before, out)
             }
-            Inline::Sub(b) => self.wrap("textsubscript", b, out),
-            Inline::Super(b) => self.wrap("textsuperscript", b, out),
+            Inline::Sub(b) => self.wrap("textsubscript", b, before, out),
+            Inline::Super(b) => self.wrap("textsuperscript", b, before, out),
             Inline::Colored(c, b) => {
                 self.need("xcolor");
-                let body = self.inlines(b);
+                let body = self.nested(b, before, out);
                 out.push_str(&format!(
                     "\\textcolor[HTML]{{{:02X}{:02X}{:02X}}}{{{body}}}",
                     c.r, c.g, c.b
                 ));
             }
             Inline::Highlight(b) => {
-                let body = self.inlines(b);
+                let body = self.nested(b, before, out);
                 out.push_str(&body);
             }
             Inline::Code(code) => {
-                let code = self.text(code);
-                out.push_str(&format!("\\texttt{{{code}}}"));
+                out.push_str(&format!("\\texttt{{{}}}", tex::code(code)));
             }
             Inline::Quoted(b) => {
-                let body = self.inlines(b);
-                out.push_str(&format!("``{body}''"));
+                let (open, close) = match self.lang() {
+                    "de" | "cs" | "sk" | "sl" => ("„", "``"),
+                    "fr" => ("«~", "~»"),
+                    "es" | "it" | "pt" => ("«", "»"),
+                    "pl" | "ro" | "hu" => ("„", "''"),
+                    "sv" | "fi" => ("''", "''"),
+                    _ => ("``", "''"),
+                };
+                let body = self.nested(b, before, out);
+                let gap = |a: bool| if a { "\\," } else { "" };
+                out.push_str(&format!(
+                    "{open}{}{body}{}{close}",
+                    gap(open.ends_with('`') && body.starts_with('`')),
+                    gap(close.starts_with('\'') && body.ends_with('\'')),
+                ));
             }
             Inline::Math(math) => {
-                let math = self.math(math);
-                out.push_str(&format!("${math}$"));
+                let math = &self.math(math);
+                if !math.trim().is_empty() {
+                    // `$$` would open a display.
+                    if out.ends_with('$') && !out.ends_with("\\$") {
+                        out.push_str("{}");
+                    }
+                    out.push_str(&format!("${math}$"));
+                }
             }
-            Inline::Ref(r) => self.reference(r, out),
-            Inline::Cite(cite) => {
-                let keys: Vec<_> = cite.items.iter().map(|i| i.key.as_str()).collect();
-                let command = match (self.journal.citations, cite.form) {
-                    (_, CiteForm::Hidden) => "nocite",
-                    (Citations::Numeric, _) => "cite",
-                    (Citations::Natbib { .. }, CiteForm::Prose) => "citet",
-                    (Citations::Natbib { .. }, CiteForm::Author) => "citeauthor",
-                    (Citations::Natbib { .. }, CiteForm::Year) => "citeyear",
-                    (Citations::Natbib { .. }, _) => "citep",
-                };
-                let note = match cite.items.last().and_then(|i| i.supplement.as_ref()) {
-                    Some(note) => format!("[{}]", self.inlines(note)),
-                    None => String::new(),
-                };
-                out.push_str(&format!("\\{command}{note}{{{}}}", keys.join(",")));
-            }
-            Inline::Link { url, body } => {
-                self.need("hyperref");
-                let body = self.inlines(body);
-                out.push_str(&format!("\\href{{{}}}{{{body}}}", tex::url(url)));
-            }
+            Inline::Ref(r) => self.reference(r, before, out),
+            Inline::Cite(cite) => self.cite(cite, before, out),
+            Inline::Link { url, body } => self.link(url, body, before, out),
             Inline::Jump { label, body } => {
-                self.need("hyperref");
-                let body = self.inlines(body);
-                out.push_str(&format!("\\hyperref[{}]{{{body}}}", self.label(label)));
+                let body = self.nested(body, before, out);
+                self.targets.insert(label.clone());
+                let label = self.label(label);
+                if self.exists(&label) && self.need("hyperref") {
+                    out.push_str(&format!("\\hyperref[{label}]{{{body}}}"));
+                } else {
+                    out.push_str(&body);
+                }
             }
             Inline::Anchor(label) => {
-                out.push_str(&format!("\\phantomsection\\label{{{}}}", self.label(label)));
+                if self.known.targets.contains(label) || self.known.labels.is_none() {
+                    self.need("hyperref");
+                    out.push_str(&format!("\\phantomsection\\label{{{}}}", self.label(label)));
+                }
             }
             Inline::Footnote { body, label } => {
                 let outer = std::mem::replace(&mut self.in_argument, true);
@@ -105,14 +308,17 @@ impl Writer<'_> {
                     out.push_str("\\footnotemark{}");
                     return;
                 }
-                out.push_str(&format!("\\footnote{{{}}}", body.trim()));
-                if let Some(label) = label {
-                    let at = out.len() - 1;
-                    out.insert_str(at, &format!("\\label{{{}}}", self.label(label)));
-                }
+                let label = match label {
+                    Some(label) => format!("\\label{{{}}}", self.label(label)),
+                    None => String::new(),
+                };
+                out.push_str(&format!("\\footnote{{{label}{}}}", body.trim()));
             }
             Inline::FootnoteRef(label) => {
-                out.push_str(&format!("\\footnotemark[\\ref{{{}}}]", self.label(label)));
+                out.push_str(&format!(
+                    "\\textsuperscript{{\\ref{{{}}}}}",
+                    self.label(label)
+                ));
             }
             Inline::Held(blocks) => {
                 let blocks = self.blocks(blocks);
@@ -125,30 +331,375 @@ impl Writer<'_> {
         }
     }
 
-    fn reference(&mut self, r: &Ref, out: &mut String) {
-        let words = self.journal.words;
-        let house = match (&r.target, r.custom) {
-            (_, true) => None,
-            (RefTarget::Figure(crate::ir::FigureKind::Image), _) => words.figure,
-            (RefTarget::Figure(crate::ir::FigureKind::Table), _) => words.table,
-            (RefTarget::Heading { .. }, _) => words.section,
-            (RefTarget::Equation, _) => words.equation,
+    /// Whether some `\label` with this name gets printed.
+    fn exists(&self, label: &str) -> bool {
+        self.known
+            .labels
+            .as_ref()
+            .is_none_or(|labels| labels.contains(label))
+    }
+
+    fn link(&mut self, url: &str, body: &[Inline], before: &str, out: &mut String) {
+        let plain = match body {
+            [] => Some(url),
+            [Inline::Text(t) | Inline::Code(t)] => Some(t.as_str()),
             _ => None,
         };
-        let word = match house {
-            Some(word) => word.to_string(),
-            None => self.inlines(&r.supplement),
+        let bare = |s: &str| {
+            let s = s.trim().trim_end_matches('/');
+            ["https://", "http://", "mailto:", "www."]
+                .iter()
+                .fold(s, |s, p| s.strip_prefix(p).unwrap_or(s))
+                .to_string()
         };
-        if !word.is_empty() {
-            out.push_str(&word);
-            out.push('~');
+        if !self.need("hyperref") {
+            let body = self.nested(body, before, out);
+            out.push_str(&body);
+            return;
         }
+        let target = tex::url(url);
+        match plain {
+            // The address itself, or a part of it that must be able to break.
+            Some(text)
+                if bare(text) == bare(url)
+                    || !text.trim().contains(' ') && looks_like_url(text) =>
+            {
+                if text.chars().count() > 30 {
+                    self.need("xurl");
+                }
+                if text == url {
+                    out.push_str(&format!("\\url{{{target}}}"));
+                } else {
+                    let shown = tex::url(text);
+                    out.push_str(&format!("\\href{{{target}}}{{\\nolinkurl{{{shown}}}}}"));
+                }
+            }
+            _ => {
+                let body = self.nested(body, before, out);
+                out.push_str(&format!("\\href{{{target}}}{{{body}}}"));
+            }
+        }
+    }
+
+    /// `\url{…}` for an address.
+    pub fn url(&mut self, url: &str) -> String {
+        let mut out = String::new();
+        self.link(url, &[], " ", &mut out);
+        out
+    }
+
+    fn cite(&mut self, cite: &Cite, before: &str, out: &mut String) {
+        let keys = |items: &[CiteItem]| -> String {
+            let keys: Vec<&str> = items.iter().map(|i| i.key.as_str()).collect();
+            keys.join(",")
+        };
+        let (natbib, author_year) = match self.journal.citations {
+            Citations::Natbib { author_year } => (true, author_year),
+            Citations::Numeric => (false, false),
+        };
+        // Numeric styles seldom tell natbib who the authors are.
+        let named = natbib && (author_year || self.journal.cites_names);
+        if natbib {
+            self.need_with("natbib", self.journal.natbib);
+        }
+        let shown = |w: &mut Self, item: &CiteItem| -> String {
+            let text = w.nested(&item.shown, before, "x");
+            text.trim().to_string()
+        };
+        match cite.form {
+            CiteForm::Hidden => {
+                out.push_str(&format!("\\nocite{{{}}}", keys(&cite.items)));
+                return;
+            }
+            CiteForm::Full => {
+                let mut texts = Vec::new();
+                for item in &cite.items {
+                    texts.push(shown(self, item));
+                }
+                out.push_str(&texts.join("; "));
+                out.push_str(&format!("\\nocite{{{}}}", keys(&cite.items)));
+                return;
+            }
+            CiteForm::Author | CiteForm::Year if named => {
+                let command = if cite.form == CiteForm::Author {
+                    "citeauthor"
+                } else {
+                    "citeyear"
+                };
+                for (i, item) in cite.items.iter().enumerate() {
+                    out.push_str(if i > 0 { ", " } else { "" });
+                    out.push_str(&format!("\\{command}{{{}}}", item.key));
+                }
+                return;
+            }
+            CiteForm::Author | CiteForm::Year => {
+                let mut texts = Vec::new();
+                for item in &cite.items {
+                    texts.push(shown(self, item));
+                }
+                out.push_str(&texts.join(", "));
+                out.push_str(&format!("\\nocite{{{}}}", keys(&cite.items)));
+                return;
+            }
+            CiteForm::Prose if !named => {
+                for (i, item) in cite.items.iter().enumerate() {
+                    out.push_str(if i > 0 { ", " } else { "" });
+                    let names = shown(self, item);
+                    if !names.is_empty() {
+                        out.push_str(&names);
+                        out.push('~');
+                    }
+                    let note = self.note(item, before, out);
+                    out.push_str(&format!("\\cite{note}{{{}}}", item.key));
+                }
+                return;
+            }
+            CiteForm::Prose | CiteForm::Normal => {}
+        }
+
+        // Neighbours without a page number share one command.
+        let mut runs: Vec<&[CiteItem]> = Vec::new();
+        let mut from = 0;
+        for (i, item) in cite.items.iter().enumerate() {
+            if item.supplement.is_some() {
+                if from < i {
+                    runs.push(&cite.items[from..i]);
+                }
+                runs.push(&cite.items[i..=i]);
+                from = i + 1;
+            }
+        }
+        if from < cite.items.len() {
+            runs.push(&cite.items[from..]);
+        }
+        let prose =
+            cite.form == CiteForm::Prose || (author_year && in_sentence(&format!("{before}{out}")));
+        if !prose {
+            tie(out);
+        }
+        let several = author_year && !prose && runs.len() > 1;
+        let command = match (natbib, prose) {
+            (true, true) => "citet",
+            (true, false) if several => "citealp",
+            (true, false) if author_year => "citep",
+            _ => "cite",
+        };
+        let mut parts = Vec::new();
+        for run in runs {
+            let note = match run {
+                [item] => self.note(item, before, out),
+                _ => String::new(),
+            };
+            parts.push(format!("\\{command}{note}{{{}}}", keys(run)));
+        }
+        if several {
+            out.push_str(&format!("\\citetext{{{}}}", parts.join("; ")));
+        } else {
+            out.push_str(&parts.join(", "));
+        }
+    }
+
+    /// `[p.~5]`, or nothing.
+    fn note(&mut self, item: &CiteItem, before: &str, out: &str) -> String {
+        match &item.supplement {
+            Some(note) => {
+                let note = self.nested(note, before, out);
+                // Pages stay with their number.
+                let note = [
+                    "p. ", "pp. ", "S. ", "Sec. ", "Ch. ", "ch. ", "chap. ", "Thm. ",
+                ]
+                .iter()
+                .fold(note, |note, p| match note.strip_prefix(p) {
+                    Some(rest) => format!("{}~{rest}", p.trim_end()),
+                    None => note,
+                });
+                if note.contains(']') {
+                    format!("[{{{note}}}]")
+                } else {
+                    format!("[{note}]")
+                }
+            }
+            None => String::new(),
+        }
+    }
+
+    fn reference(&mut self, r: &Ref, before: &str, out: &mut String) {
+        self.targets.insert(r.label.clone());
         let label = self.label(&r.label);
+        if !self.exists(&label) {
+            self.warn(format!(
+                "The reference to “{}” has no target in the LaTeX file.",
+                r.label
+            ));
+        }
+        let context = format!("{before}{out}");
+        let start = at_start(&context);
+        let supplement = self.nested(&r.supplement, before, out);
+        let typed = typed_word(&context, &supplement);
+
+        let words = self.journal.words;
+        let house = match &r.target {
+            _ if self.lang() != "en" => None,
+            RefTarget::Figure(FigureKind::Image) => words.figure,
+            RefTarget::Figure(FigureKind::Table) => words.table,
+            RefTarget::Heading { .. } => words.section,
+            RefTarget::Equation => words.equation,
+            _ => None,
+        };
+        let house = house.map(|w| if start { w.start } else { w.mid });
+        // An equation number alone looks like a list item at the start of a
+        // sentence.
+        let lonely = start && r.target == RefTarget::Equation && !r.page;
+        let word = if typed && !r.custom {
+            String::new()
+        } else if r.custom && !(supplement.is_empty() && lonely) {
+            supplement
+        } else if supplement.is_empty() && !lonely {
+            String::new()
+        } else {
+            match house {
+                Some(word) => word.to_string(),
+                None if supplement.is_empty() => "Equation".to_string(),
+                None if start => capital(&supplement),
+                None => supplement,
+            }
+        };
+        if matches!(
+            r.target,
+            RefTarget::Heading { .. } | RefTarget::Appendix { .. }
+        ) {
+            self.refers_to_sections = true;
+        }
+        // Some classes print the word themselves.
+        let by_class =
+            matches!(r.target, RefTarget::Appendix { .. }) && self.journal.appendix_word && !r.page;
+        if by_class && word_is_appendix(&word) {
+            // `\ref` prints it.
+        } else if !word.is_empty() {
+            out.push_str(&word);
+            if !word.ends_with(['~', '(', '§']) {
+                out.push('~');
+            }
+        } else if typed {
+            tie(out);
+        }
         let command = match r.target {
             _ if r.page => "pageref",
             RefTarget::Equation => "eqref",
             _ => "ref",
         };
+        if command == "eqref" {
+            self.need("amsmath");
+        }
         out.push_str(&format!("\\{command}{{{label}}}"));
     }
+}
+
+fn word_is_appendix(word: &str) -> bool {
+    let word = word.to_lowercase();
+    ["appendix", "app.", "section", "anhang", "annexe", ""]
+        .iter()
+        .any(|w| word.trim_end_matches('~') == *w)
+}
+
+fn capital(word: &str) -> String {
+    let mut chars = word.chars();
+    match chars.next() {
+        Some(first) if first.is_lowercase() => first.to_uppercase().chain(chars).collect(),
+        _ => word.to_string(),
+    }
+}
+
+/// Turns the space at the end into a tie.
+fn tie(out: &mut String) {
+    let len = out.trim_end_matches([' ', '\n']).len();
+    if len > 0 && len < out.len() && !out[..len].ends_with(['~', '\\']) {
+        out.truncate(len);
+        out.push('~');
+    }
+}
+
+/// The last word before the end of the text, in lower case.
+fn last_word(text: &str) -> String {
+    text.trim_end_matches([' ', '\n', '~'])
+        .rsplit([' ', '\n', '~', '(', '{', '['])
+        .next()
+        .unwrap_or_default()
+        .to_lowercase()
+}
+
+/// Whether a sentence begins here.
+fn at_start(context: &str) -> bool {
+    let text = context.trim_end_matches([' ', '\n', '~', '`', '„', '“', '\'']);
+    if text.is_empty() {
+        // Inside markup without anything before it, or a new paragraph.
+        return true;
+    }
+    match text.chars().last() {
+        Some('.') => {
+            let word = last_word(text);
+            let word = word.trim_end_matches('.');
+            let initial = word.chars().count() == 1 && word.chars().all(char::is_alphabetic);
+            !ABBREVIATIONS.contains(&word) && !initial
+        }
+        Some('?' | '!') => true,
+        _ => text.ends_with("\\\\"),
+    }
+}
+
+/// Whether the author already typed the word that goes before the number.
+fn typed_word(context: &str, supplement: &str) -> bool {
+    if !context.ends_with([' ', '\n', '~', '§']) && !context.ends_with("\\,") {
+        return false;
+    }
+    let word = last_word(context.trim_end_matches("\\,"));
+    let word = word.trim_end_matches('.');
+    if word.is_empty() {
+        return false;
+    }
+    let same = supplement.trim_end_matches(['.', '~', ' ']).to_lowercase();
+    REFERENCE_WORDS.contains(&word) || (!same.is_empty() && (word == same || word == same + "s"))
+}
+
+/// Whether a citation is a part of speech here, as in `shown by [3]`.
+fn in_sentence(context: &str) -> bool {
+    const BEFORE: &[&str] = &[
+        "in",
+        "by",
+        "of",
+        "from",
+        "see",
+        "following",
+        "to",
+        "und",
+        "von",
+        "in",
+        "bei",
+        "nach",
+        "dans",
+        "par",
+        "de",
+        "en",
+        "por",
+        "según",
+        "selon",
+        "with",
+        "cf.",
+        "also",
+    ];
+    if !context.ends_with([' ', '\n', '~']) {
+        return context.is_empty();
+    }
+    let word = last_word(context);
+    (at_start(context) && !context.trim().is_empty()) || BEFORE.contains(&word.as_str())
+}
+
+fn looks_like_url(text: &str) -> bool {
+    let text = text.trim();
+    text.contains("://")
+        || text.starts_with("www.")
+        || text.starts_with("10.")
+        || text.to_lowercase().starts_with("doi:")
+        || (text.contains('.') && text.contains('/') && !text.contains('('))
+        || (text.contains('@') && text.contains('.'))
 }
