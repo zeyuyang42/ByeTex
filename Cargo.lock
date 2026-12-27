@@ -229,6 +229,7 @@ dependencies = [
  "typst-pdf",
  "typst-realize",
  "typst-syntax",
+ "unicode-normalization",
 ]
 
 [[package]]

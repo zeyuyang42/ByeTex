@@ -11,7 +11,17 @@ pub struct Paper {
     pub assets: Vec<Asset>,
     /// BCP 47 language of the document, e.g. `en` or `de`.
     pub lang: String,
+    /// Characters no LaTeX font can be expected to have.
+    pub glyphs: Option<Glyphs>,
     pub warnings: Vec<String>,
+}
+
+/// Characters drawn as pictures, one per page of a PDF.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Glyphs {
+    pub chars: Vec<char>,
+    /// Index into [`Paper::assets`].
+    pub asset: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -368,6 +378,10 @@ pub struct CiteItem {
     pub key: String,
     /// Page or section after the citation.
     pub supplement: Option<Inlines>,
+    /// What Typst prints for a form that is more than a number: the authors
+    /// (`Prose`, `Author`), the year or the full reference. For styles that
+    /// cannot print it themselves.
+    pub shown: Inlines,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

@@ -1,72 +1,274 @@
 //! IEEEtran.
 
-use super::{Citations, Journal, Words};
+use super::{parts, word, Journal, Words, BASE};
+use crate::ir::Author;
 use crate::write::Writer;
 
-pub static JOURNALS: &[Journal] = &[Journal {
-    id: "ieee",
-    name: "IEEE Transactions and journals",
+const IEEE: Journal = Journal {
     publisher: "IEEE",
     class: "IEEEtran",
-    options: "journal",
     columns: 2,
     bib_style: "IEEEtran",
-    citations: Citations::Numeric,
-    provides: &[],
-    theorems: &[],
+    // IEEEtran sets captions itself; the caption package undoes that.
+    clashes: &["caption", "subcaption", "natbib"],
     words: Words {
-        figure: Some("Fig."),
-        table: Some("Table"),
-        section: Some("Section"),
-        equation: Some(""),
+        figure: word("Fig.", "Fig."),
+        table: word("Table", "Table"),
+        section: word("Section", "Section"),
+        equation: word("", "Equation"),
     },
-    caption_above_table: true,
-    front: journal,
-}];
+    appendix: "\\appendices",
+    ..BASE
+};
 
-fn journal(w: &mut Writer) -> String {
-    let front = &w.paper.front;
-    let mut out = String::new();
-    out.push_str(&format!("\\title{{{}}}\n", w.inlines(&front.title)));
-    let mut authors = Vec::new();
-    for author in &front.authors {
-        let mut text = w.text(&author.name);
-        let places: Vec<String> = author
+pub static JOURNALS: &[Journal] = &[
+    Journal {
+        id: "ieee",
+        name: "IEEE Transactions and journals",
+        options: "journal",
+        front: journal,
+        ..IEEE
+    },
+    Journal {
+        id: "ieee-conference",
+        name: "IEEE conferences",
+        options: "conference",
+        front: conference,
+        ..IEEE
+    },
+    Journal {
+        id: "ieee-computer",
+        name: "IEEE Computer Society journals",
+        options: "10pt,journal,compsoc",
+        front: computer,
+        ..IEEE
+    },
+    Journal {
+        id: "ieee-review",
+        name: "IEEE journals, one column with wide spacing for review",
+        options: "journal,12pt,onecolumn,draftclsnofoot",
+        columns: 1,
+        front: journal,
+        ..IEEE
+    },
+];
+
+/// `A and B are with X (e-mail: …)`, once per group of authors.
+fn whereabouts(w: &mut Writer, authors: &[Author]) -> Vec<String> {
+    let mut out = Vec::new();
+    for group in parts::groups(authors) {
+        let names: Vec<String> = group
+            .iter()
+            .map(|a| w.text(&parts::initials(&a.name)))
+            .collect();
+        let names = parts::enumerate(w, &names);
+        let places: Vec<String> = group[0]
             .affiliations
             .iter()
             .map(|&i| w.affiliation(i))
             .collect();
-        if !places.is_empty() || author.email.is_some() {
-            let mail = author
-                .email
-                .as_deref()
-                .map(|m| format!(" (e-mail: {})", w.text(m)));
-            text.push_str(&format!(
-                "%\n\\thanks{{{} is with {}{}.}}",
-                w.text(&author.name),
-                places.join(" and "),
-                mail.unwrap_or_default()
+        let mails: Vec<String> = group
+            .iter()
+            .filter_map(|a| a.email.as_deref())
+            .map(|m| parts::email(m))
+            .collect();
+        let mails = match mails.as_slice() {
+            [] => String::new(),
+            mails => format!(" (e-mail: {})", mails.join("; ")),
+        };
+        if !places.is_empty() {
+            let is = if group.len() > 1 { "are" } else { "is" };
+            let places = places.join(", and also with ");
+            out.push(format!(
+                "{names} {is} with {}{mails}.",
+                places.trim_end_matches('.')
             ));
+        } else if !mails.is_empty() {
+            out.push(format!("{names}{mails}."));
         }
-        authors.push(text);
+        for author in group {
+            let say = parts::Say {
+                email: false,
+                corresponding: false,
+                ..parts::Say::ALL
+            };
+            let name = w.text(&parts::initials(&author.name));
+            let rest = parts::remarks(w, author, say);
+            if author.corresponding {
+                out.push(format!("Corresponding author: {name}."));
+            }
+            if !rest.is_empty() {
+                out.push(format!("{name}: {}", rest.join(" ")));
+            }
+        }
+    }
+    out
+}
+
+fn journal(w: &mut Writer) -> String {
+    let paper = w.paper;
+    let authors = &paper.front.authors;
+    let mut out = format!("\\title{{{}}}\n", parts::title(w));
+    let mut names: Vec<String> = authors.iter().map(|a| w.text(&a.name)).collect();
+    let mut notes = parts::funding(w);
+    let date = parts::date(w);
+    if !date.is_empty() {
+        notes.push(format!("Manuscript dated {}", parts::stop(&date)));
+    }
+    notes.extend(whereabouts(w, authors));
+    let thanks: String = notes
+        .iter()
+        .map(|n| format!("%\n\\thanks{{{n}}}"))
+        .collect();
+    if names.is_empty() {
+        names.push(String::new());
     }
     out.push_str(&format!(
-        "\\author{{{}}}\n\\maketitle\n\n",
-        authors.join(",\n")
+        "\\author{{{}{thanks}}}\n\\maketitle\n\n",
+        parts::enumerate(w, &names)
     ));
-    if !front.abstract_.is_empty() {
-        let body = w.blocks(&front.abstract_);
+    out.push_str(&parts::abstract_env(w));
+    out.push_str(&parts::keywords_env(w, "IEEEkeywords", ", "));
+    out.push_str(&parts::unplaced(w));
+    out
+}
+
+fn computer(w: &mut Writer) -> String {
+    let paper = w.paper;
+    let authors = &paper.front.authors;
+    let mut out = format!("\\title{{{}}}\n", parts::title(w));
+    let names: Vec<String> = authors.iter().map(|a| w.text(&a.name)).collect();
+    let items = whereabouts(w, authors);
+    let mut thanks = String::new();
+    if !items.is_empty() {
+        let items: String = items
+            .iter()
+            .map(|n| format!("\\IEEEcompsocthanksitem {n}\n"))
+            .collect();
+        thanks = format!("%\n\\IEEEcompsocitemizethanks{{{items}}}");
+    }
+    let mut notes = parts::funding(w);
+    let date = parts::date(w);
+    if !date.is_empty() {
+        notes.push(format!("Manuscript dated {}", parts::stop(&date)));
+    }
+    for note in notes {
+        thanks.push_str(&format!("%\n\\thanks{{{note}}}"));
+    }
+    out.push_str(&format!(
+        "\\author{{{}{thanks}}}\n",
+        parts::enumerate(w, &names)
+    ));
+    let summary = format!(
+        "{}{}",
+        parts::abstract_env(w),
+        parts::keywords_env(w, "IEEEkeywords", ", ")
+    );
+    if summary.is_empty() {
+        out.push_str("\\maketitle\n\n");
+    } else {
         out.push_str(&format!(
-            "\\begin{{abstract}}\n{}\n\\end{{abstract}}\n\n",
-            body.trim()
+            "\\IEEEtitleabstractindextext{{%\n{}\n}}\n\\maketitle\n\
+             \\IEEEdisplaynontitleabstractindextext\n\n",
+            summary.trim()
         ));
     }
-    if !front.keywords.is_empty() {
-        let words: Vec<_> = front.keywords.iter().map(|k| w.inlines(k)).collect();
-        out.push_str(&format!(
-            "\\begin{{IEEEkeywords}}\n{}\n\\end{{IEEEkeywords}}\n\n",
-            words.join(", ")
-        ));
+    out.push_str(&parts::unplaced(w));
+    out
+}
+
+fn conference(w: &mut Writer) -> String {
+    let paper = w.paper;
+    let authors = &paper.front.authors;
+    let mut title = parts::title(w);
+    let mut notes = parts::funding(w);
+    let mut blocks = Vec::new();
+    let groups = parts::groups(authors);
+    let places = |w: &mut Writer, i: usize| -> Vec<String> {
+        paper
+            .front
+            .affiliations
+            .get(i)
+            .map(|a| parts::address_lines(w, a))
+            .unwrap_or_default()
+    };
+    let say = parts::Say {
+        email: false,
+        ..parts::Say::ALL
+    };
+    for author in authors {
+        let rest = parts::remarks(w, author, say);
+        if !rest.is_empty() {
+            let name = w.text(&parts::initials(&author.name));
+            notes.push(format!("{name}: {}", rest.join(" ")));
+        }
     }
+    if parts::shares(authors) || groups.iter().any(|g| g[0].affiliations.len() > 1) {
+        // One block with marks, so that a shared address is printed once.
+        let names: Vec<String> = authors
+            .iter()
+            .map(|a| {
+                let marks = parts::marks(a);
+                let mark = if marks.is_empty() {
+                    String::new()
+                } else {
+                    format!("\\IEEEauthorrefmark{{{marks}}}")
+                };
+                format!("{}{mark}", w.text(&a.name))
+            })
+            .collect();
+        let mut lines = Vec::new();
+        for i in 0..paper.front.affiliations.len() {
+            lines.push(format!(
+                "\\IEEEauthorrefmark{{{}}}{}",
+                i + 1,
+                places(w, i).join(", ")
+            ));
+        }
+        let mails: Vec<String> = authors
+            .iter()
+            .filter_map(|a| a.email.as_deref())
+            .map(|m| parts::email(m))
+            .collect();
+        if !mails.is_empty() {
+            lines.push(format!("E-mail: {}", mails.join(", ")));
+        }
+        blocks.push(format!(
+            "\\IEEEauthorblockN{{{}}}\n\\IEEEauthorblockA{{{}}}",
+            parts::enumerate(w, &names),
+            lines.join("\\\\\n")
+        ));
+    } else {
+        for group in groups {
+            let names: Vec<String> = group.iter().map(|a| w.text(&a.name)).collect();
+            let mut lines: Vec<String> = group[0]
+                .affiliations
+                .iter()
+                .flat_map(|&i| places(w, i))
+                .collect();
+            for author in &group {
+                if let Some(mail) = &author.email {
+                    lines.push(parts::email(mail));
+                }
+            }
+            blocks.push(format!(
+                "\\IEEEauthorblockN{{{}}}\n\\IEEEauthorblockA{{{}}}",
+                parts::enumerate(w, &names),
+                lines.join("\\\\\n")
+            ));
+        }
+    }
+    if !notes.is_empty() {
+        w.define("\\IEEEoverridecommandlockouts % lets \\thanks work in a conference paper");
+        title.push_str(&format!("\\thanks{{{}}}", notes.join(" ")));
+    }
+    let mut out = parts::date_comment(w);
+    out.push_str(&format!(
+        "\\title{{{title}}}\n\\author{{{}}}\n\\maketitle\n\n",
+        blocks.join("\n\\and\n")
+    ));
+    out.push_str(&parts::abstract_env(w));
+    out.push_str(&parts::keywords_env(w, "IEEEkeywords", ", "));
+    out.push_str(&parts::unplaced(w));
     out
 }

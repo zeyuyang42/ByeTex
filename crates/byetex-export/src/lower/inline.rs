@@ -28,6 +28,7 @@ pub fn is_semantic(elem: &Content) -> bool {
         || elem.is::<FootnoteElem>()
         || elem.is::<EquationElem>()
         || elem.is::<RawElem>()
+        || elem.is::<LinkElem>()
 }
 
 /// Whether [`element`] knows this element.
@@ -65,7 +66,7 @@ pub fn inlines(ctx: &mut Ctx, pairs: &[Pair], locator: &mut SplitLocator) -> Sou
         let Some(end) = elem.location().and_then(|loc| end_of(pairs, i, loc)) else {
             continue;
         };
-        element(ctx, &elem, pairs[end].1, locator, &mut out)?;
+        semantic(ctx, &elem, &pairs[i..end], pairs[end].1, locator, &mut out)?;
         for (inner, _) in &pairs[i..=end] {
             if let Some(tag) = inner.to_packed::<TagElem>() {
                 ctx.tag(&tag.tag);
@@ -81,7 +82,7 @@ pub fn inlines(ctx: &mut Ctx, pairs: &[Pair], locator: &mut SplitLocator) -> Sou
             if let Some(elem) = started(child) {
                 if is_semantic(elem) {
                     if let Some(end) = elem.location().and_then(|loc| end_of(pairs, i + 1, loc)) {
-                        element(ctx, elem, styles, locator, &mut out)?;
+                        semantic(ctx, elem, &pairs[i + 1..end], styles, locator, &mut out)?;
                         for (inner, _) in &pairs[i + 1..=end] {
                             if let Some(tag) = inner.to_packed::<TagElem>() {
                                 ctx.tag(&tag.tag);
@@ -89,6 +90,10 @@ pub fn inlines(ctx: &mut Ctx, pairs: &[Pair], locator: &mut SplitLocator) -> Sou
                         }
                         i = end + 1;
                         continue;
+                    }
+                } else if let Some(label) = elem.label() {
+                    if refs::is_jump_target(ctx, label) {
+                        out.push(Inline::Anchor(label_name(label)));
                     }
                 }
             }
@@ -99,6 +104,106 @@ pub fn inlines(ctx: &mut Ctx, pairs: &[Pair], locator: &mut SplitLocator) -> Sou
         i += 1;
     }
     Ok(tidy(out))
+}
+
+/// Lowers an element that we read from its tag. `inside` is what a show rule
+/// may have made of it.
+fn semantic(
+    ctx: &mut Ctx,
+    elem: &Content,
+    inside: &[Pair],
+    styles: StyleChain,
+    locator: &mut SplitLocator,
+    out: &mut Inlines,
+) -> SourceResult<()> {
+    let Some(reference) = elem.to_packed::<RefElem>() else {
+        return element(ctx, elem, styles, locator, out);
+    };
+    // The rule may also print the reference as it is, with something around it.
+    let untouched = inside.iter().any(|(c, _)| {
+        c.to_packed::<HtmlElem>()
+            .and_then(|e| e.body.get_ref(StyleChain::default()).as_ref())
+            .is_some_and(|b| b.is::<RefElem>())
+    });
+    let shown = if untouched {
+        None
+    } else {
+        // The tags inside are recorded by the caller.
+        let count = ctx.nodes.len();
+        let body = inlines(ctx, inside, locator)?;
+        ctx.nodes.truncate(count);
+        Some(refs::Shown {
+            text: words(&body),
+            body,
+        })
+    };
+    refs::reference(ctx, reference, styles, locator, shown, out)
+}
+
+/// The plain text of lowered content.
+pub fn words(body: &[Inline]) -> String {
+    let mut out = String::new();
+    for inline in body {
+        match inline {
+            Inline::Text(t) | Inline::Code(t) => out.push_str(t),
+            Inline::Math(t) => out.push_str(t),
+            Inline::Strong(b)
+            | Inline::Emph(b)
+            | Inline::SmallCaps(b)
+            | Inline::Underline(b)
+            | Inline::Strike(b)
+            | Inline::Sub(b)
+            | Inline::Super(b)
+            | Inline::Colored(_, b)
+            | Inline::Highlight(b)
+            | Inline::Quoted(b)
+            | Inline::Jump { body: b, .. }
+            | Inline::Link { body: b, .. } => out.push_str(&words(b)),
+            Inline::Break | Inline::NoBreakSpace => out.push(' '),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Whether some markup's body starts or ends with a space. That space belongs
+/// to the sentence, but goes missing when the body is realized on its own.
+fn edges(body: &Content) -> (bool, bool) {
+    let children = body
+        .to_packed::<typst::foundations::SequenceElem>()
+        .map(|s| s.children.as_slice())
+        .unwrap_or_default();
+    let blank = |c: Option<&Content>| {
+        c.is_some_and(|c| {
+            c.is::<SpaceElem>()
+                || c.to_packed::<TextElem>()
+                    .is_some_and(|t| !t.text.is_empty() && t.text.trim().is_empty())
+        })
+    };
+    (blank(children.first()), blank(children.last()))
+}
+
+/// Lowers the body of some markup and wraps it.
+fn marked(
+    ctx: &mut Ctx,
+    body: &Content,
+    styles: StyleChain,
+    locator: &mut SplitLocator,
+    out: &mut Inlines,
+    wrap: fn(Inlines) -> Inline,
+) -> SourceResult<()> {
+    let inner = ctx.inlines(body, locator, styles)?;
+    let (before, after) = edges(body);
+    if before {
+        push_raw(out, " ");
+    }
+    if !inner.is_empty() {
+        out.push(wrap(inner));
+    }
+    if after {
+        push_raw(out, " ");
+    }
+    Ok(())
 }
 
 /// Lowers one inline element.
@@ -156,34 +261,29 @@ pub fn element(
             out.extend(ctx.inlines(body, locator, styles)?);
         }
     } else if let Some(elem) = child.to_packed::<StrongElem>() {
-        let body = ctx.inlines(&elem.body, locator, styles)?;
-        out.push(Inline::Strong(body));
+        marked(ctx, &elem.body, styles, locator, out, Inline::Strong)?;
     } else if let Some(elem) = child.to_packed::<EmphElem>() {
-        let body = ctx.inlines(&elem.body, locator, styles)?;
-        out.push(Inline::Emph(body));
+        marked(ctx, &elem.body, styles, locator, out, Inline::Emph)?;
     } else if let Some(elem) = child.to_packed::<SubElem>() {
-        let body = ctx.inlines(&elem.body, locator, styles)?;
-        out.push(Inline::Sub(body));
+        marked(ctx, &elem.body, styles, locator, out, Inline::Sub)?;
     } else if let Some(elem) = child.to_packed::<SuperElem>() {
-        let body = ctx.inlines(&elem.body, locator, styles)?;
-        out.push(Inline::Super(body));
+        marked(ctx, &elem.body, styles, locator, out, Inline::Super)?;
     } else if let Some(elem) = child.to_packed::<UnderlineElem>() {
-        let body = ctx.inlines(&elem.body, locator, styles)?;
-        out.push(Inline::Underline(body));
+        marked(ctx, &elem.body, styles, locator, out, Inline::Underline)?;
     } else if let Some(elem) = child.to_packed::<OverlineElem>() {
         out.extend(ctx.inlines(&elem.body, locator, styles)?);
     } else if let Some(elem) = child.to_packed::<StrikeElem>() {
-        let body = ctx.inlines(&elem.body, locator, styles)?;
-        out.push(Inline::Strike(body));
+        marked(ctx, &elem.body, styles, locator, out, Inline::Strike)?;
     } else if let Some(elem) = child.to_packed::<HighlightElem>() {
-        let body = ctx.inlines(&elem.body, locator, styles)?;
-        out.push(Inline::Highlight(body));
+        marked(ctx, &elem.body, styles, locator, out, Inline::Highlight)?;
     } else if let Some(elem) = child.to_packed::<SmallcapsElem>() {
-        let body = ctx.inlines(&elem.body, locator, styles)?;
-        out.push(Inline::SmallCaps(body));
+        marked(ctx, &elem.body, styles, locator, out, Inline::SmallCaps)?;
     } else if let Some(elem) = child.to_packed::<QuoteElem>() {
-        let body = ctx.inlines(&elem.body, locator, styles)?;
-        out.push(Inline::Quoted(body));
+        if elem.quotes.get(styles).unwrap_or(true) {
+            marked(ctx, &elem.body, styles, locator, out, Inline::Quoted)?;
+        } else {
+            out.extend(ctx.inlines(&elem.body, locator, styles)?);
+        }
     } else if let Some(elem) = child.to_packed::<EquationElem>() {
         if elem.block.get(styles) {
             let eq = super::math::display(ctx, elem, locator, styles)?;
@@ -200,11 +300,11 @@ pub fn element(
     } else if child.is::<RawElem>() {
         out.push(Inline::Code(super::raw_text(child)));
     } else if let Some(elem) = child.to_packed::<RefElem>() {
-        refs::reference(ctx, elem, styles, locator, out)?;
+        refs::reference(ctx, elem, styles, locator, None, out)?;
     } else if let Some(elem) = child.to_packed::<CiteGroup>() {
-        refs::cites(ctx, &elem.children, styles, locator, out)?;
+        refs::cites(ctx, &elem.children, Some(elem), styles, locator, out)?;
     } else if child.is::<CiteElem>() {
-        refs::cites(ctx, std::slice::from_ref(child), styles, locator, out)?;
+        refs::cites(ctx, std::slice::from_ref(child), None, styles, locator, out)?;
     } else if let Some(elem) = child.to_packed::<LinkElem>() {
         refs::link(ctx, elem, styles, locator, out)?;
     } else if let Some(elem) = child.to_packed::<DirectLinkElem>() {
@@ -328,18 +428,31 @@ pub fn last_char(out: &[Inline]) -> Option<char> {
 fn replay(quoter: &mut SmartQuoter, out: &[Inline], quotes: &SmartQuotes) {
     let mut before = None;
     for inline in out {
-        if let Inline::Text(text) = inline {
-            for c in text.chars() {
-                let s = c.to_string();
-                if s == quotes.double_open || s == quotes.double_close {
-                    quoter.quote(before, quotes, true);
-                } else if s == quotes.single_open || s == quotes.single_close {
-                    quoter.quote(before, quotes, false);
-                }
-                before = Some(c);
-            }
-        } else {
+        let Inline::Text(text) = inline else {
             before = Some('x');
+            continue;
+        };
+        let mut rest = text.as_str();
+        while let Some(c) = rest.chars().next() {
+            // French marks are two characters long.
+            let mark = |s: &str| !s.is_empty() && rest.starts_with(s);
+            let len = if mark(quotes.double_open) {
+                quoter.quote(before, quotes, true);
+                quotes.double_open.len()
+            } else if mark(quotes.double_close) {
+                quoter.quote(before, quotes, true);
+                quotes.double_close.len()
+            } else if mark(quotes.single_open) {
+                quoter.quote(before, quotes, false);
+                quotes.single_open.len()
+            } else if mark(quotes.single_close) {
+                quoter.quote(before, quotes, false);
+                quotes.single_close.len()
+            } else {
+                c.len_utf8()
+            };
+            before = rest[..len].chars().last();
+            rest = &rest[len..];
         }
     }
 }
@@ -348,6 +461,20 @@ fn replay(quoter: &mut SmartQuoter, out: &[Inline], quotes: &SmartQuotes) {
 pub fn tidy(input: Inlines) -> Inlines {
     let mut out: Inlines = Vec::with_capacity(input.len());
     for inline in input {
+        // `@a @b` is one citation of two works.
+        if let Inline::Cite(cite) = &inline {
+            let gap = matches!(out.last(), Some(Inline::Text(t)) if t.trim().is_empty());
+            let at = out.len().checked_sub(if gap { 2 } else { 1 });
+            if let Some(Inline::Cite(last)) = at.and_then(|at| out.get_mut(at)) {
+                if last.form == cite.form && cite.form == crate::ir::CiteForm::Normal {
+                    last.items.extend(cite.items.iter().cloned());
+                    if gap {
+                        out.pop();
+                    }
+                    continue;
+                }
+            }
+        }
         match (out.last_mut(), inline) {
             (Some(Inline::Text(a)), Inline::Text(b)) => a.push_str(&b),
             (Some(Inline::Strong(a)), Inline::Strong(b)) => a.extend(b),
