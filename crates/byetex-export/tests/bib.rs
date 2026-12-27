@@ -396,7 +396,7 @@ fn round_brackets_cite_a_typed_list() {
         cites(&paper(&[("p.typ", &body)]))
     };
     // The labels are round themselves.
-    let manual = "The manual (3) and the book (1, 2) say so. We ask: (1) whether it is.";
+    let manual = "$ x = y $\nThe manual (3) and the book (1, 2) say so. We ask: (1) whether it is.";
     assert_eq!(read(manual, "(1)"), ["ref3", "ref1", "ref2"]);
     // As in Science, in the order of the text.
     let science = "Rates fall (1), as others found (2, 3), and more (1).";

@@ -448,7 +448,7 @@ fn typed(paper: &mut ir::Paper, at: usize, lists: &mut Option<(usize, usize)>) {
         .iter()
         .all(|b| matches!(b, Block::Par(body) if text::plain(body).trim_start().starts_with('(')));
     let equations = paper.body.iter().any(
-        |b| matches!(b, Block::Equation(eq) if eq.numbered || eq.rows.iter().any(|r| r.numbered)),
+        |b| matches!(b, Block::Equation(eq) if eq.numbered || eq.per_row && eq.rows.iter().any(|r| r.numbered)),
     );
     let count = entries.len();
     let mut met: Vec<u64> = Vec::new();
