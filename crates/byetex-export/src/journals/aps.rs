@@ -7,6 +7,8 @@ use crate::write::Writer;
 /// and then `\ref` prints nothing at all.
 const NUMBERS: Option<&str> = Some("\\setcounter{secnumdepth}{3}");
 
+/// `nofootinbib` in the options below keeps footnotes on their page. Otherwise
+/// they go through BibTeX, which takes an extra run and breaks displays.
 const REVTEX: Journal = Journal {
     class: "revtex4-2",
     columns: 2,
@@ -46,105 +48,105 @@ pub static JOURNALS: &[Journal] = &[
     Journal {
         id: "prl",
         name: "Physical Review Letters",
-        options: "aps,prl,reprint",
+        options: "aps,prl,reprint,nofootinbib",
         section_numbers: NUMBERS,
         ..APS
     },
     Journal {
         id: "pra",
         name: "Physical Review A",
-        options: "aps,pra,reprint",
+        options: "aps,pra,reprint,nofootinbib",
         ..APS
     },
     Journal {
         id: "prb",
         name: "Physical Review B",
-        options: "aps,prb,reprint",
+        options: "aps,prb,reprint,nofootinbib",
         ..APS
     },
     Journal {
         id: "prc",
         name: "Physical Review C",
-        options: "aps,prc,reprint",
+        options: "aps,prc,reprint,nofootinbib",
         ..APS
     },
     Journal {
         id: "prd",
         name: "Physical Review D",
-        options: "aps,prd,reprint",
+        options: "aps,prd,reprint,nofootinbib",
         ..APS
     },
     Journal {
         id: "pre",
         name: "Physical Review E",
-        options: "aps,pre,reprint",
+        options: "aps,pre,reprint,nofootinbib",
         ..APS
     },
     Journal {
         id: "prx",
         name: "Physical Review X",
-        options: "aps,prx,reprint",
+        options: "aps,prx,reprint,nofootinbib",
         ..APS
     },
     Journal {
         id: "prapplied",
         name: "Physical Review Applied",
-        options: "aps,prapplied,reprint",
+        options: "aps,prapplied,reprint,nofootinbib",
         ..APS
     },
     Journal {
         id: "prmaterials",
         name: "Physical Review Materials",
-        options: "aps,prmaterials,reprint",
+        options: "aps,prmaterials,reprint,nofootinbib",
         ..APS
     },
     Journal {
         id: "prfluids",
         name: "Physical Review Fluids",
-        options: "aps,prfluids,reprint",
+        options: "aps,prfluids,reprint,nofootinbib",
         ..APS
     },
     Journal {
         id: "rmp",
         name: "Reviews of Modern Physics",
-        options: "aps,rmp,reprint",
+        options: "aps,rmp,reprint,nofootinbib",
         citations: Citations::Natbib { author_year: true },
         ..APS
     },
     Journal {
         id: "apl",
         name: "Applied Physics Letters",
-        options: "aip,apl,reprint",
+        options: "aip,apl,reprint,nofootinbib",
         ..AIP
     },
     Journal {
         id: "jap",
         name: "Journal of Applied Physics",
-        options: "aip,jap,reprint",
+        options: "aip,jap,reprint,nofootinbib",
         ..AIP
     },
     Journal {
         id: "jcp",
         name: "The Journal of Chemical Physics",
-        options: "aip,jcp,reprint",
+        options: "aip,jcp,reprint,nofootinbib",
         ..AIP
     },
     Journal {
         id: "rsi",
         name: "Review of Scientific Instruments",
-        options: "aip,rsi,reprint",
+        options: "aip,rsi,reprint,nofootinbib",
         ..AIP
     },
     Journal {
         id: "pof",
         name: "Physics of Fluids",
-        options: "aip,pof,reprint",
+        options: "aip,pof,reprint,nofootinbib",
         ..AIP
     },
     Journal {
         id: "pop",
         name: "Physics of Plasmas",
-        options: "aip,pop,reprint",
+        options: "aip,pop,reprint,nofootinbib",
         ..AIP
     },
 ];
@@ -155,11 +157,6 @@ fn front(w: &mut Writer) -> String {
     if parts::shares(&front.authors) {
         // Otherwise a shared address is printed again under every group.
         w.option("superscriptaddress");
-    }
-    if w.paper.bib.is_empty() {
-        // Without BibTeX the class loses footnotes that go to the references.
-        w.setup
-            .push("\\makeatletter\\@booleanfalse\\footinbib@sw\\makeatother".into());
     }
     let mut out = format!("\\title{{{}}}\n\n", parts::title(w));
     let mut funding = parts::funding_thanks(w);

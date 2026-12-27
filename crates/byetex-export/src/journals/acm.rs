@@ -132,7 +132,10 @@ fn front(w: &mut Writer) -> String {
         let short = parts::short_authors(w);
         out.push_str(&format!("\\renewcommand{{\\shortauthors}}{{{short}}}\n\n"));
     }
-    out.push_str(&parts::notes_thanks(w));
+    for note in parts::notes(w) {
+        // The class adds the full stop.
+        out.push_str(&format!("\\thanks{{{}}}\n", note.trim_end_matches('.')));
+    }
     out.push_str(&parts::abstract_env(w));
     out.push_str(&parts::keywords_command(w, ", "));
     out.push_str("\\maketitle\n\n");

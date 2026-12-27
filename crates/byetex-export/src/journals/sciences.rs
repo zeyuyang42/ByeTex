@@ -1,6 +1,7 @@
 //! Astronomy, chemistry, biology, physics outside APS and AIP.
 
 use super::{parts, word, Citations, Journal, Words, BASE};
+use crate::ir::Block;
 use crate::write::Writer;
 
 const FIG_ALWAYS: Words = Words {
@@ -172,10 +173,10 @@ fn aas(w: &mut Writer) -> String {
     let short = parts::short_authors(w);
     out.push_str(&format!("\\shortauthors{{{short}}}\n\n"));
     let title = parts::title(w);
-    let funding: String = parts::notes(w)
-        .iter()
-        .map(|t| format!("\\footnote{{{t}}}"))
-        .collect();
+    // Text after the title would land above it.
+    let mut notes = parts::notes(w);
+    notes.extend(front.unplaced.iter().map(|t| w.inlines(t)));
+    let funding: String = notes.iter().map(|t| format!("\\footnote{{{t}}}")).collect();
     out.push_str(&format!("\\title{{{title}{funding}}}\n\n"));
     for author in &front.authors {
         let orcid = author
@@ -222,7 +223,14 @@ fn aas(w: &mut Writer) -> String {
     if !keywords.is_empty() {
         out.push_str(&format!("{keywords}\n"));
     }
-    out.push_str(&parts::unplaced(w));
+    // The class prints all this when it meets the first section.
+    if !matches!(paper.body.first(), Some(Block::Heading { level: 1, .. })) {
+        out.push_str(
+            "% What the class does at the first section, which is not here.\n\
+             \\makeatletter\\let\\doauthor\\olddoauthor\\let\\allauthors\\oldallauthors\n\
+             \\maketitle\\twocolumngrid\\global\\@firstsectionfalse\\makeatother\n\n",
+        );
+    }
     out
 }
 

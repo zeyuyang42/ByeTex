@@ -93,7 +93,7 @@ fn every_journal_prints_everything_the_title_page_has() {
             "0000-0002-1825-0097",
             "eneath the title",
             "3 May 1843",
-            "Paid by the Crown.",
+            "Paid by the Crown",
             "MSC codes: 11A05",
             "Draft of a memoir",
             "Now at home.",
