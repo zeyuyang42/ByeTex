@@ -190,8 +190,9 @@ impl Writer<'_> {
         let mut caption = caption;
         for (i, piece) in pieces.iter().enumerate() {
             if i > 0 && numbered {
-                caption =
-                    format!("{{\\footnotesize \\{env}name~\\the{env} ({word})\\par}}\\smallskip\n");
+                caption = format!(
+                    "{{\\footnotesize \\{env}name~\\the{env}{{}} ({word})\\par}}\\smallskip\n"
+                );
             }
             let fit = self.fit(piece, wide, wide);
             let body = self.table(piece, &fit);

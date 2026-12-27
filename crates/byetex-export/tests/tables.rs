@@ -206,7 +206,7 @@ fn a_very_long_table_in_two_columns_goes_on_in_a_second_float() {
         &out,
         &[
             "\\caption{Long.}",
-            "\\tablename~\\thetable (continued)",
+            "\\tablename~\\thetable{} (continued)",
             "v0 & v1",
             "v198 & v199",
         ],
