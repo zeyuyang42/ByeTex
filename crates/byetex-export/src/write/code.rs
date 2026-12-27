@@ -3,6 +3,24 @@
 use super::Writer;
 
 impl Writer<'_> {
+    /// Code within a line. Long names and paths may break after a sign.
+    pub(super) fn breakable_code(&mut self, code: &str) -> String {
+        let signs = ['_', '/', '.', ':', ',', '(', '=', '-', '\\'];
+        if self.in_table || code.split(' ').all(|word| word.chars().count() < 22) {
+            return self.text(code);
+        }
+        let mut out = String::new();
+        for part in code.split_inclusive(signs) {
+            let text = self.text(part);
+            // Not within `::`, nor before the end.
+            if !out.is_empty() && !part.starts_with(signs) {
+                out.push_str("\\allowbreak ");
+            }
+            out.push_str(&text);
+        }
+        out
+    }
+
     pub(super) fn code(&mut self, text: &str, out: &mut String) {
         let text = text.trim_end_matches('\n');
         if self.in_argument || self.in_table {

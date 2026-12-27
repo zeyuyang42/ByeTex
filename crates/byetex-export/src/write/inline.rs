@@ -22,6 +22,10 @@ impl Writer<'_> {
     fn inline(&mut self, inline: &Inline, out: &mut String) {
         match inline {
             Inline::Text(text) => {
+                if is_long_formula(out) && text.starts_with(|c: char| c == '(' || c.is_uppercase())
+                {
+                    out.push_str("\\allowbreak ");
+                }
                 let text = self.text(text);
                 out.push_str(&text);
             }
@@ -52,7 +56,7 @@ impl Writer<'_> {
                 out.push_str(&body);
             }
             Inline::Code(code) => {
-                let code = self.text(code);
+                let code = self.breakable_code(code);
                 out.push_str(&format!("\\texttt{{{code}}}"));
             }
             Inline::Quoted(b) => {
@@ -170,4 +174,11 @@ impl Writer<'_> {
         };
         out.push_str(&format!("\\{command}{{{label}}}"));
     }
+}
+
+/// Whether the text ends in a long word with an index at its end, like the
+/// first half of a chemical formula. TeX would not break it.
+fn is_long_formula(out: &str) -> bool {
+    let word = out.rsplit([' ', '\n']).next().unwrap_or_default();
+    word.len() > 60 && word.ends_with('}') && word.matches("\\textsubscript").count() > 1
 }
