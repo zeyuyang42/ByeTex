@@ -161,7 +161,8 @@ const WORDS: &[&str] = &[
 
 /// `(3)` → `3`.
 pub fn in_brackets(words: &str) -> Option<&str> {
-    let bare = words.trim().strip_prefix('(')?.strip_suffix(')')?;
+    let inner = words.trim().strip_prefix(['(', '（'])?;
+    let bare = inner.strip_suffix([')', '）'])?;
     (!bare.contains(['(', ')', '{', '}'])).then(|| bare.trim())
 }
 
@@ -740,7 +741,7 @@ impl Count {
             for number in numbers(eq) {
                 count.all.extend(tag_of(Some(number)).map(str::to_string));
                 all += 1;
-                dotted += usize::from(bare_number(number).contains('.'));
+                dotted += usize::from(bare_number(number).contains(['.', '-', '–']));
             }
         });
         count.dotted = 2 * dotted > all;
@@ -803,6 +804,13 @@ impl Count {
         };
         let next = self.last + 1;
         let is = |tag: &str, n: usize| match self.letter {
+            _ if tag.contains(['-', '–']) => {
+                let section = self.letter.map(String::from);
+                let section = section.unwrap_or_else(|| self.section.to_string());
+                let rest = tag.strip_prefix(section.as_str());
+                let rest = rest.and_then(|r| r.strip_prefix(['-', '–']));
+                self.dotted && rest.is_some_and(|r| r == n.to_string())
+            }
             Some(letter) => tag == format!("{letter}.{n}") || tag == format!("{letter}{n}"),
             None if self.dotted => tag == format!("{}.{n}", self.section),
             None => tag == n.to_string(),
@@ -1080,15 +1088,17 @@ impl Mentions {
             let (head, tail) = rest.split_at(open);
             before.push_str(head);
             done.push_str(head);
-            let close = match tail.as_bytes()[0] {
-                b'(' => Some(')'),
-                b'[' => Some(']'),
+            let opening = tail.chars().next().map_or(1, char::len_utf8);
+            let close = match tail.chars().next() {
+                Some('(') => Some(')'),
+                Some('（') => Some('）'),
+                Some('[') => Some(']'),
                 _ => None,
             };
             let (bare, length) = match close {
-                Some(close) => match tail[1..].split_once(close) {
-                    Some((bare, _)) => (bare, bare.len() + 2),
-                    None => ("", 1),
+                Some(close) => match tail[opening..].split_once(close) {
+                    Some((bare, _)) => (bare, bare.len() + opening + close.len_utf8()),
+                    None => ("", opening),
                 },
                 None => {
                     let end = tail.find(|c: char| !(c.is_alphanumeric() || c == '.'));
@@ -1100,7 +1110,9 @@ impl Mentions {
             let word = last_word(before).filter(|_| before.ends_with([' ', '\u{a0}', '~']));
             let fits = match (close, kind(bare)) {
                 (_, None) => false,
-                (Some(')'), _) => joined || is_cue(before, lists),
+                (Some(')' | '）'), _) => {
+                    joined || is_cue(before, lists) || before.ends_with(['式', '程'])
+                }
                 // `Eq. 2`, `Eqs. [1] and [2]`
                 (_, Some(Kind::Count)) => {
                     joined && self.bare || word.as_deref().is_some_and(is_equation)
@@ -1109,7 +1121,7 @@ impl Mentions {
             };
             let Some(label) = fits.then(|| self.label(bare)).flatten() else {
                 *listed = false;
-                let skip = if close.is_some() { 1 } else { length };
+                let skip = if close.is_some() { opening } else { length };
                 before.push_str(&tail[..skip]);
                 done.push_str(&tail[..skip]);
                 rest = &tail[skip..];
@@ -1117,7 +1129,7 @@ impl Mentions {
             };
             if let Some(word) = word.filter(|_| !joined) {
                 let several = word.ends_with('s') || word.ends_with('n') || word.ends_with('e');
-                self.bare = close != Some(')') && several;
+                self.bare = !matches!(close, Some(')' | '）')) && several;
             }
             *listed = true;
             // `Eq. (1)` stays on one line.
@@ -1165,7 +1177,7 @@ fn number_start(text: &str, before: &str) -> Option<usize> {
     text.char_indices().find_map(|(at, c)| {
         let inside = last.is_some_and(|l| l.is_alphanumeric() || ".,-".contains(l));
         last = Some(c);
-        ("([".contains(c) || c.is_ascii_digit() && !inside).then_some(at)
+        ("([（".contains(c) || c.is_ascii_digit() && !inside).then_some(at)
     })
 }
 

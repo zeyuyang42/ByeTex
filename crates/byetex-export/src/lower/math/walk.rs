@@ -792,7 +792,9 @@ fn symbol(
 ) -> SourceResult<()> {
     for cluster in elem.text.graphemes(true) {
         let mut chars = cluster.chars();
-        let Some(c) = chars.next() else { continue };
+        let Some(c) = chars.next().map(narrow) else {
+            continue;
+        };
         if symbols::is_nothing(c) {
             continue;
         }
@@ -968,13 +970,24 @@ fn letter_extent(c: char, item: &Item, unit: f32) -> Extent {
     Extent::new(width * unit, up * unit, down * unit)
 }
 
+/// Signs as a Chinese or Japanese keyboard writes them, such as `（`.
+fn narrow(c: char) -> char {
+    match c {
+        '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
+        _ => c,
+    }
+}
+
 fn text(ctx: &mut Ctx, content: &str, styles: StyleChain, out: &mut Out) {
     let Env { size, color } = env(styles);
     let content = match styles.get(TextElem::case) {
         Some(case) => case.apply(content),
         None => content.to_string(),
     };
-    let content = content.replace(symbols::is_nothing, "");
+    let mut content = content.replace(symbols::is_nothing, "");
+    if !content.is_ascii() && content.chars().all(|c| narrow(c).is_ascii()) {
+        content = content.chars().map(narrow).collect();
+    }
     let content = content.trim_matches('\n');
     if content.is_empty() {
         return;

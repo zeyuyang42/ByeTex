@@ -33,6 +33,8 @@ pub fn shown(
         elem.span(),
     )?;
     let text = text_of(&ctx.inlines(&content, locator, styles)?);
+    // `（1）`
+    let text = text.replace('（', "(").replace('）', ")");
     Ok(Some(text.trim().to_string()).filter(|t| !t.is_empty()))
 }
 

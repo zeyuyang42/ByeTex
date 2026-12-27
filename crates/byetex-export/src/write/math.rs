@@ -1228,7 +1228,7 @@ impl Seen {
             let letter = char::from(b'A' + (self.section.clamp(1, 26) - 1) as u8);
             let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
             let slot = match bare.strip_prefix(letter) {
-                Some(rest) if rest.strip_prefix('.').is_some_and(digits) => 0,
+                Some(rest) if rest.strip_prefix(['.', '-', '–']).is_some_and(digits) => 0,
                 Some(rest) if digits(rest) => 1,
                 _ => 2,
             };
@@ -1238,7 +1238,8 @@ impl Seen {
             self.appendix[slot] += 1;
             return;
         }
-        let parts: Vec<Option<usize>> = bare.split('.').map(|p| p.parse().ok()).collect();
+        let parts = bare.split(['.', '-', '–']).map(|p| p.parse().ok());
+        let parts: Vec<Option<usize>> = parts.collect();
         let slot = match parts[..] {
             [Some(a), Some(_)] if a == self.section => 0,
             [Some(a), Some(b), Some(_)] if (a, b) == (self.section, self.subsection) => 1,

@@ -394,6 +394,11 @@ pub fn element(
                             *eq = super::math::typed::framed(eq);
                         }
                     }
+                    if let (true, [Inline::Math(tex)]) = (framed, inner.as_mut_slice()) {
+                        if let Some(large) = tex.strip_prefix("\\displaystyle ") {
+                            *tex = format!("\\boxed{{{large}}}");
+                        }
+                    }
                     if let [Inline::Held(blocks)] = inner.as_slice() {
                         if let Some(words) = lone_words(blocks) {
                             inner = words.clone();

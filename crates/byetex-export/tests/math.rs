@@ -1189,3 +1189,42 @@ fn other_looks_of_typed_numbers() {
         "{tex}"
     );
 }
+
+#[test]
+fn numbers_in_wide_brackets_or_with_a_dash() {
+    let tex = body(
+        "wide-brackets",
+        "#set math.equation(numbering: \"（1）\")\n$ a = b $ <a>\nBy @a.",
+    );
+    assert!(!tex.contains("tag"), "{tex}");
+    let tex = body(
+        "typed-wide",
+        "$ a = b #h(1fr) （1） $\n$ c = d wide \"（2）\" $\n由式（2）得",
+    );
+    assert_eq!(tex.matches("\\begin{equation}").count(), 2, "{tex}");
+    assert!(tex.contains("\\eqref{eq:2}"), "{tex}");
+    let dashed = tex_of_dashed();
+    assert!(
+        dashed.contains("\\numberwithin{equation}{section}"),
+        "{dashed}"
+    );
+}
+
+fn tex_of_dashed() -> String {
+    tex(
+        "dashed",
+        "#set heading(numbering: \"1\")\n\
+         #set math.equation(numbering: n => numbering(\"(1-1)\", counter(heading).get().first(), n))\n\
+         #show heading: it => { counter(math.equation).update(0); it }\n\
+         = One\n$ a = b $\n= Two\n$ c = d $",
+    )
+}
+
+#[test]
+fn a_frame_around_a_large_formula_in_the_line() {
+    let tex = body(
+        "large-frame",
+        "#align(center)[#box(stroke: red, inset: 5pt)[$display(sum_k x_k = 1)$]]",
+    );
+    assert!(tex.contains("\\boxed{\\sum_k x_k = 1}"), "{tex}");
+}
