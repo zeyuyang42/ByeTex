@@ -23,7 +23,7 @@ pub struct Known {
     /// The page says that it hides the authors.
     pub anonymous: bool,
     /// The first heading is the title.
-    pub heading_title: bool,
+    pub heading_title: Option<usize>,
     /// A template call gave the title, so it names a subtitle too.
     pub template: bool,
     /// A section follows, so the text above it is not the paper's own.
@@ -124,7 +124,7 @@ pub fn tidy(items: &mut Vec<Item>) {
                     at += 1;
                     continue;
                 }
-                let mut body = text::unstyled(head.body.clone());
+                let mut body = text::trim(text::unstyled(head.body.clone()), &[':', '：']);
                 body.push(Inline::Text(": ".into()));
                 body.extend(line.body.clone());
                 let line = page::Line {
@@ -568,6 +568,12 @@ fn keywords(front: &mut ir::Front, items: &mut [Item], tags: &[Tag], start: usiz
             .filter(|(what, _)| *what == Lead::Keywords)
     };
     let Some(at) = (0..start).find(|&i| !items[i].used && is_head(&items[i]).is_some()) else {
+        // `plants | offices | random walk` without the word.
+        let bare = (0..start).find(|&i| !items[i].used && tags[i] == Tag::Keywords);
+        if let Some((at, line)) = bare.and_then(|i| Some((i, items[i].line()?.body.clone()))) {
+            front.keywords = data::keyword_line(line);
+            items[at].used = true;
+        }
         return;
     };
     let rest = is_head(&items[at]).map(|(_, rest)| rest).unwrap_or_default();

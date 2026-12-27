@@ -80,6 +80,8 @@ pub struct Look {
     pub summary: bool,
     /// Set like the text of the paper, and how many paragraphs are.
     pub plain: usize,
+    /// `plants | offices | random walk`: keywords without the word.
+    pub listed: bool,
     /// From 0 to 1.
     pub names: f64,
     pub known_names: bool,
@@ -250,6 +252,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 dedication: words::is_dedication(&text),
                 epigraph,
                 plain: if ordinary(item) { plain_count } else { 0 },
+                listed: is_listed(&text),
                 head,
                 known_names: known_names.iter().any(|n| folded.contains(n.as_str())),
                 place: words::is_place(&rest) && !is_web(&text),
@@ -430,6 +433,20 @@ fn is_web(text: &str) -> bool {
 }
 
 /// Points for one piece in one role.
+/// At least three short parts, set apart by bars or dots.
+fn is_listed(text: &str) -> bool {
+    ['|', '·', '•', '⋄'].iter().any(|m| {
+        let parts: Vec<&str> = text.split(*m).map(str::trim).collect();
+        parts.len() > 2
+            && parts.iter().all(|p| {
+                let small = p.split_whitespace().skip(1).filter(|w| w.starts_with(char::is_lowercase));
+                (1..=4).contains(&p.split_whitespace().count())
+                    && !p.contains(|c: char| c.is_ascii_digit() || c == '@')
+                    && (p.starts_with(char::is_lowercase) || small.count() > 0)
+            })
+    })
+}
+
 fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>) -> f64 {
     let Some(line) = item.line() else {
         let What::Block(block) = &item.what else {
@@ -512,6 +529,9 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
     // One such paragraph above the first section is a summary, several are
     // the paper.
     let own = look.plain > usize::from(known.closed);
+    if look.listed {
+        return if tag == Keywords { 7.0 } else { -3.0 };
+    }
     let text = match tag {
         Body => 0.0,
         Abstract if known.closed && look.plain == 2 => 0.0,
@@ -533,8 +553,8 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 + bold
                 + flag(item.centered, 0.5)
                 + flag(line.heading == Some(0), 12.0)
-                + flag(known.heading_title && heading, 12.0)
-                - flag(heading && !known.heading_title && line.heading != Some(0), 12.0)
+                + flag(known.heading_title.is_some() && line.heading == known.heading_title, 12.0)
+                - flag(heading && known.heading_title.is_none() && line.heading != Some(0), 12.0)
                 - flag(words > 30.0, (words - 30.0) * 0.3)
                 - flag(look.known_names, 6.0)
                 - flag(look.names > 0.9 && size < 1.0 && look.mark.is_none(), 2.0)

@@ -1244,3 +1244,40 @@ fn a_doi_without_a_place_is_told() {
     let tex = byetex_export::write::write(&p, find("ieee").unwrap());
     assert!(format!("{tex:?}").contains("original title page: DOI 10.5555/toast.2026.8"), "{tex:?}");
 }
+
+#[test]
+fn addresses_in_a_numbered_list() {
+    let p = one("#text(17pt)[*A Fine Title*]\n\nAnn Bee#super[1], Cid Dee#super[2,\\*]\n\n\
+         #enum(numbering: n => super[#n], [North University, Oslo, Norway], [South College, Lyon, France])\n\
+         #super[\\*]Corresponding author. E-mail: cid\\@south.org\n\n\
+         *We show something short here, and it is quite true for all of us, as nobody doubts any more in these days.*\n\n\
+         #text(8pt)[toast | butter | falling bread]\n\n= One\nText.");
+    assert_eq!(homes(&p, 0), ["North University, Oslo, Norway"]);
+    assert_eq!(homes(&p, 1), ["South College, Lyon, France"]);
+    assert_eq!(p.front.authors[1].email.as_deref(), Some("cid@south.org"));
+    assert!(said(&p.front.abstract_).starts_with("We show something"));
+    assert_eq!(keywords(&p.front), ["toast", "butter", "falling bread"]);
+}
+
+#[test]
+fn title_and_subtitle_as_headings() {
+    let p = one("#set heading(numbering: \"1.\")\n#heading(level: 1, numbering: none)[A Very Fine Title]\n\
+         #heading(level: 3, numbering: none)[In Two Parts]\nWritten by *Ann Bee* and *Cid Dee* #h(1fr) Oslo, 2 October 2025\n\n\
+         #heading(level: 2, numbering: none)[Abstract]\nWe show something short here.\n= The toast\nText.\n= The butter\nText.");
+    assert_eq!(words(&p.front.title), "A Very Fine Title");
+    assert_eq!(words(&p.front.subtitle), "In Two Parts");
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+    assert_eq!(said(&p.front.abstract_), "We show something short here.\n");
+}
+
+#[test]
+fn a_chinese_title_page() {
+    let p = one("#align(center)[#text(18pt)[*城市屋顶蜜蜂的飞行距离*]\n\n王小明#super[1]，李娜#super[2,\\*]\n\n\
+         （1. 江城大学 生命科学学院，江城 430000；2. 南湖农业研究所，南湖 310000）]\n\n*摘　要：*本文跟踪了三百只蜜蜂。\n\n\
+         *关键词：*蜜蜂；城市\n\n收稿日期：2025-03-02；基金项目：江城市科学基金；\\*通信作者：李娜，E-mail: lina\\@nanhu.org\n= 引言\n蜜蜂。");
+    assert_eq!(names(&p.front), ["王小明", "李娜"]);
+    assert_eq!(p.front.authors[1].email.as_deref(), Some("lina@nanhu.org"));
+    assert_eq!(said(&p.front.abstract_), "本文跟踪了三百只蜜蜂。\n");
+    assert_eq!(p.front.affiliations.len(), 2);
+    assert_eq!(p.front.history.len(), 1, "{:?}", p.front.history);
+}

@@ -81,12 +81,12 @@ impl Watch {
         }
     }
 
-    /// The second real heading ends the watch: the first may be the title.
+    /// The third real heading ends the watch: title and subtitle may be two.
     pub fn heading(&mut self, body: &[Inline]) {
         let word = plain(body);
         if words::lead(&word).is_none() && words::head(&word).is_none() {
             self.headings += 1;
-            self.open = self.headings < 2;
+            self.open = self.headings < 3;
         }
     }
 }
@@ -167,7 +167,8 @@ pub fn resolve(
     let lone_level = lone;
     let lone = lone || titled_by_heading;
     let end = if lone {
-        end + 1 + front_end(&body[end + 1..])
+        let from = end + 1 + subtitled(&body[end + 1..]);
+        from + front_end(&body[from..])
     } else {
         end
     };
@@ -201,7 +202,10 @@ pub fn resolve(
         title: info.title.as_deref().unwrap_or_default().to_string(),
         authors,
         anonymous: shown.anonymous && front.authors.is_empty(),
-        heading_title: lone,
+        heading_title: body[..end]
+            .iter()
+            .filter(|_| lone)
+            .find_map(heading_level),
         template: by_template,
         closed: end < body.len(),
         usual: usual.or(usual_size(&runs)).unwrap_or(10.0),
@@ -486,6 +490,8 @@ fn heads_paper(body: &[Block], at: usize) -> bool {
         return false;
     }
     let rest = &body[at + 1..];
+    let under = subtitled(rest);
+    let rest = &rest[under..];
     let end = front_end(rest);
     let mut lines = Lines::default();
     lines.add(&rest[..end], true, &[]);
@@ -493,8 +499,13 @@ fn heads_paper(body: &[Block], at: usize) -> bool {
     // The first line below is a list of names, and an address or an abstract
     // is not far.
     let named = lines.next().and_then(Item::line).is_some_and(|l| {
-        let found = people::persons(&l.body);
+        let mut body = l.body.clone();
+        page::without_head(&mut body);
+        let found = people::persons(&body);
+        let line = plain(&l.body);
+        let first = line.split(text::GAP).next().unwrap_or_default();
         !found.is_empty() && found.iter().all(|p| words::is_name(&p.author.name))
+            || people::byline(first).is_some()
     });
     named
         && lines.take(8).any(|i| {
@@ -789,6 +800,30 @@ fn lost(front: &mut ir::Front, items: &[Item], kept: &[Block], body: &[String]) 
             }
             aside(front, &squeeze(&line));
         }
+    }
+}
+
+fn heading_level(block: &Block) -> Option<usize> {
+    match block {
+        Block::Heading { level, .. } => Some(*level),
+        Block::Align(_, inner) => inner.iter().find_map(heading_level),
+        _ => None,
+    }
+}
+
+/// Whether a smaller heading stands right below the title: `=== In Two Parts`.
+fn subtitled(rest: &[Block]) -> usize {
+    let blank = |b: &&Block| {
+        matches!(b, Block::Par(p) if matches!(p.as_slice(), [Inline::Anchor(_)]))
+    };
+    let skip = rest.iter().take_while(blank).count();
+    match (rest.get(skip), rest.get(skip + 1)) {
+        (Some(Block::Heading { level, body, .. }), Some(Block::Par(_) | Block::Align(..)))
+            if *level > 1 && !words::is_section(&plain(body)) && words::lead(&plain(body)).is_none() =>
+        {
+            skip + 1
+        }
+        _ => 0,
     }
 }
 

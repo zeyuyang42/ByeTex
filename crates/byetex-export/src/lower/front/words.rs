@@ -543,6 +543,8 @@ const LEADS: &[(Lead, &[&str])] = &[
         Lead::Thanks,
         &[
             "funding",
+            "基金项目",
+            "基金",
             "acknowledgements",
             "acknowledgments",
             "acknowledgement",
@@ -831,6 +833,7 @@ pub fn is_plain_summary(name: &str) -> bool {
 /// Recognises a run-in heading, given without its closing mark.
 pub fn lead(text: &str) -> Option<Lead> {
     let mut text = squeeze(text).to_lowercase();
+    text.truncate(text.trim_end_matches([':', '：', '.', ' ']).len());
     // `K E Y W O R D S`, `摘 要`
     if text.split(' ').count() > 1 && text.split(' ').all(|w| w.chars().count() == 1) {
         text.retain(|c| c != ' ');
@@ -852,7 +855,7 @@ pub fn lead(text: &str) -> Option<Lead> {
 /// `Abstract. We show`, `Keywords: a, b`, `Index Terms—x`.
 /// Returns the lead and the byte length of the word with its mark.
 pub fn lead_prefix(line: &str) -> Option<(Lead, usize)> {
-    let mark = |c: char| matches!(c, '.' | ':' | '—' | '–');
+    let mark = |c: char| matches!(c, '.' | ':' | '：' | '—' | '–');
     let end = line
         .char_indices()
         .take(60)
@@ -1176,6 +1179,10 @@ const ABOUT: &[&str] = &[
     "научный руководитель",
 ];
 
+fn words_start(text: &str, list: &[&str]) -> bool {
+    list.iter().any(|w| text.starts_with(w))
+}
+
 /// `Annals of Toast, 14(2), 2025, 33-48`
 fn is_issue(line: &str) -> bool {
     let year = |w: &String| w.len() == 4 && (w.starts_with("19") || w.starts_with("20"));
@@ -1227,7 +1234,11 @@ pub fn is_kind_of_text(line: &str) -> bool {
     let before = line.split([':', '：']).next().unwrap_or_default();
     let before = tokens(before).join(" ");
     // `Digital Object Identifier 10.1109/…`; `Boletín de Ecología, 14(2), 2025`
-    if before.starts_with("digital object identifier") || is_issue(line) {
+    const YEARS: &[&str] = &[
+        "anno accademico", "academic year", "année universitaire", "année académique",
+        "curso académico", "studienjahr", "ano letivo", "учебный год", "a a 20",
+    ];
+    if words_start(&before, YEARS) || before.starts_with("digital object identifier") || is_issue(line) {
         return true;
     }
     // `Matrikelnummer 1234567`
@@ -1381,6 +1392,8 @@ const HEADS: &[(Head, &[&str])] = &[
             "author", "authors", "by", "autor", "autores", "autora", "autoras", "auteur",
             "auteurs", "autoren", "autorin", "autorinnen", "verfasser", "autore", "autori",
             "автор", "авторы", "выполнил", "выполнили", "作者", "著者", "name", "names",
+            "candidato", "candidata", "candidate", "laureando", "laureanda", "student", "studente",
+            "студент", "студентка", "étudiant", "étudiante", "submitted by the student",
             "written by", "prepared by", "vorgelegt von", "eingereicht von", "submitted by",
             "presented by", "présenté par", "presentado por", "presentata da", "apresentado por", "von", "par", "por", "investigators", "study team",
             "the authors", "about the authors", "research team",

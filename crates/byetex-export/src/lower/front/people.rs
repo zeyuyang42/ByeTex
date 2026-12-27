@@ -408,8 +408,13 @@ pub fn byline(line: &str) -> Option<Vec<(String, String)>> {
     if let Some(found) = bracketed(&line) {
         return Some(found);
     }
+    // `By …`, `Written by …`
     let (first, rest) = line.split_once(' ')?;
-    let headed = words::head(first) == Some(words::Head::Names);
+    let two = rest.split_once(' ').filter(|(second, _)| {
+        words::head(&format!("{first} {second}")) == Some(words::Head::Names)
+    });
+    let headed = two.is_some() || words::head(first) == Some(words::Head::Names);
+    let rest = two.map_or(rest, |(_, rest)| rest);
     let mut rest = if headed { rest.to_string() } else { line.clone() };
     for word in [
         " with an appendix by ",
@@ -797,7 +802,8 @@ fn cut(body: &[Inline], out: &mut Vec<Piece>) {
                 let text = text::plain(body);
                 if let Some(id) = words::orcid(url) {
                     out.push(Piece::Orcid(id));
-                    if words::orcid(&text).is_none() && text.to_lowercase().trim() != "id" {
+                    // The name itself, not the sign of ORCID behind it.
+                    if words::is_name(&text) && text.trim().chars().count() > 3 {
                         cut(body, out);
                     }
                 } else if let Some(mail) = url.strip_prefix("mailto:") {
