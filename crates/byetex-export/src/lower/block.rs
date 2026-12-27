@@ -717,6 +717,10 @@ fn shape(
     let Some(body) = body else {
         return draw(ctx, child, styles, locator, out);
     };
+    if let Some(c) = super::inline::in_circle(child, styles) {
+        out.push(Block::Par(vec![ir::Inline::Text(c.into())]));
+        return Ok(());
+    }
     ctx.seen.frames += 1;
     let inner = ctx.blocks(body, locator, styles)?;
     container(ctx, inner, true, out);

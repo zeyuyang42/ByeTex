@@ -16,7 +16,7 @@ use typst::text::{
     TextSize, TopEdge, TopEdgeMetric,
 };
 use typst::utils::default_math_class;
-use typst::visualize::RectElem;
+use typst::visualize::{Paint, RectElem};
 use typst_html::HtmlElem;
 use unicode_math_class::MathClass;
 use unicode_segmentation::UnicodeSegmentation;
@@ -580,6 +580,8 @@ fn element(
         super::matrix::cases(ctx, elem, locator, styles, out)?;
     } else if let Some(elem) = elem.to_packed::<HideElem>() {
         wrap(ctx, "\\phantom", &elem.body, locator, styles, out)?;
+    } else if let Some(c) = crate::lower::inline::in_circle(elem, styles) {
+        text(ctx, c.encode_utf8(&mut [0; 4]), styles, out);
     } else if let Some(elem) = elem.to_packed::<BoxElem>() {
         boxed(ctx, elem, locator, styles, out)?;
     } else if let Some(elem) = elem.to_packed::<RectElem>() {
@@ -2212,7 +2214,26 @@ fn boxed(
     if framed {
         return frame(ctx, body, locator, styles, out);
     }
-    contents(ctx, body, locator, styles, out)
+    let Some(Paint::Solid(color)) = elem.fill.get_ref(styles) else {
+        return contents(ctx, body, locator, styles, out);
+    };
+    let color = crate::lower::rgb(color);
+    if (color.r, color.g, color.b) == (255, 255, 255) {
+        return contents(ctx, body, locator, styles, out);
+    }
+    let mut raw = Vec::new();
+    contents(ctx, body, locator, styles, &mut raw)?;
+    let body = close(raw, env(styles));
+    let tex = if styles.get(EquationElem::size) == MathSize::Display && !same_in_display(&body.tex)
+    {
+        format!("\\displaystyle {}", body.tex)
+    } else {
+        body.tex.clone()
+    };
+    let marked = Inline::Highlight(color, vec![Inline::Math(tex)]);
+    let tex = format!("\\text{{{}}}", part(ctx, vec![marked]));
+    push(out, tex, MathClass::Normal, styles, body.extent);
+    Ok(())
 }
 
 fn frame(
@@ -2247,7 +2268,14 @@ fn contents(
     styles: StyleChain,
     out: &mut Out,
 ) -> SourceResult<()> {
-    let inlines = ctx.inlines(body, locator, styles)?;
+    let mut inlines = ctx.inlines(body, locator, styles)?;
+    if let Some(Inline::Held(blocks)) = inlines.iter().find(|i| matches!(i, Inline::Held(_))) {
+        // No place for a block here.
+        match crate::lower::inline::lone_words(blocks) {
+            Some(words) if inlines.len() == 1 => inlines = words.clone(),
+            _ => return draw(ctx, body, locator, styles, out),
+        }
+    }
     let start = out.len();
     for inline in inlines {
         match inline {

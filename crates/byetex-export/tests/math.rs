@@ -1109,3 +1109,29 @@ fn primes_that_stand_alone() {
         ],
     );
 }
+
+#[test]
+fn numbers_in_circles() {
+    let tex = body(
+        "circles",
+        "#let ring(n) = box(circle(radius: 5pt, stroke: 0.5pt)[#set align(center + horizon); #n])\n\
+         #let dot(n) = box(fill: black, radius: 50%, inset: 2pt, text(white, 7pt)[#n])\n\
+         By #ring[1], #dot[4], #ring[AB] and ② we get $a =^#ring[2] b$, $#dot[3]$, $①$, $#ring[x y]$.",
+    );
+    assert!(!tex.contains("framed"), "{tex}");
+    assert!(
+        tex.contains("By \\ding{172}, \\ding{185}, AB and \\ding{173} we get"),
+        "{tex}"
+    );
+    assert!(
+        tex.contains("a \\overset{\\text{\\ding{173}}}{=} b"),
+        "{tex}"
+    );
+    assert!(tex.contains("$\\text{\\ding{184}}$"), "{tex}");
+}
+
+#[test]
+fn a_shaded_part_of_a_formula() {
+    let tex = body("shaded", "$ a + #box(fill: yellow, outset: 2pt, $x^2$) $");
+    assert!(tex.contains("\\highlight{FFDC00}{$x^2$}"), "{tex}");
+}
