@@ -350,7 +350,7 @@ pub fn resolve(
             .find(|(i, _)| words::is_membership(&name[i + 2..]));
         if let Some((cut, _)) = cut {
             front.authors[at].name.truncate(cut);
-            aside(&mut front, &name);
+            front.authors[at].membership = Some(name[cut + 2..].to_string());
         }
     }
     front.wording = wording::read(&front, &printed);
@@ -899,7 +899,9 @@ fn once(front: &mut ir::Front) {
         let line = people::describe(&front.affiliations[at]);
         let whose = |a: &ir::Author| a.affiliations.contains(&at);
         let alone = |a: &ir::Author| whose(a) && a.affiliations.len() == 1;
-        if !words::is_status(&line) || front.authors.iter().any(alone) {
+        // `Members of the X Study Group are listed in the Supplement`
+        let list = words::is_list_of_members(&line);
+        if !list && (!words::is_status(&line) || front.authors.iter().any(alone)) {
             continue;
         }
         if !front.authors.iter().any(whose) {
@@ -1088,6 +1090,7 @@ fn bare_date(front: &mut ir::Front) {
 /// Footnotes on the title are thanks; how the title looks is not our matter.
 fn settle(front: &mut ir::Front) {
     bare_date(front);
+    one_long_note(front);
     // `(Received 3 June; accepted 14 August)` is no date of the paper.
     if old_text(front, &front.date.clone()) {
         front.date.clear();
@@ -1446,6 +1449,7 @@ fn front_texts(front: &ir::Front) -> Vec<Vec<String>> {
             a.email.as_ref(),
             a.orcid.as_ref(),
             a.url.as_ref(),
+            a.membership.as_ref(),
         ] {
             out.extend(field.map(|f| tokens(f)));
         }
@@ -2007,6 +2011,85 @@ fn restore(items: &[Item]) -> Vec<Block> {
         }
     }
     out
+}
+
+/// `Manuscript received …. This work was supported by …. (Corresponding author:
+/// A. Bee.) A. Bee and B. Ek are with North College (e-mail: …).` in one note:
+/// what has a field goes there.
+fn one_long_note(front: &mut ir::Front) {
+    if front.authors.is_empty() || front.authors.iter().any(|a| !a.affiliations.is_empty()) {
+        return;
+    }
+    let Some(at) = front.thanks.iter().position(|note| {
+        let line = squeeze(&plain(note));
+        let mut parts = words::sentences(&line).into_iter();
+        parts.any(|s| words::is_with(s).is_some_and(|(names, _)| names_all(front, names)))
+    }) else {
+        return;
+    };
+    let line = squeeze(&plain(&front.thanks[at])).replace(".) ", ".). ");
+    let mut left: Vec<&str> = Vec::new();
+    for sentence in words::sentences(&line) {
+        let sentence = sentence.trim();
+        let with = words::is_with(sentence).filter(|(names, _)| names_all(front, names));
+        if let Some((names, place)) = with {
+            let place = words::affiliation(place);
+            let spot = front.affiliations.iter().position(|a| *a == place);
+            let spot = spot.unwrap_or_else(|| {
+                front.affiliations.push(place);
+                front.affiliations.len() - 1
+            });
+            let mut mails = words::emails(sentence).0;
+            let whose = front
+                .authors
+                .iter_mut()
+                .filter(|a| words::mentions(names, &a.name));
+            let mut whose: Vec<&mut ir::Author> = whose.collect();
+            let fits = mails.len() == whose.len();
+            for author in &mut whose {
+                if !author.affiliations.contains(&spot) {
+                    author.affiliations.push(spot);
+                }
+                if fits && author.email.is_none() {
+                    author.email = Some(mails.remove(0));
+                } else if fits {
+                    mails.remove(0);
+                }
+            }
+            continue;
+        }
+        let bare = sentence.trim_matches(['(', ')', '.', ' ']);
+        let writes = words::says_corresponding(bare)
+            && tokens(bare).len() <= 12
+            && front
+                .authors
+                .iter()
+                .any(|a| a.corresponding && words::mentions(bare, &a.name));
+        if writes {
+            continue;
+        }
+        let dated = vec![Inline::Text(sentence.to_string())];
+        if words::history(sentence).is_some() && old_text(front, &dated) {
+            continue;
+        }
+        left.push(sentence);
+    }
+    match left.is_empty() {
+        true => drop(front.thanks.remove(at)),
+        false => {
+            let text = left.join(". ");
+            let end = if text.ends_with(['.', ')']) { "" } else { "." };
+            front.thanks[at] = vec![Inline::Text(format!("{text}{end}"))];
+        }
+    }
+}
+
+/// `A. Bee and B. Ek`, all of them authors.
+fn names_all(front: &ir::Front, names: &str) -> bool {
+    let list = names.replace(" and ", ", ").replace(" & ", ", ");
+    let mut list = list.split(',').map(str::trim).filter(|n| !n.is_empty());
+    let all = tokens(names).len() <= 4 && names.to_lowercase().contains("authors");
+    all || list.all(|n| front.authors.iter().any(|a| words::mentions(n, &a.name)))
 }
 
 /// Takes what only the old journal or layout wants to have printed: `Received

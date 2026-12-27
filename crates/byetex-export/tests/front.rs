@@ -1081,8 +1081,12 @@ fn grades_and_counts_are_told() {
         "North University, Oslo, Norway",
     );
     assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
-    let told = p.front.asides.join("\n");
-    assert!(told.contains("Senior Member, IEEE"), "{told}");
+    let grade = p.front.authors[0].membership.as_deref();
+    assert_eq!(grade, Some("Senior Member, IEEE"));
+    let told = "% From the original title page: Ann Bee, Senior Member, IEEE";
+    for journal in ["lncs", "elsevier", "acm-sigconf", "prl"] {
+        assert!(tex_of(&p, journal).contains(told), "{journal}");
+    }
     let p = one("#align(center)[#text(16pt)[*A Title*]\n\nAnn Bee]\n*Abstract.* We show something short here. (Words: 6)\n\n= One\nText.");
     assert_eq!(said(&p.front.abstract_), "We show something short here.\n");
     assert_eq!(p.front.asides, ["Words: 6"]);
@@ -2831,4 +2835,44 @@ fn covers_of_theses_and_reports() {
         "{report}"
     );
     assert!(report.contains("Approved: Dr. S. Lind"), "{report}");
+}
+
+#[test]
+fn a_society_reads_its_own_note() {
+    let text = "#align(center)[#text(20pt)[Snail Radar in the Garden]\n\nAnn Bee, _Senior Member, IEEE_, Bo Ek, _Graduate Student Member, IEEE_, and Cy Fox, _Fellow, IEEE_]\n#footnote(numbering: _ => [])[Manuscript received 3 May 2025; revised 4 June 2025. This work was supported by the Garden Fund under Grant 12. _(Corresponding author: Bo Ek.)_ A. Bee and B. Ek are with North College, Oslo, Norway (e-mail: bee\\@north.example; ek\\@north.example). C. Fox is with the Garden Lab, Bath, UK.]\n\n*_Abstract_---Snails are seen by radar, and we show at which distance and in which rain.*\n\n= One\nSnails are slow, and this text says so at some length for a whole paragraph.";
+    let p = one(text);
+    let names: Vec<&str> = p.front.authors.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(names, ["Ann Bee", "Bo Ek", "Cy Fox"]);
+    assert_eq!(p.front.affiliations.len(), 2);
+    assert_eq!(
+        p.front.authors[1].email.as_deref(),
+        Some("ek@north.example")
+    );
+    let ieee = tex_of(&p, "ieee");
+    assert!(
+        ieee.contains("Bo Ek,~\\IEEEmembership{Graduate Student Member,~IEEE}"),
+        "{ieee}"
+    );
+    assert_eq!(ieee.matches("orresponding author").count(), 1, "{ieee}");
+    assert_eq!(ieee.matches("From the original").count(), 0, "{ieee}");
+    let lncs = tex_of(&p, "lncs");
+    assert_eq!(lncs.matches("Senior Member, IEEE").count(), 1, "{lncs}");
+}
+
+#[test]
+fn lines_below_the_abstract_are_none_of_it() {
+    let text = "#text(17pt)[*A Note on Slow Sums*]\n\nAnn Bee and Bo Ek\n\n#smallcaps[Abstract.] We add numbers slowly, and we prove that the sum does not change at all.\n#place(bottom, float: true)[Received by the editors 3 May 2025 and, in revised form, 4 June 2025. \\\n 2020 _Mathematics Subject Classification._ Primary 11A25; Secondary 11N37. \\\n _Key words and phrases._ Sums, patience. \\\n The first author was partially supported by Garden Fund grant 12. \\\n This paper is dedicated to our snail.]\n\n= One\nSnails are slow, and this text says so at some length for a whole paragraph.";
+    let p = one(text);
+    assert_eq!(p.front.keywords.len(), 2, "{:?}", p.front.keywords);
+    assert_eq!(p.front.history.len(), 2);
+    let ieee = tex_of(&p, "ieee");
+    let end = ieee.find("\\end{abstract}").unwrap();
+    assert!(!ieee[ieee.find("\\begin{abstract}").unwrap()..end].contains("Received"));
+    for said in ["Garden Fund grant 12", "dedicated to our snail"] {
+        assert_eq!(ieee.matches(said).count(), 1, "{ieee}");
+    }
+    let group = one("#text(17pt)[*Gardens and Hearts*]\n\nAnn Bee,#super[1] Bo Ek,#super[2] on behalf of the GARDEN Study Group#super[†]\n\n#super[1] North College, Oslo, Norway; #super[2] Heart Clinic, Bath, UK\n\n† Members of the GARDEN Study Group are listed in the Supplement\n\n*Abstract.* People with gardens have calmer hearts, and we followed them for nine years.\n\n= One\nSnails are slow, and this text says so at some length for a whole paragraph.");
+    assert_eq!(group.front.affiliations.len(), 2);
+    let ieee = tex_of(&group, "ieee");
+    assert!(ieee.contains("Bee and Bo Ek, on behalf of the"), "{ieee}");
 }

@@ -140,11 +140,24 @@ fn received(w: &mut Writer) -> Vec<String> {
     vec![w.text(&format!("Manuscript {}.", steps.join("; ")))]
 }
 
+/// `Ann Bee,~\IEEEmembership{Senior Member,~IEEE}`
+fn members(w: &mut Writer, authors: &[Author]) -> Vec<String> {
+    let name = |a: &Author| {
+        let grade = a.membership.as_ref().map(|m| w.text(m));
+        let grade = grade.map(|m| {
+            let m = m.replace(", IEEE", ",~IEEE");
+            format!(",~\\IEEEmembership{{{m}}}")
+        });
+        format!("{}{}", w.name(&a.name), grade.unwrap_or_default())
+    };
+    authors.iter().map(name).collect()
+}
+
 fn journal(w: &mut Writer) -> String {
     let paper = w.paper;
     let authors = &paper.front.authors;
     let mut out = format!("\\title{{{}}}\n", parts::title(w));
-    let mut names: Vec<String> = authors.iter().map(|a| w.name(&a.name)).collect();
+    let mut names = members(w, authors);
     let mut notes = received(w);
     notes.extend(parts::notes(w));
     notes.extend(whereabouts(w, authors));
@@ -169,7 +182,7 @@ fn computer(w: &mut Writer) -> String {
     let paper = w.paper;
     let authors = &paper.front.authors;
     let mut out = format!("\\title{{{}}}\n", parts::title(w));
-    let names: Vec<String> = authors.iter().map(|a| w.name(&a.name)).collect();
+    let names = members(w, authors);
     let items = whereabouts(w, authors);
     let mut thanks = String::new();
     if !items.is_empty() {

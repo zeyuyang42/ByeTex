@@ -384,7 +384,16 @@ pub fn and(w: &Writer) -> &'static str {
 /// `A, B, and C`.
 pub fn enumerate(w: &Writer, items: &[String]) -> String {
     let and = and(w);
+    // `A. Bee, B. Ek, on behalf of the X Study Group`
+    let group = |s: &String| {
+        ["on behalf of ", "for the "]
+            .iter()
+            .any(|g| s.starts_with(g))
+    };
     match items {
+        [first @ .., last] if !first.is_empty() && group(last) => {
+            format!("{}, {last}", enumerate(w, first))
+        }
         [] => String::new(),
         [one] => one.clone(),
         [one, two] => format!("{one} {and} {two}"),
@@ -1097,6 +1106,11 @@ pub fn old_text(w: &mut Writer, printed: &str) -> String {
     for author in &front.authors {
         if let Some(orcid) = author.orcid.as_ref().filter(|o| !printed.contains(*o)) {
             lines.push(format!("{}, ORCID {orcid}", author.name));
+        }
+        if let Some(grade) = author.membership.as_ref() {
+            if !printed.contains("\\IEEEmembership{") {
+                lines.push(format!("{}, {grade}", author.name));
+            }
         }
     }
     let codes = front.unplaced.iter().map(text_of);

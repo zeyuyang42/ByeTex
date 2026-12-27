@@ -134,6 +134,8 @@ pub struct Author {
     pub url: Option<String>,
     pub corresponding: bool,
     pub equal_contribution: bool,
+    /// `Senior Member, IEEE`, which only that society prints.
+    pub membership: Option<String>,
     pub note: Option<Inlines>,
 }
 

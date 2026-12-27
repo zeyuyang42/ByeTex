@@ -688,6 +688,7 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
 
     one_title(items, &mut tags[..start]);
     small_print(items, &looks, &mut tags[..start]);
+    remarks(items, &looks, &mut tags[..start]);
     // One line for those in a hurry is no abstract if there is a real one.
     let heads: Vec<usize> = (0..start)
         .filter(|&i| tags[i] == Tag::Abstract && opens(&items[i]))
@@ -843,6 +844,20 @@ fn small_print(items: &[Item], looks: &[tags::Look], tags: &mut [Tag]) {
             tags[at] = Tag::Label;
         }
         at += 1;
+    }
+}
+
+/// `The first author was supported by …` and `This paper is dedicated to …` in
+/// the lines below the codes, as AMS journals have them.
+fn remarks(items: &[Item], looks: &[tags::Look], tags: &mut [Tag]) {
+    for at in 1..tags.len() {
+        let look = &looks[at];
+        let below = matches!(tags[at - 1], Tag::Codes | Tag::Keywords | Tag::Note)
+            && items[at].par == items[at - 1].par;
+        let says = (look.thanks || look.dedication) && look.lead.is_none();
+        if below && says && matches!(tags[at], Tag::Codes | Tag::Extra | Tag::Label | Tag::Body) {
+            tags[at] = Tag::Note;
+        }
     }
 }
 

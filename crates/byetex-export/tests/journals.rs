@@ -26,6 +26,7 @@ fn paper() -> Paper {
                     corresponding: true,
                     equal_contribution: true,
                     url: Some("https://ada.example.org".into()),
+                    membership: Some("Member, IEEE".into()),
                     note: Some(text("Now at home.")),
                 },
                 Author {

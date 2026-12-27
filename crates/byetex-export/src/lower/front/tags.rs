@@ -63,6 +63,8 @@ pub struct Look {
     pub inside: bool,
     pub street: bool,
     pub dedication: bool,
+    /// `Received by the editors 3 May 2025`.
+    pub dated: bool,
     /// Words of somebody else, or where they come from.
     pub epigraph: bool,
     /// The heading of the first section, typed by hand.
@@ -317,6 +319,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 anonymous: super::shown::says_anonymous(&text) && count < 14,
                 street: !orcid && words::is_street(&rest),
                 dedication: words::is_dedication(&text),
+                dated: count < 40 && words::history(&text).is_some(),
                 epigraph,
                 // `Methods. We asked …` under `Abstract` is one of its parts.
                 plain: match ordinary(item)
@@ -1203,12 +1206,14 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 - flag(look.licence, 4.0)
                 - flag(look.date && words < 12.0, 4.0)
                 - flag(look.thanks && words < 60.0, 1.0)
+                - flag(look.dated, 9.0)
                 - flag(heading, 6.0)
         }
         Keywords | Codes => {
             flag(tag == Codes && look.codes, 9.0)
                 - flag(tag == Codes && !look.codes, 6.0)
                 - flag(look.prose, 3.0)
+                - flag(look.thanks && words >= 5.0, 6.0)
                 - flag(size > 0.6, 4.0)
                 - flag(contact, 3.0)
                 - flag(look.known_names, 5.0)

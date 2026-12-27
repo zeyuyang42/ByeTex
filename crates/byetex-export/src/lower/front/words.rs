@@ -1422,12 +1422,26 @@ pub fn history(line: &str) -> Option<(String, Vec<HistoryDate>)> {
     }
     let marks = |c: char| c.is_whitespace() || ":;,.()[]/·|–—-".contains(c);
     for step in &mut found {
+        // `Received by the editors 3 May 2025 and, in revised form, 4 June`
+        for by in [
+            "by the editors ",
+            "by the editor ",
+            "by editors ",
+            "by the editorial office ",
+        ] {
+            if let Some(rest) = step.date.strip_prefix(by) {
+                step.word = format!("{} {}", step.word, by.trim_end());
+                step.date = rest.to_string();
+                break;
+            }
+        }
         let date = step.date.trim_matches(marks);
         let date = date
             .strip_suffix(" г")
             .or(date.strip_suffix(" de"))
             // `Submitted 16 October, in revised form 12 January`
             .or(date.strip_suffix(", in"))
+            .or(date.strip_suffix(" in"))
             .unwrap_or(date);
         step.date = date.trim_matches(marks).to_string();
     }
@@ -1450,7 +1464,6 @@ const ABOUT: &[&str] = &[
     "checked by",
     "approved",
     "checked",
-    "released",
     "status",
     "classification",
     "jury",
@@ -2696,6 +2709,11 @@ pub fn is_dedication(text: &str) -> bool {
         "in memory of",
         "in memoriam",
         "dedicated to",
+        "this paper is dedicated",
+        "this article is dedicated",
+        "this work is dedicated",
+        "we dedicate this",
+        "the authors dedicate",
         "to my ",
         "to our ",
         "für meine",
@@ -3210,6 +3228,20 @@ pub fn is_status(text: &str) -> bool {
     ]
     .iter()
     .any(|w| lower.starts_with(w))
+}
+
+/// `Members of the X Study Group are listed in the Supplement`
+pub fn is_list_of_members(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let list = [" listed ", "list of ", " appear ", " appears ", " given "];
+    let who = [
+        "members",
+        "investigators",
+        "collaborators",
+        "authors",
+        "membership",
+    ];
+    list.iter().any(|w| lower.contains(w)) && who.iter().any(|w| lower.contains(w))
 }
 
 /// Whether a line of authors names a group instead of a person: `the X
