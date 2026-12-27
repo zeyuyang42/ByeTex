@@ -207,7 +207,18 @@ impl<'a> Emitter<'a> {
                     // function call (e.g. `arrow.r(` → function call). `)`, `,`
                     // and other punct are fine without a separator.
                     let next_is_call_open = next == '(';
-                    if boundary::is_word_char(next) || (prev_token_dotted && next_is_call_open) {
+                    // `f_n(x)` / `E_t[x]`: a bare-letter script followed by a
+                    // bracket is a call INSIDE the script, so the argument would
+                    // be set at script size.
+                    let script_calls = matches!(next, '(' | '[') && {
+                        let mut back = out.chars().rev();
+                        back.next().is_some_and(boundary::is_letter)
+                            && matches!(back.next(), Some('_' | '^'))
+                    };
+                    if boundary::is_word_char(next)
+                        || (prev_token_dotted && next_is_call_open)
+                        || script_calls
+                    {
                         out.push(' ');
                     }
                     // else: drop the sentinel — Typst already tokenizes
@@ -701,6 +712,12 @@ impl<'a> Emitter<'a> {
         }
         if consumed_end > node.end_byte() {
             self.skip_until = self.skip_until.max(consumed_end);
+        }
+        // A name touching the numerator's `(` would call it: `x(a) / (b)` is x(a)
+        // over b, not x times a/b.
+        let before = self.out.trim_end_matches(MATH_WORD_BOUNDARY);
+        if before.ends_with(|c: char| c.is_alphabetic() || c == '"') {
+            self.out.push(' ');
         }
         let _ = write!(
             self.out,

@@ -49,14 +49,13 @@ fn leading_slash_in_math_expr() {
 }
 
 #[test]
-fn fraction_slash_unaffected() {
-    // $a/b$ — normal fraction slash, must NOT be changed
+fn slash_between_operands_is_a_literal_slash() {
+    // $a/b$ — LaTeX sets a slash here; a bare Typst `/` would stack a fraction
     let src = r"$a/b$";
     let out = convert(src);
-    // The content should still have a / between a and b
     assert!(
-        out.typst.contains("a/b") || out.typst.contains("a / b"),
-        "normal fraction a/b must be preserved, got: {}",
+        out.typst.contains(r"a\/b"),
+        "a/b must keep its slash, got: {}",
         out.typst
     );
     assert!(

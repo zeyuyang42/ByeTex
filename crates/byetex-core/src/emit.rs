@@ -1933,7 +1933,9 @@ impl<'a> Emitter<'a> {
         let to = ceil_char_boundary(self.src, to);
         let text = &self.src[from..to];
         if self.in_math {
-            self.out.push_str(text);
+            // LaTeX's `/` is a glyph; Typst's builds a fraction out of whatever
+            // touches it (`1/2n` → ½·n). Only `emit_math_frac` may write a bare one.
+            self.out.push_str(&text.replace('/', "\\/"));
             return;
         }
         // Escape bare '#' to '\#' for Typst (where '#' starts a code
@@ -6388,8 +6390,10 @@ fn post_process_typography(s: &str) -> String {
             // operator that requires a left operand. When the very first char
             // of a math span is `/`, wrap it in a string literal so Typst
             // renders it as a glyph rather than an operator: `$/` → `$"/"`.
-            if in_math && chars.peek() == Some(&'/') {
-                chars.next();
+            if in_math && (chars.peek() == Some(&'/') || chars.clone().take(2).eq(['\\', '/'])) {
+                if chars.next() == Some('\\') {
+                    chars.next();
+                }
                 out.push_str("\"/\"");
                 prev = Some('"');
             }

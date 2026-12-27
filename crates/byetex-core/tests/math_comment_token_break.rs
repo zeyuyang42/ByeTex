@@ -18,8 +18,8 @@ fn superscript_star_then_slash_is_broken() {
         "`*/` (Typst comment-close) must be broken in math; got:\n{t}"
     );
     assert!(
-        t.contains("h^* /") || t.contains("^* /"),
-        "expected `^* /`; got:\n{t}"
+        t.contains(r"h^*\/x"),
+        "expected the escaped slash `^*\\/`; got:\n{t}"
     );
 }
 
@@ -27,8 +27,8 @@ fn superscript_star_then_slash_is_broken() {
 fn slash_then_star_is_broken() {
     let t = typ("$a/*b$");
     assert!(
-        !t.contains("/*"),
-        "`/*` (comment-open) must be broken in math; got:\n{t}"
+        !t.replace(r"\/", "").contains("/*") && t.contains(r"a\/*b"),
+        "`/*` (comment-open) must be escaped in math; got:\n{t}"
     );
 }
 
