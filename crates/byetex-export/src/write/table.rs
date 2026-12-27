@@ -259,6 +259,10 @@ impl Writer<'_> {
     pub(super) fn table(&mut self, table: &Table, fit: &Fit) -> String {
         let (spec, body) = self.rows(table, fit);
         let mut out = String::new();
+        // nature doubles the space between lines, so half as many fit.
+        if self.journal.class == "nature" && self.in_float && table.rows.len() > 18 {
+            out.push_str("\\spacing{1}\n");
+        }
         if let Some(size) = fit.size {
             out.push_str(&format!("\\{size}\n"));
         }

@@ -3,10 +3,18 @@
 use byetex_export::{export, Export, Options};
 
 fn run(source: &str) -> Export {
+    run_for(source, &Options::default().journal)
+}
+
+fn run_for(source: &str, journal: &str) -> Export {
     let dir = tempfile::tempdir().unwrap();
     let paper = dir.path().join("paper.typ");
     std::fs::write(&paper, source).unwrap();
-    export(&paper, &Options::default()).unwrap()
+    let options = Options {
+        journal: journal.into(),
+        ..Options::default()
+    };
+    export(&paper, &options).unwrap()
 }
 
 #[track_caller]
@@ -334,4 +342,16 @@ fn names_in_a_table_take_their_room() {
     lacks(&run("elsevier"), &["footnotesize"]);
     has(&run("mnras"), &["\\begin{table*}"]);
     has(&run("jmlr"), &["\\makecell"]);
+}
+
+#[test]
+fn tall_tables_of_nature_are_set_closer() {
+    let table = |n: usize| {
+        format!("#figure(table(columns: 2, ..range({n}).map(i => ([a], [b])).flatten()), caption: [T.])")
+    };
+    has(
+        &run_for(&table(24), "nature"),
+        &["\\spacing{1}\n\\begin{tabular}"],
+    );
+    lacks(&run_for(&table(6), "nature"), &["\\spacing"]);
 }
