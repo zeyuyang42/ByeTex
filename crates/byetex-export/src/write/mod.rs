@@ -129,6 +129,11 @@ impl<'a> Writer<'a> {
         } else {
             self.bibliography()
         };
+        if !self.targets.is_empty() || !paper.bib.is_empty() {
+            // Makes references and citations live, and long addresses in the
+            // bibliography breakable.
+            self.need("hyperref");
+        }
         let text = format!("{front}{body}{tail}");
         let preamble = self.finish_preamble(&text);
         format!("{preamble}\n\\begin{{document}}\n\n{text}\\end{{document}}\n")

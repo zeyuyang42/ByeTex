@@ -442,6 +442,8 @@ impl Writer<'_> {
             CiteForm::Prose | CiteForm::Normal => {}
         }
 
+        // Live numbers.
+        self.need("hyperref");
         // Neighbours without a page number share one command.
         let mut runs: Vec<&[CiteItem]> = Vec::new();
         let mut from = 0;

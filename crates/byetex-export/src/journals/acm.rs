@@ -15,7 +15,6 @@ const ACM: Journal = Journal {
         "booktabs",
         "caption",
         "float",
-        "framed",
         "geometry",
         "graphicx",
         "hyperref",
