@@ -121,7 +121,14 @@ pub fn article(w: &mut Writer) -> String {
     let front = &paper.front;
     let title = parts::title(w);
     let funding = parts::funding_thanks(w);
-    let mut out = format!("\\title{{{title}{funding}}}\n");
+    // Its own copy for the PDF's data chokes on commands.
+    let bare = if w.journal.class == "tufte-handout" && title.contains(['\\', '$']) {
+        let words = parts::text_of(&front.title);
+        format!("[{{{}}}]", w.text(&words))
+    } else {
+        String::new()
+    };
+    let mut out = format!("\\title{bare}{{{title}{funding}}}\n");
     let before = front.thanks.len();
     let notes = parts::thanks_behind(w, parts::Say::ALL, before, "\\textsuperscript{,}");
     if front.affiliations.is_empty() {

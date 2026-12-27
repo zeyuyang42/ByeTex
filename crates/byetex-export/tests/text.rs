@@ -844,8 +844,8 @@ fn chinese_words_stand_in_an_environment() {
     has(
         &tex,
         &[
-            "\\begin{document}\n\n\\begin{CJK}{UTF8}{min}",
-            "\\clearpage\n\\end{CJK}",
+            "\\begin{document}\n\n\\CJK{UTF8}{min}",
+            "{enddocument/afterlastpage}{\\endCJK}",
         ],
     );
 }
