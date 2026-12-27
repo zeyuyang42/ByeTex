@@ -118,17 +118,17 @@ impl Writer<'_> {
                     out.push_str("\\footnotemark{}");
                     return;
                 }
+                let label = match label {
+                    Some(label) => format!("\\label{{{}}}", self.label(label)),
+                    None => String::new(),
+                };
                 // REVTeX writes notes to a file, where these would fall apart.
                 let written = self.journal.class == "revtex4-2";
                 let body = match body.contains("\\begin{") || body.contains("\\endgraf") {
                     true if written => format!("\\unexpanded{{{body}}}"),
                     _ => body,
                 };
-                out.push_str(&format!("\\footnote{{{}}}", body.trim()));
-                if let Some(label) = label {
-                    let at = out.len() - 1;
-                    out.insert_str(at, &format!("\\label{{{}}}", self.label(label)));
-                }
+                out.push_str(&format!("\\footnote{{{label}{}}}", body.trim()));
             }
             Inline::FootnoteRef(label) => {
                 out.push_str(&format!("\\footnotemark[\\ref{{{}}}]", self.label(label)));
