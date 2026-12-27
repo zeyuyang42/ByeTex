@@ -1,5 +1,6 @@
 [workspace]
 resolver = "2"
+exclude = ["crates/byetex-export-web"]
 members = [
     "crates/byetex-core",
     "crates/byetex-cli",

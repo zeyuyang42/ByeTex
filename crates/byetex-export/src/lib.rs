@@ -23,6 +23,7 @@ pub mod tex;
 pub mod world;
 pub mod write;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// What to export and how.
@@ -45,6 +46,18 @@ impl Default for Options {
             package_path: None,
         }
     }
+}
+
+/// A paper whose files are in memory, for places without a disk.
+#[derive(Debug, Clone, Default)]
+pub struct Project {
+    /// Every file by its path from the project root, with forward slashes.
+    /// Packages are in `packages/preview/<name>/<version>/`.
+    pub files: BTreeMap<String, Vec<u8>>,
+    /// Path of the main file.
+    pub main: String,
+    /// Year, month and day. Needed where there is no clock.
+    pub today: Option<(i32, u8, u8)>,
 }
 
 /// A file that belongs next to the `.tex` file.
@@ -95,30 +108,50 @@ impl std::error::Error for Error {}
 
 /// Reads a Typst paper into the neutral model.
 pub fn read(input: &Path, options: &Options) -> Result<ir::Paper, Error> {
-    let world = world::ExportWorld::new(input, options)?;
-    // Deeply nested papers recurse deeply, here and in the compiler.
+    read_world(&world::ExportWorld::new(input, options)?)
+}
+
+fn read_world(world: &world::ExportWorld) -> Result<ir::Paper, Error> {
+    with_deep_stack(|| {
+        let mut paper = engine::evaluate(world)?;
+        lower::bib::finish(&mut paper);
+        Ok(paper)
+    })
+}
+
+/// Deeply nested papers recurse deeply, here and in the compiler.
+#[cfg(not(target_arch = "wasm32"))]
+fn with_deep_stack<T: Send>(run: impl FnOnce() -> Result<T, Error> + Send) -> Result<T, Error> {
+    let internal = |why: String| Error::Typst(vec![why]);
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(256 << 20)
-            .spawn_scoped(scope, || {
-                let mut paper = engine::evaluate(&world)?;
-                lower::bib::finish(&mut paper);
-                Ok(paper)
-            })
-            .map_err(|e| Error::Io(input.to_path_buf(), e.to_string()))?
+            .spawn_scoped(scope, run)
+            .map_err(|e| internal(e.to_string()))?
             .join()
-            .unwrap_or_else(|_| {
-                Err(Error::Typst(vec![
-                    "internal error while reading the paper".into()
-                ]))
-            })
+            .unwrap_or_else(|_| Err(internal("internal error while reading the paper".into())))
     })
+}
+
+/// No threads here; the stack is set when the module is linked.
+#[cfg(target_arch = "wasm32")]
+fn with_deep_stack<T>(run: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+    run()
 }
 
 /// Exports a Typst paper as LaTeX.
 pub fn export(input: &Path, options: &Options) -> Result<Export, Error> {
-    let journal = journals::find(&options.journal)
-        .ok_or_else(|| Error::UnknownJournal(options.journal.clone()))?;
-    let paper = read(input, options)?;
-    Ok(write::write(&paper, journal))
+    let journal = journal(&options.journal)?;
+    Ok(write::write(&read(input, options)?, journal))
+}
+
+/// Exports a paper that is in memory.
+pub fn export_project(project: Project, journal_id: &str) -> Result<Export, Error> {
+    let journal = journal(journal_id)?;
+    let world = world::ExportWorld::in_memory(project)?;
+    Ok(write::write(&read_world(&world)?, journal))
+}
+
+fn journal(id: &str) -> Result<&'static journals::Journal, Error> {
+    journals::find(id).ok_or_else(|| Error::UnknownJournal(id.into()))
 }

@@ -1,0 +1,28 @@
+# The exporter as a WebAssembly module for a web page. A workspace of its own,
+# so that `cargo test --workspace` and release builds of the tool never touch
+# it; `build.sh` here makes the module.
+[workspace]
+
+[package]
+name = "byetex-export-web"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/zeyuyang42/ByeTex"
+rust-version = "1.92"
+description = "byetex-export for the browser: files in, LaTeX out, no imports."
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+byetex-export = { path = "../byetex-export" }
+comemo = "0.5"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
