@@ -307,6 +307,7 @@ fn the_same_journal_keeps_the_class_line() {
 \begin{document}
 \title{Kiosks}
 \author{Aino Salmela}
+\received{1 May 2025}
 \affiliation{\institution{Lakeside University}\city{Tampere}\country{Finland}}
 \begin{abstract}
 People whisper.
@@ -323,6 +324,7 @@ Text.
             "\\documentclass[sigconf,anonymous]{acmart}",
             "\\acmConference[HCI '25]{Days of HCI}{May 2025}{Tampere}",
             "\\ccsdesc[500]{Human-centered computing}",
+            "\\received{1 May 2025}",
         ],
     );
     let (tex, _) = moved(source, "acm");

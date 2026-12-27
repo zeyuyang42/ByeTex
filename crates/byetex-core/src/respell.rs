@@ -89,7 +89,7 @@ fn plain(text: &str, name: &str, at: &mut usize, names: &mut Names) -> Option<St
             let _ = optional(text, at);
             return Some(String::new());
         }
-        "IEEEtriggeratref" | "printcredits" | "received" | "restylefloat" => {
+        "IEEEtriggeratref" | "printcredits" | "restylefloat" => {
             let _ = optional(text, at);
             let _ = group(text, at);
             return Some(String::new());
@@ -259,7 +259,7 @@ pub(crate) fn labels_behind_titles(source: &str) -> String {
                 let label_is_inside = inside.start <= label && label_end <= inside.end;
                 label_is_inside.then_some(end)
             })
-            .last();
+            .next_back();
         let Some(end) = title else {
             continue;
         };

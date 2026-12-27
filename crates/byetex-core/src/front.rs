@@ -709,6 +709,8 @@ impl Reader<'_> {
             "markboth" => {
                 let _ = group(text, at);
                 let _ = group(text, at);
+                let line = format!("\\AtBeginDocument{{{}}}", &text[start..*at]);
+                self.origin.lines.push(line);
                 return true;
             }
             _ => {}
@@ -725,9 +727,10 @@ impl Reader<'_> {
             "subtitle" => self.front.subtitle = self.plain_line(value),
             "titlenote" | "subtitlenote" => self.front.thanks.push(value),
             "titlerunning" | "authorrunning" | "shorttitle" | "shortauthors" | "toctitle"
-            | "tocauthor" | "authorsaddresses" | "received" | "revised" | "accepted"
+            | "tocauthor" | "authorsaddresses" | "revised" | "accepted"
             | "published" | "acmBooktitle" | "editor" | "IEEEaftertitletext"
             | "IEEEspecialpapernotice" => {}
+            "received" => self.origin.lines.push(text[start..probe].to_string()),
             // Its parts are read one by one.
             "IEEEtitleabstractindextext" => {
                 self.blank.push(probe - 1..probe);
@@ -737,7 +740,12 @@ impl Reader<'_> {
             "author" => match self.family {
                 Family::Ieee => self.ieee_authors(value),
                 Family::Llncs => self.llncs_authors(value),
-                _ => self.author(value, opt),
+                _ => {
+                    // The way of the standard classes also works in these.
+                    for name in split(&value, &["\\and", "\\And", "\\AND"]) {
+                        self.author(name.to_string(), opt);
+                    }
+                }
             },
             "institute" if self.family == Family::Llncs => self.institutes(value),
             "affiliation" | "address" | "additionalaffiliation" => self.affiliation(value, opt),
@@ -793,7 +801,7 @@ impl Reader<'_> {
                     self.front.date = value;
                 }
             }
-            "keywords" => self.keywords(&value),
+            "keywords" | "IEEEkeywords" => self.keywords(&value),
             "pacs" => self.front.codes.push(format!("PACS: {value}")),
             "abstract" => self.front.abstract_ = value,
             "IEEEcompsocitemizethanks" if ieee => {}
