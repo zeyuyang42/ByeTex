@@ -276,7 +276,10 @@ fn lone_heading(body: &[Block], at: usize) -> bool {
 /// Sections were written one level down because the title took the first.
 fn raise_headings(body: &mut Vec<Block>) {
     for block in body.iter_mut() {
-        if let Block::Heading { level, .. } = block {
+        if let Block::Heading { level, count, .. } = block {
+            if *level > 1 && !count.is_empty() {
+                count.remove(0);
+            }
             *level = level.saturating_sub(1).max(1);
         }
     }

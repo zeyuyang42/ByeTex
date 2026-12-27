@@ -60,6 +60,10 @@ pub struct Writer<'a> {
     refers_to_sections: bool,
     /// The lowest level of heading among them.
     deepest_section: usize,
+    /// Section numbers as LaTeX will count them.
+    counts: [u64; 3],
+    /// Some text has a long part that cannot be broken.
+    stiff: bool,
     /// Labels that running text points at.
     targets: HashSet<String>,
     /// What stands before the text being printed, when that is a part of a
@@ -186,6 +190,8 @@ impl<'a> Writer<'a> {
             italic: false,
             refers_to_sections: false,
             deepest_section: 0,
+            counts: [0; 3],
+            stiff: false,
             targets: HashSet::new(),
             before: None,
             cited_later: false,
@@ -199,6 +205,9 @@ impl<'a> Writer<'a> {
     fn document(&mut self) -> String {
         let paper = self.paper;
         self.number_equations();
+        for option in self.theorem_plan.options.clone() {
+            self.option(option);
+        }
         let front = (self.journal.front)(self);
         let body = self.blocks(&paper.body);
         let has_bib = paper

@@ -400,6 +400,8 @@ fn cut(body: &[Inline], out: &mut Vec<Piece>) {
             | Inline::Emph(b)
             | Inline::SmallCaps(b)
             | Inline::Underline(b)
+            | Inline::Overline(b)
+            | Inline::Turned(_, b)
             | Inline::Colored(_, b)
             | Inline::Highlight(b) => cut(b, out),
             Inline::Super(b) => {

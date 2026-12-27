@@ -63,6 +63,40 @@ fn available(ctx: &Ctx, styles: StyleChain) -> f64 {
     (column_width(styles) * ctx.share).max(20.0)
 }
 
+/// The share of the room here that a box of this width takes.
+pub fn part(ctx: &Ctx, width: Option<Rel<typst::layout::Length>>, styles: StyleChain) -> f64 {
+    let full = available(ctx, styles);
+    let width = width.map(|w| w.rel.get() + w.abs.resolve(styles).to_pt() / full);
+    width.filter(|w| (0.01..1.0).contains(w)).unwrap_or(1.0)
+}
+
+/// Pictures that count their width from a box now count it from the line.
+pub fn shrink(blocks: &mut [ir::Block], part: f64) {
+    for block in blocks {
+        match block {
+            ir::Block::Graphic(g) => shrink_one(g, part),
+            ir::Block::Par(text) => shrink_inline(text, part),
+            ir::Block::Align(_, inner) => shrink(inner, part),
+            ir::Block::Figure(figure) => shrink(&mut figure.body, part),
+            _ => {}
+        }
+    }
+}
+
+pub fn shrink_inline(text: &mut ir::Inlines, part: f64) {
+    for inline in text {
+        if let ir::Inline::Graphic(g) = inline {
+            shrink_one(g, part);
+        }
+    }
+}
+
+fn shrink_one(graphic: &mut ir::Graphic, part: f64) {
+    if let Some(ir::Size::Relative(share)) = &mut graphic.width {
+        *share *= part;
+    }
+}
+
 pub fn image(
     ctx: &mut Ctx,
     elem: &Packed<ImageElem>,

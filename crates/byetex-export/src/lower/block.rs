@@ -1,7 +1,8 @@
 //! Block-level lowering: paragraphs, headings, lists, quotes, code, layout.
 
+use comemo::Track;
 use typst::diag::SourceResult;
-use typst::foundations::{Content, StyleChain};
+use typst::foundations::{Content, Context, Smart, StyleChain};
 use typst::introspection::{MetadataElem, SplitLocator, TagElem};
 use typst::layout::{
     AlignElem, BlockBody, BlockElem, BoxElem, ColbreakElem, ColumnsElem, FixAlignment,
@@ -12,7 +13,7 @@ use typst::layout::{RepeatElem, RotateElem, ScaleElem, SkewElem};
 use typst::math::EquationElem;
 use typst::model::{
     Attribution, BibliographyElem, DividerElem, EnumElem, FigureElem, HeadingElem, ListElem,
-    OutlineElem, ParElem, ParbreakElem, QuoteElem, TableElem, TermsElem, TitleElem,
+    OutlineElem, ParElem, ParbreakElem, QuoteElem, Refable, TableElem, TermsElem, TitleElem,
 };
 use typst::routines::Pair;
 use typst::text::{RawElem, SpaceElem};
@@ -215,14 +216,27 @@ pub fn block(
         ctx.seen.text += 1;
         let numbering = elem.numbering.get_ref(styles);
         let body = ctx.plain_inlines(&elem.body, locator, heading_styles(styles))?;
+        let mut count = match (elem.location(), numbering.is_some()) {
+            (Some(at), true) => {
+                let context = Context::new(Some(at), Some(styles));
+                let state = elem.counter().get(ctx.engine, context.track(), elem.span());
+                state.map(|s| s.0.to_vec()).unwrap_or_default()
+            }
+            _ => Vec::new(),
+        };
         if level == 1 && numbering.is_some() && !ctx.in_appendix {
             if !is_lettered(ctx, elem, styles) {
                 ctx.sections += 1;
             } else if ctx.sections > 0 {
                 // Letters from the first heading on are just a numbering.
                 ctx.in_appendix = true;
+                // Some papers count on and only print letters.
+                ctx.before_appendix = count.first().map_or(0, |n| n.saturating_sub(1));
                 out.push(Block::AppendixStart);
             }
+        }
+        if let (Some(first), true) = (count.first_mut(), ctx.in_appendix) {
+            *first = first.saturating_sub(ctx.before_appendix);
         }
         ctx.watch.heading(&body);
         out.push(Block::Heading {
@@ -230,6 +244,7 @@ pub fn block(
             body,
             label: elem.label().map(label_name),
             numbered: numbering.is_some(),
+            count,
         });
     } else if let Some(elem) = child.to_packed::<TitleElem>() {
         if let Ok(typst::foundations::Value::Content(body)) =
@@ -241,6 +256,7 @@ pub fn block(
                 body,
                 label: None,
                 numbered: false,
+                count: Vec::new(),
             });
         }
     } else if let Some(elem) = child.to_packed::<EquationElem>() {
@@ -340,7 +356,15 @@ pub fn block(
                     || !elem.width.get(styles).is_auto();
                 whole_or(ctx, child, styles, locator, out, |ctx, locator, out| {
                     ctx.seen.frames += usize::from(framed);
+                    let part = match elem.width.get(styles) {
+                        Smart::Custom(width) => super::graphic::part(ctx, Some(width), styles),
+                        Smart::Auto => 1.0,
+                    };
+                    let share = ctx.share;
+                    ctx.share *= part;
                     let mut inner = ctx.blocks(body, locator, styles)?;
+                    ctx.share = share;
+                    super::graphic::shrink(&mut inner, part);
                     if ctx.pseudocode {
                         if let Some(left) = spare {
                             algorithm::shift(&mut inner, em(left, styles));
@@ -405,7 +429,16 @@ pub fn block(
     } else if let Some(elem) = child.to_packed::<ScaleElem>() {
         out.extend(ctx.blocks(&elem.body, locator, styles)?);
     } else if let Some(elem) = child.to_packed::<RotateElem>() {
+        let from = out.len();
         turned(ctx, child, &elem.body, styles, locator, out)?;
+        // Upright names of columns and rows.
+        let angle = -elem.angle.get(styles).to_deg().round() as i32;
+        if let [Block::Par(text)] = &mut out[from..] {
+            let words = figure::words_inline(text);
+            if angle.abs() == 90 && (1..=6).contains(&words) {
+                *text = vec![ir::Inline::Turned(angle, std::mem::take(text))];
+            }
+        }
     } else if let Some(elem) = child.to_packed::<SkewElem>() {
         turned(ctx, child, &elem.body, styles, locator, out)?;
     } else if let Some(elem) = child.to_packed::<StackElem>() {
@@ -711,8 +744,6 @@ fn enumeration(
     styles: StyleChain,
     locator: &mut SplitLocator,
 ) -> SourceResult<ir::List> {
-    use comemo::Track;
-    use typst::foundations::Context;
     use typst::model::Numbering;
 
     let numbering = elem.numbering.get_ref(styles);
@@ -844,6 +875,8 @@ fn split(body: ir::Inlines) -> Vec<Result<ir::Inlines, Vec<Block>>> {
             | Inline::Emph(b)
             | Inline::SmallCaps(b)
             | Inline::Underline(b)
+            | Inline::Overline(b)
+            | Inline::Turned(_, b)
             | Inline::Strike(b)
             | Inline::Highlight(b)
             | Inline::Colored(_, b)
@@ -869,6 +902,8 @@ fn split(body: ir::Inlines) -> Vec<Result<ir::Inlines, Vec<Block>>> {
                     Inline::Emph(_) => Inline::Emph(b),
                     Inline::SmallCaps(_) => Inline::SmallCaps(b),
                     Inline::Underline(_) => Inline::Underline(b),
+                    Inline::Overline(_) => Inline::Overline(b),
+                    Inline::Turned(angle, _) => Inline::Turned(*angle, b),
                     Inline::Strike(_) => Inline::Strike(b),
                     Inline::Highlight(_) => Inline::Highlight(b),
                     Inline::Colored(color, _) => Inline::Colored(*color, b),

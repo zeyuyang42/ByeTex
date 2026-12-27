@@ -242,6 +242,7 @@ impl Writer<'_> {
                 if is_long_formula(out) && text.starts_with(|c: char| c == '(' || c.is_uppercase())
                 {
                     out.push_str("\\allowbreak ");
+                    self.stiff = true;
                 }
                 let mut text = self.text(text);
                 // The end of one piece and the start of the next can meet in
@@ -274,6 +275,17 @@ impl Writer<'_> {
             }
             Inline::SmallCaps(b) => self.wrap("textsc", b, before, out),
             Inline::Underline(b) => self.wrap("underline", b, before, out),
+            Inline::Overline(b) => {
+                let body = self.nested(b, before, out);
+                if !body.is_empty() {
+                    out.push_str(&format!("$\\overline{{\\mbox{{{body}}}}}$"));
+                }
+            }
+            Inline::Turned(angle, b) => {
+                self.need("graphicx");
+                let body = self.nested(b, before, out);
+                out.push_str(&format!("\\rotatebox{{{angle}}}{{{body}}}"));
+            }
             Inline::Strike(b) => {
                 // `ulem` is not in every TeX installation.
                 self.define(

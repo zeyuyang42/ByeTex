@@ -446,7 +446,7 @@ fn numbered_claims_keep_their_number_in_lncs() {
     has(
         &tex,
         &[
-            "\\newtheorem{claimenv}{Claim}",
+            "\\spnewtheorem{claimenv}{Claim}",
             "\\begin{claimenv}\nA is small.",
         ],
     );
@@ -459,4 +459,10 @@ fn no_joint_numbers_where_lncs_counts_lemmas_alone() {
     let tex = run("lncs", body).tex;
     has(&tex, &["\\begin{lemma}", "\\begin{claimenv}"]);
     assert!(!tex.contains("\\setcounter"), "{tex}");
+}
+
+#[test]
+fn a_line_over_text_stays() {
+    let out = run("ieee", "The mean #overline[AB] of both.");
+    has(&out.tex, &["$\\overline{\\mbox{AB}}$"]);
 }

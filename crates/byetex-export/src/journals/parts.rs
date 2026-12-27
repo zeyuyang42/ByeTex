@@ -130,6 +130,8 @@ fn words(body: &Inlines, out: &mut String) {
             | Inline::Emph(b)
             | Inline::SmallCaps(b)
             | Inline::Underline(b)
+            | Inline::Overline(b)
+            | Inline::Turned(_, b)
             | Inline::Quoted(b)
             | Inline::Colored(_, b)
             | Inline::Link { body: b, .. } => words(b, out),

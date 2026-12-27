@@ -1,9 +1,9 @@
 //! Text-level lowering.
 
 use typst::diag::SourceResult;
-use typst::foundations::{Content, Resolve, StyleChain, SymbolElem};
+use typst::foundations::{Content, Resolve, Smart, StyleChain, SymbolElem};
 use typst::introspection::{SplitLocator, TagElem};
-use typst::layout::{BoxElem, HElem, InlineElem, Spacing};
+use typst::layout::{BoxElem, HElem, InlineElem, Sizing, Spacing};
 use typst::math::EquationElem;
 use typst::model::{
     CiteElem, CiteGroup, DirectLinkElem, EmphElem, FigureElem, FootnoteBody, FootnoteElem,
@@ -162,6 +162,8 @@ pub fn words(body: &[Inline]) -> String {
             | Inline::Emph(b)
             | Inline::SmallCaps(b)
             | Inline::Underline(b)
+            | Inline::Overline(b)
+            | Inline::Turned(_, b)
             | Inline::Strike(b)
             | Inline::Sub(b)
             | Inline::Super(b)
@@ -291,7 +293,30 @@ pub fn element(
                 locator,
                 |ctx, locator| {
                     ctx.seen.frames += usize::from(framed);
-                    ctx.inlines(body, locator, styles)
+                    let part = match elem.width.get(styles) {
+                        Sizing::Rel(width) => super::graphic::part(ctx, Some(width), styles),
+                        _ => 1.0,
+                    };
+                    // A picture without a size fills the height of its box.
+                    let filled = match (body.to_packed::<ImageElem>(), elem.height.get(styles)) {
+                        (Some(image), Smart::Custom(height))
+                            if elem.width.get(styles) == Sizing::Auto
+                                && image.width.get(styles).is_auto()
+                                && image.height.get(styles) == Sizing::Auto =>
+                        {
+                            let mut image = image.clone();
+                            image.height.set(Sizing::Rel(height));
+                            Some(image.pack())
+                        }
+                        _ => None,
+                    };
+                    let share = ctx.share;
+                    ctx.share *= part;
+                    let mut inner =
+                        ctx.inlines(filled.as_ref().unwrap_or(body), locator, styles)?;
+                    ctx.share = share;
+                    super::graphic::shrink_inline(&mut inner, part);
+                    Ok(inner)
                 },
                 |body| super::figure::words_inline(body),
             )?;
@@ -316,7 +341,7 @@ pub fn element(
     } else if let Some(elem) = child.to_packed::<UnderlineElem>() {
         marked(ctx, &elem.body, styles, locator, out, Inline::Underline)?;
     } else if let Some(elem) = child.to_packed::<OverlineElem>() {
-        out.extend(ctx.inlines(&elem.body, locator, styles)?);
+        marked(ctx, &elem.body, styles, locator, out, Inline::Overline)?;
     } else if let Some(elem) = child.to_packed::<StrikeElem>() {
         marked(ctx, &elem.body, styles, locator, out, Inline::Strike)?;
     } else if let Some(elem) = child.to_packed::<HighlightElem>() {
@@ -543,6 +568,8 @@ pub fn last_char(out: &[Inline]) -> Option<char> {
         | Inline::Emph(b)
         | Inline::SmallCaps(b)
         | Inline::Underline(b)
+        | Inline::Overline(b)
+        | Inline::Turned(_, b)
         | Inline::Strike(b)
         | Inline::Sub(b)
         | Inline::Super(b)

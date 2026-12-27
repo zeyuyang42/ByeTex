@@ -21,6 +21,8 @@ pub(super) struct Fit {
     pub long: bool,
     /// How many pages it takes.
     pages: f64,
+    /// Per column: its width in points.
+    widths: Vec<f64>,
 }
 
 /// Commands from the text size down.
@@ -59,7 +61,7 @@ impl Writer<'_> {
                 let span = cell.x..cell.x + cell.colspan;
                 let (width, _) = measure::cell(&cell.body);
                 let have: f64 = natural[span.clone()].iter().sum();
-                if width > have && width < 40.0 {
+                if width > have && !is_prose(&cell.body) {
                     let more = (width - have) / cell.colspan as f64;
                     natural[span.clone()].iter_mut().for_each(|w| *w += more);
                     broken[span].iter_mut().for_each(|w| *w += more);
@@ -105,7 +107,7 @@ impl Writer<'_> {
                         false => Vec::new(),
                     };
                     if stiff + soft + gaps <= room && !blocks.iter().any(|b| *b) {
-                        return self.lengthen(fit, rows, pt);
+                        return self.lengthen(fit, rows, pt, natural, room);
                     }
                     if any_long {
                         let count = long.iter().filter(|l| **l).count() as f64;
@@ -114,7 +116,7 @@ impl Writer<'_> {
                         let fine = left >= count * 9.0 * pt && (left >= soft / 6.0 || last);
                         if fine {
                             fit.wraps = share_out(natural, &long, left / room, soft / pt);
-                            return self.lengthen(fit, rows, pt);
+                            return self.lengthen(fit, rows, pt, natural, room);
                         }
                     }
                 }
@@ -132,10 +134,14 @@ impl Writer<'_> {
         } else {
             fit.scaled = true;
         }
-        self.lengthen(fit, rows, 8.0)
+        self.lengthen(fit, rows, 8.0, &natural, room)
     }
 
-    fn lengthen(&self, mut fit: Fit, rows: f64, pt: f64) -> Fit {
+    fn lengthen(&self, mut fit: Fit, rows: f64, pt: f64, natural: &[f64], room: f64) -> Fit {
+        fit.widths = natural.iter().map(|w| w * pt).collect();
+        for (width, wrap) in fit.widths.iter_mut().zip(&fit.wraps) {
+            *width = wrap.map_or(*width, |share| share * room);
+        }
         fit.pages = rows * pt * 1.25 / 560.0;
         fit.long = fit.pages > 1.0;
         fit
@@ -355,11 +361,32 @@ impl Writer<'_> {
                 if cell.rowspan > 1 {
                     self.need("multirow");
                     let width = if wraps { "=" } else { "*" };
-                    body = format!("\\multirow{{{}}}{{{width}}}{{{body}}}", cell.rowspan);
+                    body = format!("\\multirow{{{}}}{{{width}}}{{{body}}}", cell.rowspan)
+                        .replace("\\rotatebox{", "\\rotatebox[origin=c]{");
                 }
                 let column = table.columns[x].align.unwrap_or(Align::Left);
                 let align = cell.align.unwrap_or(column);
                 let differs = align != column && !wraps && !body.is_empty();
+                let gap = if fit.tight { 8.0 } else { 12.0 };
+                let have = fit.widths.iter().skip(x).take(span);
+                let have = have.map(|w| w + gap).sum::<f64>() - gap;
+                if span > 1 && is_prose(&cell.body) && have > 40.0 {
+                    // Notes on the table take as many lines as they need.
+                    self.load("array");
+                    let set = match align {
+                        Align::Left => "\\raggedright",
+                        Align::Center => "\\centering",
+                        Align::Right => "\\raggedleft",
+                    };
+                    let body = self.cell(cell, true);
+                    cells.push(format!(
+                        "\\multicolumn{{{span}}}{{{}>{{{set}\\arraybackslash}}p{{{have:.0}pt}}{}}}{{{body}}}",
+                        first_bar(x, bar(0)),
+                        bar(x + span)
+                    ));
+                    x += span;
+                    continue;
+                }
                 if span > 1 || differs {
                     let spec =
                         format!("{}{}{}", first_bar(x, bar(0)), letter(align), bar(x + span));
@@ -459,6 +486,15 @@ impl Writer<'_> {
         self.need("makecell");
         let align = letter(align.unwrap_or(Align::Left));
         format!("\\makecell[{align}]{{{}}}", lines.join(" \\\\ "))
+    }
+}
+
+/// Whether a merged cell holds sentences and not the name of its columns.
+fn is_prose(body: &[Block]) -> bool {
+    match body {
+        [Block::Align(_, inner)] => is_prose(inner),
+        [Block::Par(text)] => measure::cell(body).0 > 22.0 && words(text).len() > 7,
+        _ => false,
     }
 }
 

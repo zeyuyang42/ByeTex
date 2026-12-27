@@ -107,6 +107,9 @@ impl Writer<'_> {
             "oup-authoring-template" => (235.0, 488.0, 9),
             "spie" => (487.0, 487.0, 10),
             "tufte-handout" => (312.0, 312.0, 10),
+            "quantumarticle" if two => (231.0, 483.0, 11),
+            "philosophersimprint" => (297.0, 648.0, 10),
+            "itaxpf" => (469.0, 469.0, 12),
             "ltugboat" => (225.0, 468.0, 10),
             "aiaa-tc" => (469.0, 469.0, 10),
             "article" if has("11pt") && !two => (469.0, 469.0, 11),
@@ -213,7 +216,7 @@ impl Writer<'_> {
     pub(super) fn lettering(&self) -> Lettering {
         match self.journal.class {
             "acmart" => Lettering::Subcaption,
-            "jmlr" | "nature" => Lettering::Own,
+            "jmlr" | "nature" | "tufte-handout" => Lettering::Own,
             // Without its captions the package leaves the class's alone.
             _ => Lettering::Subfig,
         }

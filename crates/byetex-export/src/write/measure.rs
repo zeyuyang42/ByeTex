@@ -110,6 +110,7 @@ fn inline_width(inline: &Inline) -> f64 {
         Inline::Emph(b)
         | Inline::SmallCaps(b)
         | Inline::Underline(b)
+        | Inline::Overline(b)
         | Inline::Strike(b)
         | Inline::Colored(_, b)
         | Inline::Highlight(b)
@@ -121,6 +122,7 @@ fn inline_width(inline: &Inline) -> f64 {
         Inline::Ref(r) => inlines(&r.supplement) + 1.2,
         Inline::Cite(c) => 1.6 * c.items.len() as f64,
         Inline::NoBreakSpace => 0.3,
+        Inline::Turned(..) => 1.1,
         Inline::Footnote { .. } | Inline::FootnoteRef(_) => 0.4,
         // A picture knows its size better than we do.
         Inline::Held(_) => 0.0,
