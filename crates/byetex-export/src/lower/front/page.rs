@@ -183,6 +183,8 @@ impl Lines {
             }
         }
         let (size, bold) = look(&plain(&body), runs);
+        // `*A Title*` is bold without a style of its own.
+        let bold = bold || text::is_bold(&body);
         let line = Line {
             body,
             size,
@@ -351,6 +353,21 @@ pub struct Known {
     pub heading_title: bool,
     /// A template call gave the title, so it names a subtitle too.
     pub template: bool,
+    /// Size of the text that the first section begins with, if it is known.
+    pub text_size: Option<f64>,
+}
+
+/// The size most of these were set in.
+pub fn usual_size(runs: &[Run]) -> Option<f64> {
+    let mut sizes: Vec<(f64, usize)> = Vec::new();
+    for run in runs {
+        let weight = run.text.len();
+        match sizes.iter_mut().find(|(s, _)| (*s - run.size).abs() < 0.05) {
+            Some((_, w)) => *w += weight,
+            None => sizes.push((run.size, weight)),
+        }
+    }
+    sizes.into_iter().max_by_key(|(_, w)| *w).map(|(s, _)| s)
 }
 
 /// Reads the page into `front`; marks the items that it used. Returns where
@@ -948,7 +965,13 @@ fn find_title(
         .map(|l| l.size)
         .fold(0.0, f64::max);
     let small = sizes.iter().map(|(s, _)| *s).fold(f64::MAX, f64::min);
-    let at = if largest > base * 1.08 || largest > small * 1.3 {
+    // Alone above the first section, the title is all there is to measure.
+    let alone = known.text_size.is_some_and(|s| largest >= s * 1.3)
+        && items[..end].iter().filter_map(candidate).count() <= 5
+        && items.iter().find_map(candidate).is_some_and(|l| {
+            (l.size - largest).abs() < 0.05 && tokens(&plain(&l.body)).len() <= 25
+        });
+    let at = if largest > base * 1.08 || largest > small * 1.3 || alone {
         items[..end]
             .iter()
             .position(|i| candidate(i).is_some_and(|l| (l.size - largest).abs() < 0.05))

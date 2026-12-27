@@ -282,9 +282,9 @@ pub fn unstyled(body: Inlines) -> Inlines {
     body
 }
 
-/// Takes bold off a line that has no other text.
-pub fn unbold(body: Inlines) -> Inlines {
-    let all = body.iter().any(|i| matches!(i, Inline::Strong(_)))
+/// Whether a line has bold text only.
+pub fn is_bold(body: &[Inline]) -> bool {
+    body.iter().any(|i| matches!(i, Inline::Strong(_)))
         && body.iter().all(|i| match i {
             Inline::Strong(_)
             | Inline::Math(_)
@@ -293,8 +293,12 @@ pub fn unbold(body: Inlines) -> Inlines {
             | Inline::Anchor(_) => true,
             Inline::Text(t) => t.trim().is_empty(),
             _ => false,
-        });
-    if !all {
+        })
+}
+
+/// Takes bold off a line that has no other text.
+pub fn unbold(body: Inlines) -> Inlines {
+    if !is_bold(&body) {
         return body;
     }
     let mut out = Inlines::new();

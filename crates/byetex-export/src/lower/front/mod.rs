@@ -168,6 +168,7 @@ pub fn resolve(
         closed: end < body.len(),
         heading_title: lone,
         template: by_template,
+        text_size: page::usual_size(&runs),
     };
     // With a complete template call the author's text holds no title page.
     let whole = by_template && !front.abstract_.is_empty();
@@ -189,6 +190,9 @@ pub fn resolve(
     front.anonymous |= front.authors.iter().any(|a| shown::says_anonymous(&a.name));
     if let Some(warning) = hidden.warning(front.anonymous) {
         ctx.warn(warning);
+    }
+    if titled && !by_template && front.authors.is_empty() {
+        ctx.warn("The title page names no authors; please add them.");
     }
     if let (true, Some(about)) = (front.abstract_.is_empty(), &info.description) {
         // A full abstract, not a line for search engines or a copy of the text.

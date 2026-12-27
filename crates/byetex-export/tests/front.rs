@@ -852,3 +852,27 @@ fn a_second_language_by_hand() {
         }
     }
 }
+
+#[test]
+fn a_title_alone() {
+    for title in [
+        "#align(center, text(18pt)[*Highlights in a Paper*])\n",
+        "#text(18pt)[Highlights in a Paper]\n\n",
+    ] {
+        let p = one(&format!(
+            "{title}= One\nSome text of the paper that is long enough.\n\n= Two\nMore."
+        ));
+        assert_eq!(words(&p.front.title), "Highlights in a Paper");
+        assert!(said(&p.body).starts_with("One\n"), "{}", said(&p.body));
+        assert!(
+            p.warnings.iter().any(|w| w.contains("no authors")),
+            "{:?}",
+            p.warnings
+        );
+    }
+    // Not much larger than the text, it may be anything.
+    let p =
+        one("#text(12pt)[Some words here]\n\n= One\nSome text of the paper that is long enough.");
+    assert!(p.front.title.is_empty());
+    assert!(said(&p.body).starts_with("Some words here\n"));
+}
