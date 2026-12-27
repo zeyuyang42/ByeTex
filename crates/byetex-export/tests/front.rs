@@ -2055,3 +2055,32 @@ fn availability_is_part_of_the_abstract() {
     assert!(!text.contains('@'), "{text}");
     assert_eq!(p.front.authors[0].email.as_deref(), Some("ann.bee@x.org"));
 }
+
+#[test]
+fn codes_go_where_the_class_wants_them() {
+    let p = one("#align(center)[#text(17pt)[*Prices of slow snails*]\n\nAnn Bee\n\n#text(9pt)[North College, 0371 Oslo, Norway]]\n\n*Abstract.* Snails are slow, and in wet gardens they are slower.\n\n*Keywords:* snails, gardens\n\n*JEL codes:* C72, D44\n\nMathematics Subject Classification (2020): 91A05\n\n*UDC:* 519.83\n\n= Introduction\nSnails have a house.");
+    let tex = |id: &str| byetex_export::write::write(&p, find(id).unwrap());
+    let elsevier = tex("elsevier");
+    assert!(elsevier
+        .tex
+        .contains("\\JEL C72 \\sep D44\n\\MSC[2020] 91A05\n\\end{keyword}"));
+    assert!(elsevier
+        .tex
+        .contains("% From the original title page: UDC: 519.83"));
+    let ams = tex("ams").tex;
+    assert!(ams.contains("\\subjclass[2020]{91A05}"), "{ams}");
+    let ieee = tex("ieee");
+    let title = ieee.tex.split("\\maketitle").nth(1).unwrap();
+    assert!(
+        !title.contains("519.83") && !title.contains("C72"),
+        "{title}"
+    );
+    assert!(ieee.warnings.iter().any(|w| w.contains("JEL codes: C72")));
+    assert!(!ieee.warnings.iter().any(|w| w.contains("..")));
+    assert!(tex("arxiv")
+        .tex
+        .contains("\\noindent \\textbf{UDC:} 519.83"));
+    assert!(tex("acm-sigconf")
+        .tex
+        .contains("\\city{Oslo}\n  \\postcode{0371}"));
+}

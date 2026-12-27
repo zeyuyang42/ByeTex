@@ -206,18 +206,7 @@ fn ams_end(w: &mut Writer) -> (String, String) {
     for note in notes {
         out.push_str(&format!("\\thanks{{{note}}}\n"));
     }
-    let heads = [
-        "msc",
-        "msc codes",
-        "msc 2020",
-        "msc2020",
-        "mathematics subject classification",
-        "mathematics subject classifications",
-        "mathematics subject classification (2020)",
-        "ams subject classification",
-        "ams subject classifications",
-    ];
-    let (codes, rest) = parts::codes(w, &heads);
+    let (codes, rest) = parts::codes(w, parts::MSC);
     out.push_str(&match codes {
         Some(codes) => format!("\\subjclass[2020]{{{codes}}}\n"),
         None => "% \\subjclass[2020]{} % TODO: AMS subject codes, https://msc2020.org\n".into(),

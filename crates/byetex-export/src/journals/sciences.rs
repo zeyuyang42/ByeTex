@@ -173,7 +173,8 @@ fn aas(w: &mut Writer) -> String {
     let title = parts::title(w);
     // Text after the title would land above it.
     let mut notes = parts::notes(w);
-    notes.extend(front.unplaced.iter().map(|t| w.inlines(t)));
+    let lines = parts::without_codes(w, front.unplaced.clone());
+    notes.extend(lines.iter().map(|t| w.inlines(t)));
     let funding: String = notes.iter().map(|t| format!("\\footnote{{{t}}}")).collect();
     out.push_str(&format!("\\title{{{title}{funding}}}\n\n"));
     for author in &front.authors {

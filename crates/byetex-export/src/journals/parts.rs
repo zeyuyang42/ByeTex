@@ -797,8 +797,121 @@ pub fn spelled_notes(w: &mut Writer, mut notes: Vec<String>, say: Say) -> String
 
 /// Title-page text without a role, as paragraphs.
 pub fn unplaced(w: &mut Writer) -> String {
-    let paper = w.paper;
-    spelled(w, &paper.front.unplaced)
+    let lines = w.paper.front.unplaced.clone();
+    let lines = without_codes(w, lines);
+    spelled(w, &lines)
+}
+
+/// Codes such as `JEL: C72` where the class has no command for them. In a
+/// preprint they stand below the keywords; no other of our journals prints
+/// them, and [`old_text`] keeps them as a comment.
+pub fn without_codes(w: &Writer, mut lines: Vec<Inlines>) -> Vec<Inlines> {
+    if !w.journal.id.starts_with("arxiv") {
+        lines.retain(|line| !words::is_codes(&text_of(line)));
+    }
+    lines
+}
+
+/// Whether the new title page has all codes of `MSC 2020: 91A05, 91B26`.
+fn has_codes(printed: &str, line: &str) -> bool {
+    let word = |w: &&str| w.chars().filter(|c| c.is_alphanumeric()).count() > 1;
+    let (_, line) = without_year(line);
+    let all = line.split(|c: char| c.is_whitespace() || ",;:()".contains(c));
+    let all: Vec<&str> = all.filter(word).collect();
+    let coded: Vec<&str> = all
+        .iter()
+        .copied()
+        .filter(|w| w.contains(|c: char| c.is_ascii_digit()))
+        .collect();
+    let wanted = if coded.is_empty() { all } else { coded };
+    wanted.iter().all(|w| printed.contains(*w))
+}
+
+/// `MSC 2020: 91A05` and `AMS (2010) subject classification 91A05` without
+/// the year, and the year.
+fn without_year(line: &str) -> (Option<String>, String) {
+    let mut year = None;
+    let mut out: Vec<String> = Vec::new();
+    for (at, word) in line.split_whitespace().enumerate() {
+        let bare = word.trim_matches(|c: char| !c.is_alphanumeric());
+        let number = bare.trim_start_matches(char::is_alphabetic);
+        let is_year = number.len() == 4
+            && number.bytes().all(|b| b.is_ascii_digit())
+            && (number.starts_with("19") || number.starts_with("20"));
+        if at < 6 && year.is_none() && is_year {
+            year = Some(number.to_string());
+            let left = word.replace(number, "").replace("()", "");
+            match out.last_mut() {
+                Some(last) if !left.contains(char::is_alphanumeric) => last.push_str(&left),
+                _ if !left.is_empty() => out.push(left),
+                _ => {}
+            }
+            continue;
+        }
+        out.push(word.to_string());
+    }
+    (year, out.join(" "))
+}
+
+/// Elsevier's commands for codes among the keywords, and the other lines.
+/// `braced` is how the newer class wants them.
+pub fn elsevier_codes(w: &mut Writer, lines: Vec<Inlines>, braced: bool) -> (String, Vec<Inlines>) {
+    const KINDS: &[(&str, &[&str])] = &[("JEL", JEL), ("MSC", MSC), ("PACS", PACS)];
+    let mut out = String::new();
+    let mut rest = Vec::new();
+    for line in lines {
+        let (year, text) = without_year(&text_of(&line));
+        let found = KINDS
+            .iter()
+            .find_map(|(kind, heads)| Some((kind, behind_head(&text, heads)?)));
+        let Some((kind, codes)) = found else {
+            rest.push(line);
+            continue;
+        };
+        let codes: Vec<String> = codes.split([',', ';']).map(|c| w.text(c.trim())).collect();
+        let codes = codes.join(if braced { ", " } else { " \\sep " });
+        let year = year.filter(|_| *kind == "MSC");
+        let year = year.map_or(String::new(), |y| format!("[{y}]"));
+        out.push_str(&match braced {
+            true => format!("\\{kind}{year}{{{codes}}}\n"),
+            false => format!("\\{kind}{year} {codes}\n"),
+        });
+    }
+    (out, without_codes(w, rest))
+}
+
+pub const JEL: &[&str] = &[
+    "jel classification codes",
+    "jel classifications",
+    "jel classification",
+    "jel codes",
+    "jel code",
+    "jel",
+];
+pub const PACS: &[&str] = &["pacs numbers", "pacs number", "pacs codes", "pacs"];
+pub const MSC: &[&str] = &[
+    "msc codes",
+    "msc",
+    "mathematics subject classifications",
+    "mathematics subject classification",
+    "ams subject classifications",
+    "ams subject classification",
+    "ams classification",
+    "subject classification",
+];
+
+/// What stands behind one of these words, if that is how the line starts.
+fn behind_head(text: &str, heads: &[&str]) -> Option<String> {
+    let bare = text.trim_start_matches(|c: char| !c.is_alphabetic());
+    let lower = bare.to_ascii_lowercase();
+    let after = |h: &&&str| {
+        let rest = lower.strip_prefix(**h);
+        rest.is_some_and(|r| !r.starts_with(char::is_alphabetic))
+    };
+    let head = heads.iter().filter(after).map(|h| h.len()).max()?;
+    let codes = bare.get(head..)?;
+    let codes = codes.trim_matches([' ', ':', '.', ',', '—', '–', '-', '(', ')']);
+    (!codes.is_empty()).then(|| codes.to_string())
 }
 
 /// Codes that a class has a command for, such as `MSC codes: 11A05`, and the
@@ -808,24 +921,14 @@ pub fn codes(w: &mut Writer, heads: &[&str]) -> (Option<String>, String) {
     let mut found = None;
     let mut rest = Vec::new();
     for line in &paper.front.unplaced {
-        let text = text_of(line);
         // `2020 Mathematics Subject Classification. 11A05`
-        let bare = text.trim_start_matches(|c: char| c.is_ascii_digit() || c == ' ');
-        let lower = bare.to_ascii_lowercase();
-        let after = |h: &&&str| {
-            let rest = lower.strip_prefix(**h);
-            rest.is_some_and(|r| !r.starts_with(char::is_alphabetic))
-        };
-        let head = heads.iter().filter(after).map(|h| h.len()).max();
-        let code = head.and_then(|len| bare.get(len..));
-        let code = code.map(|c| c.trim_matches([' ', ':', '.', '—', '–', '-']));
-        match code {
-            Some(code) if found.is_none() && !code.is_empty() => {
-                found = Some(w.text(code));
-            }
+        let text = without_year(&text_of(line)).1;
+        match behind_head(&text, heads) {
+            Some(code) if found.is_none() => found = Some(w.text(&code)),
             _ => rest.push(line.clone()),
         }
     }
+    let rest = without_codes(w, rest);
     (found, spelled(w, &rest))
 }
 
@@ -948,6 +1051,8 @@ pub fn old_text(w: &mut Writer, printed: &str) -> String {
             lines.push(format!("{}, ORCID {orcid}", author.name));
         }
     }
+    let codes = front.unplaced.iter().map(|l| text_of(l));
+    lines.extend(codes.filter(|l| words::is_codes(l) && !has_codes(printed, l)));
     let date = date(w);
     if !date.trim().is_empty() && !printed.contains(&date) {
         lines.push(text_of(&front.date));
@@ -974,7 +1079,7 @@ pub fn old_text(w: &mut Writer, printed: &str) -> String {
         "Not printed, because {} has no place for it on the title page, but kept as a comment \
          at the top of the .tex: {}.",
         w.journal.name,
-        lines.join("; ")
+        lines.join("; ").trim_end_matches('.')
     ));
     lines
         .iter()

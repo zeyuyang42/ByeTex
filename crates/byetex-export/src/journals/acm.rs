@@ -202,6 +202,7 @@ fn front(w: &mut Writer) -> String {
     }
     out.push_str(&parts::keywords_command(w, ", "));
     out.push_str("\\maketitle\n\n");
+    let rest = parts::without_codes(w, rest);
     out.push_str(&parts::spelled(w, &rest));
     out
 }
@@ -389,6 +390,31 @@ fn without_notes(line: Inlines) -> (Inlines, Vec<Vec<crate::ir::Block>>) {
     (out, notes)
 }
 
+/// A town and the postal code before or behind it.
+fn split_postcode(town: &str) -> Option<(&str, String)> {
+    let code = |w: &&str| {
+        w.contains(|c: char| c.is_ascii_digit())
+            && (w.chars()).all(|c| c.is_ascii_digit() || c.is_ascii_uppercase() || c == '-')
+    };
+    let words: Vec<&str> = town.split(' ').collect();
+    let before = words.iter().take_while(|w| code(w)).count();
+    let behind = words.iter().rev().take_while(|w| code(w)).count();
+    let (name, found) = match (before, behind) {
+        (1..=2, 0) => {
+            let found = words[..before].join(" ");
+            (town.get(found.len() + 1..)?, found)
+        }
+        (0, 1..=2) => {
+            let found = words[words.len() - behind..].join(" ");
+            (town.get(..town.len() - found.len() - 1)?, found)
+        }
+        _ => return None,
+    };
+    let digits = found.chars().filter(char::is_ascii_digit).count();
+    let bare = !name.contains(|c: char| c.is_ascii_digit()) && !name.trim().is_empty();
+    (bare && digits >= 2 && found.len() >= 4).then_some((name, found))
+}
+
 fn affiliation(w: &mut Writer, a: &crate::ir::Affiliation) -> String {
     let mut out = String::new();
     let mut institution = a.institution.as_str();
@@ -423,6 +449,15 @@ fn affiliation(w: &mut Writer, a: &crate::ir::Affiliation) -> String {
             None => street.to_string(),
         });
     }
+    // `0371 Oslo`, `Cambridge CB2 1TN`, `MA 02139`
+    let mut postcode = a.postcode.clone();
+    let mut region = a.region.as_deref();
+    for slot in [&mut city, &mut region] {
+        if let (None, Some((name, code))) = (&postcode, slot.and_then(split_postcode)) {
+            postcode = Some(code);
+            *slot = Some(name);
+        }
+    }
     let mut field = |w: &mut Writer, name: &str, value: Option<&str>| {
         if let Some(value) = value.filter(|v| !v.is_empty()) {
             if name.is_empty() {
@@ -439,8 +474,8 @@ fn affiliation(w: &mut Writer, a: &crate::ir::Affiliation) -> String {
     // The class has given up `\streetaddress`.
     field(w, "", address.as_deref());
     field(w, "city", city);
-    field(w, "state", a.region.as_deref());
-    field(w, "postcode", a.postcode.as_deref());
+    field(w, "state", region);
+    field(w, "postcode", postcode.as_deref());
     match country {
         Some(country) => {
             field(w, "country", Some(country));

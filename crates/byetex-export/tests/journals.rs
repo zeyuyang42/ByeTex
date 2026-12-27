@@ -100,6 +100,10 @@ fn every_journal_prints_everything_the_title_page_has() {
         if !tex.contains("0000-0002-1825-0097") {
             lost.push(format!("{}: the ORCID", journal.id));
         }
+        // Codes only where a class has a command for them.
+        if !tex.contains("11A05") {
+            lost.push(format!("{}: the codes", journal.id));
+        }
         let printed = |l: &&str| !l.trim_start().starts_with('%');
         let tex: Vec<&str> = tex.lines().filter(printed).collect();
         let tex = tex.join("\n");
@@ -114,7 +118,6 @@ fn every_journal_prints_everything_the_title_page_has() {
             "notes",
             "eneath the title",
             "Paid by the Crown",
-            "11A05",
             "Draft of a memoir",
             "Now at home.",
             "On leave.",
@@ -388,7 +391,11 @@ fn codes_go_into_their_command() {
         &print("ams", &paper),
         &["\\subjclass[2020]{11A05}", "\\noindent Draft of a memoir"],
     );
-    has(&print("ieee", &paper), &["\\noindent MSC codes: 11A05"]);
+    has(
+        &print("ieee", &paper),
+        &["% From the original title page: MSC codes: 11A05"],
+    );
+    has(&print("arxiv", &paper), &["\\noindent MSC codes: 11A05"]);
 }
 
 #[test]

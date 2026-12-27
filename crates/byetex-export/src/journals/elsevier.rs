@@ -202,10 +202,24 @@ fn elsarticle(w: &mut Writer) -> String {
     out.push_str(&parts::abstract_env(w));
     let (highlights, rest) = parts::elsevier_highlights(w);
     out.push_str(&highlights);
-    out.push_str(&parts::keywords_env(w, "keyword", " \\sep "));
+    let (codes, rest) = parts::elsevier_codes(w, rest, false);
+    let keywords = parts::keywords_env(w, "keyword", " \\sep ");
+    out.push_str(&with_codes(keywords, "keyword", &codes));
     out.push_str("\\end{frontmatter}\n\\suppressfloats[t] % no figure above the title\n\n");
     out.push_str(&parts::spelled(w, &rest));
     out
+}
+
+/// `\MSC` and the like stand at the end of the keywords.
+fn with_codes(keywords: String, env: &str, codes: &str) -> String {
+    if codes.is_empty() {
+        return keywords;
+    }
+    let end = format!("\\end{{{env}}}");
+    match keywords.is_empty() {
+        true => format!("\\begin{{{env}}}\n{codes}{end}\n\n"),
+        false => keywords.replacen(&end, &format!("{codes}{end}"), 1),
+    }
 }
 
 fn cas(w: &mut Writer) -> String {
@@ -299,7 +313,8 @@ fn cas(w: &mut Writer) -> String {
         let begin = "\\begin{keywords}";
         keywords = keywords.replacen(begin, &format!("{begin}[{word}]"), 1);
     }
-    out.push_str(&keywords);
+    let (codes, rest) = parts::elsevier_codes(w, rest, true);
+    out.push_str(&with_codes(keywords, "keywords", &codes));
     out.push_str("\\maketitle\n\n");
     out.push_str(&parts::spelled(w, &rest));
     out

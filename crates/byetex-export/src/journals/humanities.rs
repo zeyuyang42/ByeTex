@@ -239,8 +239,7 @@ fn econ(w: &mut Writer) -> String {
     let date = if date.is_empty() { "~" } else { &date };
     out.push_str(&format!("\\date{{{date}}}\n"));
     out.push_str(&parts::keywords_command(w, ", "));
-    let heads = ["jel", "jel codes", "jel classification", "jel code"];
-    let (codes, rest) = parts::codes(w, &heads);
+    let (codes, rest) = parts::codes(w, parts::JEL);
     if let Some(codes) = codes {
         out.push_str(&format!("\\jelclass{{{codes}}}\n"));
     }
