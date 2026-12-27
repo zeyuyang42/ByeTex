@@ -948,7 +948,7 @@ fn hue(c: Color) -> &'static str {
 
 fn word_is_appendix(word: &str) -> bool {
     let word = word.to_lowercase();
-    ["appendix", "app.", "section", "anhang", "annexe", ""]
+    ["appendix", "app.", "section", "anhang", "annexe", "§", ""]
         .iter()
         .any(|w| word.trim_end_matches('~') == *w)
 }

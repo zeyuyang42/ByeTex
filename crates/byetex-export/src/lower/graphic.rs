@@ -201,6 +201,7 @@ pub fn image(
             };
             let path = format!("figures/{}.{extension}", stem.replace('.', "-"));
             let index = add_asset(ctx, &path, data, None);
+            ctx.assets[index].ratio = aspect.map(|a| 1.0 / a.max(1e-6));
             ctx.drawn.insert(key, index);
             index
         }
@@ -266,6 +267,7 @@ fn draw_as(
         return Ok(None);
     };
     let width = frame.width().to_pt();
+    let height = frame.height().to_pt();
     let key = hash128(&frame);
     let asset = match ctx.drawn.get(&key) {
         Some(&index) => index,
@@ -285,6 +287,7 @@ fn draw_as(
                 None => "figures/drawing.pdf".to_string(),
             };
             let index = add_asset(ctx, &path, data, Some(width));
+            ctx.assets[index].ratio = Some(height / width.max(1e-6));
             ctx.drawn.insert(key, index);
             index
         }
@@ -494,6 +497,7 @@ fn add_asset(ctx: &mut Ctx, path: &str, data: Vec<u8>, width_pt: Option<f64>) ->
         path: name,
         data,
         width_pt,
+        ratio: None,
     });
     ctx.assets.len() - 1
 }

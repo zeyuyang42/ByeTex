@@ -3,8 +3,8 @@
 use super::class::{is_taken, Lettering};
 use super::Writer;
 use crate::ir::{
-    Algorithm, AlgorithmLine, Block, Figure, FigureKind, Graphic, Grid, Inline, Inlines, Loop,
-    Panel, Placement, Size, Step,
+    Algorithm, AlgorithmLine, Block, Figure, FigureKind, Graphic, Grid, Inline, Inlines, Letters,
+    Loop, Panel, Placement, Size, Step,
 };
 
 impl Writer<'_> {
@@ -74,21 +74,26 @@ impl Writer<'_> {
         }
 
         let line = std::mem::replace(&mut self.wide, wide);
-        let mut body = String::new();
-        if !figure.panels.is_empty() {
-            let panels = if !wide && self.squeezed(figure) {
-                // One above the other they keep their size.
-                let mut panels = figure.panels.clone();
-                panels.iter_mut().for_each(|p| p.width = 1.0);
-                self.panels(&panels, 1, &env)
-            } else {
-                self.panels(&figure.panels, figure.panel_columns, &env)
-            };
+        let mut body = self.letters(figure);
+        let (mut panels, mut columns) = (figure.panels.clone(), figure.panel_columns);
+        if !wide && self.squeezed(figure) {
+            // One above the other they keep their size.
+            panels.iter_mut().for_each(|p| p.width = 1.0);
+            columns = 1;
+        }
+        self.shrink = self.shrinks(figure, &panels, columns);
+        if !panels.is_empty() {
+            let panels = self.panels(&panels, columns, &env);
             body.push_str(&panels);
         }
         let mut fits = fits.into_iter();
-        for block in &figure.body {
+        for (i, block) in figure.body.iter().enumerate() {
+            let after = i.checked_sub(1).map(|i| &figure.body[i]);
             let part = match block {
+                // Small ones would share a line.
+                Block::Graphic(g) if matches!(after, Some(Block::Graphic(_))) => {
+                    format!("\\par\\smallskip\n{}\n", self.graphic(g))
+                }
                 Block::Graphic(g) => self.graphic(g) + "\n",
                 Block::Table(t) => {
                     let mut fit = fits.next().unwrap_or_default();
@@ -121,6 +126,7 @@ impl Writer<'_> {
             body.push_str(&part);
         }
         self.wide = line;
+        self.shrink = 1.0;
         self.in_float = false;
 
         let alt = alt_text(figure);
@@ -263,7 +269,7 @@ impl Writer<'_> {
         self.free_captions();
         let word = self.text(word);
         self.define(&format!(
-            "\\DeclareFloatingEnvironment[name={word},placement=htbp]{{{name}}}"
+            "\\DeclareFloatingEnvironment[name={word},placement=htbp,within=none]{{{name}}}"
         ));
         name
     }
@@ -368,27 +374,78 @@ impl Writer<'_> {
             })
     }
 
+    fn room(&self) -> f64 {
+        if self.wide {
+            self.text_width()
+        } else {
+            self.line_width()
+        }
+    }
+
+    /// The share of the line that a picture takes, in a panel or alone.
+    fn part(&self, graphic: &Graphic, panel: Option<f64>) -> f64 {
+        let share = panel.unwrap_or(1.0);
+        let (line, theirs) = (self.room(), self.paper.column_width);
+        match graphic.width {
+            None => share,
+            Some(Size::Points(pt)) => (pt / line).min(share),
+            // Inside a cell the share is of that cell.
+            Some(Size::Relative(f)) if panel.is_some() || theirs <= 0.0 => f.min(1.0) * share,
+            // The same size on paper, as far as the column allows.
+            Some(Size::Relative(f)) => (f * theirs / line).clamp(f.min(1.0) * 0.8, 1.0),
+        }
+    }
+
+    /// By how much the pictures have to give way for a page to hold the figure.
+    fn shrinks(&self, figure: &Figure, panels: &[Panel], columns: usize) -> f64 {
+        let line = self.room();
+        let small = self.page().sizes[2];
+        let text = |body: &Inlines, share: f64| {
+            (super::measure::inlines(body) * small / (line * share)).ceil() * 1.25 * small
+        };
+        let height = |g: &Graphic, panel: Option<f64>| {
+            let ratio = self.paper.assets.get(g.asset).and_then(|a| a.ratio);
+            self.part(g, panel) * line * ratio.unwrap_or(0.0)
+        };
+        let mut pictures = 0.0;
+        let mut words = 24.0 + figure.caption.as_ref().map_or(0.0, |c| text(c, 1.0));
+        for block in &figure.body {
+            match block {
+                Block::Graphic(g) => pictures += height(g, None),
+                Block::Par(p) => words += text(p, 1.0),
+                _ => {}
+            }
+        }
+        for row in panels.chunks(columns.max(1)) {
+            let (mut tallest, mut below) = (0.0, 0.0);
+            for panel in row {
+                let share = panel.width.clamp(0.05, 1.0);
+                let all = panel.body.iter().map(|b| match b {
+                    Block::Graphic(g) => height(g, Some(share)),
+                    _ => 0.0,
+                });
+                tallest = f64::max(tallest, all.sum());
+                let caption = panel.caption.as_ref().map_or(0.0, |c| text(c, share));
+                below = f64::max(below, caption);
+            }
+            pictures += tallest;
+            words += below + 14.0;
+        }
+        let page = self.text_height();
+        if pictures + words <= page {
+            return 1.0;
+        }
+        ((page - words) / pictures).clamp(0.3, 1.0)
+    }
+
     pub(super) fn graphic(&mut self, graphic: &Graphic) -> String {
         let Some(asset) = self.paper.assets.get(graphic.asset) else {
             return String::new();
         };
         let path = asset.path.clone();
         self.used_assets.insert(graphic.asset);
-        let share = self.panel.unwrap_or(1.0);
-        let line = if self.wide {
-            self.text_width()
-        } else {
-            self.line_width()
-        };
-        let theirs = self.paper.column_width;
-        let part = match graphic.width {
-            None => share,
-            Some(Size::Points(pt)) => (pt / line).min(share),
-            // Inside a cell the share is of that cell.
-            Some(Size::Relative(f)) if self.panel.is_some() || theirs <= 0.0 => f.min(1.0) * share,
-            // The same size on paper, as far as the column allows.
-            Some(Size::Relative(f)) => (f * theirs / line).clamp(f.min(1.0) * 0.8, 1.0),
-        };
+        let line = self.room();
+        let part = self.part(graphic, self.panel) * self.shrink;
         if self.in_table || self.in_list > 0 {
             if let Some(Size::Points(pt)) = graphic.width {
                 if pt < line {
@@ -405,6 +462,31 @@ impl Writer<'_> {
             format!("{}\\linewidth", text.trim_end_matches('0'))
         };
         format!("\\includegraphics[width={width}]{{{path}}}")
+    }
+
+    /// The author's alphabet for the panels, when it is not the usual one.
+    fn letters(&self, figure: &Figure) -> String {
+        let captioned = figure.panels.iter().filter(|p| p.caption.is_some());
+        let part = match (self.lettering(), &figure.kind) {
+            (Lettering::Own, FigureKind::Table) => "tablepart",
+            (Lettering::Own, _) => "figurepart",
+            (_, FigureKind::Table) => "subtable",
+            _ => "subfigure",
+        };
+        let letter = match figure.letters {
+            Letters::Upper => format!("\\Alph{{{part}}}"),
+            Letters::Roman => format!("\\roman{{{part}}}"),
+            Letters::Cyrillic => {
+                let letters = (0..captioned.count()).filter_map(|i| Letters::Cyrillic.get(i));
+                let letters: String = letters.map(|c| format!("\\or {c}")).collect();
+                format!("\\ifcase\\value{{{part}}}{letters}\\fi")
+            }
+            Letters::Lower => return String::new(),
+        };
+        match self.lettering() {
+            Lettering::Own => format!("\\renewcommand{{\\{part}letter}}{{{letter}}}\n"),
+            _ => format!("\\renewcommand{{\\the{part}}}{{{letter}}}\n"),
+        }
     }
 
     /// Panels with letters, or plain pictures side by side.
@@ -446,7 +528,11 @@ impl Writer<'_> {
             }
             if i > 0 {
                 if used + width > 1.0 {
-                    out.push_str("\\\\[1ex]\n");
+                    // nature leaves pictures out, so there may be no line.
+                    out.push_str(match self.journal.class {
+                        "nature" => "\\par\\smallskip\n",
+                        _ => "\\\\[1ex]\n",
+                    });
                     used = 0.0;
                 } else {
                     out.push_str("\\hfill\n");
@@ -602,7 +688,7 @@ impl Writer<'_> {
         self.need("newfloat");
         self.free_captions();
         self.define(&format!(
-            "\\DeclareFloatingEnvironment[name=Algorithm,placement=htbp]{{{name}}}"
+            "\\DeclareFloatingEnvironment[name=Algorithm,placement=htbp,within=none]{{{name}}}"
         ));
         (name, true)
     }
@@ -831,10 +917,11 @@ fn algorithms<'a>(blocks: &'a [Block], out: &mut Vec<&'a Algorithm>) {
 fn own_lettering(kind: &str) -> String {
     format!(
         "\\newcounter{{{kind}part}}[{kind}]\n\
-         \\renewcommand{{\\the{kind}part}}{{\\the{kind}\\alph{{{kind}part}}}}\n\
+         \\newcommand{{\\{kind}partletter}}{{\\alph{{{kind}part}}}}\n\
+         \\renewcommand{{\\the{kind}part}}{{\\the{kind}\\{kind}partletter}}\n\
          \\newcommand{{\\{kind}part}}[1]{{\\par\\smallskip\\addtocounter{{{kind}}}{{1}}%\n  \
          \\refstepcounter{{{kind}part}}\\addtocounter{{{kind}}}{{-1}}%\n  \
-         {{\\footnotesize(\\alph{{{kind}part}}) #1\\par}}}}"
+         {{\\footnotesize(\\{kind}partletter) #1\\par}}}}"
     )
 }
 

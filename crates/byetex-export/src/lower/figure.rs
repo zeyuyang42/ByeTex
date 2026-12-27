@@ -259,6 +259,7 @@ pub fn figure(
                 placement: ir::Placement::Here,
                 panels: Vec::new(),
                 panel_columns: 0,
+                letters: ir::Letters::Lower,
             }));
         }
         Role::Float(kind) => {
@@ -319,6 +320,7 @@ pub fn figure(
                     panel.width = 1.0 / panel_columns as f64;
                 }
             }
+            let letters = take_letters(&mut panels);
             out.push(Block::Figure(ir::Figure {
                 kind,
                 word: printed,
@@ -330,6 +332,7 @@ pub fn figure(
                 placement,
                 panels,
                 panel_columns,
+                letters,
             }));
         }
     }
@@ -724,13 +727,6 @@ fn to_panels(grid: &ir::Grid) -> Option<Vec<ir::Panel>> {
     if panels.len() < 2 && !captioned {
         return None;
     }
-    // The class prints the letters, so they have to be the ones it would use.
-    for (i, (_, _, panel)) in panels.iter_mut().enumerate() {
-        if let Some(caption) = &mut panel.caption {
-            let letter = (b'a' + (i % 26) as u8) as char;
-            strip_letter(caption, letter);
-        }
-    }
     Some(panels.into_iter().map(|(_, _, p)| p).collect())
 }
 
@@ -768,36 +764,67 @@ fn split_caption(body: Vec<Block>) -> (Vec<Block>, Option<Inlines>) {
     (pictures, (!words.is_empty()).then_some(words))
 }
 
-/// Removes "(a)", "a)" or "a." in front of a panel's caption.
-fn strip_letter(caption: &mut Inlines, letter: char) {
-    let text: String = caption
-        .iter()
-        .take(2)
-        .map(|i| match i {
-            Inline::Text(t) => t.clone(),
+/// Takes the author's letters off the captions of the panels, since the class
+/// prints its own. Returns the alphabet they were from.
+fn take_letters(panels: &mut [ir::Panel]) -> ir::Letters {
+    use ir::Letters::{Cyrillic, Lower, Roman, Upper};
+    let style = [Lower, Upper, Roman, Cyrillic].into_iter().find(|style| {
+        let captions = panels.iter().enumerate();
+        let captions = captions.filter_map(|(i, p)| Some((i, p.caption.as_ref()?)));
+        let hits: Vec<bool> = captions
+            .map(|(i, c)| style.get(i).is_some_and(|l| letter_end(c, l).is_some()))
+            .collect();
+        // "A. thaliana" alone is no letter.
+        !hits.is_empty() && hits.iter().filter(|h| **h).count() >= hits.len().min(2)
+    });
+    let Some(style) = style else {
+        return Lower;
+    };
+    for (i, panel) in panels.iter_mut().enumerate() {
+        if let (Some(caption), Some(letter)) = (&mut panel.caption, style.get(i)) {
+            if let Some(end) = letter_end(caption, letter) {
+                *caption = theorem::slice(caption, end, usize::MAX);
+            }
+        }
+    }
+    style
+}
+
+/// Where the text starts behind "(a)", "a)", "a." or a bold "a".
+fn letter_end(caption: &[Inline], letter: &str) -> Option<usize> {
+    let mut text = String::new();
+    let mut set_off = 0;
+    for (i, inline) in caption.iter().take(2).enumerate() {
+        match inline {
+            Inline::Text(t) => text.push_str(t),
             Inline::Strong(b) | Inline::Emph(b) => match b.as_slice() {
-                [Inline::Text(t)] => t.clone(),
-                _ => "\u{fffc}".into(),
+                [Inline::Text(t)] => {
+                    text.push_str(t);
+                    if i == 0 {
+                        set_off = text.len();
+                    }
+                }
+                _ => text.push('\u{fffc}'),
             },
-            _ => "\u{fffc}".into(),
-        })
-        .collect();
+            _ => text.push('\u{fffc}'),
+        }
+    }
     let start = text.len() - text.trim_start().len();
     let rest = &text[start..];
-    for mark in [
+    let marks = [
         format!("({letter})"),
         format!("{letter})"),
         format!("{letter}."),
-        format!("({})", letter.to_ascii_uppercase()),
-    ] {
-        if rest.starts_with(&mark) {
-            let mut cut = (start + mark.len()).min(text.len());
-            while text[cut..].starts_with([' ', '.', ':', '\u{a0}']) {
-                cut += text[cut..].chars().next().map_or(1, char::len_utf8);
-            }
-            let from = text[..cut].chars().count();
-            *caption = theorem::slice(caption, from, usize::MAX);
-            return;
-        }
+        format!("{letter}:"),
+    ];
+    let mark = marks.iter().find(|m| rest.starts_with(m.as_str()));
+    let mut end = match mark {
+        Some(mark) => start + mark.len(),
+        None if text[..set_off].trim() == letter => set_off,
+        None => return None,
+    };
+    while text[end..].starts_with([' ', '.', ':', ',', '\u{a0}']) {
+        end += text[end..].chars().next().map_or(1, char::len_utf8);
     }
+    Some(text[..end].chars().count())
 }

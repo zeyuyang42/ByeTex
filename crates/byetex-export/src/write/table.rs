@@ -2,6 +2,8 @@
 
 use super::{measure, Writer};
 use crate::ir::{Align, Block, Cell, Inline, RowRule, Table};
+use crate::journals::Citations;
+use crate::lower::front;
 
 /// How a table is made to fit.
 #[derive(Debug, Clone, Default)]
@@ -35,6 +37,60 @@ const SIZES: [Option<&str>; 4] = [
 
 impl Writer<'_> {
     pub(super) fn fit(&self, table: &Table, may_widen: bool, widened: bool) -> Fit {
+        let named = matches!(
+            self.journal.citations,
+            Citations::Natbib { author_year: true }
+        );
+        if named && !self.paper.bib.is_empty() {
+            let mut table = table.clone();
+            for cell in table.rows.iter_mut().flat_map(|r| &mut r.cells) {
+                front::text::visit(&mut cell.body, &mut |body| self.spell_out(body));
+            }
+            return self.fit_plain(&table, may_widen, widened);
+        }
+        self.fit_plain(table, may_widen, widened)
+    }
+
+    /// Names and years in the place of citations, to see how long they are.
+    fn spell_out(&self, body: &mut [Inline]) {
+        for inline in body {
+            if let Inline::Cite(cite) = inline {
+                let texts: Vec<String> =
+                    cite.items.iter().map(|i| self.authors_of(&i.key)).collect();
+                *inline = Inline::Text(format!("({}, 2020)", texts.join(", 2020; ")));
+            }
+        }
+    }
+
+    /// "Knuth", "Knuth and Bendix" or "Knuth et al.".
+    fn authors_of(&self, key: &str) -> String {
+        let head = format!("{{{key},");
+        let names = self.paper.bib.iter().find_map(|file| {
+            let (_, entry) = file.text.split_once(&head)?;
+            let entry = entry.split("\n@").next()?;
+            let at = entry.to_lowercase().find("author")?;
+            let (_, value) = entry.get(at..)?.split_once('=')?;
+            let value = value.lines().next()?;
+            let names: Vec<&str> = value.split(" and ").collect();
+            let last = |name: &str| {
+                let name = name.trim_matches(|c: char| !c.is_alphanumeric());
+                let own = match name.split_once(',') {
+                    Some((last, _)) => last,
+                    None => name.rsplit(' ').next().unwrap_or(name),
+                };
+                own.to_string()
+            };
+            Some(match names.as_slice() {
+                [] => return None,
+                [one] => last(one),
+                [a, b] => format!("{} and {}", last(a), last(b)),
+                [first, ..] => format!("{} et al.", last(first)),
+            })
+        });
+        names.unwrap_or_else(|| "Somebody et al.".into())
+    }
+
+    fn fit_plain(&self, table: &Table, may_widen: bool, widened: bool) -> Fit {
         let n = table.columns.len();
         // Width of each column on one line, in ems, and whether its cells are
         // paragraphs.
@@ -203,6 +259,10 @@ impl Writer<'_> {
     pub(super) fn table(&mut self, table: &Table, fit: &Fit) -> String {
         let (spec, body) = self.rows(table, fit);
         let mut out = String::new();
+        // nature doubles the space between lines, so half as many fit.
+        if self.journal.class == "nature" && self.in_float && table.rows.len() > 18 {
+            out.push_str("\\spacing{1}\n");
+        }
         if let Some(size) = fit.size {
             out.push_str(&format!("\\{size}\n"));
         }
