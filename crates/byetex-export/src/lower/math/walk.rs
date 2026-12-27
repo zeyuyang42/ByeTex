@@ -4,11 +4,11 @@ use codex::styling::{MathStyle, MathVariant};
 use typst::diag::SourceResult;
 use typst::foundations::{Content, NativeElement, Packed, Resolve, StyleChain, SymbolElem};
 use typst::introspection::{MetadataElem, SplitLocator, TagElem};
-use typst::layout::{Abs, BoxElem, HElem, HideElem, Rel, Spacing};
+use typst::layout::{BoxElem, HElem, HideElem, Rel, Spacing};
 use typst::math::*;
 use typst::model::{EmphElem, FootnoteElem, LinkElem, RefElem, StrongElem};
 use typst::routines::{Arenas, RealizationKind};
-use typst::text::{LinebreakElem, RawElem, SmallcapsElem, SpaceElem, TextElem};
+use typst::text::{LinebreakElem, RawElem, SpaceElem, TextElem};
 use typst::utils::default_math_class;
 use typst::visualize::RectElem;
 use typst_html::HtmlElem;
@@ -122,6 +122,7 @@ pub fn close(raw: Vec<Raw>, around: Env) -> Group {
             height / 2.0 - AXIS,
         ),
         len: 1,
+        dangling: false,
         only: None,
         breaks: Vec::new(),
     }
@@ -141,7 +142,8 @@ impl Row {
         let mut out = String::new();
         for (i, cell) in self.cells.iter().enumerate() {
             if i > 0 {
-                out.push_str(if cell.tex.is_empty() { " &" } else { " & " });
+                let tight = cell.tex.is_empty() || i % 2 == 1 && cell.dangling;
+                out.push_str(if tight { " &" } else { " & " });
             }
             out.push_str(&cell.tex);
         }
@@ -518,8 +520,6 @@ fn wrapped(
             return Ok(());
         }
         let is_note = matches!(inlines.as_slice(), [Inline::Footnote { .. }]);
-        let small = matches!(body.to_packed::<SmallcapsElem>(), Some(_));
-        let _ = small;
         let tex = part(ctx, inlines);
         let tex = if is_note {
             tex
@@ -554,9 +554,27 @@ fn single(
     }
     let fenced = matches!((raw.first(), raw.last()), (Some(Raw::Item(a)), Some(Raw::Item(b)))
         if a.class == MathClass::Opening && b.rclass == MathClass::Closing);
+    let last = raw
+        .iter()
+        .rev()
+        .find_map(Raw::item)
+        .map(|i| (i.rclass, i.scripts, i.extent, (i.size, i.color)));
+    let ends = (
+        raw.iter().find_map(Raw::item).map(|i| i.class),
+        last.map(|l| l.0),
+    );
     let body = close(raw, env(styles));
-    // TeX hangs scripts on the last symbol, which is right for brackets only.
-    let tex = if fenced || body.len == 0 {
+    // TeX hangs scripts on the last symbol, which is fine when that is as tall
+    // as the whole.
+    let level = last.is_some_and(|l| {
+        l.0 != MathClass::Large
+            && l.1 == (false, false)
+            && (l.2.up - body.extent.up).abs() < 0.1
+            && (l.2.down - body.extent.down).abs() < 0.1
+            && l.3 == (env(styles).size, env(styles).color)
+    });
+    let closed = last.is_some_and(|l| l.0 == MathClass::Closing && l.1 == (false, false));
+    let tex = if fenced || level || closed || body.len == 0 {
         body.tex
     } else {
         format!("{{{}}}", body.tex)
@@ -565,6 +583,13 @@ fn single(
     if fenced {
         item.class = MathClass::Opening;
         item.rclass = MathClass::Closing;
+    } else if closed || level {
+        if ends.0 == Some(MathClass::Large) {
+            item.class = MathClass::Large;
+        }
+        if ends.1 == Some(MathClass::Closing) {
+            item.rclass = MathClass::Closing;
+        }
     }
     Ok(item)
 }
@@ -609,32 +634,31 @@ fn character(c: char, rest: &[char], styles: StyleChain) -> Option<Item> {
     let Env { size, color } = env(styles);
     let unit = scale(size);
     let class = default_math_class(c).unwrap_or(MathClass::Normal);
-    if let '′' | '″' | '‴' | '⁗' = c {
+    if let '\'' | '′' | '″' | '‴' | '⁗' = c {
         let mut item = Item::new(Body::Tex("\\prime".into()), MathClass::Normal, size, color);
         item.primes = match c {
-            '′' => 1,
+            '\'' | '′' => 1,
             '″' => 2,
             '‴' => 3,
             _ => 4,
         };
         return Some(item);
     }
-    if c == '°' {
-        let mut item = Item::new(
-            Body::Tex("{}^\\circ".into()),
-            MathClass::Normal,
-            size,
-            color,
-        );
+    if let Some(raised) = symbols::raised(c) {
+        let mut item = Item::new(Body::Tex(raised.clone()), MathClass::Normal, size, color);
         item.symbol = Some(c);
-        item.scripts.0 = true;
+        item.scripts = (raised.contains('^'), raised.contains('_'));
         return Some(item);
     }
     // Zero-like empty set, serif cups: only the first is another shape in LaTeX.
     let glyph = if c == '∅' && rest.contains(&'\u{fe00}') {
         Glyph::Symbol("\\emptyset")
     } else {
-        symbols::glyph(c, style_of(styles, c, styles.get(EquationElem::italic)))
+        match c {
+            'ℜ' => Glyph::Symbol("\\Re"),
+            'ℑ' => Glyph::Symbol("\\Im"),
+            _ => symbols::glyph(c, style_of(styles, c, styles.get(EquationElem::italic))),
+        }
     };
     let mut item = match glyph {
         Glyph::Letter(l) => Item::new(
@@ -763,7 +787,9 @@ fn text(ctx: &mut Ctx, content: &str, styles: StyleChain, out: &mut Out) {
                 item.class = MathClass::Alphabetic;
                 item.rclass = MathClass::Alphabetic;
                 item.limits = Limits::Never;
-                item.symbol = None;
+                if item.symbol.and_then(symbols::raised).is_none() {
+                    item.symbol = None;
+                }
                 out.push(Raw::Item(Box::new(item)));
             }
             return;
@@ -804,11 +830,7 @@ fn text(ctx: &mut Ctx, content: &str, styles: StyleChain, out: &mut Out) {
         sans: variant == Some(MathVariant::SansSerif),
         mono: variant == Some(MathVariant::Monospace),
     };
-    let tex = if content.is_ascii() {
-        tex::escape(content)
-    } else {
-        part(ctx, vec![Inline::Text(content.to_string())])
-    };
+    let tex = words(ctx, content);
     let mut item = Item::new(
         Body::Text {
             look,
@@ -816,6 +838,7 @@ fn text(ctx: &mut Ctx, content: &str, styles: StyleChain, out: &mut Out) {
             tex,
             before: false,
             after: false,
+            prose: false,
         },
         MathClass::Alphabetic,
         size,
@@ -824,6 +847,32 @@ fn text(ctx: &mut Ctx, content: &str, styles: StyleChain, out: &mut Out) {
     item.spaced = true;
     item.extent = extent;
     out.push(Raw::Item(Box::new(item)));
+}
+
+/// Words as LaTeX text; signs in them are set as maths.
+fn words(ctx: &mut Ctx, content: &str) -> String {
+    let mut out = String::new();
+    let mut run = String::new();
+    for c in content.chars() {
+        let sign = !c.is_ascii() && !c.is_alphabetic();
+        match symbols::symbol(c).filter(|_| sign) {
+            Some(sign) => {
+                out.push_str(&plain_words(ctx, &std::mem::take(&mut run)));
+                out.push_str(&format!("${sign}$"));
+            }
+            None => run.push(c),
+        }
+    }
+    out.push_str(&plain_words(ctx, &run));
+    out
+}
+
+fn plain_words(ctx: &mut Ctx, run: &str) -> String {
+    if run.is_ascii() {
+        tex::escape(run)
+    } else {
+        part(ctx, vec![Inline::Text(run.to_string())])
+    }
 }
 
 fn operator(
@@ -846,9 +895,12 @@ fn operator(
         Limits::Never
     };
     match &base.body {
-        Body::Text {
-            look, plain, tex, ..
-        } => {
+        Body::Text { look, plain, .. } if *look == TextLook::default() && plain == "mod" => {
+            item.body = Body::Tex("\\bmod".into());
+        }
+        Body::Text { look, plain, .. } => {
+            let plain = &plain.replace('\u{2009}', " ");
+            let tex = words(ctx, plain);
             if let (Some((command, native)), true) =
                 (symbols::operator(plain), *look == TextLook::default())
             {
@@ -1116,6 +1168,8 @@ fn spread(
 ) -> SourceResult<()> {
     let body = group(ctx, body, locator, styles, env(styles))?;
     let mut tex = match command {
+        "\\overparen" if body.extent.width > 3.0 => format!("\\overbrace{{{}}}", body.tex),
+        "\\underparen" if body.extent.width > 1.2 => format!("\\underbrace{{{}}}", body.tex),
         "\\overparen" => format!("\\wideparen{{{}}}", body.tex),
         "\\underparen" => format!("\\underset{{\\smile}}{{{}}}", body.tex),
         // The nearest shape LaTeX draws.
@@ -1179,7 +1233,6 @@ const T: usize = 0;
 const B: usize = 1;
 const TL: usize = 2;
 const TR: usize = 3;
-const BL: usize = 4;
 const BR: usize = 5;
 
 fn attach(
@@ -1358,7 +1411,10 @@ fn scripts(
             if primes > 0 && tr.is_none() {
                 side.push_str(&"'".repeat(primes));
             } else if let Some(g) = &tr {
-                side.push_str(&format!("^{{{}{}}}", "\\prime".repeat(primes), g.tex));
+                side.push_str(&match primes {
+                    0 => format!("^{}", g.script()),
+                    _ => format!("^{{{}{}}}", "\\prime".repeat(primes), g.tex),
+                });
             }
             let mut left = String::new();
             if let Some(g) = &bl {
@@ -1526,13 +1582,34 @@ pub fn fenced(
     }
     out.extend(head);
 
+    // `(mod n)`
+    let modulo = |r: &Raw| {
+        r.item()
+            .is_some_and(|i| matches!(&i.body, Body::Tex(t) if t == "\\bmod"))
+    };
+    let round = |r: &Option<Raw>, c| {
+        r.as_ref()
+            .and_then(Raw::item)
+            .is_some_and(|i| i.symbol == Some(c))
+    };
+    if raw.first().is_some_and(modulo) && round(&open, '(') && round(&shut, ')') {
+        raw.remove(0);
+        let body = finish(raw, here);
+        let extent = Extent::new(body.extent.width + 3.5, 0.75, 0.25);
+        let tex = format!("\\pmod{{{}}}", body.tex);
+        out.push(Raw::Space);
+        push(out, tex, MathClass::Alphabetic, styles, extent);
+        out.extend(tail);
+        return;
+    }
+
     // How tall Typst wants them.
     let mut inner = Extent::default();
     for piece in raw.iter().filter_map(Raw::item) {
         inner.beside(piece.extent);
     }
     let em = styles.resolve(TextElem::size).to_pt().max(0.1);
-    let natural = 2.0 * inner.reach().max(0.5 * unit);
+    let natural = 2.0 * inner.reach(unit).max(0.5 * unit);
     let asked = size.rel.get() as f32 * natural + (size.abs.resolve(styles).to_pt() / em) as f32
         - 0.1 * unit;
     let grown = asked / unit > 1.29;
@@ -1603,26 +1680,21 @@ pub fn fenced(
         return;
     }
 
-    let color = |r: &Option<Raw>| r.as_ref().and_then(Raw::item).map(|i| i.color);
-    let plain = color(&open).unwrap_or(here.color) == here.color
-        && color(&shut).unwrap_or(here.color) == here.color;
     for piece in &mut raw {
         let tex = tex_of(piece);
         if let (Raw::Item(item), Some(tex)) = (&mut *piece, tex) {
             if item.middle {
-                item.body = Body::Tex(format!("\\middle{tex}"));
+                item.body = Body::Tex(format!("\\;\\middle{tex}\\;"));
                 item.symbol = None;
                 item.middle = false;
             }
         }
     }
-    let _ = plain;
     let side = |r: &Option<Raw>| r.as_ref().and_then(tex_of).unwrap_or(".").to_string();
     let (l, r) = (side(&open), side(&shut));
     let body = finish(raw, here);
     let mut tex = format!("\\left{l}");
-    let command = l.starts_with('\\') && l.ends_with(|c: char| c.is_ascii_alphabetic());
-    glue(&mut tex, &body.tex, !command && !body.tex.is_empty());
+    glue(&mut tex, &body.tex, true);
     tex.push_str(&format!(" \\right{r}"));
     let mut extent = body.extent;
     extent.width += 1.0 * unit;
@@ -1792,6 +1864,7 @@ fn contents(
                 } else if styles.get(EquationElem::size) == MathSize::Display {
                     match tex.strip_prefix("\\displaystyle ") {
                         Some(tex) => tex.to_string(),
+                        None if same_in_display(&tex) => tex,
                         None => format!("{{\\textstyle {tex}}}"),
                     }
                 } else {
@@ -1827,6 +1900,16 @@ fn contents(
     Ok(())
 }
 
+/// Whether a formula looks the same in display style.
+fn same_in_display(tex: &str) -> bool {
+    const TALL: &[&str] = &[
+        "\\frac", "\\binom", "\\sum", "\\prod", "\\coprod", "\\int", "\\iint", "\\iiint", "\\oint",
+        "\\big", "\\lim", "\\min", "\\max", "\\sup", "\\inf", "\\det", "\\gcd", "\\Pr", "\\oper",
+        "\\oiint",
+    ];
+    !TALL.iter().any(|t| tex.contains(t))
+}
+
 /// What LaTeX has nothing for is drawn, centred on the maths axis.
 fn draw(
     ctx: &mut Ctx,
@@ -1858,6 +1941,5 @@ fn draw(
         item.spaced = true;
         out.push(Raw::Item(Box::new(item)));
     }
-    let _ = Abs::zero();
     Ok(())
 }

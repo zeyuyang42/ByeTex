@@ -142,6 +142,27 @@ fn is_texty(c: char) -> bool {
         | '\u{ac00}'..='\u{d7af}' | '\u{ff00}'..='\u{ffef}' | '℃' | '℉' | '№' | '™' | '℠')
 }
 
+/// Characters that LaTeX writes as a sub- or superscript.
+pub fn raised(c: char) -> Option<String> {
+    const UP: &str = "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾";
+    const LOW: &str = "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎";
+    let plain = |i: usize| "0123456789+-=()".chars().nth(i);
+    if c == '°' {
+        return Some("{}^\\circ".to_string());
+    }
+    if let Some(c) = UP.chars().position(|u| u == c).and_then(plain) {
+        return Some(format!("{{}}^{c}"));
+    }
+    if let Some(c) = LOW.chars().position(|u| u == c).and_then(plain) {
+        return Some(format!("{{}}_{c}"));
+    }
+    match c {
+        'ⁿ' => Some("{}^n".to_string()),
+        'ⁱ' => Some("{}^i".to_string()),
+        _ => None,
+    }
+}
+
 fn letter(c: char, style: MathStyle) -> Option<Letter> {
     use MathStyle::*;
     let make = |alphabet, bold, tex: &str| {
@@ -500,8 +521,9 @@ const SYMBOLS: &[(char, &str)] = &[
     ('⌟', "\\lrcorner"),
     ('⟦', "\\llbracket"),
     ('⟧', "\\rrbracket"),
-    ('⟮', "\\lgroup"),
-    ('⟯', "\\rgroup"),
+    ('⟮', "\\bigl\\lgroup"),
+    ('⟯', "\\bigr\\rgroup"),
+    (' ', "\\ "),
     ('⎰', "\\lmoustache"),
     ('⎱', "\\rmoustache"),
     ('⟅', "\\lbag"),

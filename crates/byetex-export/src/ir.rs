@@ -178,6 +178,8 @@ pub struct Break {
 pub enum BreakKind {
     /// Between two statements set apart by a wide space.
     Clause,
+    /// After a comma that separates two statements.
+    Comma,
     /// Before `=`, `\leq`, …
     Relation,
     /// Before `+`, `-`, …
