@@ -860,6 +860,16 @@ fn crowd(
                 let text = looks[at].text.clone();
                 page::note(&mut people, &who, &text)
             }
+            // Below one person it is about that person.
+            Tag::Note
+                if groups[owner].cell == item.cell
+                    && looks[at].count <= 8
+                    && looks[at].mark.is_none()
+                    && words::is_status(&looks[at].text) =>
+            {
+                let text = looks[at].text.clone();
+                page::note(&mut people, &who, &text)
+            }
             Tag::Place => place(
                 &mut people,
                 &groups[owner],
@@ -1419,11 +1429,15 @@ fn remark(
         page::corresponding(people, &mails);
     }
     // What the page says about one of the authors is a note on him.
+    let whole_paper = look.thanks && {
+        let start = look.text.trim_start().to_lowercase();
+        ["this ", "the authors", "we ", "supported", "funding"].iter().any(|w| start.starts_with(w))
+    };
     let mut about = (0..people.persons.len()).filter(|&i| {
         let name = &people.persons[i].author.name;
         fold_words(&look.text).contains(&fold_words(name)) && name.contains(' ')
     });
-    if let (Some(one), None, true) = (about.next(), about.next(), look.prose) {
+    if let (Some(one), None, true) = (about.next(), about.next(), look.prose && !whole_paper) {
         let slot = &mut people.persons[one].author.note;
         if slot.is_none() {
             *slot = Some(text::one_line(body.clone()));

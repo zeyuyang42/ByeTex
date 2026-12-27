@@ -618,6 +618,8 @@ const LEADS: &[(Lead, &[&str])] = &[
             "what is already known",
             "lay summary",
             "plain-language summary",
+            "non-technical summary",
+            "nontechnical summary",
             "plain english summary",
             "author summary",
             "editor's summary",
@@ -958,6 +960,15 @@ pub const STAGES: &[(&str, Stage)] = &[
     ("soumis", Stage::Received),
     ("recibido", Stage::Received),
     ("ricevuto", Stage::Received),
+    ("recepción", Stage::Received),
+    ("réception", Stage::Received),
+    ("recepção", Stage::Received),
+    ("aceptación", Stage::Accepted),
+    ("acceptation", Stage::Accepted),
+    ("aceitação", Stage::Accepted),
+    ("aprobado", Stage::Accepted),
+    ("aprobación", Stage::Accepted),
+    ("publicación", Stage::Published),
     ("recebido", Stage::Received),
     ("revised", Stage::Revised),
     ("überarbeitet", Stage::Revised),
@@ -1010,6 +1021,12 @@ pub fn history(line: &str) -> Option<(String, Vec<HistoryDate>)> {
     for (word, _) in STAGES.iter().filter(|(w, _)| w.contains('日')) {
         spaced = spaced.replace(word, &format!(" {word} "));
     }
+    // `Received 3 May; in original form 8 April`: what came first is the last.
+    let lower = spaced.to_lowercase();
+    if let Some(at) = lower.find("in original form").filter(|_| lower.len() == spaced.len()) {
+        let end = at + "in original form".len();
+        spaced = format!("{} Received {}", spaced[..at].replacen("Received", "Revised", 1), &spaced[end..]);
+    }
     for word in spaced.split_whitespace() {
         let bare = word.trim_matches(|c: char| !c.is_alphanumeric());
         let bare = bare.to_lowercase();
@@ -1042,8 +1059,12 @@ pub fn history(line: &str) -> Option<(String, Vec<HistoryDate>)> {
             continue;
         }
         // `on 3 June`, `am 3. Juni`
-        let small = ["on", "am", "le", "el", "il", "em", "and", "und", "et", "y"];
-        if small.contains(&bare.as_str()) || bare.is_empty() {
+        let small = [
+            "on", "am", "le", "el", "il", "em", "and", "und", "et", "y", "fecha", "de", "data", "date",
+        ];
+        // `Fecha de recepción: 3 de marzo de 2025`
+        let inside = bare == "de" && found.last().is_some_and(|s| !s.date.is_empty());
+        if small.contains(&bare.as_str()) && !inside || bare.is_empty() {
             continue;
         }
         // `Поступила в редакцию`, `Published online`
@@ -1064,7 +1085,7 @@ pub fn history(line: &str) -> Option<(String, Vec<HistoryDate>)> {
     let marks = |c: char| c.is_whitespace() || ":;,.()[]/·|–—-".contains(c);
     for step in &mut found {
         let date = step.date.trim_matches(marks);
-        let date = date.strip_suffix(" г").unwrap_or(date);
+        let date = date.strip_suffix(" г").or(date.strip_suffix(" de")).unwrap_or(date);
         step.date = date.trim_matches(marks).to_string();
     }
     let all = !found.is_empty() && found.iter().all(|s| date(&s.date).is_some());
@@ -1155,6 +1176,20 @@ const ABOUT: &[&str] = &[
     "научный руководитель",
 ];
 
+/// `Annals of Toast, 14(2), 2025, 33-48`
+fn is_issue(line: &str) -> bool {
+    let year = |w: &String| w.len() == 4 && (w.starts_with("19") || w.starts_with("20"));
+    let words = tokens(line);
+    let numbered = line.split_whitespace().any(|w| {
+        let w = w.trim_end_matches([',', ':', '.', ';']);
+        w.strip_suffix(')').and_then(|w| w.split_once('(')).is_some_and(|(a, b)| {
+            let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+            digits(a) && digits(b) && a.len() <= 3 && b.len() <= 3
+        })
+    });
+    numbered && words.len() <= 16 && words.iter().any(year)
+}
+
 /// `How to cite` and other words for what a journal says about the text.
 pub fn is_about_text(word: &str) -> bool {
     ABOUT.contains(&tokens(word).join(" ").as_str())
@@ -1191,6 +1226,10 @@ pub fn is_kind_of_text(line: &str) -> bool {
     ];
     let before = line.split([':', '：']).next().unwrap_or_default();
     let before = tokens(before).join(" ");
+    // `Digital Object Identifier 10.1109/…`; `Boletín de Ecología, 14(2), 2025`
+    if before.starts_with("digital object identifier") || is_issue(line) {
+        return true;
+    }
     // `Matrikelnummer 1234567`
     let first = tokens(line).into_iter().next().unwrap_or_default();
     if first.len() > 6 && first.starts_with("matri") && tokens(line).len() <= 3 {
@@ -1630,6 +1669,9 @@ pub fn is_name(text: &str) -> bool {
 
 /// Words of organisations, in lower case; matched at the start of a word.
 const PLACES: &[&str] = &[
+    "ministry",
+    "bureau",
+    "office",
     "univ",
     "inst",
     "acad",
@@ -1811,7 +1853,8 @@ pub fn is_status(text: &str) -> bool {
         "now at", "present address", "current address", "currently at", "on leave", "deceased",
         "lead contact", "work done", "work was done", "this work was", "jetzt", "verstorben",
         "adresse actuelle", "dirección actual", "also at", "former", "permanent address",
-        "current affiliation", "present affiliation", "visiting",
+        "current affiliation", "present affiliation", "visiting", "retired", "emeritus",
+        "freelance",
     ]
     .iter()
     .any(|w| lower.starts_with(w))
@@ -2105,6 +2148,10 @@ pub fn is_with(text: &str) -> Option<(&str, &str)> {
 
 /// Whether a list of names, possibly shortened to `J. Doe`, has this person.
 pub fn mentions(names: &str, person: &str) -> bool {
+    let all = ["the authors", "both authors", "all authors", "authors", "all the authors"];
+    if all.contains(&names.trim().to_lowercase().as_str()) {
+        return true;
+    }
     let list = tokens(&super::text::fold(names));
     let person = person.split([',', '(']).next().unwrap_or(person);
     tokens(&super::text::fold(person))

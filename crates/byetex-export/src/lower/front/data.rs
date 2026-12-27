@@ -387,11 +387,17 @@ pub fn keyword_line(line: Inlines) -> Vec<Inlines> {
     } else {
         &[',', '，', '、', '\n', text::GAP]
     };
-    text::split(&line, &|c| marks.contains(&c), true)
+    let words: Vec<Inlines> = text::split(&line, &|c| marks.contains(&c), true)
         .into_iter()
         .map(|k| text::trim(k, &[',', ';', '.', '—', '–', ':']))
         .filter(|k| !text::is_blank(k))
-        .collect()
+        .collect();
+    // Bold as a whole, which the class decides.
+    let set = |k: &Inlines| matches!(k.as_slice(), [Inline::Strong(_)]);
+    if words.iter().all(set) {
+        return words.into_iter().map(text::unstyled).collect();
+    }
+    words
 }
 
 /// The affiliation table: a list, or a dictionary by key.

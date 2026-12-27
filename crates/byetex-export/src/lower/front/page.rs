@@ -1022,7 +1022,7 @@ fn symbols(text: &str) -> Inlines {
     let mut from = 0;
     for (at, c) in text.char_indices() {
         let before = text[from..at].trim_end();
-        let opens = before.ends_with(['.', ';', ',']) && before.len() > 2;
+        let opens = before.is_empty() || before.ends_with(['.', ';', ',']) && before.len() > 2;
         let after = text[at + c.len_utf8()..].trim_start();
         if people::is_symbol_char(c) && opens && after.starts_with(char::is_alphabetic) {
             out.push(Inline::Text(text[from..at].to_string()));
