@@ -1091,3 +1091,15 @@ fn a_bar_from_a_function() {
     );
     assert!(tex.contains("\\{x \\mid x > 0\\}"), "{tex}");
 }
+
+#[test]
+fn primes_that_stand_alone() {
+    check(
+        "lone-primes",
+        &[
+            ("y^(prime prime)", "y''"),
+            ("x^2 prime", "x^2 {}'"),
+            ("a, prime", "a, {}'"),
+        ],
+    );
+}

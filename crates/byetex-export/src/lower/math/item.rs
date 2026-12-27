@@ -788,6 +788,10 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                     space = false;
                     continue;
                 }
+                if item.primes > 0 && !script {
+                    // On the line TeX has only a big low one.
+                    item.body = Body::Tex(format!("{{}}{}", "'".repeat(item.primes)));
+                }
                 let prev = last.and_then(|i| out.get(i)).and_then(|t| t.raw.item());
                 let pretty = match prev {
                     None => false,
@@ -1071,6 +1075,11 @@ fn degree(out: &mut [Token], item: &Item) -> bool {
     else {
         return false;
     };
+    // `y^(prime prime)`
+    if prev.primes > 0 && item.primes > 0 && matches!(&prev.body, Body::Tex(t) if t == "\\prime") {
+        prev.primes += item.primes;
+        return true;
+    }
     if (if low { prev.scripts.1 } else { prev.scripts.0 })
         || matches!(
             prev.rclass,
