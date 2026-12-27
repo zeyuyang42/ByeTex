@@ -451,3 +451,12 @@ fn numbered_claims_keep_their_number_in_lncs() {
         ],
     );
 }
+
+#[test]
+fn no_joint_numbers_where_lncs_counts_lemmas_alone() {
+    let body = "#let t(k, n, body) = block[*#k #n.* #emph(body)]\n\
+                #t([Lemma], 1)[A is small.]\n#t([Claim], 2)[B is not.]";
+    let tex = run("lncs", body).tex;
+    has(&tex, &["\\begin{lemma}", "\\begin{claimenv}"]);
+    assert!(!tex.contains("\\setcounter"), "{tex}");
+}
