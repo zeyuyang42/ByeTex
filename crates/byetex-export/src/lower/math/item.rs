@@ -1076,7 +1076,7 @@ fn pretty(prev: &Item, item: &Item, space: bool) -> bool {
     }
     // `-x`, `c?(x)`
     let sign = |i: &Item| i.class != Binary && matches!(i.symbol, Some('−' | '±' | '∓'));
-    let call = r == Opening && prev.symbol == Some('?') && item.symbol == Some('(');
+    let call = r == Opening && prev.symbol == Some('?') && item.tex().starts_with('(');
     if sign(prev) && !matches!(r, Relation | Binary) || call {
         return false;
     }
