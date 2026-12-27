@@ -6,7 +6,6 @@ mod inline;
 mod preamble;
 mod table;
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::ir::{self, Paper};
@@ -30,7 +29,7 @@ pub struct Writer<'a> {
     /// Theorem-like environments in use → the printed word.
     theorems: BTreeMap<String, String>,
     /// Typst label → LaTeX label.
-    labels: RefCell<HashMap<String, String>>,
+    labels: HashMap<String, String>,
     used_assets: BTreeSet<usize>,
     warnings: Vec<String>,
     /// How deep we are in lists, floats and the like.
@@ -104,7 +103,7 @@ impl<'a> Writer<'a> {
             preamble: Vec::new(),
             title_block: String::new(),
             theorems: BTreeMap::new(),
-            labels: RefCell::default(),
+            labels: HashMap::new(),
             used_assets: BTreeSet::new(),
             warnings: paper.warnings.clone(),
             in_float: false,
@@ -235,21 +234,12 @@ impl Writer<'_> {
     }
 
     /// The LaTeX name of a label. Typst names stay as they are wherever LaTeX
-    /// can take them; two that would become the same are told apart.
+    /// can take them.
     pub fn label(&self, name: &str) -> String {
-        let mut labels = self.labels.borrow_mut();
-        if let Some(label) = labels.get(name) {
-            return label.clone();
-        }
-        let plain = tex::label(name);
-        let mut label = plain.clone();
-        let mut n = 2;
-        while labels.values().any(|l| *l == label) {
-            label = format!("{plain}-{n}");
-            n += 1;
-        }
-        labels.insert(name.to_string(), label.clone());
-        label
+        self.labels
+            .get(name)
+            .cloned()
+            .unwrap_or_else(|| tex::label(name))
     }
 
     pub fn bibliography(&mut self) -> String {

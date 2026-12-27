@@ -246,3 +246,9 @@ fn notes_can_be_referred_to() {
     let tex = text("arxiv", "First#footnote[Note.] <n> and again @n.");
     has(&tex, &["First\\footnote{\\label{n}Note.}", "\\ref{n}"]);
 }
+
+#[test]
+fn labels_keep_their_names() {
+    let tex = text("arxiv", "= A <sec:my_größe>\nIn @sec:my_größe[Part].");
+    has(&tex, &["\\label{sec:my_grosse}", "\\ref{sec:my_grosse}"]);
+}

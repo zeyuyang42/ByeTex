@@ -14,7 +14,6 @@ const ACM: Journal = Journal {
         "amsthm",
         "booktabs",
         "caption",
-        "fontenc",
         "float",
         "framed",
         "geometry",
