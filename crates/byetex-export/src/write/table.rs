@@ -130,6 +130,10 @@ impl Writer<'_> {
             out.push_str(&long);
         } else {
             let table = self.table(table, &fit);
+            if self.in_list > 0 {
+                out.push_str(&format!("{table}\n"));
+                return;
+            }
             out.push_str(&format!("\\begin{{center}}\n{table}\\end{{center}}\n\n"));
         }
         let notes = self.release_notes();
@@ -336,7 +340,7 @@ impl Writer<'_> {
             RowRule::None => return,
             RowRule::Full { .. } => out.push_str(if y == 0 {
                 "\\toprule\n"
-            } else if y == table.rows.len() {
+            } else if closes(&table.rules, y) || y == table.rows.len() {
                 "\\bottomrule\n"
             } else {
                 "\\midrule\n"
@@ -398,6 +402,13 @@ impl Writer<'_> {
         let align = letter(align.unwrap_or(Align::Left));
         format!("\\makecell[{align}]{{{}}}", lines.join(" \\\\ "))
     }
+}
+
+/// Whether this is the last of the usual three lines; rows below it are notes.
+fn closes(rules: &[RowRule], y: usize) -> bool {
+    let full = |r: &&RowRule| matches!(r, RowRule::Full { .. });
+    rules.iter().take(y).filter(full).count() >= 2
+        && rules.iter().skip(y + 1).all(|r| *r == RowRule::None)
 }
 
 /// Divides what is left of the line among the columns that wrap, longer texts

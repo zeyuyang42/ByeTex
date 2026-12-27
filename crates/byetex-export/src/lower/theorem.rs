@@ -470,8 +470,13 @@ pub fn in_flow(blocks: Vec<Block>) -> Vec<Block> {
     out
 }
 
+/// Set in italics as a whole, but for maths and the like.
 fn is_emph(blocks: &[Block]) -> bool {
-    matches!(blocks.last(), Some(Block::Par(p)) if matches!(p.first(), Some(Inline::Emph(_))))
+    matches!(blocks.last(), Some(Block::Par(p)) if matches!(p.first(), Some(Inline::Emph(_)))
+        && p.iter().all(|i| match i {
+            Inline::Text(t) => !t.chars().any(char::is_alphabetic),
+            _ => true,
+        }))
 }
 
 /// The class sets the body in its own style, so italics that cover all of it

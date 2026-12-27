@@ -275,6 +275,12 @@ pub fn block(
         out.push(Block::Terms(items));
     } else if let Some(elem) = child.to_packed::<BlockElem>() {
         match elem.body.get_ref(styles) {
+            // Our own rule put this block around an element we read ourselves.
+            Some(BlockBody::Content(body))
+                if body.is::<QuoteElem>() || body.is::<RawElem>() || body.is::<EquationElem>() =>
+            {
+                block(ctx, body, styles, locator, out)?;
+            }
             Some(BlockBody::Content(body)) => {
                 let framed = is_framed(
                     elem.fill.get_ref(styles).as_ref(),

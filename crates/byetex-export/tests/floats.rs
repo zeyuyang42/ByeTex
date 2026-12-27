@@ -307,3 +307,9 @@ fn letters_from_the_start_are_no_appendix() {
     let out = run("#set heading(numbering: \"A.1\")\n= One\n= Two");
     lacks(&out, &["\\append"]);
 }
+
+#[test]
+fn block_quotes() {
+    let out = run("Before.\n\n#quote(block: true, attribution: [A. Writer])[To be.]\n\nAfter.");
+    has(&out, &["\\begin{quote}\nTo be.", "A. Writer"]);
+}

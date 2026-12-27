@@ -138,3 +138,9 @@ fn unnumbered_remarks() {
     let out = run("#let r(body) = block[_Remark._ #body]\n#r[Short.]\n#r[Shorter.]");
     has(&out, &["\\newtheorem*{remark}{Remark}", "\\begin{remark}\nShort."]);
 }
+
+#[test]
+fn a_proof_after_a_displayed_claim() {
+    let out = run("*Lemma 1.* _Let $a = 1$. Then_\n$ b = 2 $\n\n_Proof._ By hand. $square$\n\nMore text.");
+    has(&out, &["Let $a = 1$. Then\n", "\\end{lemma}\n\n\\begin{proof}\nBy hand.\n\\end{proof}"]);
+}
