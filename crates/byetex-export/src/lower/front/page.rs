@@ -17,6 +17,8 @@ pub struct Item {
     pub from_body: bool,
     /// Lines of one paragraph share this.
     pub par: usize,
+    /// Goes on in the line of the item before it.
+    pub glued: bool,
     /// Boxes around it, outermost first.
     pub boxes: Vec<usize>,
     /// Grid cell it sits in.
@@ -81,6 +83,7 @@ impl Lines {
             top,
             from_body,
             par: self.par,
+            glued: false,
             boxes: self.boxes.clone(),
             cell: self.cell,
             centered,
@@ -117,8 +120,12 @@ impl Lines {
                     }
                 }
                 for line in text::split(body, &|_| false, true) {
-                    for part in split_leads(line) {
+                    for (n, part) in split_leads(line).into_iter().enumerate() {
+                        let len = self.items.len();
                         self.line(part, None, top, from_body, centered, runs);
+                        if let (true, Some(item)) = (n > 0, self.items.get_mut(len)) {
+                            item.glued = true;
+                        }
                     }
                 }
             }
@@ -300,8 +307,9 @@ pub struct Known {
     pub template: bool,
 }
 
-/// Reads the page into `front`; marks the items that it used.
-pub fn read(front: &mut ir::Front, items: &mut [Item], known: &Known) {
+/// Reads the page into `front`; marks the items that it used. Returns where
+/// the paper's running text begins; nothing below is part of the title page.
+pub fn read(front: &mut ir::Front, items: &mut [Item], known: &Known) -> usize {
     let first_lead = items
         .iter()
         .position(|i| {
@@ -333,6 +341,13 @@ pub fn read(front: &mut ir::Front, items: &mut [Item], known: &Known) {
 
     // Names and addresses stand between title and abstract.
     let from = title.map(|(at, len)| at + len);
+    let start = text_start(
+        items,
+        from.unwrap_or(0),
+        &title_boxes,
+        !front.abstract_.is_empty(),
+        known,
+    );
     if front.authors.is_empty() && (from.is_some() || !known.authors.is_empty()) {
         let from = from.unwrap_or(0);
         let end = items[from..]
@@ -340,18 +355,19 @@ pub fn read(front: &mut ir::Front, items: &mut [Item], known: &Known) {
             .position(|i| i.line().and_then(lead).is_some())
             .map_or(items.len(), |n| from + n);
         if known.closed || end < items.len() || title.is_some() {
-            crowd(front, &mut items[from..end], known);
+            let stop = end.min(start).saturating_sub(from);
+            crowd(front, &mut items[from..], stop, known);
         }
     }
 
     let mut from_page = false;
     let mut at = 0;
-    while at < items.len() {
+    while at < start {
         let Some((what, rest)) = items[at].line().filter(|_| !items[at].used).and_then(lead) else {
             at += 1;
             continue;
         };
-        let end = extent(items, at, &rest, &title_boxes, what, known.closed);
+        let end = extent(&items[..start], at, &rest, &title_boxes, what, known.closed);
         match what {
             Lead::Abstract => {
                 let first = front.abstract_.is_empty();
@@ -425,9 +441,92 @@ pub fn read(front: &mut ir::Front, items: &mut [Item], known: &Known) {
 
     if front.abstract_.is_empty() {
         if let Some((at, len)) = title {
-            unnamed_abstract(front, &mut items[at + len..], &title_boxes);
+            let from = (at + len).min(start);
+            unnamed_abstract(front, &mut items[from..start], &title_boxes);
         }
     }
+    start
+}
+
+/// Where the running text begins: prose that is not the abstract, or a block
+/// such as an equation, below the title and all that belongs to it.
+fn text_start(
+    items: &[Item],
+    from: usize,
+    title_boxes: &[usize],
+    has_abstract: bool,
+    known: &Known,
+) -> usize {
+    // The abstract may still come, after a remark or a picture.
+    let abstract_near = |at: usize| {
+        let mut words = 0;
+        for item in &items[at..] {
+            if item.line().and_then(lead).map(|(l, _)| l) == Some(Lead::Abstract) {
+                return true;
+            }
+            words += tokens(&item.text()).len();
+            let display = matches!(&item.what, What::Block(Block::Equation(_)));
+            if words > 150 || display {
+                return false;
+            }
+        }
+        false
+    };
+    let mut seen = has_abstract;
+    let mut at = from;
+    while let Some(item) = items.get(at) {
+        if !item.from_body {
+            at += 1;
+            continue;
+        }
+        let Some(line) = item.line() else {
+            let part = matches!(item.what, What::Block(Block::Rule));
+            if !part && (seen || !abstract_near(at)) {
+                return at;
+            }
+            at += 1;
+            continue;
+        };
+        if let Some((what, rest)) = lead(line) {
+            seen |= what == Lead::Abstract;
+            at = extent(items, at, &rest, title_boxes, what, known.closed).max(at + 1);
+            continue;
+        }
+        let text = item.text();
+        let count = tokens(&text).len();
+        let own_box = item.boxes.iter().find(|b| !title_boxes.contains(b));
+        if let (Some(b), false, true) = (own_box, seen || abstract_near(at), count >= 25) {
+            // An abstract without its name.
+            seen = true;
+            at += items[at..]
+                .iter()
+                .position(|i| !i.boxes.contains(b))
+                .unwrap_or(items.len() - at);
+            continue;
+        }
+        let credit = is_credit(line, &text, count, known);
+        let begins = if seen {
+            line.bold && count > 0 || !credit && (count > 4 || text.ends_with(['.', ':']))
+        } else {
+            !credit && count >= 12
+        };
+        if begins && (seen || !abstract_near(at)) {
+            return at;
+        }
+        at += 1;
+    }
+    items.len()
+}
+
+/// Whether a line gives names, addresses, dates or a note with a mark.
+fn is_credit(line: &Line, text: &str, count: usize, known: &Known) -> bool {
+    let marked = matches!(line.body.first(), Some(Inline::Super(_)))
+        || text.chars().next().is_some_and(people::is_symbol_char)
+        || text.chars().next().is_some_and(|c| "¹²³⁴⁵⁶⁷⁸⁹".contains(c));
+    marked
+        || count <= 30 && (text.contains('@') || words::is_place(text) && !text.ends_with('.'))
+        || count <= 60 && names_in(line, known)
+        || words::date(text).is_some()
 }
 
 fn lead_word(body: &[Inline]) -> String {
@@ -608,6 +707,17 @@ fn find_title(
     if let Some(at) = heading {
         return Some((at, 1));
     }
+    // A larger line further down is a heading of the text.
+    let mut words = 0;
+    let end = items[..end]
+        .iter()
+        .position(|i| {
+            words += tokens(&i.text()).len();
+            words > 100
+                || matches!(&i.what, What::Block(b)
+                    if matches!(b, Block::Equation(_) | Block::List(_) | Block::Code { .. }))
+        })
+        .unwrap_or(end);
     // Size of ordinary text here: the one most of it is set in.
     let mut sizes: Vec<(f64, usize)> = Vec::new();
     for line in items.iter().filter_map(Item::line) {
@@ -780,8 +890,9 @@ pub fn affiliation_lines(people: &mut People, lines: Vec<Inlines>) {
     }
 }
 
-/// Reads names, affiliations, addresses, dates and notes below the title.
-fn crowd(front: &mut ir::Front, items: &mut [Item], known: &Known) {
+/// Reads names, affiliations, addresses, dates and notes below the title, up
+/// to `stop`; from there on only notes about who to write to.
+fn crowd(front: &mut ir::Front, items: &mut [Item], stop: usize, known: &Known) {
     let mut people = People::default();
     // Persons that an unmarked address belongs to.
     let mut group = 0..0;
@@ -806,6 +917,11 @@ fn crowd(front: &mut ir::Front, items: &mut [Item], known: &Known) {
             continue;
         };
         if line.heading.is_some() {
+            continue;
+        }
+        if at >= stop {
+            let used = any_author && contact(&mut people, line, &mut mails);
+            items[at].used = used;
             continue;
         }
         if cell != last_cell {
@@ -1051,6 +1167,22 @@ fn line_mails(body: &[Inline]) -> (Vec<String>, String) {
         }
     }
     (found, rest)
+}
+
+/// A line like `* Contact author: a@b.org`, wherever it stands. Returns
+/// whether it says nothing else.
+fn contact(people: &mut People, line: &Line, mails: &mut Vec<(usize, Vec<String>)>) -> bool {
+    let parts = marked_parts(&line.body);
+    let [(Some(mark), part)] = parts.as_slice() else {
+        return false;
+    };
+    let carried = people.persons.iter().any(|p| p.marks.contains(mark));
+    let (found, rest) = line_mails(part);
+    let says = words::says_corresponding(&rest) || people::only_filler(&rest);
+    if !carried || !people::is_symbol(mark) || !says || found.is_empty() {
+        return false;
+    }
+    marked(people, Some(mark.clone()), part.clone(), mails)
 }
 
 /// An entry with a mark: an affiliation, or a note on the authors who carry
