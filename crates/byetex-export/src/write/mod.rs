@@ -318,7 +318,15 @@ impl Writer<'_> {
             return text;
         }
         // „So“ reads better than „So``.
-        text.replace("``", "“").replace("''", "”")
+        text = text.replace("``", "“").replace("''", "”");
+        if self.lang() == "fr" {
+            // These marks never start a line.
+            for mark in ["»", ";", ":", "!", "?"] {
+                text = text.replace(&format!(" {mark}"), &format!("~{mark}"));
+            }
+            text = text.replace("« ", "«~");
+        }
+        text
     }
 
     /// An affiliation on one line.

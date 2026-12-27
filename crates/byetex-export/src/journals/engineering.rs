@@ -66,7 +66,12 @@ fn aiaa(w: &mut Writer) -> String {
     for group in parts::groups(&front.authors) {
         let names: Vec<String> = group
             .iter()
-            .map(|a| w.name(&a.name) + &parts::thanks(w, a, parts::Say::ALL))
+            .map(|a| {
+                let thanks = parts::thanks(w, a, parts::Say::ALL);
+                // The command would swallow the space after it.
+                let end = if thanks.is_empty() { "" } else { "{}" };
+                format!("{}{thanks}{end}", w.name(&a.name))
+            })
             .collect();
         let mut block = parts::enumerate(w, &names);
         let places: Vec<String> = group[0]
@@ -138,10 +143,12 @@ fn spie(w: &mut Writer) -> String {
     let front = &paper.front;
     let mut out = String::new();
     let title = parts::title(w);
-    if !title.is_ascii() {
-        // The class's own title font has no accented letters.
-        w.setup.push("\\renewcommand{\\settitlefont}{}".into());
-    }
+    // The class's own title font has no accented letters.
+    let title = if title.is_ascii() {
+        title
+    } else {
+        format!("\\fontsize{{16pt}}{{19.2pt}}\\normalfont\\bfseries {title}")
+    };
     out.push_str(&format!("\\title{{{title}}}\n"));
     let names: Vec<String> = front
         .authors

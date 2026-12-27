@@ -355,3 +355,12 @@ fn words_after_an_apostrophe_count_as_typed() {
     );
     assert!(!tex.contains("quation Équation"), "{tex}");
 }
+
+#[test]
+fn french_marks_stay_with_their_word() {
+    let tex = text(
+        "arxiv",
+        "#set text(lang: \"fr\")\nIl dit « oui » ; et $x$ : non !",
+    );
+    has(&tex, &["Il dit «~oui~»~; et $x$~: non~!"]);
+}
