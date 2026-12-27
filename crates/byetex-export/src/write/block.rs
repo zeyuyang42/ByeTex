@@ -90,7 +90,7 @@ impl Writer<'_> {
                 }
                 out.push_str("\\end{quote}\n\n");
             }
-            Block::Code { text, .. } => self.code(text, out),
+            Block::Code { text, numbered, .. } => self.code(text, *numbered, out),
             Block::Equation(eq) => self.equation(eq, out),
             Block::Figure(figure) => self.figure(figure, out),
             Block::Algorithm(algorithm) => self.algorithm(algorithm, out),

@@ -234,7 +234,11 @@ impl Writer<'_> {
             Inline::SmallCaps(b) => self.wrap("textsc", b, before, out),
             Inline::Underline(b) => self.wrap("underline", b, before, out),
             Inline::Strike(b) => {
-                self.need_with("ulem", "normalem");
+                // `ulem` is not in every TeX installation.
+                self.define(
+                    "\\newcommand{\\sout}[1]{\\leavevmode\\rlap{\\rule[0.5ex]{\\widthof{#1}}{0.4pt}}#1}",
+                );
+                self.need("calc");
                 self.wrap("sout", b, before, out)
             }
             Inline::Sub(b) => self.wrap("textsubscript", b, before, out),
@@ -252,12 +256,8 @@ impl Writer<'_> {
                 out.push_str(&body);
             }
             Inline::Code(code) => {
-<<<<<<< HEAD
-                out.push_str(&format!("\\texttt{{{}}}", tex::code(code)));
-=======
                 let code = self.breakable_code(code);
                 out.push_str(&format!("\\texttt{{{code}}}"));
->>>>>>> origin/wip/export-floats
             }
             Inline::Quoted(b) => {
                 let (open, close) = match self.lang() {
@@ -627,7 +627,6 @@ impl Writer<'_> {
     }
 }
 
-<<<<<<< HEAD
 fn word_is_appendix(word: &str) -> bool {
     let word = word.to_lowercase();
     ["appendix", "app.", "section", "anhang", "annexe", ""]
@@ -735,11 +734,11 @@ fn looks_like_url(text: &str) -> bool {
         || text.to_lowercase().starts_with("doi:")
         || (text.contains('.') && text.contains('/') && !text.contains('('))
         || (text.contains('@') && text.contains('.'))
-=======
+}
+
 /// Whether the text ends in a long word with an index at its end, like the
 /// first half of a chemical formula. TeX would not break it.
 fn is_long_formula(out: &str) -> bool {
     let word = out.rsplit([' ', '\n']).next().unwrap_or_default();
     word.len() > 60 && word.ends_with('}') && word.matches("\\textsubscript").count() > 1
->>>>>>> origin/wip/export-floats
 }

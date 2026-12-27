@@ -1,17 +1,18 @@
 //! Code listings: every character as it is, whatever the line length.
 
 use super::Writer;
+use crate::tex;
 
 impl Writer<'_> {
     /// Code within a line. Long names and paths may break after a sign.
     pub(super) fn breakable_code(&mut self, code: &str) -> String {
         let signs = ['_', '/', '.', ':', ',', '(', '=', '-', '\\'];
         if self.in_table || code.split(' ').all(|word| word.chars().count() < 22) {
-            return self.text(code);
+            return tex::code(code);
         }
         let mut out = String::new();
         for part in code.split_inclusive(signs) {
-            let text = self.text(part);
+            let text = tex::code(part);
             // Not within `::`, nor before the end.
             if !out.is_empty() && !part.starts_with(signs) {
                 out.push_str("\\allowbreak ");
@@ -21,7 +22,7 @@ impl Writer<'_> {
         out
     }
 
-    pub(super) fn code(&mut self, text: &str, out: &mut String) {
+    pub(super) fn code(&mut self, text: &str, numbered: bool, out: &mut String) {
         let text = text.trim_end_matches('\n');
         if self.in_argument || self.in_table {
             let code = self.code_lines(text);
@@ -50,7 +51,8 @@ impl Writer<'_> {
             })
             .fold(0.0, f64::max);
         let page = self.page();
-        let room = |size: f64| page.line / (page.typewriter * size);
+        let margin = if numbered { 18.0 } else { 0.0 };
+        let room = |size: f64| (page.line - margin) / (page.typewriter * size);
         let mut options = Vec::new();
         let size = [
             (page.sizes[1], "small"),
@@ -78,8 +80,21 @@ impl Writer<'_> {
         if text.contains('\t') {
             options.push("tabsize=4".into());
         }
+        if numbered {
+            options.push("numbers=left,numbersep=6pt,xleftmargin=18pt".into());
+        }
+        // Code about LaTeX can hold the end of its own environment.
+        let mut name = "Verbatim".to_string();
+        while text.contains(&format!("\\end{{{name}}}")) {
+            name.push('X');
+        }
+        if name != "Verbatim" {
+            self.define(&format!(
+                "\\DefineVerbatimEnvironment{{{name}}}{{Verbatim}}{{}}"
+            ));
+        }
         out.push_str(&format!(
-            "\\begin{{Verbatim}}[{}]\n{text}\n\\end{{Verbatim}}\n\n",
+            "\\begin{{{name}}}[{}]\n{text}\n\\end{{{name}}}\n\n",
             options.join(",")
         ));
     }
