@@ -710,10 +710,30 @@ fn contacts(front: &mut ir::Front, items: &mut [Item]) {
             .and_then(|line| page::contact(&line.body))
             .is_some_and(|mails| contact(front, mails));
     }
+    // `Corresponding author: ann@x.org` in a note whose mark leads nowhere
+    let notes = std::mem::take(&mut front.thanks);
+    for note in notes {
+        let says = words::says_corresponding(&plain(&note));
+        let fits = |m: &Vec<String>| {
+            let local = m.first().and_then(|m| m.split('@').next());
+            let local = local.filter(|_| says && m.len() == 1);
+            let mut names = front.authors.iter().map(|a| &a.name);
+            local.is_some_and(|l| names.any(|n| people::fits_mail(n, l) > 0.6))
+        };
+        let mails = page::contact(&note).filter(fits);
+        if !mails.is_some_and(|m| contact(front, m)) {
+            front.thanks.push(note);
+        }
+    }
     let lines = std::mem::take(&mut front.unplaced);
     for line in lines {
-        let known = page::contact(&line).is_some_and(|mails| contact(front, mails));
-        if !known {
+        let found = page::contact(&line);
+        // The address of a group belongs to none of its members.
+        let group = found.as_ref().is_some_and(|m| m.len() == 1) && front.authors.len() > 1;
+        let known = found.is_some_and(|mails| contact(front, mails));
+        if !known && group {
+            front.thanks.push(line);
+        } else if !known {
             front.unplaced.push(line);
         }
     }
@@ -876,6 +896,12 @@ fn settle(front: &mut ir::Front) {
         let subtitle = std::mem::take(&mut front.subtitle);
         text::one_line(text::unstyled(uncolored(subtitle)))
     };
+    // `― In Two Parts ―`
+    let dashes = ['—', '–', '―'];
+    let line = plain(&front.subtitle);
+    if line.trim().starts_with(dashes) && line.trim().ends_with(dashes) {
+        front.subtitle = text::trim(std::mem::take(&mut front.subtitle), &dashes);
+    }
     // A line below the title that turned out to be the subtitle.
     let above = [text::words(&front.title), text::words(&front.subtitle)];
     front.thanks.retain(|note| {

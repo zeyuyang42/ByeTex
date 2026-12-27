@@ -539,6 +539,8 @@ const LEADS: &[(Lead, &[&str])] = &[
         Lead::Keywords,
         &[
             "keywords",
+            "words to search for",
+            "search words",
             "some key words",
             "keywords and topics",
             "additional key words and phrases",
@@ -1140,7 +1142,17 @@ pub fn says_corresponding(text: &str) -> bool {
         "sorumlu yazar",
         "corrispondenza",
         "contactpersoon",
+        "contactauteur",
+        "kontaktforfatter",
+        "kontaktperson",
+        "korespond",
+        "corespond",
+        "levelező szerző",
+        "για επικοινωνία",
         "для переписки",
+        "за переписку",
+        "для листування",
+        "tác giả liên hệ",
     ]
     .iter()
     .any(|w| text.contains(w))
@@ -3605,6 +3617,9 @@ pub fn ordinals(line: &str) -> Option<(&str, Vec<usize>)> {
 pub fn is_address(text: &str) -> bool {
     const SMALL: &[&str] = &[
         "of", "the", "for", "and", "de", "la", "del", "der", "di", "des", "du", "und", "van", "y",
+        "og", "och", "i", "e", "et", "da", "do", "dos", "das", "dello", "della", "el", "los",
+        "las", "le", "les", "im", "am", "zu", "für", "von", "vom", "zum", "zur", "in", "on", "at",
+        "på", "för", "til", "ve", "és", "en", "het", "voor", "ja", "sur", "sous", "aux", "au",
     ];
     let parts: Vec<&str> = text.split(", ").map(str::trim).collect();
     let word = |w: &str| {

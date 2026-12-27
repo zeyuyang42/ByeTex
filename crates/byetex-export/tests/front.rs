@@ -2485,3 +2485,49 @@ fn proceedings_name_the_conference() {
     ));
     assert_eq!(p.front.event, None);
 }
+
+#[test]
+fn small_things_of_title_pages_in_other_words() {
+    // The mark of the note stands in the names, the note below the abstract.
+    let p = one(
+        "#text(14pt)[*A Fine Title*]\n\nAnn Ferrante#super[a,∗], Cid Dee#super[b]\n\n\
+         #super[a] North College, Oslo, Norway \\\n#super[b] South College, Bergen, Norway\n\n\
+         #pad(x: 1cm)[We show something short here, and we say it in two lines so that it is read as an abstract of the paper.]\n\n\
+         #footnote(numbering: _ => \"∗\")[Corresponding author: ferrante\\@north.example]\n\n= One\nText.",
+    );
+    assert!(p.front.authors[0].corresponding, "{:?}", p.front);
+    assert_eq!(
+        p.front.authors[0].email.as_deref(),
+        Some("ferrante@north.example")
+    );
+    // `dan` is Indonesian for `and`, also in bold between commas.
+    let p = one(&format!(
+        "{TOP}*Suryaningrat*#super[1]*, Ni Luh Puspawati*#super[2]*, dan Maria Uskono*#super[1]\n\n\
+         #super[1] North College, Oslo, Norway \\\n#super[2] South College, Bergen, Norway{BELOW}"
+    ));
+    assert_eq!(
+        names(&p.front),
+        ["Suryaningrat", "Ni Luh Puspawati", "Maria Uskono"]
+    );
+    // The address of all organisers
+    let p = one(&format!(
+        "{TOP}Ann Bee#super[1], Cid Dee#super[2]\n\n#super[1]North College, Oslo, Norway \\\n\
+         #super[2]South College, Bergen, Norway\n\nlists-organisers\\@lists.example.org{BELOW}"
+    ));
+    assert!(p.front.authors.iter().all(|a| a.email.is_none()));
+    assert_eq!(p.front.thanks.len(), 1, "{:?}", p.front);
+    // Dashes around a subtitle
+    let p = one(&format!(
+        "#align(center)[#text(17pt)[駅のベンチに人はどう座るか]\n\n#text(12pt)[― 三つの地方駅における観察 ―]\n\n\
+         瀬戸口 みなみ \\\n青葉浜大学]{BELOW}"
+    ));
+    assert_eq!(words(&p.front.subtitle), "三つの地方駅における観察");
+}
+
+#[test]
+fn small_words_stand_inside_the_name_of_a_place() {
+    let p = one(&format!(
+        "{TOP}Ann Bee#footnote[Bre og Vann], Cid Dee#footnote[Tide & Timber Ltd., Cromarty]{BELOW}"
+    ));
+    assert_eq!(houses(&p.front, 0), ["Bre og Vann"], "{:?}", p.front);
+}

@@ -199,6 +199,8 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 let text = i.text();
                 i.line().is_some()
                     && text.starts_with(['—', '–', '―'])
+                    // `― In Two Parts ―` is a subtitle.
+                    && !text.ends_with(['—', '–', '―'])
                     && text.chars().any(char::is_alphabetic)
             };
             let next = items.get(at + 1);

@@ -989,6 +989,16 @@ fn is_and(text: &str) -> bool {
             | "och"
             | "en"
             | "with"
+            | "dan"
+            | "és"
+            | "ve"
+            | "ja"
+            | "și"
+            | "и"
+            | "та"
+            | "và"
+            | "και"
+            | "eta"
             | "&"
     )
 }
@@ -1402,6 +1412,7 @@ fn cut_text(text: &str, out: &mut Vec<Piece>) {
     }
     for word in [
         "y", "e", "og", "och", "en", "a", "i", "és", "ja", "ve", "și", "и", "і", "та", "И", "Y",
+        "dan", "và", "και", "eta", "dhe", "ir", "un",
     ] {
         // These also stand inside names, as in `Ortega y Gasset`.
         let at = format!(" {word} ");

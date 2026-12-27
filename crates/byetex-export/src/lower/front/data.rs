@@ -430,7 +430,7 @@ pub fn keyword_line(line: Inlines) -> Vec<Inlines> {
     };
     let words: Vec<Inlines> = text::split(&line, &|c| marks.contains(&c), true)
         .into_iter()
-        .map(|k| text::trim(k, &[',', ';', '.', '—', '–', ':']))
+        .map(|k| text::trim(k, &[',', ';', '.', '—', '–', ':', '：']))
         .filter(|k| !text::is_blank(k))
         .collect();
     // Bold as a whole, which the class decides.
