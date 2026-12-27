@@ -419,6 +419,11 @@ pub fn keyword_line(line: Inlines) -> Vec<Inlines> {
         &['/']
     } else if all.matches(" – ").count() > 1 && !all.contains(',') {
         &['–']
+    } else if all.split_whitespace().all(|w| w.starts_with('#')) {
+        &['#', ' ']
+    } else if !all.contains([',', '、']) && all.matches(". ").count() > 1 {
+        // `Alimentação escolar. Feira livre. Ceará.`
+        &['.']
     } else {
         &[',', '，', '、', '،', '\n', text::GAP]
     };
@@ -777,7 +782,9 @@ fn names(people: &mut People, line: &Inlines) {
         // `¹Institute`: the mark is no part of the word.
         let parts = super::page::marked_parts(&line);
         let place = words::is_place(&plain)
-            || (parts.iter()).any(|(_, p)| words::is_place(&super::text::plain(p)));
+            || (parts.iter()).any(|(_, p)| words::is_place(&super::text::plain(p)))
+            // `Glenavon, UK` below the university
+            || text::count(&plain) <= 5 && super::tags::ends_in_country(&plain);
         if !below || !place && !plain.contains('@') {
             home(people, open.take());
             found.extend(people::persons(&line));

@@ -252,17 +252,16 @@ impl People {
         let line = |a: &Affiliation| format!(" {} ", super::text::tokens(&describe(a)).join(" "));
         for at in (0..self.affiliations.len()).rev() {
             let short = line(&self.affiliations[at]);
-            let longer = (0..self.affiliations.len()).find(|&o| {
-                let long = line(&self.affiliations[o]);
-                let both = |p: &Person| p.author.affiliations.contains(&o);
-                let mut here = self.persons.iter();
-                o != at
-                    && long.len() > short.len()
-                    && long.contains(&short)
-                    && here.any(both)
-                    && here.all(|p| !p.author.affiliations.contains(&at) || both(p))
-            });
-            if longer.is_some() && self.persons.len() == 1 {
+            let longer: Vec<usize> = (0..self.affiliations.len())
+                .filter(|&o| {
+                    let long = line(&self.affiliations[o]);
+                    o != at && long.len() > short.len() && long.contains(&short)
+                })
+                .collect();
+            let here = |p: &Person| p.author.affiliations.contains(&at);
+            let both = |p: &Person| longer.iter().any(|o| p.author.affiliations.contains(o));
+            let own = self.persons.iter().any(here);
+            if own && self.persons.iter().all(|p| !here(p) || both(p)) {
                 self.remove(at);
             }
         }
@@ -851,9 +850,45 @@ pub fn marks_of(text: &str) -> Vec<String> {
     out
 }
 
+/// `Ann Bee (a), Cid Dee (a, c)`: marks in brackets, raised.
+fn in_brackets(text: &str) -> String {
+    let small = |m: &str| {
+        let mut chars = m.trim().chars();
+        match (chars.next(), chars.next()) {
+            (Some(c), None) => SCRIPTS.chars().skip(1).step_by(2).any(|s| s == c),
+            _ => false,
+        }
+    };
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once(" (") {
+        out.push_str(before);
+        rest = after;
+        match after.split_once(')') {
+            Some((marks, more)) if marks.split(',').all(small) => {
+                for (n, mark) in marks.split(',').enumerate() {
+                    let up = SCRIPTS.chars().collect::<Vec<_>>();
+                    let up = up
+                        .chunks(2)
+                        .find(|p| p[1..].iter().any(|c| mark.trim() == c.to_string()));
+                    if n > 0 {
+                        out.push(',');
+                    }
+                    out.extend(up.and_then(|p| p.first()));
+                }
+                rest = more;
+            }
+            _ => out.push_str(" ("),
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+const SCRIPTS: &str = "⁰0¹1²2³3⁴4⁵5⁶6⁷7⁸8⁹9ᵃaᵇbᶜcᵈdᵉeᶠfᵍg";
+
 /// The plain digit or letter of a Unicode superscript.
 pub fn unscript(c: char) -> Option<char> {
-    const SCRIPTS: &str = "⁰0¹1²2³3⁴4⁵5⁶6⁷7⁸8⁹9ᵃaᵇbᶜcᵈdᵉeᶠfᵍg";
     let mut chars = SCRIPTS.chars();
     while let (Some(from), Some(to)) = (chars.next(), chars.next()) {
         if from == c {
@@ -867,7 +902,19 @@ pub fn unscript(c: char) -> Option<char> {
 fn is_and(text: &str) -> bool {
     matches!(
         text.to_lowercase().as_str(),
-        "and" | "und" | "sowie" | "et" | "y" | "e" | "og" | "och" | "en" | "with" | "&"
+        "and"
+            | "and/et"
+            | "et/and"
+            | "und"
+            | "sowie"
+            | "et"
+            | "y"
+            | "e"
+            | "og"
+            | "och"
+            | "en"
+            | "with"
+            | "&"
     )
 }
 
@@ -1230,7 +1277,9 @@ fn cut_text(text: &str, out: &mut Vec<Piece>) {
     };
     // Set apart by commas, semicolons, dots, gaps or the word `and`.
     let mut text = format!(" {kept} ");
-    for word in ["and", "AND", "und", "UND", "et", "ET", "with", "&"] {
+    for word in [
+        "and", "AND", "und", "UND", "et", "ET", "with", "&", "and/et", "et/and",
+    ] {
         text = text.replace(&format!(" {word} "), &format!(" {GAP} "));
     }
     for word in [
@@ -1246,7 +1295,7 @@ fn cut_text(text: &str, out: &mut Vec<Piece>) {
             }
         }
     }
-    let mut chars: Vec<char> = text.chars().collect();
+    let mut chars: Vec<char> = in_brackets(&text).chars().collect();
     chars.remove(0);
     chars.pop();
     // `Ann Bee ^1`, typed as in other languages
@@ -1329,6 +1378,22 @@ pub fn read_note(person: &mut Person, people_affiliations: &mut Vec<(Affiliation
             }
         }
         line.push_str(&text::plain(std::slice::from_ref(inline)));
+    }
+    // `Ann Bee is a lecturer at the School of Economics; ann@x.org`
+    let (_, bare) = words::emails(&line);
+    let places = words::sentences(&bare).into_iter();
+    let one = places.filter(|s| words::is_place(s)).count() == 1;
+    let named = bare
+        .find(" is ")
+        .filter(|&at| one && at < 60 && refers(&bare[..at], &person.author.name));
+    if let Some(place) = named.and_then(|at| words::works_at(&bare[at + 1..])) {
+        people_affiliations.push((words::affiliation(&place), String::new()));
+        let mail = words::emails(&line).0.into_iter().next();
+        person.author.email = person.author.email.take().or(mail);
+        let bare = super::page::without_empty(&bare);
+        let bare = bare.trim_end_matches([';', ',', '.', ' ']);
+        person.author.note = Some(vec![Inline::Text(bare.to_string())]);
+        return;
     }
     // His place has been read out of the sentence.
     if words::works_at(&line).is_some() {
@@ -1417,6 +1482,11 @@ pub fn read_note(person: &mut Person, people_affiliations: &mut Vec<(Affiliation
                 left.push(number.to_string());
                 continue;
             }
+        }
+        let post = words::post_at(sentence);
+        let sentence = post.map_or(sentence, |(_, place)| place);
+        if let Some((post, _)) = post {
+            left.push(post.to_string());
         }
         if words::is_place(sentence)
             && !words::is_status(sentence)

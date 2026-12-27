@@ -841,10 +841,16 @@ pub fn split_leads(line: Inlines) -> Vec<Inlines> {
 /// `Ann Bee · North College · ann@x.org`: somebody and all about him.
 fn person_row(line: &Inlines) -> Option<Vec<Inlines>> {
     const MARKS: &[char] = &['·', '|', '•'];
-    if !plain(line).contains(MARKS) {
-        return None;
-    }
-    let parts: Vec<Inlines> = text::split(line, &|c| MARKS.contains(&c), false)
+    const DASHES: &[char] = &['–', '—'];
+    let all = plain(line);
+    let spaced = all.matches(" – ").count() + all.matches(" — ").count();
+    let marks = match all.contains(MARKS) {
+        true => MARKS,
+        // `Ann Bee – North College – ann@x.org`
+        false if spaced > 0 && all.matches(DASHES).count() == spaced => DASHES,
+        false => return None,
+    };
+    let parts: Vec<Inlines> = text::split(line, &|c| marks.contains(&c), false)
         .into_iter()
         .map(|p| text::trim(p, &[]))
         .filter(|p| !text::is_blank(p))
@@ -1729,7 +1735,9 @@ pub fn marked(
     // `³ A list of members is at the end of the paper` tells no address.
     let told = !words::is_place(&bare) && words::is_plain_talk(&bare) && tokens(&bare).len() > 4;
     let status = words::is_status(&bare) || told;
-    if corr || equal || status || people::is_symbol(&mark) && !words::is_place(&bare) {
+    // `‡ Global Shake Network, Geneva, Switzerland`
+    let lodged = words::is_place(&bare) || super::tags::ends_in_country(&bare);
+    if corr || equal || status || people::is_symbol(&mark) && !lodged {
         for &i in &who {
             people.persons[i].author.corresponding |= corr;
             people.persons[i].author.equal_contribution |= equal;

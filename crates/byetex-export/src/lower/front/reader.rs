@@ -234,6 +234,31 @@ fn cut_title(front: &ir::Front, items: &mut Vec<Item>) {
     items.insert(at, title);
 }
 
+/// `†` in one cell and `These authors contributed equally` in the next.
+fn beside_marks(items: &mut Vec<Item>) {
+    let mut at = 0;
+    while at + 1 < items.len() {
+        let (a, b) = (&items[at], &items[at + 1]);
+        let mark = squeeze(&a.text());
+        let alone = at == 0 || items[at - 1].cell != a.cell;
+        let row = match (&a.spot, &b.spot) {
+            (Some(a), Some(b)) => a.page == b.page && a.y.start < b.y.end && b.y.start < a.y.end,
+            _ => true,
+        };
+        let next = matches!((a.cell, b.cell), (Some(a), Some(b)) if a + 1 == b);
+        if let (true, What::Line(line)) = (
+            next && alone && row && people::is_symbol(&mark) && mark.chars().count() <= 3,
+            &b.what,
+        ) {
+            let mut line = line.clone();
+            line.body.insert(0, Inline::Super(vec![Inline::Text(mark)]));
+            items[at + 1].what = What::Line(line);
+            items.remove(at);
+        }
+        at += 1;
+    }
+}
+
 /// A template may name only the English title and abstract in words that we
 /// know. If the page prints others above them, in larger type, those are the
 /// paper's own, and the page tells the rest.
@@ -278,6 +303,7 @@ fn in_order(front: &mut ir::Front, items: &[Item]) {
 /// the template told for sure who works where.
 pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked: bool) -> Reading {
     cut_title(front, items);
+    beside_marks(items);
     in_order(front, items);
     let sure = known_title(front, items, known).or_else(|| labelled_title(front, items));
     if known.anonymous && front.authors.is_empty() {
@@ -913,7 +939,22 @@ fn keywords(front: &mut ir::Front, items: &mut [Item], tags: &[Tag], start: usiz
             .and_then(lead)
             .filter(|(what, _)| *what == Lead::Keywords)
     };
-    let Some(at) = (0..start).find(|&i| !items[i].used && is_head(&items[i]).is_some()) else {
+    let mut heads = (0..start).filter(|&i| !items[i].used && is_head(&items[i]).is_some());
+    let mut first = heads.next();
+    // `Subjects: Ecology` over `Keywords: crab, shell`
+    let vague = |i: usize| {
+        let word = tokens(&items[i].text()).into_iter().next();
+        word.is_some_and(|w| ["subjects", "topics", "tags"].contains(&w.as_str()))
+    };
+    if let (Some(at), Some(better)) = (first.filter(|&i| vague(i)), heads.next()) {
+        let one = run_end(items, tags, at) == better;
+        if one && !vague(better) {
+            front.asides.push(items[at].text());
+            items[at].used = true;
+            first = Some(better);
+        }
+    }
+    let Some(at) = first else {
         // `plants | offices | random walk` without the word.
         let bare = (0..start).find(|&i| !items[i].used && tags[i] == Tag::Keywords);
         if let Some((at, line)) = bare.and_then(|i| Some((i, items[i].line()?.body.clone()))) {
@@ -1264,7 +1305,11 @@ fn crowd(
         let who = groups[owner].who.clone();
         let mut post = None;
         let used = match tag {
-            Tag::Place if words::is_post(&looks[at].text) && !looks[at].place => {
+            Tag::Place
+                if words::is_post(&looks[at].text)
+                    && !looks[at].place
+                    && signs_too(&looks[at].text).is_none() =>
+            {
                 let text = looks[at].text.clone();
                 page::note(&mut people, &who, &text)
             }
@@ -1332,6 +1377,12 @@ fn crowd(
 
     for Mails { who, list } in mails {
         for mail in people.mails(list, None) {
+            // `foldbench@x.org` of the paper about FOLDBENCH is nobody's own.
+            let local = mail.split('@').next().unwrap_or_default().to_lowercase();
+            if people.persons.len() > 1 && tokens(&plain(&front.title)).contains(&local) {
+                people.asides.push(mail);
+                continue;
+            }
             let free: Vec<usize> = who
                 .clone()
                 .filter(|&i| {
@@ -1360,6 +1411,21 @@ fn crowd(
             if let (Some(one), None) = (named.next(), named.next()) {
                 one.author.corresponding = true;
             }
+        }
+    }
+    // `∗` that no line explains, behind those who alone have an address.
+    let star = |p: &people::Person| p.marks.iter().any(|m| m == "*");
+    let alone = (people.persons.iter()).all(|p| star(p) == p.author.email.is_some());
+    let told = |l: &tags::Look| l.text.starts_with(['*', '∗', '⁎']);
+    let stars = people.persons.iter().filter(|p| star(p)).count();
+    if (1..people.persons.len()).contains(&stars)
+        && !people.persons.iter().any(|p| p.author.corresponding)
+        && alone
+        && !looks.iter().any(told)
+    {
+        for person in people.persons.iter_mut().filter(|p| star(p)) {
+            person.author.corresponding = true;
+            person.marks.retain(|m| m != "*");
         }
     }
     // `✉` behind every name is only a sign for the address.
@@ -1699,6 +1765,24 @@ fn place(
     let mut body = body.clone();
     page::without_head(&mut body);
     let body = &body;
+    let whole = squeeze(&plain(body));
+    if let Some(name) = signs_too(&whole) {
+        let marks = whole.trim_end().chars().rev();
+        let marks: String = marks.take_while(|c| people::is_symbol_char(*c)).collect();
+        people.persons.push(people::Person {
+            author: ir::Author {
+                name: name.to_string(),
+                ..Default::default()
+            },
+            marks: people::marks_of(&marks),
+        });
+        *open = None;
+        return true;
+    }
+    if from_the(people, &whole, mails) {
+        *open = None;
+        return true;
+    }
     if by_name(people, &squeeze(&plain(body))) {
         *open = None;
         return true;
@@ -1754,7 +1838,10 @@ fn place(
         .trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '·' | '✉' | '|'))
         .to_string();
     // `in` between the name and the faculty, as theses have it.
-    let link = ["in", "at", "to", "an der", "à", "en", "of"];
+    // `and` between one author and the next
+    let link = [
+        "in", "at", "to", "an der", "à", "en", "of", "and", "und", "et", "y", "e", "&",
+    ];
     if line.is_empty() || link.contains(&line.as_str()) {
         return true;
     }
@@ -1805,7 +1892,14 @@ fn place(
     if let Some(a) = goes_on {
         let whole = people::describe(&people.affiliations[a]);
         let ends = words::affiliation(&whole);
-        let full = ends.city.is_some() || ends.country.is_some();
+        // `Department of Rain, University of Oslo` lacks nothing above
+        // `Dutch Bakery Association`.
+        let house = tokens(&ends.institution);
+        let housed = ends.department.is_some()
+            && ["univ", "hochschule", "hogeschool", "polytech", "college"]
+                .iter()
+                .any(|w| house.iter().any(|t| t.contains(w)));
+        let full = ends.city.is_some() || ends.country.is_some() || housed;
         let is_new = words::is_place(&line) && full;
         if !is_new && tokens(&line).len() <= 14 && !line.ends_with('.') {
             let whole = format!("{whole}, {line}");
@@ -1961,6 +2055,68 @@ fn reach(
         || page::note(people, who, bare)
 }
 
+/// `From the Department of Botany, North College (A.B., C.D.); and the Old
+/// Museum (E.F.). Address reprint requests to Dr. Bee at …`, as journals of
+/// medicine have it.
+fn from_the(people: &mut People, line: &str, mails: &mut Vec<Mails>) -> bool {
+    let Some(rest) = line.strip_prefix("From ") else {
+        return false;
+    };
+    let end = rest.match_indices(')').map(|(at, _)| at + 1);
+    let end = end.filter(|&at| rest[at..].is_empty() || rest[at..].starts_with(". "));
+    let Some(end) = end.last() else {
+        return false;
+    };
+    let mut found = Vec::new();
+    for part in rest[..end].split(';') {
+        let part = part.trim();
+        let part = part.strip_prefix("and ").unwrap_or(part);
+        let part = part.strip_prefix("the ").unwrap_or(part);
+        let Some((place, names)) = part.strip_suffix(')').and_then(|p| p.rsplit_once(" (")) else {
+            return false;
+        };
+        let who: Vec<usize> = (0..people.persons.len())
+            .filter(|&i| people::refers(names, &people.persons[i].author.name))
+            .collect();
+        if who.is_empty() || !words::is_place(place) || place.contains('@') {
+            return false;
+        }
+        found.push((who, place.to_string()));
+    }
+    for (who, place) in found {
+        let a = people.affiliation(words::affiliation(&place), Vec::new());
+        for i in who {
+            let list = &mut people.persons[i].author.affiliations;
+            if !list.contains(&a) {
+                list.push(a);
+            }
+        }
+    }
+    let more = rest[end..].trim_start_matches(['.', ' ']);
+    if !more.is_empty() {
+        let body = vec![Inline::Text(more.to_string())];
+        write_to(people, &body, mails);
+        // The street is told nowhere else.
+        people.asides.push(more.to_string());
+    }
+    true
+}
+
+/// `for the WINTERLINE Investigators`, below the names.
+fn signs_too(line: &str) -> Option<&str> {
+    let bare = line.trim_end_matches(|c: char| people::is_symbol_char(c) || c == ' ');
+    let group = [
+        "on behalf of the ",
+        "on behalf of ",
+        "for the ",
+        "and the ",
+        "im Namen der ",
+        "pour le ",
+    ];
+    let group = group.iter().find_map(|w| bare.strip_prefix(w))?;
+    words::is_group(group).then_some(group)
+}
+
 /// A remark on some authors, or on the whole paper.
 fn remark(
     front: &mut ir::Front,
@@ -1999,6 +2155,9 @@ fn remark(
     }
     if look.licence && !look.thanks {
         return false;
+    }
+    if from_the(people, &squeeze(&plain(body)), mails) {
+        return true;
     }
     // `Authors' Contact Information: Ann Bee, ann@x.org, North College; …`
     let whole = squeeze(&plain(body));

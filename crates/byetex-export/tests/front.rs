@@ -2156,3 +2156,115 @@ fn a_second_title_with_the_word_of_a_place() {
     let text: Vec<String> = p.front.abstract_.iter().map(|b| format!("{b:?}")).collect();
     assert!(text.concat().contains("Feeding Stations"));
 }
+
+const TOP: &str = "#text(18pt)[*Slow Snails*]\n\n";
+
+#[test]
+fn a_town_below_the_university_is_nobody() {
+    let p = one(&format!("{TOP}#text(10pt)[*Ann Bee, Cid Dee & Eve Fay* \\\nSchool of Snails \\\nUniversity of Glenavon \\\nGlenavon, UK \\\nann\\@x.org]{BELOW}"));
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee", "Eve Fay"]);
+    assert_eq!(
+        homes(&p, 0),
+        ["School of Snails, University of Glenavon, Glenavon, UK"]
+    );
+}
+
+#[test]
+fn name_place_and_address_between_dashes() {
+    let p = one(&format!("{TOP}Ann Bee – North College – ann\\@x.org\n\nCid Dee-Fay – South College – cid\\@y.org{BELOW}"));
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee-Fay"]);
+    assert_eq!(homes(&p, 1), ["South College"]);
+    assert_eq!(p.front.authors[1].email.as_deref(), Some("cid@y.org"));
+}
+
+#[test]
+fn marks_in_brackets() {
+    let p = one(&format!("{TOP}Ann Bee (a), Cid Dee (a, b) and Eve Fay (b)\n\n#super[a]North College, Oslo \\\n#super[b]South College, Lima{BELOW}"));
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee", "Eve Fay"]);
+    assert_eq!(homes(&p, 1).len(), 2);
+    assert_eq!(homes(&p, 2), ["South College, Lima"]);
+}
+
+#[test]
+fn a_star_that_no_line_explains() {
+    let p = one(&format!("{TOP}Ann Bee,#super[a] Cid Dee#super[\\*b]\n\n#super[a] North College, Oslo \\\n#super[b] South College, Lima. E-mail: cid\\@y.org{BELOW}"));
+    assert!(p.front.authors[1].corresponding && !p.front.authors[0].corresponding);
+    assert_eq!(homes(&p, 1), ["South College, Lima"]);
+}
+
+#[test]
+fn and_alone_between_two_authors() {
+    let p = one(&format!("{TOP}#align(center)[*Ann Bee* \\\nNorth College \\\nann\\@x.org\n\nand\n\n*Cid Dee* \\\nSouth College \\\ncid\\@y.org]{BELOW}"));
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+    assert_eq!(homes(&p, 0), ["North College"]);
+}
+
+#[test]
+fn a_journal_of_medicine() {
+    let p = one("#align(center)[#text(16pt)[Slow Snails in Winter]\n\nAnn Bee, M.D.; Cid Dee, R.N.; and Eve Fay, Ph.D., \\\nfor the SNAIL Investigators\\*]\n\n#text(8pt)[From the Department of Snails, North College, Oslo (A.B., C.D.); and the School of Gardens, South College, Lima (E.F.). Address reprint requests to Dr. Bee at North College, 1 Hedge Road, Oslo, or at ann\\@x.org.\n\n\\*A list of the SNAIL Investigators is in the Appendix.]\n\n#align(center)[*Abstract*]\n== Background\nSnails cross the garden slowly, and nobody knows why.\n\n== Methods\nWe followed forty snails over six long years.\n\n== Results\nThey were slow.\n\n= Introduction\nSnails live in gardens.\n");
+    let got = names(&p.front);
+    assert_eq!(got.len(), 4, "{got:?}");
+    assert_eq!(got[3], "SNAIL Investigators");
+    assert_eq!(homes(&p, 1), ["Department of Snails, North College, Oslo"]);
+    assert_eq!(homes(&p, 2), ["School of Gardens, South College, Lima"]);
+    assert!(p.front.authors[0].corresponding);
+    assert_eq!(p.front.authors[0].email.as_deref(), Some("ann@x.org"));
+    assert!(p.front.asides.iter().any(|a| a.contains("1 Hedge Road")));
+    assert_eq!(p.front.abstract_.len(), 3);
+}
+
+#[test]
+fn keywords_without_commas() {
+    for (line, want) in [
+        (
+            "*Palavras-chave*: Lesmas. Jardins velhos. Chuva.",
+            ["Lesmas", "Jardins velhos", "Chuva"],
+        ),
+        (
+            "#text(8pt)[\\#snails \\#gardens \\#rain]",
+            ["snails", "gardens", "rain"],
+        ),
+    ] {
+        let p = one(&format!("{TOP}Ann Bee\n\n*Abstract.* We measured how far forty snails walked in six long years of rain.\n\n{line}\n\n= Introduction\nSnails live in gardens.\n"));
+        let got: Vec<String> = p.front.keywords.iter().map(|k| words(k)).collect();
+        assert_eq!(got, want);
+    }
+}
+
+#[test]
+fn the_short_form_goes_when_the_footnote_has_all() {
+    let p = one(&format!("#align(center)[#text(16pt)[Slow Snails]\n\n#grid(columns: 2, [Ann Bee#footnote[North College, Department of Snails, Oslo. E-mail: ann\\@x.org.] \\ North College], [Cid Dee#footnote[North College, Department of Rain. E-mail: cid\\@x.org.] \\ North College])]{BELOW}"));
+    assert_eq!(homes(&p, 0), ["North College, Department of Snails, Oslo"]);
+    assert_eq!(homes(&p, 1), ["North College, Department of Rain"]);
+    assert_eq!(p.front.affiliations.len(), 2);
+}
+
+#[test]
+fn a_footnote_that_tells_about_its_author() {
+    let p = one(&format!("#align(center)[#text(16pt)[Slow Snails]\n\nAnn Bee#footnote[Ann Bee is a lecturer at the School of Snails, North College; ann\\@x.org.] #h(2em) Cid Dee#footnote[Professora da Universidade do Norte. E-mail: cid\\@y.org]]{BELOW}"));
+    assert_eq!(homes(&p, 0), ["School of Snails, North College"]);
+    assert_eq!(homes(&p, 1), ["Universidade do Norte"]);
+    assert_eq!(p.front.authors[0].email.as_deref(), Some("ann@x.org"));
+}
+
+#[test]
+fn an_address_of_the_project_is_nobodys() {
+    let p = one(&format!("#align(center)[#text(16pt)[*SNAILBENCH: Slow Snails*]\n\nAnn Bee, Cid Dee\n\nNorth College\n\nContact: snailbench\\@x.org]{BELOW}"));
+    assert!(p.front.authors.iter().all(|a| a.email.is_none()));
+    assert!(p
+        .front
+        .asides
+        .iter()
+        .any(|a| a.contains("snailbench@x.org")));
+}
+
+#[test]
+fn the_web_page_of_an_institute_is_told() {
+    let p = one(&format!("{TOP}Ann Bee#super[1]\n\n#super[1] Institute of Snails, North College \\\nann\\@snails.org \\\n`https://snails.org/north`{BELOW}"));
+    let all = p
+        .front
+        .asides
+        .iter()
+        .any(|a| a.contains("https://snails.org/north"));
+    assert!(all, "{:?} {:?}", p.front.asides, p.front.unplaced);
+}

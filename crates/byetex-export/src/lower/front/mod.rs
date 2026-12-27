@@ -153,6 +153,7 @@ pub fn resolve(
             });
         });
     }
+    parts_of_abstract(&mut body);
     let end = front_end(&body);
     let first = !by_template
         && match (&info.title, body.get(end)) {
@@ -513,6 +514,51 @@ fn runs_in(line: &Inlines) -> bool {
         && !name.contains([',', '@'])
         && !words::is_place(name)
         && (rest.starts_with('.') || !words::is_name(name))
+}
+
+/// `== Background` under `Abstract`, with the sections of the paper one level
+/// above: these headings are words in bold.
+fn parts_of_abstract(blocks: &mut [Block]) {
+    let level = |b: &Block| match b {
+        Block::Heading { level, .. } => Some(*level),
+        _ => None,
+    };
+    let Some(first) = blocks.iter().position(|b| level(b).is_some()) else {
+        return;
+    };
+    // The word itself may be the heading above them.
+    let word =
+        |b: &Block| words::lead(&text::block_words(b).join(" ")) == Some(words::Lead::Abstract);
+    let first = first + usize::from(word(&blocks[first]));
+    let above = blocks[..first].iter().rev();
+    let mut above = above.filter(|b| !tokens(&text::block_text(b)).is_empty());
+    let Some(own) = blocks.get(first).and_then(level) else {
+        return;
+    };
+    let more = (first..blocks.len()).find(|&i| level(&blocks[i]).is_some_and(|l| l < own));
+    let Some(end) = more.filter(|_| own > 1 && above.next().is_some_and(word)) else {
+        return;
+    };
+    let part = |b: &Block| match b {
+        Block::Heading { body, .. } => words::is_part(&plain(body)),
+        _ => true,
+    };
+    if !blocks[first..end].iter().all(part) {
+        return;
+    }
+    for at in first..end {
+        let Block::Heading { body, .. } = &blocks[at] else {
+            continue;
+        };
+        let mut line = text::trim(text::unstyled(body.clone()), &['.', ':']);
+        line.push(Inline::Text(".".into()));
+        let mut line = vec![Inline::Strong(line)];
+        if let Some(Block::Par(next)) = blocks.get_mut(at + 1) {
+            line.push(Inline::Text(" ".into()));
+            line.append(next);
+        }
+        blocks[at] = Block::Par(line);
+    }
 }
 
 fn front_end(blocks: &[Block]) -> usize {
@@ -892,6 +938,19 @@ pub fn coverage(words: &[String], texts: &[Vec<String>]) -> usize {
 /// A place where none of the authors works, though they have others: the
 /// sponsor, or the short form of an address in a footnote.
 fn unowned(front: &mut ir::Front) {
+    // `North College` below the name, the whole address in the footnote.
+    let lines = front.affiliations.iter();
+    let lines: Vec<String> = lines
+        .map(|a| format!(" {} ", tokens(&people::describe(a)).join(" ")))
+        .collect();
+    for author in &mut front.authors {
+        let all = author.affiliations.clone();
+        let line = |at: usize| lines.get(at).map(String::as_str).unwrap_or_default();
+        author.affiliations.retain(|&at| {
+            let longer = |&o: &usize| line(o).len() > line(at).len() && line(o).contains(line(at));
+            !all.iter().any(longer)
+        });
+    }
     let used: Vec<bool> = (0..front.affiliations.len())
         .map(|at| front.authors.iter().any(|a| a.affiliations.contains(&at)))
         .collect();
@@ -921,6 +980,17 @@ fn unowned(front: &mut ir::Front) {
             aside(front, &line);
         }
     }
+}
+
+/// A web address that nothing printed has as a whole, whatever its words.
+fn is_new_link(line: &str, printed: &[Vec<String>]) -> bool {
+    let words = tokens(line);
+    line.contains("://")
+        && !line.contains(' ')
+        && !line.contains("orcid.org")
+        && !printed
+            .iter()
+            .any(|t| t.windows(words.len().max(1)).any(|w| w == words))
 }
 
 /// Lines that were read, but of which more than a word is nowhere now: they
@@ -987,6 +1057,10 @@ fn lost(front: &mut ir::Front, items: &[Item], kept: &[Block], body: &[String]) 
             let bare = w.trim_matches(sign);
             bare.chars().count() > 2 && all.contains(bare)
         };
+        if is_new_link(&bare, &front_texts(front)) && !front.asides.contains(&bare) {
+            aside(front, &bare);
+            continue;
+        }
         let missing: Vec<&String> = words
             .iter()
             .filter(|w| w.chars().count() > 2 || w.parse::<u32>().is_ok_and(|n| n > 9))
@@ -1118,6 +1192,7 @@ fn leftovers(
         };
         let words = text::words(&line.body);
         let known = coverage(&words, &printed) >= words.len();
+        let known = known && !is_new_link(&squeeze(&plain(&line.body)), &printed);
         // The rest of the paragraph, or the text below the heading.
         let end = match tag {
             Tag::Extra | Tag::Codes | Tag::Keywords | Tag::Abstract => {
@@ -1194,6 +1269,7 @@ fn leftovers(
         if known && words.len() == text::words(&line.body).len()
             || words.is_empty()
             || coverage(&words, &printed) >= words.len()
+                && !is_new_link(&squeeze(&plain(&body)), &printed)
         {
             continue;
         }
@@ -1275,8 +1351,12 @@ fn furniture(line: &str) -> String {
         && words.iter().all(|w| {
             ["page", "of", "seite", "von", "sur"].contains(&w.as_str()) || w.parse::<u32>().is_ok()
         });
-    // A footnote that reaches down here.
-    let note = line.starts_with(|c: char| c.is_ascii_digit())
+    // A footnote that reaches down here, but not `40th Conference on …`.
+    let first = line.split(' ').next().unwrap_or_default();
+    let first = first.trim_start_matches(|c: char| c.is_ascii_digit());
+    let nth = ["st", "nd", "rd", "th"].contains(&first);
+    let note = !nth
+        && line.starts_with(|c: char| c.is_ascii_digit())
         && line
             .trim_start_matches(|c: char| c.is_ascii_digit())
             .starts_with(char::is_alphabetic);

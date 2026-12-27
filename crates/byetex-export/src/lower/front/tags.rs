@@ -307,7 +307,11 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 street: !orcid && words::is_street(&rest),
                 dedication: words::is_dedication(&text),
                 epigraph,
-                plain: if ordinary(item) { plain_count } else { 0 },
+                // `Methods. We asked …` under `Abstract` is one of its parts.
+                plain: match ordinary(item) && !(opens_part(line) && under_word(&items[..at])) {
+                    true => plain_count,
+                    false => 0,
+                },
                 listed: is_listed(&text),
                 head,
                 known_names: known_names.iter().any(|n| folded.contains(n.as_str())),
@@ -498,6 +502,9 @@ fn roads(items: &[Item], looks: &mut [Look]) {
         if near && lodged && look.count <= 4 && !look.marked && KINDS.contains(&last.as_str()) {
             looks[at].names = 0.0;
             looks[at].street = true;
+        } else if near && lodged && look.count <= 5 && look.country && !look.marked {
+            // `Glenavon, UK` below `University of Glenavon`
+            looks[at].names = 0.0;
         }
     }
 }
@@ -568,6 +575,14 @@ fn opens_part(line: &super::page::Line) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether the word `Abstract` stood alone on a line above.
+fn under_word(above: &[Item]) -> bool {
+    let word = |i: &Item| i.line().and_then(lead);
+    above
+        .iter()
+        .any(|i| matches!(word(i), Some((Lead::Abstract, rest)) if text::is_blank(&rest)))
 }
 
 /// The mark in front of a note or an address.
@@ -695,6 +710,10 @@ fn is_web(text: &str) -> bool {
 /// Points for one piece in one role.
 /// At least three short parts, set apart by bars or dots.
 fn is_listed(text: &str) -> bool {
+    // `#cartography #uncertainty`
+    if text.split_whitespace().count() > 1 && text.split_whitespace().all(|w| w.starts_with('#')) {
+        return true;
+    }
     ['|', '·', '•', '⋄'].iter().any(|m| {
         let parts: Vec<&str> = text.split(*m).map(str::trim).collect();
         parts.len() > 2
@@ -708,6 +727,14 @@ fn is_listed(text: &str) -> bool {
                     && (p.starts_with(char::is_lowercase) || small.count() > 0)
             })
     })
+}
+
+/// Whether a line tells whom to write to: not `Paper and Style in Private
+/// Correspondence`.
+fn calls(look: &Look) -> bool {
+    let first: Vec<&str> = look.text.split_whitespace().take(5).collect();
+    let near = |t: &str| words::says_corresponding(t);
+    near(&look.text) && (look.mail || look.count > 12 || near(&first.join(" ")))
 }
 
 fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>) -> f64 {
@@ -900,12 +927,9 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
         Contact => {
             flag(look.mail, 3.0)
                 + flag(look.only_mail, 3.0)
-                + flag(words::says_corresponding(&look.text) && words < 40.0, 3.0)
+                + flag(calls(look) && words < 40.0, 3.0)
                 + flag(look.orcid, 6.0)
-                - flag(
-                    !look.mail && !look.orcid && !words::says_corresponding(&look.text),
-                    5.0,
-                )
+                - flag(!look.mail && !look.orcid && !calls(look), 5.0)
                 - flag(look.known_names && look.names > 0.5, 2.0)
                 - flag(look.old || look.reference, 4.0)
                 - flag(look.prose && words > 45.0, 5.0)

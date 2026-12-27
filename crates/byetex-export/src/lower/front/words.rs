@@ -1116,6 +1116,10 @@ pub fn says_corresponding(text: &str) -> bool {
         "連絡先",
         "責任著者",
         "교신저자",
+        "sorumlu yazar",
+        "corrispondenza",
+        "contactpersoon",
+        "для переписки",
     ]
     .iter()
     .any(|w| text.contains(w))
@@ -1125,6 +1129,10 @@ pub const STAGES: &[(&str, Stage)] = &[
     ("received", Stage::Received),
     ("submitted", Stage::Received),
     ("eingegangen", Stage::Received),
+    ("wpłynął", Stage::Received),
+    ("wpłynęło", Stage::Received),
+    ("wpłynęła", Stage::Received),
+    ("otrzymano", Stage::Received),
     ("eingereicht", Stage::Received),
     ("reçu", Stage::Received),
     ("soumis", Stage::Received),
@@ -1555,6 +1563,8 @@ pub fn is_kind_of_text(line: &str) -> bool {
         "soumis à ",
         "eingereicht bei ",
         "enviado a ",
+        "to appear in ",
+        "accepted at ",
     ];
     if known.iter().any(|k| format!("{before} ").starts_with(k)) && tokens(line).len() <= 16 {
         return true;
@@ -1612,6 +1622,7 @@ pub fn is_kind_of_text(line: &str) -> bool {
         return true;
     }
     const WHOLE: &[&str] = &[
+        "short report",
         "short paper",
         "long paper",
         "position paper",
@@ -2170,6 +2181,9 @@ pub fn without_title(name: &str) -> &str {
             "ms",
             "assoc",
             "asst",
+            "mgr",
+            "hab",
+            "inż",
         ];
         let short = first.ends_with('.') || first.contains(".-") || full.contains(&bare.as_str());
         if !short || !TITLES.contains(&bare.as_str()) && bare != "professor" {
@@ -2547,6 +2561,13 @@ pub fn is_name(text: &str) -> bool {
 /// Words of organisations, in lower case; matched at the start of a word.
 const PLACES: &[&str] = &[
     "ministry",
+    "freelance",
+    "leerstoel",
+    "vakgroep",
+    "hogeschool",
+    "secretaria",
+    "secretaría",
+    "prefeitura",
     "bureau",
     "office",
     "univ",
@@ -2941,6 +2962,12 @@ pub fn is_place(text: &str) -> bool {
     if HAN.iter().any(|w| text.contains(w)) {
         return true;
     }
+    // `港町市 都市計画課`: a town and an office of it.
+    let office = ["課", "部", "科", "局", "センター", "과", "센터"];
+    let end = text.trim().rsplit([' ', '　']).next().unwrap_or_default();
+    if text.trim() != end && text.chars().count() <= 24 && office.iter().any(|w| end.ends_with(w)) {
+        return true;
+    }
     let words = tokens(text);
     // `Energieagentur Lüttmoor`, `Universitätsklinikum`
     const ENDS: &[&str] = &[
@@ -3175,6 +3202,19 @@ pub fn is_with(text: &str) -> Option<(&str, &str)> {
     let place = place.split(" (").next().unwrap_or(place);
     let place = place.trim_matches(|c: char| c.is_whitespace() || matches!(c, '.' | ',' | '('));
     (is_place(place) && names.len() < 200).then_some((names, place))
+}
+
+/// `Professora da Universidade do Norte`: the post, and the place.
+pub fn post_at(text: &str) -> Option<(&str, &str)> {
+    const LINKS: &[&str] = &[
+        " da ", " do ", " de la ", " del ", " de l’", " à l’", " an der ", " at the ", " at ",
+        " alla ", " presso ",
+    ];
+    let cut = LINKS.iter().filter_map(|w| Some((text.find(w)?, w.len())));
+    let (at, len) = cut.min()?;
+    let (post, place) = (&text[..at], &text[at + len..]);
+    (is_post(post) && !is_place(post) && is_place(place) && place.starts_with(char::is_uppercase))
+        .then_some((post, place))
 }
 
 /// `is a botanist at the Wetland Trust and gardens badly`: the place in a
@@ -3801,6 +3841,9 @@ pub fn is_version(text: &str) -> bool {
 
 /// Whether a short line gives a date; returns the year.
 pub fn date(text: &str) -> Option<i32> {
+    // `2026年6月12日`
+    let apart = text.replace(['年', '月', '日'], " ");
+    let text = if text.contains('年') { &apart } else { text };
     let words = tokens(text);
     if words.is_empty() || words.len() > 9 {
         return None;
