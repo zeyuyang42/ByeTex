@@ -115,7 +115,14 @@ impl Plan {
             .iter_mut()
             .zip(simulate(&events, &groups, &counted, within))
         {
-            used.fix = fix;
+            // Where the class counts lemmas its own way, a claim that goes on
+            // with the paper's joint number stands alone with it.
+            let joint =
+                (0..plan.envs.len()).any(|e| plan.envs[e].numbered && !counted.contains(&e));
+            used.fix = match fix {
+                Fix::Set(_) if joint => Fix::None,
+                fix => fix,
+            };
         }
         // The counter belongs to the environment that is declared first.
         for e in 0..plan.envs.len() {
