@@ -8,6 +8,7 @@ mod float;
 mod inline;
 mod math;
 mod measure;
+mod place;
 mod preamble;
 mod table;
 mod theorem;
@@ -272,7 +273,9 @@ impl<'a> Writer<'a> {
             self.option(option);
         }
         let front = (self.journal.front)(self);
-        let body = self.blocks(&paper.body);
+        let blocks = self.arrange(&paper.body);
+        let front = front + self.below_title(&blocks);
+        let body = self.blocks(&blocks);
         let has_bib = paper
             .body
             .iter()

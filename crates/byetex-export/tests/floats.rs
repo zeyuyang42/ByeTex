@@ -11,13 +11,22 @@ const PIXEL: &[u8] = &[
 const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40" fill="#336699"/></svg>"##;
 
 fn run(source: &str) -> Export {
+    run_for(source, "ieee")
+}
+
+fn run_for(source: &str, journal: &str) -> Export {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.png"), PIXEL).unwrap();
     std::fs::write(dir.path().join("b.png"), [PIXEL, b"x"].concat()).unwrap();
+    std::fs::write(dir.path().join("c.png"), [PIXEL, b"y"].concat()).unwrap();
     std::fs::write(dir.path().join("plot.svg"), SVG).unwrap();
     let paper = dir.path().join("paper.typ");
     std::fs::write(&paper, source).unwrap();
-    export(&paper, &Options::default()).unwrap()
+    let options = Options {
+        journal: journal.into(),
+        ..Options::default()
+    };
+    export(&paper, &options).unwrap()
 }
 
 #[track_caller]
@@ -666,4 +675,90 @@ fn cited_line_numbers_stay() {
     );
     let out = run(&(pseudocode(lines) + "\nSee line 3."));
     has(&out, &["\\State \\textbf{input} $v$\n\\Repeat"]);
+}
+
+#[test]
+fn parts_go_by_their_letters_in_the_caption() {
+    let source = "#let part(body, label: none) = [#figure(body, caption: [], numbering: \"(a)\", kind: \"sub\", supplement: none) #label]\n\
+        #figure(grid(columns: 2, part(image(\"a.png\"), label: <a>), part(image(\"a.png\"), label: <b>)),\n\
+        caption: [@a: load. Panel (@b): mean.]) <ab>\n\nIt is small (@b).";
+    let out = run(source);
+    has(
+        &out,
+        &[
+            "\\caption{(a): load. Panel (b): mean.}",
+            "small (Fig.~\\ref{b})",
+        ],
+    );
+}
+
+fn two_columns(body: &str) -> String {
+    format!("#set page(columns: 2)\n{body}")
+}
+
+fn at(out: &Export, needle: &str) -> usize {
+    let found = out.tex.find(needle);
+    found.unwrap_or_else(|| panic!("missing {needle}\n{}", out.tex))
+}
+
+const WIDE: &str = "#figure(placement: top, scope: \"parent\", caption: [All.], table(columns: 6, ..range(24).map(str))) <t>\n\n";
+
+#[test]
+fn a_float_across_the_page_comes_a_page_early() {
+    let text = "#for i in range(12) [Start #i. #lorem(150)\n\n]\n\n";
+    let source = format!("= Introduction\n{text}= Results\nSee @t.\n\n{WIDE}= End\nBye.");
+    let out = run(&two_columns(&source));
+    let table = at(&out, "\\begin{table*}");
+    assert!(table > at(&out, "Start 2."), "{}", out.tex);
+    assert!(table < at(&out, "Start 9."), "{}", out.tex);
+    // One column: it stays.
+    let out = run_for(&source, "lncs");
+    assert!(
+        at(&out, "\\begin{table}") > at(&out, "Results"),
+        "{}",
+        out.tex
+    );
+}
+
+#[test]
+fn tables_keep_their_order() {
+    let text = "#for i in range(6) [Start #i. #lorem(150)\n\n]\n\n";
+    let small = "#figure(caption: [Few.], table(columns: 2, [a], [b]))\n\n";
+    let out = run(&two_columns(&format!(
+        "= Introduction\n{text}{small}{text}See @t.\n\n{WIDE}"
+    )));
+    assert!(at(&out, "Few.") < at(&out, "All."), "{}", out.tex);
+}
+
+#[test]
+fn no_figure_above_the_title() {
+    let source = two_columns(
+        "= Introduction\n#lorem(60)\n#figure(image(\"a.png\"), placement: top, caption: [O.])\n#lorem(90)",
+    );
+    has(&run(&source), &["\\suppressfloats[t]"]);
+    lacks(&run_for(&source, "prl"), &["suppressfloats"]);
+    lacks(&run("= Introduction\n#lorem(60)"), &["suppressfloats"]);
+}
+
+#[test]
+fn panels_stay_large_enough_to_read() {
+    let source = "#set page(width: 21cm, margin: 2cm)\nWords.\n\n\
+        #figure(grid(columns: 2, image(\"a.png\", width: 100%), image(\"b.png\", width: 100%)), caption: [Two.])";
+    let out = run_for(source, "mnras");
+    has(&out, &["[width=\\linewidth]{figures/a.png}\n\\\\[1ex]\n"]);
+    has(&run_for(source, "lncs"), &["\\hfill"]);
+    let three = source.replace("columns: 2", "columns: 3").replace(
+        "image(\"a.png\", width: 100%)",
+        "image(\"a.png\", width: 100%), image(\"c.png\", width: 100%)",
+    );
+    has(&run_for(&three, "mnras"), &["\\begin{figure*}"]);
+}
+
+#[test]
+fn small_pictures_fit_one_column_of_a_letter() {
+    let source = two_columns(
+        "#figure(placement: top, scope: \"parent\", caption: [Two.],\n\
+         grid(columns: (1fr, 1fr), rect(width: 5cm, height: 2cm), rect(width: 5cm, height: 2cm)))",
+    );
+    has(&run_for(&source, "prl"), &["\\begin{figure}["]);
 }

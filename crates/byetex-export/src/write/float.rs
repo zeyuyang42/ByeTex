@@ -48,9 +48,7 @@ impl Writer<'_> {
             .iter()
             .map(|t| self.fit(t, !self.in_box, widened))
             .collect();
-        let wide = two
-            && !self.in_box
-            && (figure.wide || fits.iter().any(|f| f.wide) || self.has_wide_drawing(figure));
+        let wide = self.spans_page(figure);
 
         self.in_float = true;
         let mut caption = self.caption(figure);
@@ -78,7 +76,14 @@ impl Writer<'_> {
         let line = std::mem::replace(&mut self.wide, wide);
         let mut body = String::new();
         if !figure.panels.is_empty() {
-            let panels = self.panels(&figure.panels, figure.panel_columns, &env);
+            let panels = if !wide && self.squeezed(figure) {
+                // One above the other they keep their size.
+                let mut panels = figure.panels.clone();
+                panels.iter_mut().for_each(|p| p.width = 1.0);
+                self.panels(&panels, 1, &env)
+            } else {
+                self.panels(&figure.panels, figure.panel_columns, &env)
+            };
             body.push_str(&panels);
         }
         let mut fits = fits.into_iter();
@@ -253,7 +258,11 @@ impl Writer<'_> {
 
     fn caption(&mut self, figure: &Figure) -> String {
         let mut out = String::new();
-        let text = figure.caption.as_ref().map(|c| self.caption_text(c));
+        let text = figure.caption.as_ref().map(|c| {
+            let mut caption = c.clone();
+            name_parts(&mut caption, &figure.panels);
+            self.caption_text(&caption)
+        });
         match text {
             Some(text) if figure.numbered => out.push_str(&format!("\\caption{{{text}}}\n")),
             Some(text) => out.push_str(&format!(
@@ -286,7 +295,7 @@ impl Writer<'_> {
     }
 
     /// A picture drawn for a wide page is unreadable in one narrow column.
-    fn has_wide_drawing(&self, figure: &Figure) -> bool {
+    pub(super) fn has_wide_drawing(&self, figure: &Figure) -> bool {
         figure.panels.is_empty()
             && figure.body.iter().any(|b| match b {
                 Block::Graphic(Graphic {
@@ -716,6 +725,36 @@ impl Writer<'_> {
         }
         out
     }
+}
+
+/// In its own caption a part goes by its letter: "(a)", not "Fig. 1a".
+fn name_parts(caption: &mut Inlines, panels: &[Panel]) {
+    let letter = |label: &str| {
+        let at = panels
+            .iter()
+            .position(|p| p.label.as_deref() == Some(label))?;
+        Some(char::from(
+            b'a' + u8::try_from(at).ok().filter(|n| *n < 26)?,
+        ))
+    };
+    crate::lower::front::text::visit_inlines(caption, &mut |body| {
+        for i in 0..body.len() {
+            let Inline::Ref(r) = &body[i] else { continue };
+            let Some(letter) = letter(&r.label).filter(|_| !r.page) else {
+                continue;
+            };
+            let bracketed = i > 0 && matches!(&body[i - 1], Inline::Text(t) if t.ends_with('('));
+            let mut new = match bracketed {
+                true => letter.to_string(),
+                false => format!("({letter})"),
+            };
+            if r.custom && !r.supplement.is_empty() {
+                let word = crate::lower::front::text::plain(&r.supplement);
+                new = format!("{} {new}", word.trim());
+            }
+            body[i] = Inline::Text(new);
+        }
+    });
 }
 
 fn end_command(of: Loop) -> &'static str {
