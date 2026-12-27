@@ -62,6 +62,7 @@ impl Writer<'_> {
         let (env, name) = match self.journal.class {
             "acmart" => ("acks", "acksname"),
             "revtex4-2" => ("acknowledgments", "acknowledgmentsname"),
+            "achemso" => ("acknowledgement", "acknowledgementname"),
             _ => return None,
         };
         let Block::Heading {
@@ -81,7 +82,12 @@ impl Writer<'_> {
         if self.lang() != "en" || !known.contains(&word.trim_end_matches('s')) {
             return None;
         }
-        if word != "Acknowledgments" {
+        let own = if env == "acknowledgement" {
+            "Acknowledgement"
+        } else {
+            "Acknowledgments"
+        };
+        if word != own {
             self.define(&format!("\\renewcommand{{\\{name}}}{{{word}}}"));
         }
         Some(env)
@@ -110,8 +116,9 @@ impl Writer<'_> {
                 out.push_str(self.journal.appendix);
                 out.push('\n');
                 out.push_str(&self.theorems_in_appendix());
-                out.push_str(self.appendix_numbers());
-                out.push('\n');
+                out.push_str(self.appendix_numbers().trim_end());
+                out.truncate(out.trim_end().len());
+                out.push_str("\n\n");
             }
             Block::Par(body) => {
                 let body = self.inlines(body);
