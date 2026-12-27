@@ -760,7 +760,7 @@ From (1) and (2) we get (3). See Eq. (4) or equations (1)--(3). It has (2) parts
     assert!(out.contains("a_n = 2^n, \\quad (n \\geq 1)"), "{out}");
     assert!(out.contains("f(1) + g(2)"), "{out}");
     assert!(
-        out.contains("From \\eqref{eq:1} and \\eqref{eq:2} we get (3)"),
+        out.contains("From \\eqref{eq:1} and \\eqref{eq:2} we get \\eqref{eq:3}"),
         "{out}"
     );
     assert!(out.contains("Eq.~\\eqref{eq:4}"), "{out}");
@@ -973,4 +973,24 @@ fn a_mark_among_reasons_is_no_number() {
     );
     assert!(out.contains("&= c & & (1)"), "{out}");
     assert!(out.contains("a &= b + c \\\\\n&= d. \\notag"), "{out}");
+}
+
+#[test]
+fn numbers_of_other_things_stay_text() {
+    let out = body(
+        "enumerations",
+        &format!(
+            "{START}$ a = b quad quad (1) $
+$ c = d quad quad (2) $
+
+We (1) read the data, (2) sort it. See Table (1), Smith (2) and case (2).
+
+L'inégalité (1), appliquée à (2), suffit. Into (2) we put it."
+        ),
+    );
+    assert!(out.contains("We (1) read the data, (2) sort it."), "{out}");
+    assert!(out.contains("(1), Smith (2) and case (2)."), "{out}");
+    assert!(out.contains("inégalité \\eqref{eq:1}"), "{out}");
+    assert!(out.contains("appliquée à \\eqref{eq:2}"), "{out}");
+    assert!(out.contains("Into \\eqref{eq:2}"), "{out}");
 }

@@ -268,6 +268,7 @@ pub fn settle(body: &mut Vec<Block>) {
         labels: count.typed,
         used: HashSet::new(),
         moved,
+        lists: has_lists(body),
     };
     each_text(body, &mut |text| mentions.text(text));
     let unused: HashSet<String> = count
@@ -769,6 +770,8 @@ struct Mentions {
     used: HashSet<String>,
     /// Labels that were on figures and are on equations now.
     moved: HashSet<String>,
+    /// The paper has lists with items `(1)`, `(2)`.
+    lists: bool,
 }
 
 /// Words that a number in brackets after them belongs to.
@@ -815,65 +818,73 @@ const NOUNS: &[&str] = &[
     "equações",
 ];
 
-/// Words that lead to one in the middle of a sentence.
-const CUES: &[&str] = &[
-    "as",
-    "by",
-    "from",
-    "in",
-    "into",
-    "of",
-    "to",
-    "with",
-    "see",
-    "using",
-    "via",
-    "use",
-    "than",
-    "both",
-    "combining",
-    "satisfies",
-    "satisfy",
-    "solves",
-    "solve",
-    "solving",
-    "that",
-    "where",
-    "under",
-    "since",
-    "for",
-    "when",
-    "gives",
-    "implies",
-    "aus",
-    "nach",
-    "mit",
-    "wegen",
-    "siehe",
-    "und",
-    "von",
-    "par",
-    "de",
-    "dans",
-    "d'après",
-    "voir",
-    "por",
-    "en",
-    "da",
-    "di",
-    "con",
-    "adding",
-    "inserting",
-    "applying",
-    "minimizing",
-    "maximizing",
-    "subtracting",
-    "multiplying",
-    "differentiating",
-    "integrating",
-    "substituting",
-    "comparing",
-    "on",
+/// Words that a number in brackets after them belongs to, but no equation.
+const OTHERS: &[&str] = &[
+    "figure",
+    "figures",
+    "fig",
+    "figs",
+    "table",
+    "tables",
+    "tab",
+    "step",
+    "steps",
+    "case",
+    "cases",
+    "item",
+    "items",
+    "column",
+    "columns",
+    "col",
+    "panel",
+    "stage",
+    "phase",
+    "section",
+    "sections",
+    "sec",
+    "theorem",
+    "lemma",
+    "axiom",
+    "rule",
+    "ref",
+    "refs",
+    "reference",
+    "references",
+    "part",
+    "parts",
+    "point",
+    "points",
+    "line",
+    "lines",
+    "footnote",
+    "note",
+    "schritt",
+    "tabelle",
+    "abbildung",
+    "abb",
+    "satz",
+    "figura",
+    "tabla",
+    "tableau",
+    "étape",
+    "cas",
+    "reaction",
+    "reactions",
+    "scheme",
+    "model",
+    "models",
+    "specification",
+    "question",
+    "questions",
+    "hypothesis",
+    "are",
+    "were",
+    "is",
+    "was",
+    "either",
+    "has",
+    "have",
+    "had",
 ];
 
 impl Mentions {
@@ -923,6 +934,7 @@ impl Mentions {
     }
 
     fn split(&mut self, text: &str, before: &mut String, listed: &mut bool, out: &mut Inlines) {
+        let lists = self.lists || is_enumeration(text);
         let mut rest = text;
         let mut done = String::new();
         while let Some(open) = rest.find('(') {
@@ -935,7 +947,7 @@ impl Mentions {
                 .filter(|bare| kind(bare).is_some());
             let joined = *listed && is_joint(head);
             let label = found
-                .filter(|_| joined || is_cue(before))
+                .filter(|_| joined || is_cue(before, lists))
                 .and_then(|bare| self.label(bare));
             let Some((bare, label)) = found.zip(label) else {
                 *listed = false;
@@ -1013,10 +1025,56 @@ fn last_word(before: &str) -> Option<String> {
     (!word.is_empty()).then_some(word)
 }
 
-fn is_cue(before: &str) -> bool {
+/// Whether a number in brackets after `before` is that of an equation, as in
+/// `by (1)`. `lists`: such numbers count other things too.
+fn is_cue(before: &str, lists: bool) -> bool {
     if !before.ends_with([' ', '\u{a0}', '~']) {
         return false;
     }
-    last_word(before)
-        .is_some_and(|word| NOUNS.contains(&word.as_str()) || CUES.contains(&word.as_str()))
+    let Some(word) = last_word(before) else {
+        return false;
+    };
+    let word = word.rsplit(['\'', '’']).next().unwrap_or(&word);
+    if NOUNS.contains(&word) {
+        return true;
+    }
+    // `Smith (2)`, but not the first word of a sentence.
+    let before = before.trim_end();
+    let start = before.rfind([' ', '\u{a0}', '(', '\'', '’']);
+    let (ahead, raw) = before.split_at(start.unwrap_or(0));
+    let raw = raw.trim_start_matches(|c: char| !c.is_alphanumeric());
+    let first = ahead.trim_end().is_empty() || ahead.trim_end().ends_with(['.', '!', '?', ':']);
+    let name = !first && raw.starts_with(char::is_uppercase);
+    !lists && !name && word.chars().all(char::is_alphabetic) && !OTHERS.contains(&word)
+}
+
+/// `We (1) read the data, (2) sort it and (3) print it.`
+fn is_enumeration(text: &str) -> bool {
+    let parts: Vec<&str> = text.split('(').collect();
+    parts.windows(2).any(|pair| {
+        let number = |part: &str| {
+            part.split_once(')')
+                .and_then(|(n, _)| n.parse::<u32>().ok())
+        };
+        let [a, b] = pair else { return false };
+        let (Some(a_number), Some(b_number)) = (number(a), number(b)) else {
+            return false;
+        };
+        let between = a.split_once(')').map_or("", |(_, rest)| rest);
+        b_number == a_number + 1 && !is_joint(between) && {
+            let end = between.trim_end();
+            let end = ["and", "or", "und", "et", "y"]
+                .iter()
+                .find_map(|w| end.strip_suffix(w))
+                .unwrap_or(end);
+            end.trim_end().ends_with([',', ';'])
+        }
+    })
+}
+
+fn has_lists(blocks: &mut [Block]) -> bool {
+    blocks.iter_mut().any(|block| {
+        matches!(block, Block::List(list) if list.pattern.as_deref() == Some("(1)"))
+            || inner(block).into_iter().any(|b| has_lists(b))
+    })
 }

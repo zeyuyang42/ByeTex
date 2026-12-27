@@ -182,6 +182,29 @@ pub fn blocks(
                                 ctx.place = shown.map(|(_, s)| s.get(AlignElem::alignment));
                             }
                             block(ctx, elem, styles, locator, &mut out)?;
+                            let captioned = elem
+                                .to_packed::<FigureElem>()
+                                .is_some_and(|f| f.caption.get_ref(styles).is_some());
+                            if let (true, Some(Block::Theorem(theorem))) =
+                                (captioned, out.last_mut())
+                            {
+                                if theorem.name.as_ref().is_none_or(Vec::is_empty) {
+                                    // The caption held data for the show rule,
+                                    // which alone knows how to print the name.
+                                    let count = ctx.nodes.len();
+                                    let mut shown = blocks(ctx, &pairs[i + 1..end], locator)?;
+                                    ctx.nodes.truncate(count);
+                                    let printed = shown.iter_mut().find_map(|b| match b {
+                                        Block::Theorem(t) => Some(t.name.take()),
+                                        _ => None,
+                                    });
+                                    theorem.name = match printed {
+                                        Some(name) => name,
+                                        None => theorem::take_head(&mut shown, Some(&theorem.word))
+                                            .and_then(|head| head.name),
+                                    };
+                                }
+                            }
                             if let (
                                 Some(raw),
                                 Some(Block::Code {
