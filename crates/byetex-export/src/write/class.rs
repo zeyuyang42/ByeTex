@@ -1,0 +1,110 @@
+//! What the document classes allow, and how much room they give. Measured
+//! with TeX Live; an unknown class counts as `article`.
+
+use super::Writer;
+
+/// The room on a page, in points.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Page {
+    /// Width of a column of text.
+    pub line: f64,
+    /// Width of the whole text.
+    pub text: f64,
+    /// Points per em in the text size, `\small`, `\footnotesize` and
+    /// `\scriptsize`. Small letters are relatively wider.
+    pub sizes: [f64; 4],
+    /// Width of a typewriter letter in ems.
+    pub typewriter: f64,
+}
+
+/// How parts of a figure get their letters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Lettering {
+    Subcaption,
+    Subfig,
+    /// Neither package works; a few lines of our own do.
+    Own,
+}
+
+impl Writer<'_> {
+    pub(super) fn page(&self) -> Page {
+        let options = self.journal.options;
+        let has = |o: &str| options.split(',').any(|x| x.trim() == o);
+        let two = self.journal.columns > 1;
+        let (line, text, base) = match self.journal.class {
+            "IEEEtran" if has("onecolumn") => (469.0, 469.0, 12),
+            "IEEEtran" => (252.0, 516.0, 10),
+            "acmart" if has("sigconf") => (241.0, 506.0, 9),
+            "acmart" if has("sigplan") => (241.0, 506.0, 10),
+            "acmart" if has("acmtog") => (243.0, 510.0, 9),
+            "acmart" if has("acmlarge") => (452.0, 452.0, 10),
+            "acmart" if has("manuscript") => (430.0, 430.0, 9),
+            "acmart" => (395.0, 395.0, 10),
+            "revtex4-2" if two => (246.0, 510.0, 10),
+            "revtex4-2" => (396.0, 396.0, 10),
+            "elsarticle" if two => (252.0, 522.0, 10),
+            "elsarticle" if has("1p") => (384.0, 384.0, 10),
+            "elsarticle" if has("3p") => (468.0, 468.0, 10),
+            "elsarticle" => (390.0, 390.0, 10),
+            "cas-sc" => (468.0, 468.0, 10),
+            "cas-dc" => (238.0, 494.0, 10),
+            "llncs" => (347.0, 347.0, 10),
+            "amsart" | "amsproc" => (360.0, 360.0, 10),
+            "aomart" => (372.0, 372.0, 11),
+            "smfart" => (369.0, 369.0, 10),
+            "cc" => (338.0, 338.0, 12),
+            "achemso" | "apa7" | "ascelike" | "nature" => (469.0, 469.0, 12),
+            "worlddev" | "ecca" => (455.0, 455.0, 12),
+            "ajae" => (433.0, 433.0, 12),
+            "jmlr" => (433.0, 433.0, 11),
+            "kluwer" => (336.0, 336.0, 11),
+            "mnras" => (244.0, 508.0, 9),
+            "oup-authoring-template" => (235.0, 488.0, 9),
+            "spie" => (487.0, 487.0, 10),
+            "tufte-handout" => (312.0, 312.0, 10),
+            "ltugboat" => (225.0, 468.0, 10),
+            "aiaa-tc" => (469.0, 469.0, 10),
+            "article" if has("11pt") && !two => (469.0, 469.0, 11),
+            _ if two => (244.0, 498.0, 10),
+            _ => (344.0, 344.0, 10),
+        };
+        let base = match () {
+            _ if has("12pt") => 12,
+            _ if has("11pt") => 11,
+            _ => base,
+        };
+        let sizes = match base {
+            9 => [9.25, 8.5, 7.7, 7.7],
+            11 => [10.9, 10.0, 9.25, 8.5],
+            12 => [11.8, 10.9, 10.0, 8.5],
+            _ => [10.0, 9.25, 8.5, 7.7],
+        };
+        let typewriter = match self.journal.class {
+            "IEEEtran" | "nature" | "ecca" | "ajae" => 0.6,
+            _ => 0.525,
+        };
+        Page {
+            line,
+            text,
+            sizes,
+            typewriter,
+        }
+    }
+
+    /// Whether amsthm can be loaded. Otherwise the class has its own `proof`.
+    pub(super) fn takes_amsthm(&self) -> bool {
+        !matches!(
+            self.journal.class,
+            "llncs" | "mnras" | "spie" | "cc" | "jmlr"
+        )
+    }
+
+    pub(super) fn lettering(&self) -> Lettering {
+        match self.journal.class {
+            "acmart" => Lettering::Subcaption,
+            "jmlr" | "nature" => Lettering::Own,
+            // Without its captions the package leaves the class's alone.
+            _ => Lettering::Subfig,
+        }
+    }
+}

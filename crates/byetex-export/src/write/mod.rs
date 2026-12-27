@@ -1,6 +1,7 @@
 //! Prints the neutral model as LaTeX.
 
 mod block;
+mod class;
 mod code;
 mod float;
 mod inline;

@@ -15,16 +15,18 @@ pub(super) struct Fit {
     scaled: bool,
     /// Per column: its share of the line when its text has to wrap.
     wraps: Vec<Option<f64>>,
+    /// Per column: the width in ems at which its heading is broken.
+    heads: Vec<f64>,
     /// Longer than a page.
     pub long: bool,
 }
 
-/// Points per em and the command, from the text size down.
-const SIZES: &[(f64, Option<&str>)] = &[
-    (10.0, None),
-    (9.0, Some("small")),
-    (8.0, Some("footnotesize")),
-    (7.0, Some("scriptsize")),
+/// Commands from the text size down.
+const SIZES: [Option<&str>; 4] = [
+    None,
+    Some("small"),
+    Some("footnotesize"),
+    Some("scriptsize"),
 ];
 
 impl Writer<'_> {
@@ -34,17 +36,21 @@ impl Writer<'_> {
         // paragraphs.
         let mut natural = vec![0.0f64; n];
         let mut blocks = vec![false; n];
-        let mut rows = 0.0;
-        for row in &table.rows {
+        // The same with headings broken into lines.
+        let mut broken = vec![0.0f64; n];
+        let heads = table.header_rows.max(1);
+        for (y, row) in table.rows.iter().enumerate() {
             for cell in &row.cells {
                 let (width, paragraphs) = measure::cell(&cell.body);
                 if cell.colspan == 1 && cell.x < n {
                     natural[cell.x] = natural[cell.x].max(width);
                     blocks[cell.x] |= paragraphs;
+                    let least = if y < heads { least(&cell.body) } else { width };
+                    broken[cell.x] = broken[cell.x].max(least);
                 }
             }
-            rows += 1.0;
         }
+        let rows = table.rows.len() as f64;
         // A merged cell can be wider than what it spans.
         for cell in table.rows.iter().flat_map(|r| &r.cells) {
             if cell.colspan > 1 && cell.x + cell.colspan <= n {
@@ -52,9 +58,9 @@ impl Writer<'_> {
                 let (width, _) = measure::cell(&cell.body);
                 let have: f64 = natural[span.clone()].iter().sum();
                 if width > have && width < 40.0 {
-                    for w in &mut natural[span] {
-                        *w += (width - have) / cell.colspan as f64;
-                    }
+                    let more = (width - have) / cell.colspan as f64;
+                    natural[span.clone()].iter_mut().for_each(|w| *w += more);
+                    broken[span].iter_mut().for_each(|w| *w += more);
                 }
             }
         }
@@ -69,35 +75,45 @@ impl Writer<'_> {
         if widened || may_widen && self.journal.columns > 1 {
             places.push((self.text_width() * share, true));
         }
+        let sizes = self.page().sizes;
         let mut fit = Fit {
             wide: widened,
             ..Default::default()
         };
         for (i, &(room, wide)) in places.iter().enumerate() {
             let last = i + 1 == places.len();
-            for &(pt, size) in SIZES {
-                // Small print is for tables that have nowhere else to go.
-                if pt < 8.0 && !last {
-                    continue;
-                }
-                let gap = if pt < 9.0 { 8.0 } else { 12.0 };
-                let gaps = n as f64 * gap;
-                let stiff: f64 = (0..n).filter(|&x| !long[x]).map(|x| natural[x] * pt).sum();
-                let soft: f64 = (0..n).filter(|&x| long[x]).map(|x| natural[x] * pt).sum();
-                fit.wide = wide;
-                fit.size = size;
-                fit.tight = pt < 9.0;
-                if stiff + soft + gaps <= room && !blocks.iter().any(|b| *b) {
-                    return self.lengthen(fit, rows, pt);
-                }
-                if any_long {
-                    let count = long.iter().filter(|l| **l).count() as f64;
-                    let left = room - stiff - gaps;
-                    // Room for a few words per line, and not too many lines.
-                    let fine = left >= count * 9.0 * pt && (left >= soft / 6.0 || last);
-                    if fine {
-                        fit.wraps = share_out(&natural, &long, left / room, soft / pt);
+            // Breaking the headings is better than a table across the page.
+            for natural in [&natural, &broken] {
+                let is_broken = std::ptr::eq(natural, &broken);
+                for (step, (&pt, &size)) in sizes.iter().zip(&SIZES).enumerate() {
+                    let tiny = step == 3 || pt < 8.0;
+                    // Small print is for tables that have nowhere else to go.
+                    if tiny && (!last || !is_broken) {
+                        continue;
+                    }
+                    let gap = if step >= 2 { 8.0 } else { 12.0 };
+                    let gaps = n as f64 * gap;
+                    let stiff: f64 = (0..n).filter(|&x| !long[x]).map(|x| natural[x] * pt).sum();
+                    let soft: f64 = (0..n).filter(|&x| long[x]).map(|x| natural[x] * pt).sum();
+                    fit.wide = wide;
+                    fit.size = size;
+                    fit.tight = step >= 2;
+                    fit.heads = match is_broken {
+                        true => broken.clone(),
+                        false => Vec::new(),
+                    };
+                    if stiff + soft + gaps <= room && !blocks.iter().any(|b| *b) {
                         return self.lengthen(fit, rows, pt);
+                    }
+                    if any_long {
+                        let count = long.iter().filter(|l| **l).count() as f64;
+                        let left = room - stiff - gaps;
+                        // Room for a few words per line, and not too many lines.
+                        let fine = left >= count * 9.0 * pt && (left >= soft / 6.0 || last);
+                        if fine {
+                            fit.wraps = share_out(natural, &long, left / room, soft / pt);
+                            return self.lengthen(fit, rows, pt);
+                        }
                     }
                 }
             }
@@ -114,7 +130,7 @@ impl Writer<'_> {
         } else {
             fit.scaled = true;
         }
-        self.lengthen(fit, rows, 7.0)
+        self.lengthen(fit, rows, 8.0)
     }
 
     fn lengthen(&self, mut fit: Fit, rows: f64, pt: f64) -> Fit {
@@ -286,7 +302,15 @@ impl Writer<'_> {
                     covered[x] = (cell.rowspan - 1, span);
                 }
                 let wraps = span == 1 && fit.wraps.get(x).copied().flatten().is_some();
-                let mut body = self.cell(cell, wraps);
+                let head = y < table.header_rows.max(1) && span == 1 && !wraps;
+                let mut body = match (fit.heads.get(x), cell.body.as_slice()) {
+                    (Some(&width), [Block::Par(text)]) if head => {
+                        let text = break_at(text, width);
+                        let align = cell.align.or(table.columns[x].align);
+                        self.cell_lines(&text, align, false)
+                    }
+                    _ => self.cell(cell, wraps),
+                };
                 if let Some(fill) = cell.fill.filter(|_| fill.is_none()) {
                     self.need("xcolor");
                     self.need("colortbl");
@@ -404,6 +428,94 @@ impl Writer<'_> {
         let align = letter(align.unwrap_or(Align::Left));
         format!("\\makecell[{align}]{{{}}}", lines.join(" \\\\ "))
     }
+}
+
+/// The words of a heading, each with what is stuck to it.
+fn words(body: &[Inline]) -> Vec<Vec<Inline>> {
+    let mut words = vec![Vec::new()];
+    for inline in body {
+        let Inline::Text(text) = inline else {
+            if let Some(word) = words.last_mut() {
+                word.push(inline.clone());
+            }
+            continue;
+        };
+        for (i, part) in text.split(' ').enumerate() {
+            if i > 0 {
+                words.push(Vec::new());
+            }
+            if let (Some(word), false) = (words.last_mut(), part.is_empty()) {
+                word.push(Inline::Text(part.to_string()));
+            }
+        }
+    }
+    words.retain(|w| !w.is_empty());
+    words
+}
+
+/// Text set off as a whole, and how to set it off again.
+fn unwrap(body: &[Inline]) -> (&[Inline], fn(Vec<Inline>) -> Inline) {
+    match body {
+        [Inline::Strong(inner)] => (inner, Inline::Strong),
+        [Inline::Emph(inner)] => (inner, Inline::Emph),
+        _ => (body, |mut b| b.pop().unwrap_or(Inline::Break)),
+    }
+}
+
+/// Least width of a heading in ems when it may take up to three lines.
+fn least(body: &[Block]) -> f64 {
+    let [Block::Par(text)] = body else {
+        return measure::cell(body).0;
+    };
+    let whole = measure::inlines(text);
+    if text.iter().any(|i| matches!(i, Inline::Break)) {
+        return whole;
+    }
+    let (inner, _) = unwrap(text);
+    let bold = if inner.len() == text.len() { 1.0 } else { 1.1 };
+    let word = words(inner)
+        .iter()
+        .map(|w| measure::inlines(w) * bold)
+        .fold(0.0, f64::max);
+    word.max(whole / 2.4).min(whole)
+}
+
+/// Breaks a heading into lines of at most `width` ems.
+fn break_at(body: &[Inline], width: f64) -> Vec<Inline> {
+    let (inner, wrap) = unwrap(body);
+    let wrapped = !std::ptr::eq(inner, body);
+    if measure::inlines(body) <= width + 0.01 || body.iter().any(|i| matches!(i, Inline::Break)) {
+        return body.to_vec();
+    }
+    let bold = if wrapped { 1.1 } else { 1.0 };
+    let mut lines: Vec<Vec<Inline>> = Vec::new();
+    let mut used = f64::MAX;
+    for word in words(inner) {
+        let more = measure::inlines(&word) * bold;
+        match lines.last_mut() {
+            Some(line) if used + 0.4 + more <= width + 0.01 => {
+                line.push(Inline::Text(" ".into()));
+                line.extend(word);
+                used += 0.4 + more;
+            }
+            _ => {
+                lines.push(word);
+                used = more;
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (i, line) in lines.into_iter().enumerate() {
+        if i > 0 {
+            out.push(Inline::Break);
+        }
+        if wrapped {
+            out.push(wrap(line));
+        } else {
+            out.extend(line);
+        }
+    }
+    out
 }
 
 /// Whether this is the last of the usual three lines; rows below it are notes.

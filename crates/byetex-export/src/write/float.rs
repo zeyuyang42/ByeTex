@@ -1,5 +1,6 @@
 //! Figures, panels, pictures, algorithms and boxes.
 
+use super::class::Lettering;
 use super::Writer;
 use crate::ir::{
     Algorithm, Block, Figure, FigureKind, Graphic, Grid, Inline, Inlines, Panel, Placement, Size,
@@ -12,21 +13,13 @@ const TAKEN: &[&str] = &[
 ];
 
 impl Writer<'_> {
-    /// Width of a line of text in points: a rough figure for the class.
+    /// Width of a line of text in points.
     pub(super) fn line_width(&self) -> f64 {
-        if self.journal.columns > 1 {
-            245.0
-        } else {
-            345.0
-        }
+        self.page().line
     }
 
     pub(super) fn text_width(&self) -> f64 {
-        if self.journal.columns > 1 {
-            500.0
-        } else {
-            345.0
-        }
+        self.page().text
     }
 
     pub(super) fn figure(&mut self, figure: &Figure, out: &mut String) {
@@ -169,11 +162,11 @@ impl Writer<'_> {
             return "figure".into();
         }
         if word.eq_ignore_ascii_case("algorithm") {
-            self.need("algorithm");
-            return "algorithm".into();
+            return self.algorithm_float().0.into();
         }
         let mut name = crate::lower::theorem::slug(word);
-        if TAKEN.contains(&name.as_str()) {
+        let class = self.journal.class;
+        if TAKEN.contains(&name.as_str()) || class.starts_with("cas-") && name == "listing" {
             name.push_str("float");
         }
         self.need("newfloat");
@@ -281,14 +274,16 @@ impl Writer<'_> {
         let named = panels
             .iter()
             .any(|p| p.caption.is_some() || p.label.is_some());
-        let native = self.journal.class == "acmart";
+        let lettering = self.lettering();
         if named {
-            if native {
-                self.need("subcaption");
-            } else {
-                // Without its captions the package leaves the class's alone.
-                self.need_with("subfig", "caption=false");
-            }
+            match lettering {
+                Lettering::Subcaption => self.need("subcaption"),
+                Lettering::Subfig => self.need_with("subfig", "caption=false"),
+                Lettering::Own => {
+                    let kind = if env == "table" { "table" } else { "figure" };
+                    self.define(&own_lettering(kind));
+                }
+            };
         }
         let columns = columns.max(1);
         // Panels next to each other share the line, with a little air.
@@ -310,7 +305,7 @@ impl Writer<'_> {
             used += width;
             let outer = self.panel.replace(width);
             let simple = matches!(panel.body.as_slice(), [Block::Graphic(_)]);
-            let body = if simple && !native {
+            let body = if simple && lettering == Lettering::Subfig {
                 self.graphic_of(&panel.body)
             } else {
                 // Inside a minipage the line is the panel.
@@ -333,7 +328,12 @@ impl Writer<'_> {
                 } else {
                     out.push_str(&minipage(width, &body));
                 }
-            } else if native {
+            } else if lettering == Lettering::Own {
+                let kind = if env == "table" { "table" } else { "figure" };
+                let caption = caption.unwrap_or_default();
+                let body = format!("{body}\n\\{kind}part{{{caption}}}{label}");
+                out.push_str(&minipage(width, &body));
+            } else if lettering == Lettering::Subcaption {
                 let kind = if env == "table" {
                     "subtable"
                 } else {
@@ -419,11 +419,31 @@ impl Writer<'_> {
         out
     }
 
+    /// The environment for algorithms, and whether it comes without lines.
+    fn algorithm_float(&mut self) -> (&'static str, bool) {
+        let name = match self.journal.class {
+            // The package breaks the floats of REVTeX.
+            "revtex4-2" => "algorithm",
+            // The class loads algorithm2e, which has the name.
+            "jmlr" => "pseudocode",
+            _ => {
+                self.need("algorithm");
+                return ("algorithm", false);
+            }
+        };
+        self.need("newfloat");
+        self.define(&format!(
+            "\\DeclareFloatingEnvironment[name=Algorithm,placement=htbp]{{{name}}}"
+        ));
+        (name, true)
+    }
+
     pub(super) fn algorithm(&mut self, algorithm: &Algorithm, out: &mut String) {
-        self.need("algorithm");
         self.need("algpseudocode");
-        let place = if self.in_box { "H" } else { "htbp" };
-        out.push_str(&format!("\\begin{{algorithm}}[{place}]\n"));
+        let (env, own) = self.algorithm_float();
+        let line = if own { "\\hrule\\smallskip\n" } else { "" };
+        let place = if self.in_box && !own { "H" } else { "htbp" };
+        out.push_str(&format!("\\begin{{{env}}}[{place}]\n{line}"));
         self.in_float = true;
         if let Some(caption) = &algorithm.caption {
             let caption = self.caption_text(caption);
@@ -433,6 +453,9 @@ impl Writer<'_> {
         }
         if let Some(label) = &algorithm.label {
             out.push_str(&format!("\\label{{{}}}\n", self.label(label)));
+        }
+        if algorithm.caption.is_some() {
+            out.push_str(line);
         }
         let numbers = if algorithm.line_numbers { "[1]" } else { "" };
         out.push_str(&format!("\\begin{{algorithmic}}{numbers}\n"));
@@ -456,7 +479,8 @@ impl Writer<'_> {
             out.push('\n');
         }
         self.in_float = false;
-        out.push_str("\\end{algorithmic}\n\\end{algorithm}\n\n");
+        let line = if own { "\\smallskip\\hrule\n" } else { "" };
+        out.push_str(&format!("\\end{{algorithmic}}\n{line}\\end{{{env}}}\n\n"));
         let notes = self.release_notes();
         out.push_str(&notes);
     }
@@ -473,7 +497,12 @@ impl Writer<'_> {
                 "\\fbox{{\\parbox{{\\dimexpr\\linewidth-2\\fboxsep-2\\fboxrule}}{{{body}}}}}\n\n"
             ));
         } else {
-            self.need("framed");
+            if self.journal.class == "acmart" {
+                // The class loads it, but only for some of its formats.
+                self.define("\\usepackage{framed}");
+            } else {
+                self.need("framed");
+            }
             out.push_str(&format!("\\begin{{framed}}\n{body}\n\\end{{framed}}\n\n"));
         }
     }
@@ -498,6 +527,18 @@ impl Writer<'_> {
         }
         out
     }
+}
+
+/// Letters for the parts of a figure. They come before the caption, so the
+/// number of the figure is one ahead.
+fn own_lettering(kind: &str) -> String {
+    format!(
+        "\\newcounter{{{kind}part}}[{kind}]\n\
+         \\renewcommand{{\\the{kind}part}}{{\\the{kind}\\alph{{{kind}part}}}}\n\
+         \\newcommand{{\\{kind}part}}[1]{{\\par\\smallskip\\addtocounter{{{kind}}}{{1}}%\n  \
+         \\refstepcounter{{{kind}part}}\\addtocounter{{{kind}}}{{-1}}%\n  \
+         {{\\footnotesize(\\alph{{{kind}part}}) #1\\par}}}}"
+    )
 }
 
 fn minipage(width: f64, body: &str) -> String {
