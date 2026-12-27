@@ -810,3 +810,85 @@ fn pictures_without_letters_share_the_line_in_every_class() {
         lacks(&out, &["[width=\\linewidth]", "minipage"]);
     }
 }
+
+#[test]
+fn letters_of_panels_are_printed_once() {
+    let grid = |a: &str, b: &str, c: &str| {
+        format!(
+            "#figure(grid(columns: 2, image(\"a.png\"), image(\"a.png\"), {a}, {b}), caption: [{c}]) <f>\n\nSee @f."
+        )
+    };
+    let out = run(&grid("[*a* Growth]", "[*b* Cells]", "*a* One. *b* Two."));
+    has(&out, &["\\subfloat[Growth]", "\\subfloat[Cells]"]);
+    lacks(&out, &["\\thesubfigure"]);
+    let out = run(&grid("[A) Growth]", "[B) Cells]", "A) One. B) Two."));
+    has(
+        &out,
+        &[
+            "\\renewcommand{\\thesubfigure}{\\Alph{subfigure}}",
+            "\\subfloat[Growth]",
+        ],
+    );
+    let russian = grid("[а) кривые]", "[б) прямые]", "а) Кривые. б) Прямые.");
+    let out = run_for(&russian, "acm");
+    has(
+        &out,
+        &[
+            "\\renewcommand{\\thesubfigure}{\\ifcase\\value{subfigure}\\or а\\or б\\fi}",
+            "selectfont кривые}}",
+        ],
+    );
+    has(
+        &run_for(&russian, "jmlr"),
+        &["\\renewcommand{\\figurepartletter}"],
+    );
+    // A name, not a letter.
+    let out = run(&grid("[A. thaliana]", "[E. coli]", "Two."));
+    has(&out, &["\\subfloat[A. thaliana]"]);
+}
+
+#[test]
+fn a_figure_is_no_taller_than_the_page() {
+    let image = "image(\"a.png\", width: 100%)";
+    let source = format!("#figure(stack({image}, {image}), caption: [Two.])");
+    for journal in ["elsevier", "lncs"] {
+        let out = run_for(&source, journal);
+        lacks(&out, &["[width=\\linewidth]"]);
+        has(&out, &["\\par\\smallskip\n\\includegraphics[width=0."]);
+    }
+    let one = format!("#figure({image}, caption: [One.])");
+    has(&run_for(&one, "lncs"), &["[width=\\linewidth]"]);
+}
+
+#[test]
+fn schemes_count_through_the_paper() {
+    let source = "#figure(rect(), kind: \"scheme\", supplement: [Scheme], caption: [One.])";
+    // The package would take chapters for llncs.
+    has(&run_for(source, "lncs"), &["within=none]{scheme}"]);
+}
+
+#[test]
+fn pictures_that_nature_leaves_out_need_no_line() {
+    let image = "image(\"a.png\", width: 100%)";
+    let source = format!("#figure(grid(columns: 1, {image}, {image}), caption: [Two.])");
+    lacks(&run_for(&source, "nature"), &["\\\\[1ex]"]);
+}
+
+#[test]
+fn wide_floats_stay_out_of_the_abstract_and_near_their_neighbours() {
+    let text = "#par[This is a paragraph with some words in it. ]\n\n".repeat(3);
+    let long = format!(
+        "{}\n\n",
+        "Some words that fill the lines of a column. ".repeat(60)
+    );
+    let image = "image(\"a.png\", width: 90%)";
+    let source = format!(
+        "#set page(columns: 2)\n*Background.* {text}\n= Introduction\n\n{text}\n= Methods\n\n{long}\n= Results\n\n\
+         Growth is in @one.\n\n#figure({image}, caption: [First.]) <one>\n\nMore is in @two.\n\n\
+         #figure({image}, scope: \"parent\", placement: top, caption: [Second.]) <two>\n\n{long}{long}"
+    );
+    let tex = run(&source).tex;
+    let at = |s: &str| tex.find(s).unwrap_or_else(|| panic!("no {s}\n{tex}"));
+    assert!(at("caption{First") > at("Methods}"), "{tex}");
+    assert!(at("caption{First") < at("caption{Second"), "{tex}");
+}

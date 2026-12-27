@@ -309,8 +309,16 @@ pub fn take_head(blocks: &mut Vec<Block>, known: Option<&str>) -> Option<Head> {
     if let Some((range, end)) = bracketed(&chars, start) {
         // "Definition. (We write …)" is text, not a name.
         let next = skip(&chars, end, char::is_whitespace);
+        let of = |i: usize| chars.get(i).copied().unwrap_or((' ', false));
+        let title = of(start + 1).0.is_uppercase()
+            && of(next).0.is_uppercase()
+            && range.1 - range.0 <= 60
+            && !matches!(of(range.1 - 1).0, '.' | '!' | '?');
         let closes = chars.get(next).is_none_or(|(c, _)| is_separator(*c))
-            || chars.get(start).is_some_and(|(_, s)| *s)
+            || of(start).1
+            // In front of a statement in italics.
+            || of(next).1 && numbered
+            || title
             || !separated;
         if closes {
             name = Some(plain_name(slice(first, range.0, range.1)));

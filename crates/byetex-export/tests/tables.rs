@@ -304,3 +304,34 @@ fn a_border_of_no_width_hides_the_one_above_it() {
         &["\\toprule\nA & B", "3 & 4 \\\\\n5 & 6 \\\\\n\\bottomrule"],
     );
 }
+
+#[test]
+fn the_last_line_goes_under_merged_cells() {
+    let out = run(
+        "#table(columns: 3, stroke: (x, y) => if y == 0 { (top: 1pt, bottom: .5pt) } else if y == 2 { (bottom: 1pt) }, \
+         table.header([A], [B], [C]), table.cell(rowspan: 2)[P], [1], [2], [3], [4])",
+    );
+    has(&out, &["\\bottomrule\n\\end{tabular}"]);
+    lacks(&out, &["cmidrule"]);
+}
+
+#[test]
+fn names_in_a_table_take_their_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "#figure(table(columns: 5, table.header([*Method*], [*Rotation error (deg)*], [*Translation error (mm)*], [*Success*], [*Time (s)*]), \
+                  [Three projections @b], [1.9], [2.8], [93%], [31.4]), caption: [T.])\n#bibliography(\"r.bib\")";
+    let bib = "@article{b,\n author = {Benamou, Jean and Carlier, Guillaume and Cuturi, Marco},\n title = {A}, year = 2015, journal = {J}}";
+    let paper = dir.path().join("paper.typ");
+    std::fs::write(&paper, source).unwrap();
+    std::fs::write(dir.path().join("r.bib"), bib).unwrap();
+    let run = |journal: &str| {
+        let options = Options {
+            journal: journal.into(),
+            ..Options::default()
+        };
+        export(&paper, &options).unwrap()
+    };
+    lacks(&run("elsevier"), &["footnotesize"]);
+    has(&run("mnras"), &["\\begin{table*}"]);
+    has(&run("jmlr"), &["\\makecell"]);
+}
