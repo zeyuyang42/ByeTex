@@ -74,7 +74,9 @@ impl Writer<'_> {
         let share = self.panel.unwrap_or(1.0);
         let mut places = Vec::new();
         if !widened {
-            places.push((self.line_width() * share, false));
+            // Items of a list are set in.
+            let indent = if may_widen { 0 } else { self.in_list.min(4) };
+            places.push((self.line_width() * share - 25.0 * indent as f64, false));
         }
         if widened || may_widen && self.journal.columns > 1 {
             places.push((self.text_width() * share, true));

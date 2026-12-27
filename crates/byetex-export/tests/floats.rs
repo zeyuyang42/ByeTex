@@ -580,3 +580,9 @@ fn numbers_beside_the_code() {
     let plain = "#show raw.where(block: true): it => block(fill: silver, it)\n```py\ndef f(x):\n    return x\n```";
     lacks(&run(plain), &["numbers=left"]);
 }
+
+#[test]
+fn a_figure_in_a_cell_keeps_its_caption_in_the_cell() {
+    let out = run("#figure(table(columns: 2, [#figure(image(\"a.png\"), caption: [In.])], [b]), caption: [Out.])");
+    has(&out, &["\\begin{minipage}{\\linewidth}\n\\centering\n"]);
+}

@@ -385,7 +385,7 @@ impl Writer<'_> {
             drawn.push(self.drawn_words(run)?);
             Some(PLACE.to_string())
         });
-        let mut text = self.escaped(&text);
+        let mut text = with_breaks(&self.escaped(&text));
         for run in drawn {
             text = text.replacen(PLACE, &run, 1);
         }
@@ -494,4 +494,30 @@ impl Writer<'_> {
         };
         format!("{style}\\bibliography{{{}}}\n\n", files.join(","))
     }
+}
+
+/// Places where a very long word may end a line: after the strokes of
+/// `glass/ITO/perovskite/Au`, and inside the parts of `cluster‑randomised`.
+fn with_breaks(text: &str) -> String {
+    const HYPHEN: char = '\u{2011}';
+    if !text.contains(['/', HYPHEN]) {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    for word in text.split_inclusive([' ', '~', '\n']) {
+        let long = word.trim_end().chars().count() >= 14;
+        let strokes = word.matches('/').count();
+        let plain = !word.contains(['\\', '{', ':', '.']);
+        if long && plain && strokes >= 2 {
+            let head = word.trim_start_matches('/');
+            out.push_str(&word[..word.len() - head.len()]);
+            out.push_str(&head.replace('/', "/\\allowbreak "));
+        } else if long && word.contains(HYPHEN) {
+            // The words on both sides can be hyphenated, but not cut here.
+            out.push_str(&word.replace(HYPHEN, "\u{2011}\\nobreak\\hspace{0pt}"));
+        } else {
+            out.push_str(word);
+        }
+    }
+    out
 }
