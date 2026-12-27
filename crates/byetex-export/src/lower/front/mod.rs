@@ -367,6 +367,7 @@ pub fn resolve(
     bare_date(&mut front);
     lost(&mut front, &items[..start], &kept, &stays);
     unowned(&mut front);
+    homeless_mails(&mut front, &items[..start]);
     let printed = front_texts(&front);
     all.extend(printed.iter().map(|words| words.concat()));
     for line in layout.others(&all) {
@@ -754,6 +755,31 @@ fn fall_back(front: &mut ir::Front, info: &DocumentInfo, known: &Known) {
             .iter()
             .flat_map(|k| data::keyword_line(vec![Inline::Text(k.to_string())]))
             .collect();
+    }
+}
+
+/// Printed addresses that found nobody are told, whatever happened to their
+/// lines.
+fn homeless_mails(front: &mut ir::Front, items: &[Item]) {
+    let mut known: Vec<String> = front.asides.clone();
+    known.extend(front.unplaced.iter().chain(&front.thanks).map(|l| plain(l)));
+    for author in &front.authors {
+        known.extend(author.email.clone());
+        known.extend(author.note.as_ref().map(|n| plain(n)));
+    }
+    let mut known = known.join("\n").to_lowercase();
+    for item in items.iter().filter(|i| i.used && i.line().is_some()) {
+        let text = item.text();
+        // `[first].[last]@x.org`
+        if ["]@", "}@", ">@"].iter().any(|p| text.contains(p)) {
+            continue;
+        }
+        for mail in words::emails(&text).0 {
+            if !known.contains(&mail.to_lowercase()) {
+                known.push_str(&mail.to_lowercase());
+                front.asides.push(mail);
+            }
+        }
     }
 }
 

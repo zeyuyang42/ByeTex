@@ -321,7 +321,11 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 country: ends_in_country(&rest),
                 mail: !mails.is_empty(),
                 only_mail: !mails.is_empty() && people::only_filler(&names_out(&rest)),
-                date: words::is_version(&text) || words::history(&text).is_some() || in_town(&text),
+                date: words::is_version(&text)
+                    || words::history(&text).is_some()
+                    || in_town(&text)
+                    // `2026年6月12日`
+                    || text.contains('年') && text.chars().count() < 16 && words::date(&text).is_some(),
                 old: words::is_kind_of_text(&text)
                     || words::submission(&text).is_some()
                     // `*CITATION* Bee, A. (2025). …`

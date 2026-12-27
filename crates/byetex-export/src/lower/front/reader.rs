@@ -2065,6 +2065,20 @@ fn reach(
         people.groups.push((who.clone(), a));
         return true;
     }
+    // `Authors are listed alphabetically.` is about all of them.
+    let first = tokens(bare).into_iter().find(|w| w != "the" && w != "all");
+    if people.persons.len() > 1
+        && first.is_some_and(|w| w == "authors")
+        && !corr
+        && words::head_prefix(&whole).is_none()
+    {
+        let said = bare.rsplit_once(". ");
+        let said = said.filter(|(_, word)| words::head(word).is_some());
+        people
+            .asides
+            .push(said.map_or(bare, |(said, _)| said).to_string());
+        return true;
+    }
     bare.is_empty()
         || people::only_filler(bare)
         || corr && text::count(bare) <= 12
@@ -2194,6 +2208,10 @@ fn remark(
         let whole = ["this ", "the authors", "we ", "supported", "funding"];
         let first = ["manuscript received", "received"];
         whole.iter().chain(&first).any(|w| start.starts_with(w))
+    };
+    let whole_paper = whole_paper || {
+        let words = tokens(&look.text);
+        words.first().is_some_and(|w| w == "authors")
     };
     let mut about = (0..people.persons.len()).filter(|&i| {
         let name = &people.persons[i].author.name;
@@ -2368,7 +2386,6 @@ fn merge(front: &mut ir::Front, mut people: People, linked: bool) {
         people.finish(front);
         return;
     }
-    let open = std::mem::take(&mut people.open);
     for line in std::mem::take(&mut people.asides) {
         if !front.asides.contains(&line) {
             front.asides.push(line);
@@ -2453,5 +2470,4 @@ fn merge(front: &mut ir::Front, mut people: People, linked: bool) {
         author.equal_contribution |= page.equal_contribution;
         author.note = author.note.take().or(page.note);
     }
-    let _ = open;
 }

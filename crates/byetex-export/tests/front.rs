@@ -2351,3 +2351,25 @@ fn a_street_with_the_number_of_a_mark() {
     );
     assert_eq!(homes(&p, 1), ["Roof Institute, Turin, Italy"]);
 }
+
+#[test]
+fn an_address_that_nobody_owns_is_told() {
+    let p = one(&format!("#let paper(authors: (), mail: \"\", body) = [{TOP}#align(center)[#authors.join(\", \") \\\n#super[]North College \\\nE-mail: #mail] #body]\n#show: paper.with(authors: (\"Ann Bee\", \"Cid Dee\", \"Eve Fay\"), mail: \"q17\\u{{40}}x.org\"){BELOW}"));
+    assert!(p.front.authors.iter().all(|a| a.email.is_none()));
+    assert!(
+        p.front.asides.iter().any(|a| a.contains("q17@x.org")),
+        "{:?}",
+        p.front.asides
+    );
+}
+
+#[test]
+fn what_is_said_of_all_authors_is_no_note_on_the_last() {
+    let p = one(&format!("{TOP}#grid(columns: 2, [Ann Bee \\ North College], [Cid Dee \\ South University])\n\n#align(center)[Authors are listed alphabetically by first name. Contact: snails\\@x.org]{BELOW}"));
+    assert!(p.front.authors.iter().all(|a| a.note.is_none()));
+    assert!(
+        p.front.asides.iter().any(|a| a.contains("alphabetically")),
+        "{:?}",
+        p.front.asides
+    );
+}
