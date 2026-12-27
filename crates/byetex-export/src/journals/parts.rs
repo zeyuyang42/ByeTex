@@ -31,7 +31,9 @@ pub fn uncolored(body: &[Inline]) -> Inlines {
     let mut out = Vec::new();
     for inline in body {
         match inline {
-            Inline::Colored(_, inner) => out.extend(uncolored(inner)),
+            Inline::Colored(_, inner) | Inline::Highlight(_, inner) => {
+                out.extend(uncolored(inner));
+            }
             Inline::Strong(inner) => out.push(Inline::Strong(uncolored(inner))),
             Inline::Emph(inner) => out.push(Inline::Emph(uncolored(inner))),
             Inline::SmallCaps(inner) => out.push(Inline::SmallCaps(uncolored(inner))),

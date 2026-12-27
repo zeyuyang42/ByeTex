@@ -449,14 +449,19 @@ fn settle(front: &mut ir::Front) {
     front.keywords.retain(|k| !text::is_blank(k));
     let title = std::mem::take(&mut front.title);
     let mut kept = Vec::new();
-    for inline in text::unstyled(text::uncolored(text::trim(title, &[]))) {
+    for inline in text::unstyled(uncolored(text::trim(title, &[]))) {
         take_notes(inline, &mut kept, &mut front.thanks);
     }
     front.title = text::one_line(kept);
     front.subtitle = {
         let subtitle = std::mem::take(&mut front.subtitle);
-        text::one_line(text::unstyled(text::uncolored(subtitle)))
+        text::one_line(text::unstyled(uncolored(subtitle)))
     };
+}
+
+/// Colours are up to the class; without them, the words join again.
+fn uncolored(body: Inlines) -> Inlines {
+    crate::lower::inline::tidy(crate::journals::parts::uncolored(&body))
 }
 
 fn take_notes(inline: Inline, kept: &mut Inlines, notes: &mut Vec<Inlines>) {
