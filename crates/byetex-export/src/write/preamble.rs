@@ -202,8 +202,10 @@ impl Writer<'_> {
                 );
             }
         }
-        if matches!(journal.class, "mnras" | "ascelike")
-            && self.has_accented_capitals()
+        if matches!(
+            journal.class,
+            "mnras" | "ascelike" | "aastex631" | "spie" | "oup-authoring-template"
+        ) && self.has_accented_capitals()
             && self.paper.cjk.is_none()
         {
             // TeX's own way to capitals leaves letters outside ASCII as they
@@ -427,6 +429,11 @@ impl Writer<'_> {
         })
     }
 
+    /// Whether the class's fixed words are in the paper's language.
+    pub(super) fn translates(&self) -> bool {
+        self.lang() == "vi" || babel_name(self.lang()).is_some()
+    }
+
     /// Whether a title that these classes set in capitals has letters outside
     /// ASCII.
     fn has_accented_capitals(&self) -> bool {
@@ -463,7 +470,7 @@ impl Writer<'_> {
     }
 
     /// Physical Review and AIP print a rule, Nature nothing.
-    fn prints_reference_heading(&self) -> bool {
+    pub(super) fn prints_reference_heading(&self) -> bool {
         match self.journal.class {
             "revtex4-2" => self.journal.id == "rmp",
             class => class != "nature",
@@ -499,9 +506,21 @@ impl Writer<'_> {
             return;
         }
         let words = self.keep_case(crate::tex::escape(words));
+        self.free_reference_heading();
         self.setup.push(format!(
             "\\AddToHook{{begindocument/end}}{{\\def\\refname{{{words}}}}} % as in the text"
         ));
+    }
+
+    /// Two classes print `REFERENCES` whatever `\refname` says.
+    fn free_reference_heading(&mut self) {
+        if matches!(self.journal.class, "aastex631" | "spie") {
+            self.need("etoolbox");
+            self.setup.push(
+                "\\makeatletter\\patchcmd{\\thebibliography}{REFERENCES}{\\MakeUppercase{\\refname}}{}{}\\makeatother"
+                    .into(),
+            );
+        }
     }
 
     /// Fixed words of the class that babel leaves in English.
@@ -531,24 +550,72 @@ impl Writer<'_> {
         } else {
             "Abstract"
         };
+        let appendix = "\\MakeUppercase{\\appendixname}";
         match self.journal.class {
             "mnras" => {
+                patch("@sect", "APPENDIX", appendix);
                 patch("@abstract", "ABSTRACT", abstract_);
                 patch("@keywords", "Key words", &word);
             }
             "jmlr" => {
                 patch("abstract", "Abstract", abstract_);
                 patch("keywords", "Keywords", &word);
+                patch("appendix", "Appendix", "\\appendixname");
             }
             "spie" => {
+                patch("NR@sect", "APPENDIX", appendix);
                 patch("abstract", "ABSTRACT", abstract_);
                 patch("keywords", "Keywords", &word);
             }
-            "itaxpf" | "worlddev" | "ecca" => patch("endabstract", "Key words", &word),
-            "oup-authoring-template" => patch("keywords", "Key words", &word),
+            "itaxpf" => {
+                patch("abstract", "Abstract", abstract_);
+                patch("endabstract", "Key words", &word);
+            }
+            "worlddev" => {
+                patch("abstract", "Summary", abstract_);
+                patch("endabstract", "Key words", &word);
+            }
+            "ecca" => {
+                patch("endabstract", "Key words", &word);
+            }
+            "aastex631" => {
+                patch("HyOrg@appendix", "APPENDIX", appendix);
+                patch("HyOrg@appendix", "APPENDIX", appendix);
+            }
+            // The part of the command behind its optional argument.
+            "nature" => lines.push(
+                "\\makeatletter\\expandafter\\patchcmd\\csname\\string\\NAT@figcaption\\endcsname{Figure}{\\figurename}{}{}\\makeatother"
+                    .into(),
+            ),
+            "ltugboat" => patch("abstract", "Abstract", abstract_),
+            "oup-authoring-template" => {
+                patch("@maketitle", "{\\color{jnlclr} Abstract}", &format!("{{\\color{{jnlclr}}{abstract_}}}"));
+                patch("authorandsep", "and ", &format!("{and} "));
+                patch("keywords", "Key words", &word);
+            }
             "aomart" => patch("@setkeywords", "Keywords", &word),
             "achemso" => patch("acs@keywords@print", "Keywords", &word),
             _ => {}
+        }
+        if self.journal.class == "ecca" {
+            lines.insert(
+                0,
+                "\\makeatletter\\AddToHook{cmd/appendix/after}{\\def\\thesection{\\appendixname~\\@Alph\\c@section}}\\makeatother"
+                    .into(),
+            );
+        }
+        self.free_reference_heading();
+        // These set their own words once more when the document starts.
+        let resets = match self.journal.class {
+            "mnras" | "oup-authoring-template" => true,
+            "smfart" => lang != "fr",
+            _ => false,
+        };
+        if let (true, Some(name)) = (resets, babel_name(&lang)) {
+            lines.insert(
+                0,
+                format!("\\AddToHook{{begindocument/end}}{{\\csname captions{name}\\endcsname}}"),
+            );
         }
         if lines.last().is_some_and(|l| l.contains("\\patchcmd")) {
             self.need("etoolbox");
@@ -556,6 +623,10 @@ impl Writer<'_> {
         match self.journal.class {
             "IEEEtran" => lines.push(format!("\\def\\IEEEkeywordsname{{{word}}}")),
             "acmart" => lines.push(format!("\\def\\keywordsname{{{word}}}")),
+            "mnras" | "oup-authoring-template" => lines.push(
+                "\\makeatletter\\def\\fnum@figure{\\figurename~\\thefigure}\\def\\fnum@table{\\tablename~\\thetable}\\makeatother"
+                    .into(),
+            ),
             "revtex4-2" => {
                 lines.push(format!(
                     "\\makeatletter\\def\\@keys@name{{{word}{colon} }}\\makeatother % heading of the keywords"
@@ -596,17 +667,6 @@ impl Writer<'_> {
             }
             "llncs" => {
                 lines.push(format!("\\def\\keywordname{{\\textbf{{{word}:}}}}"));
-                let mut seen = HashSet::new();
-                for block in &self.paper.body {
-                    let Block::Theorem(theorem) = block else {
-                        continue;
-                    };
-                    let kind = theorem.kind.as_str();
-                    if self.journal.theorems.contains(&kind) && seen.insert(kind) {
-                        let word = crate::tex::escape(&theorem.word);
-                        lines.push(format!("\\def\\{kind}name{{{word}}}"));
-                    }
-                }
             }
             // With even spaces after full stops, as babel sets them, the cite
             // package drops the full stop after a raised number.
@@ -631,6 +691,14 @@ impl Writer<'_> {
             let Some(own) = float_word(&self.paper.body, kind) else {
                 continue;
             };
+            // The class's own word comes from the caption package.
+            if self.journal.class == "acmart" && self.paper.cjk.is_none() && kind == "figure" {
+                let own = crate::tex::escape(&own);
+                lines.push(format!(
+                    "\\AddToHook{{begindocument/end}}{{\\captionsetup[figure]{{name={{{own}}}}}}} % as in the text"
+                ));
+                continue;
+            }
             // An abbreviation stands for the same word.
             if self.paper.cjk.is_some() || own.ends_with('.') || same_word(&own, theirs) {
                 continue;
@@ -681,6 +749,21 @@ impl Writer<'_> {
         };
         let guests = self.languages.iter().copied();
         let mut languages: Vec<&str> = guests.filter(|l| Some(*l) != main).collect();
+        if let (false, Some(main)) = (self.journal.babel, main) {
+            // The class loads babel for English, and sets some of its words
+            // once more when the document starts.
+            let page = match self.journal.class {
+                "itaxpf" => "\\let\\plainrefname\\refname\\def\\refname{\\clearpage\\plainrefname}",
+                _ => "",
+            };
+            self.setup.insert(
+                0,
+                format!(
+                    "\\babelprovide[import,main]{{{main}}}\n\
+                     \\AddToHook{{begindocument/end}}{{\\csname captions{main}\\endcsname{page}}}"
+                ),
+            );
+        }
         if !self.journal.babel || (main.is_none() && languages.is_empty()) || self.few_foreign {
             return;
         }

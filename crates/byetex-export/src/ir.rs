@@ -199,6 +199,9 @@ pub struct Reference {
     /// The label the author printed, unless it is just the entry's number.
     pub label: Option<String>,
     pub body: Inlines,
+    /// On the first of a list: its title, where that says more than
+    /// "References".
+    pub title: Option<Inlines>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

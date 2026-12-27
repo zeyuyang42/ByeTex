@@ -658,10 +658,16 @@ impl Writer<'_> {
                 "llncs" => body.push_str("\\qed"),
                 "mnras" | "spie" => {
                     self.need("amssymb");
-                    self.define(
-                        "\\renewenvironment{proof}[1][Proof]\n  \
-                         {\\par\\noindent\\textit{#1.} }{\\hspace*{\\fill}$\\square$\\par}",
-                    );
+                    // babel knows the word in other languages.
+                    let word = if self.lang() == "en" || !self.translates() {
+                        "Proof"
+                    } else {
+                        "\\proofname"
+                    };
+                    self.define(&format!(
+                        "\\renewenvironment{{proof}}[1][{word}]\n  \
+                         {{\\par\\noindent\\textit{{#1.}} }}{{\\hspace*{{\\fill}}$\\square$\\par}}"
+                    ));
                 }
                 _ => {}
             }

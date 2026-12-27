@@ -1001,3 +1001,18 @@ fn vietnamese_letters_are_letters() {
     );
     assert!(export.warnings.iter().all(|w| !w.contains("pictures")));
 }
+
+#[test]
+fn classes_with_a_babel_of_their_own_change_language() {
+    let body = "#set text(lang: \"ru\")\n= Введение\nТекст.\n#set heading(numbering: \"A\", supplement: [Приложение])\n";
+    let tex = run("worlddev", body).tex;
+    has(
+        &tex,
+        &[
+            "\\babelprovide[import,main]{russian}",
+            "\\csname captionsrussian\\endcsname",
+        ],
+    );
+    assert!(!tex.contains("{babel}"), "{tex}");
+    assert!(!run("worlddev", "Text.").tex.contains("babelprovide"));
+}

@@ -50,6 +50,9 @@ pub fn is_reference_word(title: &str) -> bool {
 /// Turns labelled lists into live ones. Lists without labels stay as text.
 pub fn references(paper: &mut ir::Paper) {
     items(paper);
+    // By chapter, each list counts from one again.
+    let lists = paper.body.iter().filter(|b| is_heading(b)).count();
+    let mut lists = if lists > 1 { Some((0, 0)) } else { None };
     let mut at = 0;
     while at < paper.body.len() {
         if is_heading(&paper.body[at]) {
@@ -63,7 +66,7 @@ pub fn references(paper: &mut ir::Paper) {
                         *title = Some(body);
                     }
                 }
-                _ if paper.bib.is_empty() => typed(paper, at),
+                _ if paper.bib.is_empty() => typed(paper, at, &mut lists),
                 _ => {}
             }
         }
@@ -76,7 +79,13 @@ fn is_heading(block: &Block) -> bool {
         return false;
     };
     let words = text::plain(body).to_lowercase();
-    let words = words.trim_matches(|c: char| !c.is_alphabetic());
+    let words = words.trim_start_matches(|c: char| !c.is_alphabetic());
+    // "References for Chapter 3".
+    let about = [
+        " for ", " to ", " of ", " zu ", " zum ", " pour ", " du ", " del ", " к ",
+    ];
+    let end = about.iter().filter_map(|a| words.find(a)).min();
+    let words = words[..end.unwrap_or(words.len())].trim_end_matches(|c: char| !c.is_alphabetic());
     HEADINGS.contains(&words)
 }
 
@@ -100,6 +109,7 @@ fn items(paper: &mut ir::Paper) {
                     key: old.clone(),
                     label: None,
                     body: crate::lower::inline::flatten(inner),
+                    title: None,
                 };
                 keys.insert(old, ());
                 match body.last_mut() {
@@ -207,8 +217,9 @@ fn labelled(body: &Inlines) -> Option<(String, Inlines)> {
     Some((label.to_string(), out))
 }
 
-/// Reads the labelled list below the heading at `at`.
-fn typed(paper: &mut ir::Paper, at: usize) {
+/// Reads the labelled list below the heading at `at`. Where there are several,
+/// `lists` holds how many came before and where the last one ended.
+fn typed(paper: &mut ir::Paper, at: usize, lists: &mut Option<(usize, usize)>) {
     let end = paper.body[at + 1..]
         .iter()
         .position(|b| matches!(b, Block::Heading { .. } | Block::AppendixStart))
@@ -257,7 +268,11 @@ fn typed(paper: &mut ir::Paper, at: usize) {
     }
     let mut labels: HashMap<String, String> = HashMap::new();
     for (label, _) in &entries {
-        let key = format!("ref{}", ascii(label, "-_.:+"));
+        let list = match lists {
+            Some((n @ 1.., _)) => format!("{}-", *n + 1),
+            _ => String::new(),
+        };
+        let key = format!("ref{list}{}", ascii(label, "-_.:+"));
         if labels.insert(label.clone(), key).is_some() {
             return;
         }
@@ -290,18 +305,23 @@ fn typed(paper: &mut ir::Paper, at: usize) {
             _ => None,
         })
         .collect();
-    let list = entries
+    let mut list = entries
         .into_iter()
         .enumerate()
         .map(|(i, (label, body))| Reference {
             key: labels.get(&label).cloned().unwrap_or_default(),
             label: (label != (i + 1).to_string()).then_some(label),
             body,
+            title: None,
         })
-        .collect();
+        .collect::<Vec<_>>();
+    if let (Some(first), Block::Heading { body, .. }) = (list.first_mut(), &paper.body[at]) {
+        let words = text::plain(body);
+        first.title = (!is_reference_word(words.trim())).then(|| body.clone());
+    }
     // The class prints its own heading.
     paper.body.splice(at..next, [Block::References(list)]);
-    everywhere(paper, &mut |line| {
+    let mut link = |line: &mut Inlines| {
         // `[#link(<r1>)[1]]`: the citation is the link.
         for inline in line.iter_mut() {
             if let Inline::Jump { label, body } = inline {
@@ -331,7 +351,16 @@ fn typed(paper: &mut ir::Paper, at: usize) {
                 });
             }
         }
-    });
+    };
+    let Some((count, from)) = lists else {
+        everywhere(paper, &mut link);
+        return;
+    };
+    let mut chapter: Vec<Block> = paper.body.drain(*from..at).collect();
+    text::visit(&mut chapter, &mut link);
+    let len = chapter.len();
+    paper.body.splice(*from..*from, chapter);
+    (*count, *from) = (*count + 1, *from + len + 1);
 }
 
 /// Splits text at `[1, 3–5]`; such a part comes with the keys it cites.

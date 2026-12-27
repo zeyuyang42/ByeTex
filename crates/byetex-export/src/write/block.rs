@@ -226,6 +226,11 @@ impl Writer<'_> {
                 if let Citations::Natbib { author_year: true } = self.journal.citations {
                     self.define("\\setcitestyle{numbers,square}");
                 }
+                let title = items.first().and_then(|item| item.title.as_ref());
+                let title = title.map(|title| self.inlines(title));
+                if let Some(title) = title.filter(|_| self.prints_reference_heading()) {
+                    out.push_str(&format!("\\renewcommand{{\\refname}}{{{title}}}\n"));
+                }
                 out.push_str(&format!("\\begin{{thebibliography}}{{{}}}\n", items.len()));
                 for item in items {
                     let body = self.inlines(&item.body);
