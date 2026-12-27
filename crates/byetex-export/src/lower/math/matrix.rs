@@ -154,8 +154,9 @@ fn push(out: &mut Vec<Raw>, tex: String, styles: StyleChain, extent: Extent, fen
     out.push(Raw::Item(Box::new(item)));
 }
 
-fn side(c: Option<char>) -> &'static str {
-    c.and_then(symbols::delimiter).unwrap_or(".")
+fn side(c: Option<char>, prefix: &str) -> String {
+    c.and_then(|c| symbols::grown(c, prefix))
+        .unwrap_or_else(|| format!("{prefix}."))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -252,7 +253,11 @@ fn matrix(
             if fenced == (false, false) {
                 table
             } else {
-                format!("\\left{} {table} \\right{}", side(open), side(close))
+                format!(
+                    "{} {table} {}",
+                    side(open, "\\left"),
+                    side(close, "\\right")
+                )
             }
         }
     };
@@ -379,21 +384,21 @@ pub fn cases(
     let tex = if equations {
         let text: Vec<String> = text.iter().map(|t| t.replacen(" & ", " &", 1)).collect();
         format!(
-            "\\left{} \\begin{{aligned}}{}\\end{{aligned}} \\right{}",
-            side(open),
+            "{} \\begin{{aligned}}{}\\end{{aligned}} {}",
+            side(open, "\\left"),
             rows(&text),
-            side(close)
+            side(close, "\\right")
         )
     } else if open == Some('{') && columns <= 2 {
         let body = text.join(" \\\\\n");
         format!("\\begin{{cases}}\n{body}\n\\end{{cases}}")
     } else {
         format!(
-            "\\left{} \\begin{{array}}{{@{{}}{}@{{}}}}{}\\end{{array}} \\right{}",
-            side(open),
+            "{} \\begin{{array}}{{@{{}}{}@{{}}}}{}\\end{{array}} {}",
+            side(open, "\\left"),
             "l".repeat(columns),
             rows(&text),
-            side(close)
+            side(close, "\\right")
         )
     };
     push(out, tex, styles, extent, (open.is_some(), close.is_some()));

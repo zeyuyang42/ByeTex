@@ -169,7 +169,7 @@ impl Item {
     }
 }
 
-fn text_command(look: TextLook) -> &'static str {
+pub fn text_command(look: TextLook) -> &'static str {
     match look {
         TextLook { mono: true, .. } => "\\texttt",
         TextLook { sans: true, .. } => "\\textsf",
@@ -537,11 +537,7 @@ pub fn finish(mut raw: Vec<Raw>, env: Env) -> Group {
             part.soft.clear();
         }
         if key.1 != env.color {
-            let c = key.1.unwrap_or(Color { r: 0, g: 0, b: 0 });
-            tex = format!(
-                "\\textcolor[HTML]{{{:02X}{:02X}{:02X}}}{{{tex}}}",
-                c.r, c.g, c.b
-            );
+            tex = coloured(&tex, key.1);
             // `\textcolor` makes an ordinary symbol of whatever it holds.
             if let (Raw::Item(item), true) = (&tokens[i].raw, j == i + 1) {
                 match item.class {
@@ -570,6 +566,14 @@ pub fn finish(mut raw: Vec<Raw>, env: Env) -> Group {
         i = j;
     }
     out
+}
+
+pub fn coloured(tex: &str, color: Option<Color>) -> String {
+    let c = color.unwrap_or(Color { r: 0, g: 0, b: 0 });
+    format!(
+        "\\textcolor[HTML]{{{:02X}{:02X}{:02X}}}{{{tex}}}",
+        c.r, c.g, c.b
+    )
 }
 
 fn milli(em: f32) -> u32 {

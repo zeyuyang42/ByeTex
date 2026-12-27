@@ -862,3 +862,24 @@ fn mnras_keeps_its_captions_and_capitals() {
         "{tex}"
     );
 }
+
+/// Marks that no letter of the font carries are set as maths, or reported.
+#[test]
+fn loose_marks_are_kept() {
+    let tex = text("arxiv", "= A\nThe mean ψ̄, the vector v⃗ and 𝑥̄ here.");
+    has(
+        &tex,
+        &["$\\bar{\\psi}$", "$\\vec{\\mathrm{v}}$", "$\\bar{x}$"],
+    );
+    let out = run("arxiv", "= A\nA letter with a rare mark: x᷄.");
+    assert!(out.warnings.iter().any(|w| w.contains("missing")));
+}
+
+/// The CJK package would look for an emoji in its own fonts, and fail.
+#[test]
+fn emoji_beside_chinese() {
+    let tex = run("arxiv", "= A\n中文 and 😀 here.").tex;
+    has(&tex, &["\\def\\CJK@XXXX#1#2#3#4"]);
+    let tex = run("arxiv", "= A\n中文 alone.").tex;
+    assert!(!tex.contains("CJK@XXXX"));
+}

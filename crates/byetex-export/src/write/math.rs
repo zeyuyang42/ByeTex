@@ -6,6 +6,7 @@ use crate::ir::{Block, Break, BreakKind, Equation, EquationRow, Inline, MATH_PAR
 /// Commands that amsmath and amssymb do not have → the package that does.
 const PACKAGES: &[(&str, &str, &[&str])] = &[
     ("mathrsfs", "", &["mathscr"]),
+    ("slashed", "", &["slashed"]),
     ("cancel", "", &["cancel", "bcancel", "xcancel"]),
     ("nicefrac", "", &["nicefrac"]),
     ("adjustbox", "", &["adjustbox"]),
@@ -76,6 +77,7 @@ const PACKAGES: &[(&str, &str, &[&str])] = &[
             "interleave",
             "biginterleave",
             "sslash",
+            "fatsemi",
             "talloblong",
             "bigsqcap",
             "mapsfrom",

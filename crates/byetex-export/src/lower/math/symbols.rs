@@ -157,6 +157,8 @@ pub fn raised(c: char) -> Option<String> {
     match c {
         'ⁿ' => Some("{}^n".to_string()),
         'ⁱ' => Some("{}^i".to_string()),
+        // Concatenation of words, as logicians write it.
+        '⏜' => Some("{}^\\frown".to_string()),
         _ => None,
     }
 }
@@ -354,6 +356,27 @@ pub fn delimiter(c: char) -> Option<&'static str> {
     })
 }
 
+/// A bracket that grows, after `prefix` (`\\left`, `\\big`). What LaTeX has only
+/// in simple form is set two or three times.
+pub fn grown(c: char, prefix: &str) -> Option<String> {
+    let parts: &[&str] = match c {
+        '⦀' => &["|", "|", "|"],
+        '⟪' => &["\\langle", "\\langle"],
+        '⟫' => &["\\rangle", "\\rangle"],
+        '⦅' => &["(", "("],
+        '⦆' => &[")", ")"],
+        '⦃' => &["\\{", "|"],
+        '⦄' => &["|", "\\}"],
+        '⟬' => &["\\lgroup", "\\lgroup"],
+        '⟭' => &["\\rgroup", "\\rgroup"],
+        '❲' | '⟅' => &["\\lgroup"],
+        '❳' | '⟆' => &["\\rgroup"],
+        _ => return delimiter(c).map(|d| format!("{prefix}{d}")),
+    };
+    let parts: Vec<String> = parts.iter().map(|p| format!("{prefix}{p}")).collect();
+    Some(parts.join("\\!"))
+}
+
 /// Operators that LaTeX knows by name, and whether it sets limits on them.
 pub fn operator(name: &str) -> Option<(&'static str, bool)> {
     const NAMES: &[(&str, &str, bool)] = &[
@@ -417,7 +440,8 @@ pub fn accent(c: char) -> Option<(&'static str, &'static str)> {
         '\u{20d6}' | '←' => ("\\overleftarrow", "\\overleftarrow"),
         '\u{20d7}' | '→' => ("\\vec", "\\overrightarrow"),
         '\u{20e1}' | '↔' => ("\\overleftrightarrow", "\\overleftrightarrow"),
-        '\u{332}' | '_' => ("\\underline", "\\underline"),
+        '\u{331}' | '\u{332}' | '_' => ("\\underline", "\\underline"),
+        '\u{20de}' => ("\\boxed", "\\boxed"),
         '\u{20ee}' => ("\\underleftarrow", "\\underleftarrow"),
         '\u{20ef}' => ("\\underrightarrow", "\\underrightarrow"),
         '\u{34d}' => ("\\underleftrightarrow", "\\underleftrightarrow"),
@@ -443,8 +467,66 @@ pub fn mark(c: char) -> Option<&'static str> {
         '\u{32d}' => "\\wedge",
         '\u{330}' => "\\sim",
         '⏝' => "\\smile",
+        '\u{30d}' => "|",
+        '\u{310}' => "\\smile",
+        '\u{311}' => "\\frown",
+        '\u{32e}' => "\\smile",
+        '\u{32f}' => "\\frown",
+        '\u{20e8}' => "\\ldots",
+        '\u{20ec}' => "\\rightharpoondown",
+        '\u{20ed}' => "\\leftharpoondown",
+        '\u{20f0}' => "*",
         _ => return None,
     })
+}
+
+/// A combining mark on some LaTeX maths, for what LaTeX can set. `relation`:
+/// the maths is a sign like `=`, which `\\not` fits.
+pub fn marked(tex: &str, mark: char, relation: bool) -> Option<String> {
+    Some(match mark {
+        '\u{338}' | '\u{20d2}' if relation => {
+            let gap = if tex.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                " "
+            } else {
+                ""
+            };
+            format!("\\not{gap}{tex}")
+        }
+        '\u{337}' | '\u{338}' => format!("\\slashed{{{tex}}}"),
+        '\u{333}' => format!("\\underline{{\\underline{{{tex}}}}}"),
+        '\u{33f}' => format!("\\overline{{\\overline{{{tex}}}}}"),
+        '\u{20dd}' => format!("\\text{{\\textcircled{{$\\scriptstyle {tex}$}}}}"),
+        '\u{20e7}' => format!("\\overline{{{tex}|}}"),
+        _ => match (accent(mark), self::mark(mark)) {
+            (Some((command, _)), _) => format!("{command}{{{tex}}}"),
+            (_, Some(sign)) => {
+                let command = if is_below(mark) {
+                    "\\underset"
+                } else {
+                    "\\overset"
+                };
+                format!("{command}{{{sign}}}{{{tex}}}")
+            }
+            _ => return None,
+        },
+    })
+}
+
+fn is_below(mark: char) -> bool {
+    matches!(mark, '\u{316}'..='\u{319}' | '\u{31c}'..='\u{333}' | '\u{339}'..='\u{33c}'
+        | '\u{347}'..='\u{349}' | '\u{34d}' | '\u{34e}' | '\u{353}'..='\u{356}'
+        | '\u{20e8}' | '\u{20ec}'..='\u{20ef}')
+}
+
+/// Characters without ink or width.
+pub fn is_nothing(c: char) -> bool {
+    matches!(c, '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{2064}' | '\u{fe00}'..='\u{fe0f}'
+        | '\u{feff}' | '\u{ad}')
+}
+
+/// A mark that sits on the letter before it.
+pub fn is_mark(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36f}' | '\u{20d0}'..='\u{20f0}')
 }
 
 const SYMBOLS: &[(char, &str)] = &[
@@ -527,6 +609,14 @@ const SYMBOLS: &[(char, &str)] = &[
     ('⎱', "\\rmoustache"),
     ('⟅', "\\mathopen{\\lbag}"),
     ('⟆', "\\mathclose{\\rbag}"),
+    ('❲', "\\lgroup"),
+    ('❳', "\\rgroup"),
+    ('⟬', "\\lgroup\\!\\lgroup"),
+    ('⟭', "\\rgroup\\!\\rgroup"),
+    ('⦅', "(\\!("),
+    ('⦆', ")\\!)"),
+    ('⦃', "\\{\\!|"),
+    ('⦄', "|\\!\\}"),
     ('⦇', "\\llparenthesis"),
     ('⦈', "\\rrparenthesis"),
     // Letter-likes.
@@ -644,7 +734,47 @@ const SYMBOLS: &[(char, &str)] = &[
     ('◦', "\\circ"),
     ('⬡', "\\varhexagon"),
     ('⬠', "\\pentagon"),
+    ('◆', "\\blacklozenge"),
+    ('⬥', "\\blacklozenge"),
+    ('⬧', "\\blacklozenge"),
+    ('⬩', "{\\scriptstyle\\blacklozenge}"),
+    ('⬪', "{\\scriptstyle\\blacklozenge}"),
+    ('⬦', "\\Diamond"),
+    ('⬨', "\\lozenge"),
+    ('⬫', "\\lozenge"),
+    ('▪', "{\\scriptstyle\\blacksquare}"),
+    ('◾', "\\blacksquare"),
+    ('⬛', "\\blacksquare"),
+    ('▫', "{\\scriptstyle\\square}"),
+    ('◽', "\\square"),
+    ('⬜', "\\square"),
+    ('▢', "\\square"),
+    ('☐', "\\square"),
+    ('☒', "\\boxtimes"),
+    ('⬤', "\\CIRCLE"),
+    ('⦁', "\\bullet"),
+    ('☆', "\\text{\\ding{73}}"),
+    ('♦', "\\text{\\ding{169}}"),
+    ('♥', "\\text{\\ding{170}}"),
+    ('‵', "\\backprime"),
+    ('‶', "\\backprime\\backprime"),
+    ('‷', "\\backprime\\backprime\\backprime"),
+    ('‼', "!!"),
+    ('⁇', "??"),
+    ('⁈', "?!"),
+    ('⁉', "!?"),
+    ('‒', "\\text{--}"),
+    ('⟘', "\\bot"),
+    ('⟙', "\\top"),
     // Binary operators.
+    ('∸', "\\mathbin{\\dot{-}}"),
+    ('⨣', "\\mathbin{\\hat{+}}"),
+    ('⨶', "\\mathbin{\\hat{\\otimes}}"),
+    ('⧻', "\\mathbin{+\\!+\\!+}"),
+    ('⟑', "\\mathbin{\\dot{\\wedge}}"),
+    ('⟇', "\\mathbin{\\dot{\\vee}}"),
+    ('⨾', "\\mathbin{\\fatsemi}"),
+    ('⨟', "\\mathbin{\\fatsemi}"),
     ('±', "\\pm"),
     ('∓', "\\mp"),
     ('×', "\\times"),
@@ -741,6 +871,16 @@ const SYMBOLS: &[(char, &str)] = &[
     ('⨍', "\\fint"),
     ('⨖', "\\sqint"),
     // Relations.
+    ('⪻', "\\mathrel{\\prec\\mkern-8mu\\prec}"),
+    ('⪼', "\\mathrel{\\succ\\mkern-8mu\\succ}"),
+    ('⩪', "\\mathrel{\\dot{\\sim}}"),
+    ('⩮', "\\overset{*}{=}"),
+    ('⟛', "\\mathrel{\\dashv\\vdash}"),
+    ('⇸', "\\mathrel{\\mkern8mu\\mapstochar\\mkern-8mu\\to}"),
+    (
+        '⇷',
+        "\\mathrel{\\mkern8mu\\mapstochar\\mkern-8mu\\leftarrow}",
+    ),
     ('≠', "\\neq"),
     ('≡', "\\equiv"),
     ('≢', "\\not\\equiv"),

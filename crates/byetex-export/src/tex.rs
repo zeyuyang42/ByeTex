@@ -684,6 +684,9 @@ fn accented(c: char) -> Option<String> {
 
 /// Puts combining marks on a letter; the ones below go outermost.
 fn accents(base: String, marks: &[char]) -> Option<String> {
+    if base.starts_with('$') {
+        return None;
+    }
     let mut out = base;
     let below = |m: &char| matches!(m, '\u{323}' | '\u{327}' | '\u{328}' | '\u{331}' | '\u{332}');
     for mark in marks
@@ -692,6 +695,20 @@ fn accents(base: String, marks: &[char]) -> Option<String> {
         .chain(marks.iter().filter(|m| below(m)))
     {
         out = format!("{}{{{out}}}", lookup(ACCENTS, *mark)?);
+    }
+    Some(out)
+}
+
+/// The same with maths accents, for Greek letters and rarer marks.
+fn marked(parts: &[char]) -> Option<String> {
+    let (&base, marks) = parts.split_first()?;
+    let mut out = if base.is_ascii_alphabetic() {
+        format!("\\mathrm{{{base}}}")
+    } else {
+        math_letter(base)?
+    };
+    for mark in marks {
+        out = crate::lower::math::symbols::marked(&out, *mark, false)?;
     }
     Some(out)
 }
@@ -763,15 +780,22 @@ pub fn escape(text: &str) -> String {
             .iter()
             .take_while(|m| is_combining_mark(**m) && !is_invisible(**m))
             .count();
-        if marks > 0 && !is_greek(c) {
+        if marks > 0 {
             let mut parts = Vec::new();
             decompose_canonical(c, |p| parts.push(p));
             parts.extend(&chars[i + 1..=i + marks]);
+            let greek = is_greek(c);
             let done = parts
                 .split_first()
+                .filter(|_| !greek)
                 .and_then(|(base, marks)| accents(escape(&base.to_string()), marks));
             if let Some(done) = done {
                 t.push_str(&done);
+                i += marks + 1;
+                continue;
+            }
+            if let Some(done) = marked(&parts) {
+                t.math(&done);
                 i += marks + 1;
                 continue;
             }
@@ -838,7 +862,7 @@ pub fn escape(text: &str) -> String {
                 None => match lookup(SYMBOLS, c) {
                     Some(symbol) => t.math(symbol),
                     None if KNOWN.contains(c) => t.push(c),
-                    None if is_invisible(c) || is_combining_mark(c) => {}
+                    None if is_invisible(c) => {}
                     None => match (accented(c), math_letter(c)) {
                         (Some(done), _) => t.push_str(&done),
                         (_, Some(letter)) => t.math(&letter),
@@ -1031,6 +1055,33 @@ pub fn needs_picture(c: char) -> bool {
         && !matches!(c, '\u{e000}'..='\u{f8ff}' | '\u{fffd}')
 }
 
+/// Debug text with the combining marks, which it escapes, back on their letters.
+pub fn composed(debug: &str) -> String {
+    let mut out = String::with_capacity(debug.len());
+    let mut rest = debug;
+    while let Some((before, after)) = rest.split_once("\\u{") {
+        out.push_str(before);
+        let mark = after.split_once('}').and_then(|(code, tail)| {
+            let c = u32::from_str_radix(code, 16)
+                .ok()
+                .and_then(char::from_u32)?;
+            is_combining_mark(c).then_some((c, tail))
+        });
+        match mark {
+            Some((c, tail)) => {
+                out.push(c);
+                rest = tail;
+            }
+            None => {
+                out.push_str("\\u{");
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out.nfc().collect()
+}
+
 /// What the preamble must hold for the characters in the finished files.
 #[derive(Debug, Default)]
 pub struct Extras {
@@ -1082,11 +1133,13 @@ pub fn extras(
         }
     }
     let mut drawn = false;
+    let mut beyond = false;
     let mut lines = Vec::new();
     for c in used {
         if is_greek(c) || cyrillic(c).is_some() || cjk.is_some_and(|f| in_cjk(f, c)) {
             continue;
         }
+        beyond |= c > '\u{ffff}';
         let page = pictures.iter().position(|p| *p == c);
         let what = if c == HYPHEN {
             // LaTeX's own box keeps the word around it from being divided.
@@ -1107,7 +1160,7 @@ pub fn extras(
             drawn = true;
             format!("\\glyphpicture{{{}}}", page + 1)
         } else {
-            if !is_invisible(c) && !is_combining_mark(c) && !c.is_whitespace() {
+            if !is_invisible(c) && !c.is_whitespace() {
                 extras.lost.push(c);
             }
             String::new()
@@ -1126,6 +1179,16 @@ pub fn extras(
         ));
     }
     extras.lines.extend(lines);
+    if cjk.is_some() && beyond {
+        // The CJK package looks these up in its fonts, whatever is declared.
+        extras.lines.push(
+            "\\makeatletter\\let\\CJKfour\\CJK@XXXX\n\
+             \\def\\CJK@XXXX#1#2#3#4{\\ifcsname u8:\\string#1\\string#2\\string#3\\string#4\\endcsname\n  \
+             \\csname u8:\\string#1\\string#2\\string#3\\string#4\\endcsname\\else\\CJKfour#1#2#3#4\\fi}\n\
+             \\makeatother % characters that no Chinese or Japanese font has"
+                .into(),
+        );
+    }
     let pifont = |t: &&str| t.contains("\\ding{");
     if texts.iter().any(pifont) || extras.lines.iter().any(|l| l.contains("\\ding{")) {
         extras.packages.push("pifont");

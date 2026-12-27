@@ -537,3 +537,98 @@ fn units_are_maths() {
         ],
     );
 }
+
+/// Names of operators with letters that maths fonts do not have.
+#[test]
+fn operators_with_other_letters() {
+    check(
+        "accents",
+        &[
+            (
+                "op(\"arg máx\", limits: #true)_s p",
+                "\\operatorname*{\\textnormal{arg máx}}_s p",
+            ),
+            ("op(\"lím\") x", "\\operatorname{\\textnormal{lím}} x"),
+            ("op(\"tr−1\") x", "\\operatorname{\\textnormal{tr$-$1}} x"),
+            ("op(bold(\"máx\")) x", "\\operatorname{\\textbf{máx}} x"),
+            ("op(\"arg max\") x", "\\operatorname{arg\\,max} x"),
+            ("op(A) x", "\\operatorname{\\mathit{A}} x"),
+        ],
+    );
+}
+
+#[test]
+fn marks_on_letters() {
+    check(
+        "marks",
+        &[
+            ("#symbol(\"ψ\\u{304}\")", "\\bar{\\psi}"),
+            ("x#\"\\u{302}\" y", "\\hat{x} y"),
+            ("#symbol(\"a\\u{338}\") b", "\\slashed{a} b"),
+            ("#symbol(\"=\\u{338}\") b", "\\not= b"),
+            ("accent(x, #symbol(\"\\u{20f0}\"))", "\\overset{*}{x}"),
+            ("accent(x, #symbol(\"\\u{331}\"))", "\\underline{x}"),
+            ("♦#\"\\u{fe0e}\" x", "\\text{\\ding{169}} x"),
+            (
+                "op(\"ψ̄\") x",
+                "\\operatorname{\\textnormal{$\\bar{\\psi}$}} x",
+            ),
+        ],
+    );
+}
+
+/// Brackets that LaTeX has only once are doubled, never dropped.
+#[test]
+fn double_brackets() {
+    let latex = tex("one-1", "$ mat(delim: #(\"⟪\",\"⟫\"), a, b; c, d) $");
+    let double = "\\left\\langle\\!\\left\\langle";
+    assert!(latex.contains(double), "{latex}");
+    assert!(
+        latex.contains("\\right\\rangle\\!\\right\\rangle"),
+        "{latex}"
+    );
+    let latex = tex("one-2", "$ lr(⦀ a/b ⦀) $");
+    let triple = "\\left|\\!\\left|\\!\\left| \\frac{a}{b}";
+    assert!(latex.contains(triple), "{latex}");
+    let latex = tex("one-3", "$ mat(delim: #(\"⟅\",\"⟆\"), a, b) $");
+    assert!(latex.contains("\\left\\lgroup"), "{latex}");
+}
+
+/// A colour stays on what the author coloured.
+#[test]
+fn coloured_base() {
+    check(
+        "colour",
+        &[(
+            "#text(fill: rgb(\"ff0000\"))[$x$]_i^2",
+            "\\textcolor[HTML]{FF0000}{x}_i^2",
+        )],
+    );
+}
+
+#[test]
+fn operators_with_scripts_on_all_sides() {
+    let latex = tex(
+        "one-4",
+        "$attach(op(\"ad\", limits: #true), t: a, b: b, tl: c, br: f)$",
+    );
+    assert!(
+        latex.contains("\\sideset{^c}{_f^a}{\\operatorname*{ad}}\\limits_b"),
+        "{latex}"
+    );
+}
+
+#[test]
+fn concatenation_and_other_signs() {
+    check(
+        "signs",
+        &[
+            ("p #sym.paren.t q", "p^\\frown q"),
+            ("a #sym.minus.dot b", "a \\mathbin{\\dot{-}} b"),
+            (
+                "a #sym.prec.double b",
+                "a \\mathrel{\\prec\\mkern-8mu\\prec} b",
+            ),
+        ],
+    );
+}

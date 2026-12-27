@@ -720,13 +720,18 @@ fn symbol(
     for cluster in elem.text.graphemes(true) {
         let mut chars = cluster.chars();
         let Some(c) = chars.next() else { continue };
-        if matches!(c, '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{2064}' | '\u{feff}' | '\u{ad}') {
+        if symbols::is_nothing(c) {
             continue;
         }
         let rest: Vec<char> = chars.collect();
+        // A mark on its own belongs to the letter before it.
+        if symbols::is_mark(c) && rest.is_empty() && mark_last(out, c) {
+            continue;
+        }
+        let marked = rest.iter().any(|c| symbols::is_mark(*c));
         match character(c, &rest, styles) {
             // Letters of other scripts, as running text has them.
-            None if c.is_alphabetic() && !matches!(c, '\u{1d400}'..='\u{1d7ff}') => {
+            None if c.is_alphabetic() && !marked && !matches!(c, '\u{1d400}'..='\u{1d7ff}') => {
                 let tex = format!("\\text{{{}}}", plain_words(ctx, cluster));
                 let extent = Extent::new(0.8 * scale(env(styles).size), 0.7, 0.2);
                 push(out, tex, MathClass::Alphabetic, styles, extent);
@@ -759,6 +764,21 @@ fn symbol(
         }
     }
     Ok(())
+}
+
+/// Sets a combining mark on the last piece, if there is one right here.
+fn mark_last(out: &mut Out, mark: char) -> bool {
+    let Some(Raw::Item(item)) = out.last_mut() else {
+        return false;
+    };
+    let relation = item.class == MathClass::Relation;
+    let Some(tex) = symbols::marked(&item.tex(), mark, relation) else {
+        return false;
+    };
+    item.body = Body::Tex(tex);
+    item.symbol = None;
+    item.extent.up += 0.2;
+    true
 }
 
 /// One character as a piece, or `None` when it has to be drawn.
@@ -812,15 +832,12 @@ fn character(c: char, rest: &[char], styles: StyleChain) -> Option<Item> {
         ),
         Glyph::Unknown => return None,
     };
-    for &mark in rest {
-        match mark {
-            '\u{338}' | '\u{20d2}' => item.body = Body::Tex(format!("\\not{}", item.tex())),
-            '\u{fe00}'..='\u{fe0f}' => {}
-            _ => {
-                let (command, _) = symbols::accent(mark)?;
-                item.body = Body::Tex(format!("{command}{{{}}}", item.tex()));
-            }
-        }
+    let relation = class == MathClass::Relation;
+    for &mark in rest
+        .iter()
+        .filter(|c| !matches!(c, '\u{fe00}'..='\u{fe0f}' | '\u{200d}'))
+    {
+        item.body = Body::Tex(symbols::marked(&item.tex(), mark, relation)?);
     }
     classify(&mut item, c, class);
     item.extent = letter_extent(c, &item, unit);
@@ -884,6 +901,7 @@ fn text(ctx: &mut Ctx, content: &str, styles: StyleChain, out: &mut Out) {
         Some(case) => case.apply(content),
         None => content.to_string(),
     };
+    let content = content.replace(symbols::is_nothing, "");
     let content = content.trim_matches('\n');
     if content.is_empty() {
         return;
@@ -893,6 +911,9 @@ fn text(ctx: &mut Ctx, content: &str, styles: StyleChain, out: &mut Out) {
             out.push(Raw::Item(Box::new(item)));
             return text(ctx, number, styles, out);
         }
+    }
+    if content.chars().all(symbols::is_mark) && content.chars().all(|c| mark_last(out, c)) {
+        return;
     }
     let unit = scale(size);
     let italic = styles.get(EquationElem::italic).or(Some(false));
@@ -1128,14 +1149,24 @@ fn operator(
                 item.body = Body::Tex(command.into());
                 item.native = Native::Operator(native);
             } else {
-                let mut tex = tex.trim().replace(' ', "\\,");
-                if *look != TextLook::default() {
-                    let command = match look {
-                        TextLook { mono: true, .. } => "\\mathtt",
-                        TextLook { sans: true, .. } => "\\mathsf",
-                        TextLook { bold: true, .. } => "\\mathbf",
-                        _ => "\\mathit",
-                    };
+                // `\operatorname` is maths: it has no `á` and no `$`.
+                let maths = plain
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || " -*/:'().,;+=[]!?@_%#&".contains(c));
+                let command = match (maths, look) {
+                    (true, TextLook { mono: true, .. }) => "\\mathtt",
+                    (true, TextLook { sans: true, .. }) => "\\mathsf",
+                    (true, TextLook { bold: true, .. }) => "\\mathbf",
+                    (true, TextLook { italic: true, .. }) => "\\mathit",
+                    (true, _) => "",
+                    (false, look) if *look == TextLook::default() => "\\textnormal",
+                    (false, look) => text_command(*look),
+                };
+                let mut tex = tex.trim().to_string();
+                if maths {
+                    tex = tex.replace(' ', "\\,");
+                }
+                if !command.is_empty() {
                     tex = format!("{command}{{{tex}}}");
                 }
                 item.body = Body::Operator { tex, star: false };
@@ -1149,6 +1180,13 @@ fn operator(
                     bold: false,
                     tex,
                 } => tex.clone(),
+                Body::Letters {
+                    alphabet: Alphabet::Default,
+                    bold: false,
+                    tex,
+                } if tex.chars().all(|c| c.is_ascii_alphabetic()) => {
+                    format!("\\mathit{{{tex}}}")
+                }
                 _ => base.tex(),
             };
             item.body = Body::Operator { tex, star: false };
@@ -1352,7 +1390,14 @@ fn accent(
         }
     }
     let wide = base.extent.width > 0.99 * scale(styles.get(EquationElem::size));
-    let tex = if let Some((narrow, over)) = symbols::accent(c) {
+    let is_mark = symbols::is_mark(c);
+    let known = symbols::accent(c).is_some() || symbols::mark(c).is_some();
+    let tex = if let (true, false) = (is_mark, known) {
+        match symbols::marked(&base.tex, c, class == MathClass::Relation) {
+            Some(tex) => tex,
+            None => return draw(ctx, &elem.clone().pack(), locator, styles, out),
+        }
+    } else if let Some((narrow, over)) = symbols::accent(c) {
         let command = if wide { over } else { narrow };
         format!("{command}{{{}}}", base.tex)
     } else {
@@ -1581,6 +1626,12 @@ fn scripts(
     let display = size == MathSize::Display;
     let mut extent = base.extent;
     let mut item = base;
+    if item.color != env(styles).color {
+        // The colour is that of the base alone.
+        item.body = Body::Tex(coloured(&item.tex(), item.color));
+        item.color = env(styles).color;
+        item.symbol = None;
+    }
     let mut tex = item.tex();
 
     // Above and below.
@@ -1646,7 +1697,18 @@ fn scripts(
                 left.push_str(&format!("^{}", g.script()));
             }
             if !side.is_empty() || !left.is_empty() {
-                tex = format!("\\sideset{{{left}}}{{{side}}}{tex}");
+                // It takes one thing as the operator, before any `\limits`.
+                let (name, limits) = match tex.strip_suffix("\\limits") {
+                    Some(name) => (name, "\\limits"),
+                    None => (tex.as_str(), ""),
+                };
+                let command = name.strip_prefix('\\').unwrap_or(name);
+                let name = if command.chars().all(|c| c.is_ascii_alphabetic()) {
+                    name.to_string()
+                } else {
+                    format!("{{{name}}}")
+                };
+                tex = format!("\\sideset{{{left}}}{{{side}}}{name}{limits}");
             }
             for (g, sign) in [(b.take(), '_'), (t.take(), '^')] {
                 if let Some(g) = g {
@@ -1849,26 +1911,25 @@ pub fn fenced(
     let auto = size == Rel::one();
     let rows = raw.iter().any(|r| matches!(r, Raw::Break | Raw::Align));
 
-    let tex_of = |r: &Raw| {
+    let tex_of = |r: &Raw, prefix: &str| {
         let c = r.item().and_then(|i| i.symbol)?;
-        symbols::delimiter(c)
+        symbols::grown(c, prefix)
     };
     let single = open.is_none() && shut.is_none();
     if single && raw.len() == 1 {
         // `lr(|, size: #200%)` around one delimiter.
-        if let (true, Some(tex)) = (grown || !auto, tex_of(&raw[0])) {
-            if let Raw::Item(item) = &mut raw[0] {
-                let target = size.rel.get() as f32 * (item.extent.up + item.extent.down)
-                    + (size.abs.resolve(styles).to_pt() / em) as f32;
-                if let Some(big) = big(target / unit) {
-                    item.body = Body::Tex(format!("{big}{tex}"));
-                }
-            }
+        let target = raw[0].item().map_or(0.0, |i| {
+            size.rel.get() as f32 * (i.extent.up + i.extent.down)
+                + (size.abs.resolve(styles).to_pt() / em) as f32
+        });
+        let tex = big(target / unit).and_then(|big| tex_of(&raw[0], big));
+        if let (true, Some(tex), Raw::Item(item)) = (grown || !auto, tex, &mut raw[0]) {
+            item.body = Body::Tex(tex);
         }
     }
     let growable = [&open, &shut]
         .iter()
-        .all(|d| d.as_ref().is_none_or(|d| tex_of(d).is_some()));
+        .all(|d| d.as_ref().is_none_or(|d| tex_of(d, "").is_some()));
     if single || !grown || !growable {
         flat(open, raw, shut, out);
         out.extend(tail);
@@ -1883,9 +1944,10 @@ pub fn fenced(
         let command = |which: &str| big.map_or(String::new(), |b| format!("{b}{which}"));
         let resize = |piece: Option<Raw>, which: &str| {
             piece.map(|mut piece| {
-                let tex = tex_of(&piece).unwrap_or(".");
+                let command = command(which);
+                let tex = tex_of(&piece, &command).unwrap_or_else(|| format!("{command}."));
                 if let Raw::Item(item) = &mut piece {
-                    item.body = Body::Tex(format!("{}{tex}", command(which)));
+                    item.body = Body::Tex(tex);
                     let class = if which == "l" {
                         MathClass::Opening
                     } else {
@@ -1901,10 +1963,10 @@ pub fn fenced(
         };
         out.extend(resize(open, "l"));
         for mut piece in raw {
-            let tex = tex_of(&piece);
+            let tex = tex_of(&piece, &command("m"));
             if let (Raw::Item(item), Some(tex)) = (&mut piece, tex) {
                 if item.middle {
-                    item.body = Body::Tex(format!("{}{tex}", command("m")));
+                    item.body = Body::Tex(tex);
                     item.symbol = None;
                 }
             }
@@ -1917,11 +1979,11 @@ pub fn fenced(
 
     let gaps = middle_gaps(&raw);
     for (piece, (before, after)) in raw.iter_mut().zip(gaps) {
-        let tex = tex_of(piece);
+        let tex = tex_of(piece, "\\middle");
         if let (Raw::Item(item), Some(tex)) = (&mut *piece, tex) {
             if item.middle {
                 let gap = |on: bool| if on { "\\;" } else { "" };
-                item.body = Body::Tex(format!("{}\\middle{tex}{}", gap(before), gap(after)));
+                item.body = Body::Tex(format!("{}{tex}{}", gap(before), gap(after)));
                 item.class = MathClass::Opening;
                 item.rclass = MathClass::Opening;
                 item.symbol = None;
@@ -1929,12 +1991,16 @@ pub fn fenced(
             }
         }
     }
-    let side = |r: &Option<Raw>| r.as_ref().and_then(tex_of).unwrap_or(".").to_string();
-    let (l, r) = (side(&open), side(&shut));
+    let side = |r: &Option<Raw>, prefix: &str| {
+        r.as_ref()
+            .and_then(|r| tex_of(r, prefix))
+            .unwrap_or_else(|| format!("{prefix}."))
+    };
+    let mut tex = side(&open, "\\left");
+    let r = side(&shut, "\\right");
     let body = finish(raw, here);
-    let mut tex = format!("\\left{l}");
     glue(&mut tex, &body.tex, true);
-    tex.push_str(&format!(" \\right{r}"));
+    tex.push_str(&format!(" {r}"));
     let mut extent = body.extent;
     // Brackets get wider as they grow, and `\left … \right` adds room.
     extent.width += (0.5 + 0.35 * (extent.up + extent.down)).min(1.9);

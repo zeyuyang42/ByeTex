@@ -377,7 +377,7 @@ pub fn glyphs(
         text.push_str(&bib.text);
         crate::rtl::collect(&bib.text, false, &mut words);
     }
-    let mut chars: std::collections::BTreeSet<char> = text
+    let mut chars: std::collections::BTreeSet<char> = crate::tex::composed(&text)
         .chars()
         .filter(|c| crate::tex::needs_picture(*c))
         .collect();
