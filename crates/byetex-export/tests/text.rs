@@ -1320,6 +1320,7 @@ fn text_set_in_from_both_sides_is_a_quotation() {
         format!("#pad(left: 1.4em, right: .6em, block(above: .8em, text(9pt)[{said}]))"),
         format!("#block(inset: (x: 1cm))[_{said}_]"),
         format!("#block(inset: (left: 2em, right: 2em), width: 100%)[{said}\n\n--- Novalis]"),
+        format!("#block(inset: (x: 2em))[{said}\n\n#align(right)[--- Novalis]]"),
     ] {
         has(&paper(&block), &["\\begin{quote}", "\\end{quote}"]);
     }
@@ -1330,6 +1331,11 @@ fn text_set_in_from_both_sides_is_a_quotation() {
     ] {
         assert!(!paper(&block).contains("\\begin{quote}"), "{block}");
     }
+    let first = text(
+        "ieee",
+        &format!("= Introduction\nText.\n#pad(x: 2em)[{said}]"),
+    );
+    has(&first, &["\\begin{quote}"]);
     let front = format!("#align(center)[*A Title*]\n#pad(x: 2em)[{said}]\n= One\nText.");
     assert!(!text("ieee", &front).contains("\\begin{quote}"));
 }

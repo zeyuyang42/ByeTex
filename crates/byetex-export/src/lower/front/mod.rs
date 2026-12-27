@@ -56,6 +56,7 @@ pub struct Run {
 pub struct Watch {
     pub open: bool,
     headings: usize,
+    introduced: bool,
     pub runs: Vec<Run>,
 }
 
@@ -64,6 +65,7 @@ impl Default for Watch {
         Self {
             open: true,
             headings: 0,
+            introduced: false,
             runs: Vec::new(),
         }
     }
@@ -84,12 +86,16 @@ impl Watch {
 
     /// Whether the title page is over for certain.
     pub fn in_text(&self) -> bool {
-        self.headings >= 2 || !self.open
+        self.headings >= 2 || self.introduced || !self.open
     }
 
     /// The third real heading ends the watch: title and subtitle may be two.
     pub fn heading(&mut self, body: &[Inline]) {
         let word = plain(body);
+        let small = word.to_lowercase();
+        self.introduced |= ["introdu", "einleitung", "einführung", "введение"]
+            .iter()
+            .any(|w| small.contains(w));
         if words::lead(&word).is_none() && words::head(&word).is_none() {
             self.headings += 1;
             self.open = self.headings < 3;

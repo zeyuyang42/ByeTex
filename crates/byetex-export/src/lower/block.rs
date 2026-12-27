@@ -715,8 +715,14 @@ fn is_quotation(ctx: &Ctx, inner: &[Block]) -> bool {
     };
     !ctx.pseudocode
         && !ctx.words_only
-        && ctx.watch.in_text()
-        && inner.iter().all(|b| matches!(b, Block::Par(_)))
+        && (ctx.sections > 0 || ctx.watch.in_text())
+        && match inner {
+            // Who said it stands at the right.
+            [text @ .., Block::Align(ir::Align::Right, who)] => [text, who],
+            text => [text, &[]],
+        }
+        .iter()
+        .all(|part| part.iter().all(|b| matches!(b, Block::Par(_))))
         && !head
         && said.split_whitespace().count() >= 8
 }
