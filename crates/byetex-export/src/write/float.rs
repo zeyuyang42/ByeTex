@@ -455,7 +455,8 @@ impl Writer<'_> {
             used += width;
             let outer = self.panel.replace(width);
             let simple = matches!(panel.body.as_slice(), [Block::Graphic(_)]);
-            let body = if simple && lettering == Lettering::Subfig {
+            // Bare pictures get no minipage in any class.
+            let body = if simple && (!named || lettering == Lettering::Subfig) {
                 self.graphic_of(&panel.body)
             } else {
                 // Inside a minipage the line is the panel.

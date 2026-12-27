@@ -799,3 +799,14 @@ fn the_name_on_a_listing_is_printed() {
     }
     lacks(&run(code), &["raggedleft"]);
 }
+
+#[test]
+fn pictures_without_letters_share_the_line_in_every_class() {
+    let source = "#figure(grid(columns: 2, image(\"a.png\", width: 100%), \
+                  image(\"a.png\", width: 100%)), caption: [Left and right.])";
+    for journal in ["elsevier", "jmlr", "nature", "acm"] {
+        let out = run_for(source, journal);
+        has(&out, &["\\hfill"]);
+        lacks(&out, &["[width=\\linewidth]", "minipage"]);
+    }
+}
