@@ -156,7 +156,7 @@ pub static JOURNALS: &[Journal] = &[
         citations: Citations::Natbib { author_year: false },
         natbib: "numbers,sort&compress",
         // It loads hyperref too, but so late that other packages complain.
-        provides: &["caption", "etoolbox", "geometry", "xcolor"],
+        provides: &["caption", "etoolbox", "geometry"],
         words: FIG_ALWAYS,
         front: quantum,
         ..BASE

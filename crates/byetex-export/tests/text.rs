@@ -495,3 +495,14 @@ fn mnras_keeps_notes_out_of_the_running_head() {
     let tex = export(&paper, &options).unwrap().tex;
     has(&tex, &["\\title[A Short Title]{A Short Title"]);
 }
+
+#[test]
+fn one_line_for_looser_lines_and_colours_in_quantum() {
+    let tex = run(
+        "quantum",
+        "#text(red.darken(20%))[a] Then $alpha + beta (x_1 + x_2 + x_3 + x_4 + x_5 + x_6 + x_7 + x_8 + x_9)$ holds.",
+    )
+    .tex;
+    assert_eq!(tex.matches("\\emergencystretch").count(), 1, "{tex}");
+    has(&tex, &["\\usepackage{xcolor}"]);
+}

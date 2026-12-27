@@ -549,7 +549,26 @@ pub fn is_plain(table: &ir::Table) -> bool {
 
 /// Lines with their numbers in a column of their own.
 pub fn pseudocode_rows(table: ir::Table, out: &mut Vec<Block>) {
-    for row in table.rows {
+    let is_number = |i: usize, body: &[Block]| {
+        let mut body = body;
+        while let [Block::Align(_, inner)] = body {
+            body = inner;
+        }
+        i == 0 && is_mark(body).is_some_and(|m| m.chars().any(|c| c.is_ascii_digit()))
+    };
+    // Where each line starts, if columns stand for indents.
+    let starts: Vec<Vec<usize>> = (table.rows.iter())
+        .map(|row| {
+            let cells = row.cells.iter().enumerate();
+            cells
+                .filter(|(i, c)| !c.body.is_empty() && !is_number(*i, &c.body))
+                .map(|(_, c)| c.x)
+                .collect()
+        })
+        .collect();
+    let stepped = starts.iter().all(|s| s.len() <= 1);
+    let left = starts.iter().flatten().min().copied().unwrap_or(0);
+    for (row, start) in table.rows.into_iter().zip(starts) {
         let mut line: Vec<Inline> = Vec::new();
         let mut more = Vec::new();
         for (i, cell) in row.cells.into_iter().enumerate() {
@@ -560,9 +579,12 @@ pub fn pseudocode_rows(table: ir::Table, out: &mut Vec<Block>) {
             if i == 0 && body.is_empty() {
                 continue;
             }
-            if i == 0 && is_mark(&body).is_some_and(|m| m.chars().any(|c| c.is_ascii_digit())) {
+            if is_number(i, &body) {
                 line.push(Inline::Text(algorithm::NUMBERED.to_string()));
                 continue;
+            }
+            if stepped && start.first() == Some(&cell.x) {
+                algorithm::shift(&mut body, (cell.x - left) as f64 * 1.5);
             }
             if let Some(Block::Par(first)) = body.first_mut() {
                 if line
