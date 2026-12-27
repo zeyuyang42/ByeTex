@@ -507,3 +507,42 @@ Text."#;
     let inside = tex.split("\\begin{abstract}").next().unwrap();
     assert!(inside.contains("\\subtitlenote{Read in May.}"), "{tex}");
 }
+
+fn exported(journal: &str, files: &[(&str, &str)]) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, text) in files {
+        std::fs::write(dir.path().join(name), text).unwrap();
+    }
+    let options = byetex_export::Options {
+        journal: journal.into(),
+        ..Default::default()
+    };
+    let path = dir.path().join(files[0].0);
+    byetex_export::export(&path, &options).unwrap().tex
+}
+
+#[test]
+fn a_licence_of_the_template_reaches_acm() {
+    let template = "#let paper(title: none, conference: none, doc) = {\n\
+        align(center)[#text(18pt)[*#title*] \\ #emph(conference)]\n\
+        place(bottom + left, float: true, text(7pt)[This work is licensed under a Creative Commons Attribution-NonCommercial 4.0 License.])\n\
+        doc\n}";
+    let paper = "#import \"t.typ\": paper\n#show: paper.with(title: \"A title\", conference: [EMPIR '25, Workshop on Programs, Brattholm])\n= One\nText.";
+    let tex = exported("acm-sigconf", &[("p.typ", paper), ("t.typ", template)]);
+    assert!(tex.contains("\\setcctype{by-nc}"), "{tex}");
+    assert!(
+        tex.contains("\\acmConference[EMPIR '25]{Workshop on Programs}"),
+        "{tex}"
+    );
+}
+
+#[test]
+fn long_lines_of_authors_end_in_mnras() {
+    let paper = "#align(center)[#text(18pt)[*A title*]\n\n\
+        Alexandra Montgomery#super[1], Bartholomew Featherstone#super[1], Clementine Harrington#super[1], Demetrius Papadopoulos#super[1]\n\n\
+        #super[1]Department of Physics and Astronomy, University of Somewhere Far Away, 12 Long Street Name, Some Large City 12345, A Large Country]\n= One\nText.";
+    let tex = exported("mnras", &[("p.typ", paper)]);
+    assert!(tex.contains("\\newauthor\nand Demetrius"), "{tex}");
+    let long = tex.lines().find(|l| l.contains("Department of Physics"));
+    assert!(long.unwrap().ends_with("\\\\"), "{tex}");
+}

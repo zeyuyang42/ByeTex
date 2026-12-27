@@ -215,10 +215,60 @@ fn no_country(w: &mut Writer) {
     );
 }
 
+/// `by-nc` for `Creative Commons Attribution-NonCommercial 4.0`.
+fn creative_commons(line: &str) -> Option<String> {
+    let line = line.to_lowercase();
+    let at = line
+        .find("creative commons")
+        .or_else(|| line.find("cc by"))?;
+    let line = &line[at..];
+    if line.contains("cc0") || !(line.contains("attribution") || line.contains("by")) {
+        return None;
+    }
+    let mut kind = String::from("by");
+    for (words, code) in [
+        (["noncommercial", "non-commercial", "by-nc"], "-nc"),
+        (["sharealike", "share alike", "-sa"], "-sa"),
+        (["noderiv", "no deriv", "-nd"], "-nd"),
+    ] {
+        if words.iter().any(|w| line.contains(w)) {
+            kind.push_str(code);
+        }
+    }
+    Some(kind)
+}
+
+/// Splits `CHI '25, Conference on …` into the acronym and the name.
+fn acronym(name: &str) -> Option<(String, String)> {
+    let (short, rest) = name.split_once(", ")?;
+    let (word, year) = short.trim().rsplit_once(' ')?;
+    let year = year.trim_start_matches(['\'', '‘', '’']);
+    let fits = !rest.is_empty()
+        && word.chars().count() <= 14
+        && word.chars().filter(|c| c.is_uppercase()).count() >= 2
+        && matches!(year.len(), 2 | 4)
+        && year.bytes().all(|b| b.is_ascii_digit());
+    let year = if year.len() == 2 {
+        format!("'{year}")
+    } else {
+        year.to_string()
+    };
+    fits.then(|| (format!("{word} {year}"), rest.to_string()))
+}
+
 /// What ACM prints below the first column about rights and the conference.
 fn rights(w: &mut Writer, event: &Event) -> String {
-    let mut out =
-        String::from("\\setcopyright{acmlicensed} % TODO: ACM's rights form says which\n");
+    let front = &w.paper.front;
+    let lines = front
+        .asides
+        .iter()
+        .cloned()
+        .chain(front.unplaced.iter().map(|l| parts::text_of(l)));
+    let licence = lines.into_iter().find_map(|line| creative_commons(&line));
+    let mut out = match licence {
+        Some(kind) => format!("\\setcopyright{{cc}}\n\\setcctype{{{kind}}}\n"),
+        None => "\\setcopyright{acmlicensed} % TODO: ACM's rights form says which\n".into(),
+    };
     if event.year.is_empty() {
         out.push_str("% \\copyrightyear{} \\acmYear{} % TODO: the year, unless it is this one\n");
     } else {
@@ -235,7 +285,14 @@ fn rights(w: &mut Writer, event: &Event) -> String {
         );
     }
     // The class says `In Proceedings of` itself.
-    let name = event.name.trim_start_matches("Proceedings of ").to_string();
+    let mut name = event.name.trim_start_matches("Proceedings of ").to_string();
+    let mut event = event.clone();
+    if let (true, Some((short, rest))) = (event.short.is_empty(), acronym(&name)) {
+        (event.short, name) = (short, rest);
+        if let (true, Some((rest, place))) = (event.place.is_empty(), name.rsplit_once(", ")) {
+            (name, event.place) = (rest.to_string(), place.to_string());
+        }
+    }
     let known = !name.is_empty() || !event.short.is_empty();
     if known || !journal {
         let mut date = event.date.clone();

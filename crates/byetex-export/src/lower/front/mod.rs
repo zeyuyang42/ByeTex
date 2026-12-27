@@ -747,6 +747,14 @@ fn leftovers(
     }
     unplaced.extend(open.take().map(|(_, line)| line));
     front.unplaced.extend(unplaced);
+    // A licence is the author's choice, wherever it is printed.
+    dropped.retain(|line| {
+        let licence = line.contains("Creative Commons");
+        if licence {
+            front.asides.push(line.clone());
+        }
+        !licence
+    });
     if !dropped.is_empty() {
         dropped.dedup();
         let list = shortened(dropped.join("; "));

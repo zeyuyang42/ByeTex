@@ -235,6 +235,24 @@ fn aas(w: &mut Writer) -> String {
     out
 }
 
+/// Ends a line behind a comma or semicolon before it gets longer than `most`.
+fn in_lines(text: &str, most: usize) -> String {
+    let mut out = String::new();
+    let mut used = 0;
+    for part in text.split_inclusive([',', ';']) {
+        let long = part.chars().count();
+        if used > 0 && used + long > most {
+            out.push_str("\\\\\n");
+            out.push_str(part.trim_start());
+            used = 0;
+        } else {
+            out.push_str(part);
+        }
+        used += long;
+    }
+    out
+}
+
 fn mnras(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
@@ -248,7 +266,9 @@ fn mnras(w: &mut Writer) -> String {
     let short = short.map_or(String::new(), |s| format!("[{s}]"));
     let mut out = format!("\\title{short}{{{title}{funding}}}\n");
     let count = front.authors.len();
-    let mut names = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    // The class ends no line of this block by itself.
+    let mut used = 0;
     let before = front.thanks.len();
     let notes = parts::thanks_behind(w, parts::Say::ALL, before, "$^{,}$");
     for (i, (author, note)) in front.authors.iter().zip(notes).enumerate() {
@@ -264,11 +284,17 @@ fn mnras(w: &mut Writer) -> String {
         if i + 1 == count && count > 1 {
             name = format!("{} {name}", parts::and(w));
         }
+        let long = author.name.chars().count() + marks.chars().count() + 2;
+        if used > 0 && used + long > 80 {
+            name = format!("\\newauthor\n{name}");
+            used = 0;
+        }
+        used += long;
         names.push(name);
     }
     let places: Vec<String> = (0..front.affiliations.len())
         .map(|i| {
-            let place = w.affiliation(i);
+            let place = in_lines(&w.affiliation(i), 110);
             if front.affiliations.len() > 1 {
                 format!("$^{{{}}}${place}", i + 1)
             } else {
