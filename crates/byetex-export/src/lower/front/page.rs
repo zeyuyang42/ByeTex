@@ -186,6 +186,12 @@ impl Lines {
                 }
                 self.boxes.pop();
             }
+            Block::Table(table) if legend(table).is_some() => {
+                self.par += 1;
+                for line in legend(table).unwrap_or_default() {
+                    self.line(line, None, top, from_body, centered, runs);
+                }
+            }
             Block::Table(table) => {
                 let groups = people_cells(table).or_else(|| pairs(table));
                 let Some(groups) = groups.or_else(|| summaries(table)) else {
@@ -414,6 +420,36 @@ fn people_cells(table: &ir::Table) -> Option<Vec<Vec<Inlines>>> {
         return Some(rows.iter().map(|r| r.concat()).collect());
     }
     None
+}
+
+/// A table of marks and what they stand for: `1 | North College, Oslo`.
+fn legend(table: &ir::Table) -> Option<Vec<Inlines>> {
+    let mut out = Vec::new();
+    let mut place = false;
+    for row in &table.rows {
+        let [mark, value] = row.cells.as_slice() else {
+            return None;
+        };
+        let (mark, value) = (cell_lines(&mark.body)?, cell_lines(&value.body)?);
+        let ([mark], [first, ..]) = (mark.as_slice(), value.as_slice()) else {
+            return None;
+        };
+        let sign = squeeze(&plain(mark));
+        let sign = sign.trim_matches(|c| matches!(c, '(' | ')' | '[' | ']' | '.'));
+        let short = sign.chars().count() <= 2 && !sign.contains(char::is_uppercase);
+        if !short || sign.is_empty() || text::count(&plain(first)) < 2 {
+            return None;
+        }
+        let text = value.iter().map(|l| plain(l)).collect::<Vec<_>>().join(" ");
+        place |= words::is_place(&text) || text.contains('@');
+        let mut line = vec![Inline::Super(vec![Inline::Text(sign.to_string())])];
+        for part in value {
+            line.push(Inline::Text(" ".into()));
+            line.extend(part);
+        }
+        out.push(line);
+    }
+    (place && !out.is_empty()).then_some(out)
 }
 
 /// A list of facts about the paper in two columns, `Date of issue` beside

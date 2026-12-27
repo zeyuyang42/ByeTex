@@ -635,6 +635,7 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
             Body if item.from_body => 1.5,
             Body => -20.0,
             Abstract | Extra => 1.0,
+            Label => -3.0,
             _ => -8.0,
         };
     };
@@ -1057,6 +1058,7 @@ fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 
                     -2.0
                 }
             }
+            Label if set_off(b) && lb.prose => -1.0,
             _ => -4.0,
         },
         (_, Keywords | Codes | Extra) if !headed => {

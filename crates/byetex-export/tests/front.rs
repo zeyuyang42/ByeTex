@@ -1724,3 +1724,60 @@ fn a_table_of_versions_is_no_part_of_the_text() {
         .iter()
         .any(|b| matches!(b, byetex_export::ir::Block::Table(_))));
 }
+
+#[test]
+fn addresses_in_a_table_of_marks() {
+    let p = one(&format!(
+        "#text(18pt)[*Why kettles whistle*]\n\n*Ann Bee* #super[1,†] , *Cid Dee* #super[2,†] and *Eva Fox* #super[2,\\*]\n\n#table(columns: 2, stroke: none, [#super[1]], [Acoustics Laboratory, North University, Oslo], [#super[2]], [South College, Lyon], [#super[\\*]], [Correspondence: eva\\@south.org], [#super[†]], [These authors contributed equally to this work.]){BELOW}"
+    ));
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee", "Eva Fox"]);
+    assert_eq!(homes(&p, 2), ["South College, Lyon"]);
+    assert!(p.front.authors[2].corresponding && p.front.authors[0].equal_contribution);
+    assert_eq!(p.front.authors[2].email.as_deref(), Some("eva@south.org"));
+}
+
+#[test]
+fn addresses_in_the_margin_before_the_names() {
+    let p = one(&format!(
+        "#set page(margin: (left: 6.5cm, right: 1.5cm, y: 2cm))\n#place(left, dx: -5.5cm, block(width: 4.8cm, text(7.5pt)[*Cite this:* \\ _Soft Things_, 2025, *3*, 12\n\n#super[a] Department of Foams, North University, UK. \\ #super[b] School of Bubbles, Cape Vincent, Canada.]))\n#text(16pt)[*The head on a beer*]\n\nAnn Bee,#super[a] and Cid Dee#super[a,b]{BELOW}"
+    ));
+    assert_eq!(homes(&p, 0), ["Department of Foams, North University, UK"]);
+    assert_eq!(homes(&p, 1).len(), 2);
+    assert!(p
+        .front
+        .asides
+        .iter()
+        .any(|a| a.contains("Soft Things") && a.contains("12")));
+}
+
+#[test]
+fn a_name_an_address_and_a_place_on_each_line() {
+    let p = one(&format!(
+        "#text(20pt)[*Sleeping cats*]\n\nAnn Bee (`ann@feline.org`), _Feline Institute, Beirut_ \\\nCid Dee (`cid@okl.org`), _Independent researcher, Malmö_{BELOW}"
+    ));
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+    assert_eq!(homes(&p, 1), ["Independent researcher, Malmö"]);
+    assert_eq!(p.front.authors[0].email.as_deref(), Some("ann@feline.org"));
+}
+
+#[test]
+fn places_by_family_name() {
+    let p = one(&format!(
+        "#text(20pt)[*Shadows*]\n\nDr. Ann Bee, Prof. Lotte van der Dee, PhD\n\n#text(8pt)[Bee: Faculty of Optics, Enugu University, Nigeria. van der Dee: Cycling Lab, Water University, The Netherlands.]{BELOW}"
+    ));
+    assert_eq!(
+        homes(&p, 0),
+        ["Faculty of Optics, Enugu University, Nigeria"]
+    );
+    assert_eq!(
+        homes(&p, 1),
+        ["Cycling Lab, Water University, The Netherlands"]
+    );
+}
+
+#[test]
+fn towns_in_brackets() {
+    let p = one("#align(center, text(16pt)[*Pigeons in a square*])\n#align(center)[_By_ Ann Bee (São Miguel), Cid Dee (Aarfluss) _and_ T. K. Raman (Madurai)]\n\n= One\nText.");
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee", "T. K. Raman"]);
+    assert_eq!(homes(&p, 0), ["São Miguel"]);
+}

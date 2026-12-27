@@ -127,11 +127,25 @@ pub fn tidy(items: &mut Vec<Item>) {
                 let mut body = text::trim(text::unstyled(head.body.clone()), &[':', '：']);
                 body.push(Inline::Text(": ".into()));
                 body.extend(line.body.clone());
+                // All that is said about it.
+                let mut last = at + 1;
+                while !stage
+                    && items.get(last + 1).is_some_and(|n| {
+                        n.par == items[at + 1].par && (n.line().map(|l| l.bold)) == Some(line.bold)
+                    })
+                {
+                    last += 1;
+                    if let Some(more) = items[last].line() {
+                        body.push(Inline::Text(" ".into()));
+                        body.extend(more.body.clone());
+                    }
+                }
                 let line = page::Line {
                     body,
                     ..line.clone()
                 };
                 items[at + 1].what = What::Line(line);
+                items.drain(at + 2..=last);
                 items.remove(at);
                 continue;
             }
@@ -396,6 +410,18 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
 
     one_title(items, &mut tags[..start]);
     small_print(items, &looks, &mut tags[..start]);
+    // One line for those in a hurry is no abstract if there is a real one.
+    let heads: Vec<usize> = (0..start)
+        .filter(|&i| tags[i] == Tag::Abstract && opens(&items[i]))
+        .collect();
+    if heads.len() > 1 {
+        for at in heads {
+            let text = looks[at].text.to_lowercase();
+            if text.starts_with("tl;dr") || text.starts_with("tldr") {
+                tags[at] = Tag::Extra;
+            }
+        }
+    }
     let above = titles_above(items, &mut tags, start);
     let mut other_title = Inlines::new();
     let title: Vec<usize> = first_run(&tags, items, Tag::Title);
@@ -610,7 +636,31 @@ fn known_title(front: &ir::Front, items: &[Item], known: &Known) -> Option<Range
         .rev()
         .max_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(range, _)| range);
+    // The page may go on with it on the next line.
+    let best = best.map(|range| {
+        let on = |i: usize| match (items[i - 1].line(), items.get(i).and_then(Item::line)) {
+            (Some(a), Some(b)) => {
+                items[i].par == items[i - 1].par
+                    && a.size > known.usual * 1.15
+                    && (a.size - b.size).abs() < 0.05
+                    && a.bold == b.bold
+                    && name_free(&plain(&b.body))
+            }
+            _ => false,
+        };
+        let more = (range.end..range.end + 3).take_while(|&i| range.start < i && on(i));
+        let count = if front.title.is_empty() {
+            more.count()
+        } else {
+            0
+        };
+        range.start..range.end + count
+    });
     best.or_else(|| (!front.title.is_empty()).then_some(0..0))
+}
+
+fn name_free(text: &str) -> bool {
+    !text.contains('@') && !(words::is_name(text) && text.contains(' '))
 }
 
 fn fold_words(text: &str) -> String {
@@ -839,7 +889,8 @@ fn crowd(
             continue;
         }
         let from = people.persons.len();
-        if looks[at].names < 0.9 {
+        let towns = !tags.contains(&Tag::Place) && people::bracketed(&looks[at].text).is_some();
+        if looks[at].names < 0.9 || towns {
             if let Some(found) = people::byline(&looks[at].text) {
                 bylines(&mut people, found);
                 let item = &items[at];
@@ -1010,7 +1061,12 @@ fn crowd(
         }
         // In a column beside the title the names come first.
         let named = groups.iter().any(|g| g.at < at);
-        if tag == Tag::Place && at < title && !named {
+        let own = marked_names
+            && looks[at].mark.as_ref().is_some_and(|m| {
+                let mut marks = people.persons.iter().flat_map(|p| &p.marks);
+                marks.any(|o| o == m)
+            });
+        if tag == Tag::Place && at < title && !named && !own {
             // The head of the letter: whose place it is shows at the end.
             letterhead.push(at);
             continue;
@@ -1131,6 +1187,16 @@ fn crowd(
             }
         }
     }
+    // `✉` behind every name is only a sign for the address.
+    let says = |l: &tags::Look| words::says_corresponding(&l.text);
+    if people.persons.len() > 1
+        && people.persons.iter().all(|p| p.author.corresponding)
+        && !looks.iter().any(says)
+    {
+        for person in &mut people.persons {
+            person.author.corresponding = false;
+        }
+    }
     // Those who are left at the end go by the pattern.
     for domain in std::mem::take(&mut people.patterns) {
         for person in people
@@ -1249,6 +1315,42 @@ fn by_name(people: &mut People, line: &str) -> bool {
     // `{ann.bee, cid.dee}@x.org`
     if line.contains('{') {
         return false;
+    }
+    // `Uzor: North College. van der Heijden: South College.`
+    let keyed: Vec<usize> = people
+        .persons
+        .iter()
+        .filter_map(|p| {
+            let name = p.author.name.split([',', '(']).next()?.trim();
+            let family = name.split_whitespace().last()?;
+            let at = line.find(&format!("{family}: "))?;
+            Some(line[..at].rfind(['.', ';']).map_or(0, |i| i + 1))
+        })
+        .collect();
+    if keyed.len() > 1 {
+        let mut cuts = keyed;
+        cuts.sort_unstable();
+        cuts.dedup();
+        let ends = cuts.iter().skip(1).copied().chain([line.len()]);
+        let parts: Vec<&str> = cuts.iter().zip(ends).map(|(&a, b)| &line[a..b]).collect();
+        let mut found = Vec::new();
+        for part in parts {
+            let Some((who, place)) = part.split_once(": ") else {
+                return false;
+            };
+            let who = (0..people.persons.len())
+                .find(|&i| words::mentions(who, &people.persons[i].author.name));
+            let place = place.trim().trim_end_matches(['.', ';']);
+            match who.filter(|_| words::is_place(place) && !place.contains('@')) {
+                Some(who) => found.push((who, place.to_string())),
+                None => return false,
+            }
+        }
+        for (who, place) in found {
+            let a = people.affiliation(words::affiliation(&place), Vec::new());
+            people.persons[who].author.affiliations.push(a);
+        }
+        return true;
     }
     let head = words::head_prefix(line).filter(|_| line.contains(';'));
     let line = head.map_or(line, |(_, at)| &line[at..]);

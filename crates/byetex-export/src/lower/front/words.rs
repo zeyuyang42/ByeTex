@@ -667,6 +667,14 @@ const LEADS: &[(Lead, &[&str])] = &[
             "trial registration",
             "nomenclature",
             "in brief",
+            "in plain words",
+            "in plain english",
+            "in plain language",
+            "in simple words",
+            "in kürze",
+            "en bref",
+            "en breve",
+            "in breve",
             "subject areas",
             "subject area",
             "highlights and implications",
@@ -1232,6 +1240,7 @@ const ABOUT: &[&str] = &[
     "reviewed by",
     "communicated by",
     "citation",
+    "cite this",
     "cite this article",
     "preregistration",
     "pre registration",
@@ -1385,7 +1394,8 @@ pub fn sentences(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut from = 0;
     for (at, _) in text.match_indices(". ") {
-        let word = text[from..at].rsplit([' ', '(']).next().unwrap_or_default();
+        let word = text[from..at].rsplit([' ', '(', '"', '“', '„', '«', '‘']);
+        let word = word.clone().next().unwrap_or_default();
         let letters = word.chars().filter(|c| c.is_alphabetic()).count();
         let initials = letters > 0
             && letters <= 3
@@ -2451,6 +2461,10 @@ const PLACES: &[&str] = &[
     "eth",
     "epfl",
     "herbarium",
+    "liceo",
+    "lycée",
+    "liceum",
+    "gymnasium",
     "library",
     "foundation",
     "society",

@@ -381,11 +381,12 @@ pub fn refers(text: &str, name: &str) -> bool {
 }
 
 /// `Ann Bee (North College, UK), Cid Dee (South College)`
-fn bracketed(line: &str) -> Option<Vec<(String, String)>> {
+pub fn bracketed(line: &str) -> Option<Vec<(String, String)>> {
     let line = match words::head_prefix(line) {
         Some((words::Head::Names, at)) => &line[at..],
         _ => line,
     };
+    let line = line.strip_prefix("By ").unwrap_or(line);
     let mut out = Vec::new();
     let mut rest = line.trim().trim_end_matches('.');
     while !rest.is_empty() {
@@ -399,6 +400,15 @@ fn bracketed(line: &str) -> Option<Vec<(String, String)>> {
         out.push((name.to_string(), place.trim().to_string()));
         rest = more.trim();
     }
+    // `Ann Bee (São Miguel), Cid Dee (Aarfluss)`: everybody's town.
+    let town = |p: &String| is_latin(p) && p.starts_with(char::is_uppercase);
+    if out.len() > 1
+        && out
+            .iter()
+            .all(|(n, p)| town(p) && is_latin(n) && n.contains(' '))
+    {
+        return Some(out);
+    }
     let place = |p: &String| words::is_place(p) || p.contains(", ");
     (out.iter().any(|(_, p)| words::is_place(p)) && out.iter().all(|(_, p)| place(p)))
         .then_some(out)
@@ -410,6 +420,16 @@ pub fn byline(line: &str) -> Option<Vec<(String, String)>> {
     let line = squeeze(line);
     if let Some(found) = bracketed(&line) {
         return Some(found);
+    }
+    // `Ann Bee (ann@x.org), North College, Oslo`
+    if let Some((name, rest)) = line.split_once(" (") {
+        if let Some((mail, place)) = rest.split_once("), ") {
+            let one = words::is_name(name) && name.contains(' ') && !mail.contains(' ');
+            let short = place.split_whitespace().count() <= 14 && !place.contains('@');
+            if one && short && mail.contains('@') && place.starts_with(char::is_uppercase) {
+                return Some(vec![(name.to_string(), format!("{place} ({mail})"))]);
+            }
+        }
     }
     // `By …`, `Written by …`
     let (first, rest) = line.split_once(' ')?;
