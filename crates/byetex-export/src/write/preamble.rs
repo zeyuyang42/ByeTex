@@ -138,6 +138,16 @@ impl Writer<'_> {
                 );
             }
         }
+        if matches!(journal.class, "mnras" | "ascelike")
+            && !(text.is_ascii() && block.is_ascii())
+            && self.paper.cjk.is_none()
+        {
+            // TeX's own way to capitals leaves letters outside ASCII as they
+            // are, or breaks them.
+            self.need("textcase");
+            self.setup
+                .push("\\AtBeginDocument{\\let\\uppercase\\MakeTextUppercase}".into());
+        }
         if let Some(family) = self.paper.cjk {
             for (name, word) in own_words(self.lang()) {
                 let word = match *name {

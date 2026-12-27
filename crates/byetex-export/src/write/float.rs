@@ -150,10 +150,10 @@ impl Writer<'_> {
                 Placement::Bottom => "b",
                 Placement::Auto => "tb",
             };
-            // This class prints the placement, and its figures do not float.
+            // These classes print the placement; nature's figures do not float.
             let place = match (self.journal.class, env.as_str()) {
                 ("nature", "figure") => "\\leavevmode\\par".to_string(),
-                ("nature", "table") => String::new(),
+                ("nature", "table") | ("mnras", "figure" | "table") => String::new(),
                 _ => format!("[{place}]"),
             };
             out.push_str(&format!(
@@ -172,6 +172,10 @@ impl Writer<'_> {
         out: &mut String,
     ) {
         let star = if wide { "*" } else { "" };
+        let place = match self.journal.class {
+            "mnras" | "nature" => "",
+            _ => "[p]",
+        };
         let word = match self.paper.lang.as_str() {
             "de" => "Fortsetzung",
             "fr" => "suite",
@@ -192,7 +196,7 @@ impl Writer<'_> {
             let fit = self.fit(piece, wide, wide);
             let body = self.table(piece, &fit);
             out.push_str(&format!(
-                "\\begin{{{env}{star}}}[p]\n\\centering\n{caption}{body}\\end{{{env}{star}}}\n\n"
+                "\\begin{{{env}{star}}}{place}\n\\centering\n{caption}{body}\\end{{{env}{star}}}\n\n"
             ));
             caption.clear();
         }

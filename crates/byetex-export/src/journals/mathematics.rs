@@ -241,6 +241,10 @@ fn jmlr(w: &mut Writer) -> String {
         format!("\\titletag{{{funding}}}")
     };
     let mut top = String::new();
+    if front.authors.iter().any(|a| !a.name.trim().contains(' ')) {
+        // The class trips over a name that is one word.
+        top.push_str("\\makeatletter\\def\\@initials{}\\makeatother\n");
+    }
     top.push_str("\\jmlrvolume{}\n\\jmlryear{}\n");
     top.push_str(&format!("\\title{short}{{{title}{tag}}}\n"));
     let mut blocks = Vec::new();

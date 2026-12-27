@@ -229,20 +229,22 @@ fn asce_theses_have_an_address() {
 fn ams_titles_can_have_accents() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("paper.typ");
-    let run = |title: &str| {
+    let run = |journal: &str, title: &str| {
         std::fs::write(
             &path,
             format!("#set document(title: [{title}])\n#title()\n= One\nText."),
         )
         .unwrap();
         let options = byetex_export::Options {
-            journal: "ams".into(),
+            journal: journal.into(),
             ..Default::default()
         };
         byetex_export::export(&path, &options).unwrap().tex
     };
-    assert!(run("Le « corps »").contains("\\usepackage{textcase}"));
-    assert!(!run("The body").contains("textcase"));
+    assert!(run("ams", "Le « corps »").contains("\\usepackage{textcase}"));
+    assert!(run("mnras", "Le « corps »").contains("MakeTextUppercase"));
+    assert!(!run("mnras", "The body").contains("textcase"));
+    assert!(!run("ams", "The body").contains("textcase"));
 }
 
 /// The paper of [`paper`] in French, with its own words.
@@ -294,4 +296,19 @@ fn fixed_phrases_are_the_papers_own() {
         let tex = print(id, &paper);
         has(&tex, &["Autrice correspondante"]);
     }
+}
+
+#[test]
+fn mnras_floats_take_no_placement() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("paper.typ");
+    let body =
+        "= One\n#figure(rect(), caption: [A]) <a>\n#figure(table([b]), caption: [B]) <b>\n@a @b";
+    std::fs::write(&path, body).unwrap();
+    let options = Options {
+        journal: "mnras".into(),
+        ..Default::default()
+    };
+    let tex = export(&path, &options).unwrap().tex;
+    has(&tex, &["\\begin{figure}\n", "\\begin{table}\n"]);
 }
