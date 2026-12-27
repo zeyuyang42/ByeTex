@@ -122,6 +122,31 @@ const DEFINITIONS: &[(&str, &str)] = &[
     ),
 ];
 
+/// What the maths fonts of mathptmx lack or print like something else, and
+/// where Computer Modern has it.
+const TIMES: &[(&str, &str, &str)] = &[
+    (
+        "jmath",
+        "\\DeclareSymbolFont{cmletters}{OML}{cmm}{m}{it}",
+        "\\mathord}{cmletters}{\"7C}",
+    ),
+    (
+        "epsilon",
+        "\\DeclareSymbolFont{cmletters}{OML}{cmm}{m}{it}",
+        "\\mathord}{cmletters}{\"0F}",
+    ),
+    (
+        "amalg",
+        "\\DeclareSymbolFont{cmsymbols}{OMS}{cmsy}{m}{n}",
+        "\\mathbin}{cmsymbols}{\"71}",
+    ),
+    (
+        "coprod",
+        "\\DeclareSymbolFont{cmlarge}{OMX}{cmex}{m}{n}",
+        "\\mathop}{cmlarge}{\"60}",
+    ),
+];
+
 /// Small blackboard letters: the bbm package where there is one, or else two
 /// overlapping letters.
 const SMALL_BLACKBOARD: &str = "\\IfFileExists{bbm.sty}{\\usepackage{bbm}}{}\n\
@@ -270,6 +295,19 @@ impl Writer<'_> {
             if name == "vec" && self.journal.class == "llncs" {
                 // The class prints vectors in bold.
                 self.option("orivec");
+            }
+            if self.journal.class == "ecca" {
+                if name == "boldsymbol" {
+                    self.define(
+                        "\\AtBeginDocument{\\let\\boldsymbol\\pmb} % mathptmx has no bold maths",
+                    );
+                }
+                if let Some((_, font, sign)) = TIMES.iter().find(|(n, ..)| *n == name) {
+                    self.define(font);
+                    self.define(&format!(
+                        "\\let\\{name}\\relax\\DeclareMathSymbol{{\\{name}}}{{{sign}"
+                    ));
+                }
             }
             let small = name == "mathbbm" && self.preamble.iter().any(|l| l == SMALL_BLACKBOARD);
             for (command, line) in DEFINITIONS {
