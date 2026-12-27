@@ -12,6 +12,7 @@ use crate::ir::{Block, Theorem};
 /// What the whole paper needs, worked out before anything is printed.
 #[derive(Debug, Default)]
 pub struct Plan {
+    class: &'static str,
     /// Environments in order of appearance.
     envs: Vec<Env>,
     /// 0: counted through the paper, 1: by section, 2: by subsection.
@@ -84,8 +85,11 @@ fn style(kind: &str) -> usize {
 
 impl Plan {
     /// `theirs` are the environments the class defines and counts itself.
-    pub fn new(body: &[Block], theirs: &[&str]) -> Self {
-        let mut plan = Self::default();
+    pub fn new(body: &[Block], class: &'static str, theirs: &[&str]) -> Self {
+        let mut plan = Self {
+            class,
+            ..Self::default()
+        };
         let mut events = Vec::new();
         plan.collect(body, &mut events);
 
@@ -171,6 +175,10 @@ impl Plan {
         }
     }
 
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.envs.iter().map(|e| e.name.as_str())
+    }
+
     fn env(&mut self, t: &Theorem) -> usize {
         let same = |e: &Env| e.word == t.word && e.numbered == t.numbered;
         if let Some(found) = self.envs.iter().position(same) {
@@ -183,6 +191,9 @@ impl Plan {
         }
         if self.envs.iter().any(|e| e.name == name) {
             name = crate::lower::theorem::slug(&t.word);
+        }
+        if super::class::is_taken(self.class, &name) {
+            name.push_str("env");
         }
         while self.envs.iter().any(|e| e.name == name) {
             name.push('x');

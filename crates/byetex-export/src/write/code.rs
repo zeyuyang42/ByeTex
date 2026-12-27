@@ -1,27 +1,8 @@
 //! Code listings: every character as it is, whatever the line length.
 
 use super::Writer;
-use crate::tex;
 
 impl Writer<'_> {
-    /// Code within a line. Long names and paths may break after a sign.
-    pub(super) fn breakable_code(&mut self, code: &str) -> String {
-        let signs = ['_', '/', '.', ':', ',', '(', '=', '-', '\\'];
-        if self.in_table || code.split(' ').all(|word| word.chars().count() < 22) {
-            return tex::code(code);
-        }
-        let mut out = String::new();
-        for part in code.split_inclusive(signs) {
-            let text = tex::code(part);
-            // Not within `::`, nor before the end.
-            if !out.is_empty() && !part.starts_with(signs) {
-                out.push_str("\\allowbreak ");
-            }
-            out.push_str(&text);
-        }
-        out
-    }
-
     pub(super) fn code(&mut self, text: &str, numbered: bool, out: &mut String) {
         let text = text.trim_end_matches('\n');
         if self.in_argument || self.in_table {

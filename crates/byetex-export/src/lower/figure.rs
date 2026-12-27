@@ -142,6 +142,33 @@ fn printed_number(ctx: &mut Ctx, elem: &Packed<FigureElem>, styles: StyleChain) 
     (!text.is_empty()).then(|| text.to_string())
 }
 
+/// Numbered words of a kind of their own, without a caption: "Rule 3". As a
+/// float they would lose their number.
+fn is_statement(
+    ctx: &mut Ctx,
+    elem: &Packed<FigureElem>,
+    styles: StyleChain,
+    locator: &mut SplitLocator,
+) -> SourceResult<bool> {
+    let mark = Mark::set(ctx);
+    let body = ctx.blocks(&elem.body, locator, styles)?;
+    let seen = ctx.seen.since(mark.seen);
+    mark.undo(ctx);
+    let text = |b: &Block| {
+        matches!(
+            b,
+            Block::Par(_)
+                | Block::List(_)
+                | Block::Terms(_)
+                | Block::Equation(_)
+                | Block::Align(..)
+        )
+    };
+    Ok(seen.shapes + seen.places + seen.images + seen.frames == 0
+        && body.iter().all(text)
+        && words(&body) > 0)
+}
+
 pub fn figure(
     ctx: &mut Ctx,
     elem: &Packed<FigureElem>,
@@ -157,7 +184,15 @@ pub fn figure(
     };
     let caption = caption.filter(|c| !c.is_empty());
     let printed = supplement_word(elem);
-    match role(elem) {
+    let mut role = role(elem);
+    if let (Role::Float(ir::FigureKind::Other(word)), None, true) = (&role, &caption, numbered) {
+        // References can be numbered figures too.
+        let entry = ["bib", "ref", "cit"].iter().any(|w| word.starts_with(w));
+        if !entry && is_statement(ctx, elem, styles, locator)? {
+            role = Role::Theorem(theorem::slug(word));
+        }
+    }
+    match role {
         Role::Theorem(kind) => {
             let body = ctx.blocks(&elem.body, locator, styles)?;
             let number = printed_number(ctx, elem, styles);

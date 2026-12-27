@@ -121,7 +121,7 @@ impl<'a> Writer<'a> {
             setup: Vec::new(),
             preamble: Vec::new(),
             title_block: String::new(),
-            theorem_plan: theorem::Plan::new(&paper.body, journal.theorems),
+            theorem_plan: theorem::Plan::new(&paper.body, journal.class, journal.theorems),
             labels: HashMap::new(),
             used_assets: BTreeSet::new(),
             warnings: paper.warnings.clone(),

@@ -256,7 +256,7 @@ impl Writer<'_> {
                 out.push_str(&body);
             }
             Inline::Code(code) => {
-                let code = self.breakable_code(code);
+                let code = tex::code(code);
                 out.push_str(&format!("\\texttt{{{code}}}"));
             }
             Inline::Quoted(b) => {

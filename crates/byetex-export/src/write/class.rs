@@ -26,6 +26,51 @@ pub(super) enum Lettering {
     Own,
 }
 
+/// Names that LaTeX already uses for something else.
+const TAKEN: &[&str] = &[
+    "box",
+    "center",
+    "check",
+    "date",
+    "document",
+    "equation",
+    "figure",
+    "frame",
+    "index",
+    "input",
+    "item",
+    "label",
+    "line",
+    "list",
+    "log",
+    "map",
+    "math",
+    "output",
+    "page",
+    "par",
+    "paragraph",
+    "part",
+    "picture",
+    "quote",
+    "rule",
+    "section",
+    "table",
+    "text",
+    "title",
+];
+
+/// Whether an environment of this name would break something.
+pub(super) fn is_taken(class: &str, name: &str) -> bool {
+    TAKEN.contains(&name)
+        || match class {
+            "revtex4-2" => matches!(name, "case" | "video"),
+            "apa7" => name == "note",
+            "cas-sc" | "cas-dc" => name == "listing",
+            "mnras" => name == "plate",
+            _ => false,
+        }
+}
+
 impl Writer<'_> {
     pub(super) fn page(&self) -> Page {
         let options = self.journal.options;

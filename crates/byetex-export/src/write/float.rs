@@ -1,16 +1,10 @@
 //! Figures, panels, pictures, algorithms and boxes.
 
-use super::class::Lettering;
+use super::class::{is_taken, Lettering};
 use super::Writer;
 use crate::ir::{
     Algorithm, Block, Figure, FigureKind, Graphic, Grid, Inline, Inlines, Panel, Placement, Size,
 };
-
-/// Names that LaTeX already uses for something else.
-const TAKEN: &[&str] = &[
-    "box", "item", "list", "math", "text", "frame", "par", "center", "program", "output", "input",
-    "part", "note", "map", "example", "title", "quote", "table", "figure",
-];
 
 impl Writer<'_> {
     /// Width of a line of text in points.
@@ -221,7 +215,11 @@ impl Writer<'_> {
         }
         let mut name = crate::lower::theorem::slug(word);
         let class = self.journal.class;
-        if TAKEN.contains(&name.as_str()) || class.starts_with("cas-") && name == "listing" {
+        if class == "achemso" && matches!(name.as_str(), "scheme" | "chart" | "graph") {
+            return name;
+        }
+        let theorems = self.theorem_plan.names().any(|n| n == name);
+        if theorems || ["note", "example"].contains(&name.as_str()) || is_taken(class, &name) {
             name.push_str("float");
         }
         self.need("newfloat");
