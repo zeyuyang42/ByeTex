@@ -21,7 +21,7 @@ use typst::visualize::{CircleElem, EllipseElem, ImageElem, LineElem, RectElem, S
 use typst_html::HtmlElem;
 
 use super::front::{BOX_CLOSE, BOX_OPEN};
-use super::{end_of, label_name, started, Ctx};
+use super::{end_of, label_name, started, Ctx, Look};
 use crate::engine::{BODY_END, BODY_START};
 use crate::ir::{self, Block};
 
@@ -164,6 +164,15 @@ pub fn blocks(
                             continue;
                         }
                         Some(end) => {
+                            if let Some(heading) = elem.to_packed::<HeadingElem>() {
+                                ctx.bare = hides_number(
+                                    ctx,
+                                    heading,
+                                    &pairs[i + 1..end],
+                                    styles,
+                                    locator,
+                                )?;
+                            }
                             // Lower the element itself; keep the tags inside.
                             block(ctx, elem, styles, locator, &mut out)?;
                             for (inner, _) in &pairs[i + 1..=end] {
@@ -210,11 +219,16 @@ pub fn block(
     out: &mut Vec<Block>,
 ) -> SourceResult<()> {
     if let Some(elem) = child.to_packed::<ParElem>() {
-        par(ctx, out, |ctx| ctx.inlines(&elem.body, locator, styles))?;
+        // A paragraph all in one font has nothing to stand out from.
+        let mono = std::mem::replace(&mut ctx.base.mono, Look::of(styles).mono);
+        let done = par(ctx, out, |ctx| ctx.inlines(&elem.body, locator, styles));
+        ctx.base.mono = mono;
+        done?;
     } else if let Some(elem) = child.to_packed::<HeadingElem>() {
         let level = elem.resolve_level(styles).get();
         ctx.seen.text += 1;
-        let numbering = elem.numbering.get_ref(styles);
+        let bare = std::mem::take(&mut ctx.bare);
+        let numbering = elem.numbering.get_ref(styles).as_ref().filter(|_| !bare);
         let body = ctx.plain_inlines(&elem.body, locator, heading_styles(styles))?;
         let mut count = match (elem.location(), numbering.is_some()) {
             (Some(at), true) => {
@@ -878,7 +892,7 @@ fn split(body: ir::Inlines) -> Vec<Result<ir::Inlines, Vec<Block>>> {
             | Inline::Overline(b)
             | Inline::Turned(_, b)
             | Inline::Strike(b)
-            | Inline::Highlight(b)
+            | Inline::Highlight(_, b)
             | Inline::Colored(_, b)
             | Inline::Quoted(b) => b,
             _ => {
@@ -905,7 +919,7 @@ fn split(body: ir::Inlines) -> Vec<Result<ir::Inlines, Vec<Block>>> {
                     Inline::Overline(_) => Inline::Overline(b),
                     Inline::Turned(angle, _) => Inline::Turned(*angle, b),
                     Inline::Strike(_) => Inline::Strike(b),
-                    Inline::Highlight(_) => Inline::Highlight(b),
+                    Inline::Highlight(c, _) => Inline::Highlight(*c, b),
                     Inline::Colored(color, _) => Inline::Colored(*color, b),
                     _ => Inline::Quoted(b),
                 }),
@@ -933,7 +947,7 @@ fn heading_styles(styles: StyleChain) -> StyleChain {
 }
 
 /// Whether this heading is numbered `A`, perhaps with a word before it.
-fn is_lettered(
+pub fn is_lettered(
     ctx: &mut Ctx,
     elem: &typst::foundations::Packed<HeadingElem>,
     styles: StyleChain,
@@ -952,15 +966,59 @@ fn is_lettered(
                 elem.counter()
                     .display_at(ctx.engine, location, styles, numbering, elem.span());
             let text = number.map(|n| n.plain_text()).unwrap_or_default();
-            let core = text
-                .trim()
-                .trim_start_matches(|c: char| c.is_alphabetic() && c != 'A' || c.is_whitespace());
-            let core = if core.is_empty() { text.trim() } else { core };
-            let core = core.trim_start_matches("Appendix").trim();
-            core.trim_end_matches(['.', ':', ')']) == "A"
+            // `A.`, `Appendix A`, `ANHANG A:`
+            let mut words = text
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| !w.is_empty())
+                .rev();
+            words.next() == Some("A") && words.all(|w| w.chars().all(char::is_alphabetic))
         }
         None => false,
     }
+}
+
+/// Whether a show rule prints a numbered heading without its number, as many
+/// templates do for acknowledgements. A reference to it still needs one.
+fn hides_number(
+    ctx: &mut Ctx,
+    elem: &typst::foundations::Packed<HeadingElem>,
+    inside: &[Pair],
+    styles: StyleChain,
+    locator: &mut SplitLocator,
+) -> SourceResult<bool> {
+    if elem.numbering.get_ref(styles).is_none()
+        || elem
+            .label()
+            .is_some_and(|label| super::refs::is_jump_target(ctx, label))
+    {
+        return Ok(false);
+    }
+    let text = |blocks: &[Block]| -> String {
+        let text: String = blocks.iter().map(super::front::text::block_text).collect();
+        let letters = text.chars().filter(|c| c.is_alphanumeric());
+        letters.flat_map(char::to_lowercase).collect()
+    };
+    // Only to look at: nothing of it stays.
+    let (nodes, watch) = (ctx.nodes.len(), std::mem::take(&mut ctx.watch));
+    let (seen, open) = (ctx.seen, std::mem::take(&mut ctx.open));
+    let (sections, in_appendix) = (ctx.sections, ctx.in_appendix);
+    let printed = blocks(ctx, inside, locator);
+    let title = ctx.plain_inlines(&elem.body, locator, heading_styles(styles));
+    ctx.nodes.truncate(nodes);
+    ctx.watch = watch;
+    (ctx.seen, ctx.open) = (seen, open);
+    (ctx.sections, ctx.in_appendix) = (sections, in_appendix);
+    // The rule may also show the heading as it is, with something around it.
+    fn is_heading(block: &Block) -> bool {
+        match block {
+            Block::Heading { .. } => true,
+            Block::Align(_, inner) | Block::Boxed(inner) => inner.iter().any(is_heading),
+            _ => false,
+        }
+    }
+    let title = text(&[Block::Par(title?)]);
+    let printed = printed?;
+    Ok(!title.is_empty() && !printed.iter().any(is_heading) && text(&printed) == title)
 }
 
 fn pattern_text(pattern: &typst::model::NumberingPattern) -> String {

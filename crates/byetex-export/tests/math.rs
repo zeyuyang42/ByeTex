@@ -401,6 +401,24 @@ fn words_stay_upright_in_italic_theorems() {
 }
 
 #[test]
+fn numbers_written_as_text() {
+    check(
+        "numbers",
+        &[
+            ("beta = 0\",\"083", "\\beta = 0{,}083"),
+            ("x = \"0,5\"", "x = 0{,}5"),
+            ("T = \"−40\"", "T = -40"),
+            ("x \"−3\"", "x {-}3"),
+            ("n = \"10\u{2009}000\"", "n = 10\\,000"),
+            ("\"±5\"", "\\pm 5"),
+            ("0,083", "0,083"),
+            ("p >= 3\",\"", "p \\geq 3,"),
+            ("\"1,2,3\"", "1{,}2{,}3"),
+        ],
+    );
+}
+
+#[test]
 fn arrows_over_vectors_in_llncs() {
     let tex = journal("orivec", "lncs", "= A\n\nWe see $arrow(E)$ here.");
     assert!(tex.contains("orivec"), "{tex}");

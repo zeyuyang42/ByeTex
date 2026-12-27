@@ -657,7 +657,7 @@ pub const FILLER: &[&str] = &[
 /// Whether a note names the corresponding author.
 pub fn says_corresponding(text: &str) -> bool {
     let text = text.to_lowercase();
-    ["correspond", "korrespond", "to whom"]
+    ["correspond", "korrespond", "to whom", "contact author"]
         .iter()
         .any(|w| text.contains(w))
 }

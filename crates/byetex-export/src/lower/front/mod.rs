@@ -148,7 +148,7 @@ pub fn resolve(
         lines.add(&body[..end], true, &runs);
     }
     let mut items = lines.items;
-    page::read(&mut front, &mut items, &known);
+    let start = page::read(&mut front, &mut items, &known);
     let titled = !front.title.is_empty();
     fall_back(&mut front, info, &known);
     if let (true, Some(about)) = (front.abstract_.is_empty(), &info.description) {
@@ -174,10 +174,11 @@ pub fn resolve(
         }
     }
 
-    let kept = leftovers(ctx, &mut front, &mut items, &told, by_template);
+    let kept = leftovers(ctx, &mut front, &mut items, start, &told, by_template);
     let mut text = kept;
     if !whole {
-        let used = items
+        take_out(&mut body, &items, start);
+        let used = items[..start]
             .iter()
             .rposition(|i| i.from_body && (i.used || i.above))
             .map(|at| (at, items[at].top));
@@ -186,7 +187,7 @@ pub fn resolve(
                 // The rest of the last block that we took something from.
                 let tail: Vec<Item> = items[at + 1..]
                     .iter()
-                    .filter(|i| i.from_body && i.top == top)
+                    .filter(|i| i.from_body && i.top == top && !i.used)
                     .cloned()
                     .collect();
                 text.extend(restore(&tail));
@@ -227,6 +228,7 @@ pub fn resolve(
         });
     }
     body.extend(after);
+    body.retain(|b| !matches!(b, Block::Par(line) if line.is_empty()));
     clean(&mut front, &mut body);
     Ok((front, body))
 }
@@ -507,11 +509,12 @@ fn leftovers(
     ctx: &mut Ctx,
     front: &mut ir::Front,
     items: &mut [Item],
+    start: usize,
     told: &[Vec<String>],
     by_template: bool,
 ) -> Vec<Block> {
     let printed = front_texts(front);
-    let last_used = items.iter().rposition(|i| i.used || i.above);
+    let last_used = items[..start].iter().rposition(|i| i.used || i.above);
     let mut out = Vec::new();
     let mut open: Option<(usize, Inlines)> = None;
     let mut dropped = Vec::new();
@@ -600,8 +603,13 @@ fn leftovers(
             // Lines of one paragraph stay together.
             match &mut open {
                 Some((par, line)) if *par == item.par && in_line => {
-                    line.push(Inline::Break);
+                    line.push(joint(item));
                     line.extend(body);
+                }
+                // Below a block that stays, so that the order is kept.
+                _ if item.from_body && in_line && !out.is_empty() => {
+                    unplaced.extend(open.take().map(|(_, line)| line));
+                    out.push(Block::Par(body));
                 }
                 _ => {
                     unplaced.extend(open.take().map(|(_, line)| line));
@@ -633,6 +641,44 @@ fn leftovers(
     out
 }
 
+/// What joins a line to the one before it in its paragraph.
+fn joint(item: &Item) -> Inline {
+    if item.glued {
+        Inline::Text(" ".into())
+    } else {
+        Inline::Break
+    }
+}
+
+/// Removes what was used from the text below the title page.
+fn take_out(body: &mut Vec<Block>, items: &[Item], start: usize) {
+    let mut tops: Vec<usize> = items[start..]
+        .iter()
+        .filter(|i| i.from_body && i.used)
+        .map(|i| i.top)
+        .collect();
+    tops.dedup();
+    for top in tops {
+        let rest: Vec<Item> = items
+            .iter()
+            .filter(|i| i.from_body && i.top == top && !i.used)
+            .cloned()
+            .collect();
+        if let Some(block) = body.get_mut(top) {
+            let mut rest = restore(&rest);
+            *block = match (rest.pop(), rest.is_empty()) {
+                (Some(one), true) => one,
+                (Some(last), false) => {
+                    rest.push(last);
+                    Block::Align(ir::Align::Left, rest)
+                }
+                // The block keeps its place in the count.
+                (None, _) => Block::Par(Vec::new()),
+            };
+        }
+    }
+}
+
 /// Turns lines back into paragraphs.
 fn restore(items: &[Item]) -> Vec<Block> {
     let mut out: Vec<Block> = Vec::new();
@@ -641,7 +687,7 @@ fn restore(items: &[Item]) -> Vec<Block> {
         match &item.what {
             What::Line(line) => {
                 if let (Some(Block::Par(body)), true) = (out.last_mut(), last == Some(item.par)) {
-                    body.push(Inline::Break);
+                    body.push(joint(item));
                     body.extend(line.body.clone());
                 } else {
                     out.push(Block::Par(line.body.clone()));

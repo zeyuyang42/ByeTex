@@ -76,6 +76,10 @@ pub struct Ctx<'a, 'e> {
     pub math_parts: Vec<ir::Inlines>,
     /// Notes for reading the title page.
     pub watch: front::Watch,
+    /// The heading being lowered has a number that the paper does not print.
+    pub bare: bool,
+    /// Headings of the appendix; filled on first use.
+    pub appendix: Option<std::collections::HashSet<Location>>,
     /// Labels that links and references point at; filled on first use.
     pub jumps: Option<std::collections::HashSet<String>>,
 }
@@ -85,7 +89,36 @@ pub struct Ctx<'a, 'e> {
 pub struct Look {
     pub bold: bool,
     pub italic: bool,
+    /// Set in a typewriter font.
+    pub mono: bool,
     pub color: Option<ir::Color>,
+}
+
+pub fn rgb(color: &typst::visualize::Color) -> ir::Color {
+    let c = color.to_rgb();
+    // Over white, as colours can be translucent.
+    let byte = |v: f32| ((v * c.alpha + 1.0 - c.alpha) * 255.0).round() as u8;
+    ir::Color {
+        r: byte(c.red),
+        g: byte(c.green),
+        b: byte(c.blue),
+    }
+}
+
+fn is_mono(font: &str) -> bool {
+    let font = font.to_lowercase();
+    !font.contains("monotype")
+        && [
+            "mono",
+            "courier",
+            "consolas",
+            "menlo",
+            "typewriter",
+            "inconsolata",
+            " code",
+        ]
+        .iter()
+        .any(|w| font.contains(w))
 }
 
 impl Look {
@@ -106,6 +139,11 @@ impl Look {
         Self {
             bold: styles.get(TextElem::weight).to_number() >= 600,
             italic: styles.get(TextElem::style) != FontStyle::Normal,
+            mono: styles
+                .get_ref(TextElem::font)
+                .into_iter()
+                .next()
+                .is_some_and(|f| is_mono(f.as_str())),
             color,
         }
     }
@@ -147,6 +185,8 @@ pub fn document(
         share: 1.0,
         math_parts: Vec::new(),
         watch: front::Watch::default(),
+        bare: false,
+        appendix: None,
         jumps: None,
     };
     let mut info = DocumentInfo::default();
@@ -237,6 +277,7 @@ impl Ctx<'_, '_> {
     ) -> SourceResult<Vec<ir::Block>> {
         let locator = locator.next(&content.span());
         let hold = std::mem::replace(&mut self.hold, false);
+        let mono = std::mem::replace(&mut self.base.mono, Look::of(styles).mono);
         let out = self.realize(
             Kind::Flow,
             content,
@@ -253,6 +294,7 @@ impl Ctx<'_, '_> {
             },
         );
         self.hold = hold;
+        self.base.mono = mono;
         out
     }
 

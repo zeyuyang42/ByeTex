@@ -194,7 +194,7 @@ pub fn text_of(inlines: &[Inline]) -> String {
             | Inline::Sub(b)
             | Inline::Super(b)
             | Inline::Colored(_, b)
-            | Inline::Highlight(b)
+            | Inline::Highlight(_, b)
             | Inline::Quoted(b)
             | Inline::Link { body: b, .. }
             | Inline::Jump { body: b, .. } => out.push_str(&text_of(b)),
