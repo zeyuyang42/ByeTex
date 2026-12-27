@@ -9,6 +9,7 @@ mod item;
 mod matrix;
 mod number;
 pub mod symbols;
+pub mod typed;
 mod units;
 mod walk;
 
@@ -72,6 +73,10 @@ pub fn display(
     };
     let rows = walk::split(raw, env);
     let single = rows.len() == 1;
+    let fills: Vec<bool> = rows
+        .iter()
+        .map(|r| r.marks.contains(&walk::Mark::Fill))
+        .collect();
     let marks: Vec<walk::Mark> = rows.iter().flat_map(|r| r.marks.clone()).collect();
     let tags: Vec<(usize, String)> = rows
         .iter()
@@ -156,7 +161,7 @@ pub fn display(
             number = letter(0).or(number);
         }
     }
-    Ok(ir::Equation {
+    let mut eq = ir::Equation {
         rows,
         numbered: numbering.is_some(),
         label: elem
@@ -166,7 +171,11 @@ pub fn display(
         number,
         per_row,
         ends_par: ends_par(ctx, elem),
-    })
+    };
+    if numbering.is_none() {
+        typed::read(&mut eq, &fills);
+    }
+    Ok(eq)
 }
 
 /// Whether the author left an empty line after the equation. Typst's layout
@@ -224,9 +233,20 @@ pub fn block(
 
 /// A displayed equation where only a line of text fits, e.g. in a caption.
 pub fn in_line(eq: &ir::Equation) -> String {
-    let rows: Vec<&str> = eq.rows.iter().map(|r| r.tex.as_str()).collect();
+    let typed = |number: &Option<String>| {
+        let bare = number.as_deref()?.strip_prefix("\\tag{")?;
+        Some(format!(" \\quad ({}", bare.replace('}', ")")))
+    };
+    let rows: Vec<String> = eq
+        .rows
+        .iter()
+        .map(|r| r.tex.clone() + &typed(&r.number).unwrap_or_default())
+        .collect();
     match rows.as_slice() {
-        [one] => format!("\\displaystyle {one}"),
+        [one] => {
+            let number = typed(&eq.number).unwrap_or_default();
+            format!("\\displaystyle {one}{number}")
+        }
         rows => format!(
             "\\begin{{aligned}} {} \\end{{aligned}}",
             rows.join(" \\\\ ")

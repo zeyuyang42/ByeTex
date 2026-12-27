@@ -1,5 +1,7 @@
 //! Formulas: packages, environments, long lines, numbers.
 
+use std::collections::HashSet;
+
 use super::Writer;
 use crate::ir::{Block, Break, BreakKind, Equation, EquationRow, Inline, MATH_PART, MATH_PART_END};
 
@@ -184,7 +186,8 @@ impl Writer<'_> {
                 .ok()
                 .and_then(|i: usize| paper.math_parts.get(i))
             {
-                let part = self.inlines(part);
+                let before = words_before(&out);
+                let part = self.nested(part, &before, "");
                 // `\textsc{…}` is text by itself.
                 let lone = part
                     .strip_prefix("\\textsc{")
@@ -357,6 +360,7 @@ impl Writer<'_> {
         } else {
             PAGE
         };
+        self.start_series(eq, out);
         if eq.per_row && eq.numbered && eq.rows.len() > 1 {
             self.numbered_rows(eq, limit, out);
             return;
@@ -367,7 +371,12 @@ impl Writer<'_> {
         if let Some(label) = &eq.label {
             head = format!("\\label{{{}}}", self.label(label));
         }
-        if let Some(tag) = eq.number.as_deref().filter(|_| numbered).and_then(tag) {
+        let alone = |n: &&str| !self.series.lettered && sub_number(n).is_some();
+        let number = eq.number.as_deref().filter(|_| numbered);
+        let mark = number.and_then(tag);
+        // `(3a)` without a `(3b)`.
+        let mark = mark.or_else(|| Some(bare(number.filter(alone)?)));
+        if let Some(tag) = mark {
             head = format!("\\tag{{{}}}{head}", self.tag(tag));
         } else if !numbered && !head.is_empty() {
             // Something may refer to it all the same.
@@ -471,7 +480,42 @@ impl Writer<'_> {
         }
     }
 
+    /// `(S1)`, `(S2)`, … count on their own.
+    fn start_series(&mut self, eq: &Equation, out: &mut String) {
+        let rows = eq.rows.iter().filter(|r| r.numbered);
+        let mut numbers = rows.map(|r| r.number.as_deref());
+        let number = match eq.per_row {
+            true => numbers.next().flatten(),
+            false => eq.number.as_deref(),
+        };
+        let Some(number) = number.filter(|_| eq.numbered).map(bare) else {
+            return;
+        };
+        let prefix = match self.series.prefixed.contains(number) {
+            true => number.trim_end_matches(|c: char| c.is_ascii_digit()),
+            false if number.chars().all(|c| c.is_ascii_digit()) => "",
+            false => return,
+        };
+        let within = self.equation_numbers.main.is_some();
+        if prefix == self.series.prefix || (prefix.is_empty() && within) {
+            return;
+        }
+        let Ok(first) = number[prefix.len()..].parse::<usize>() else {
+            return;
+        };
+        self.series.prefix = prefix.to_string();
+        out.push_str(&format!(
+            "\\setcounter{{equation}}{{{}}}\n\
+             \\renewcommand{{\\theequation}}{{{prefix}\\arabic{{equation}}}}\n",
+            first.saturating_sub(1)
+        ));
+    }
+
     fn tag(&mut self, tag: &str) -> String {
+        let tag = tag.trim();
+        if tag.starts_with('\\') || tag.ends_with('\'') {
+            return format!("${}$", tag.replace("\\star\\star", "{\\star}{\\star}"));
+        }
         let mut out = String::new();
         for c in tag.chars() {
             match crate::lower::math::symbols::symbol(c) {
@@ -491,6 +535,7 @@ impl Writer<'_> {
         seen.blocks(&self.paper.body);
         let numbering = seen.decide();
         self.equation_numbers = numbering;
+        self.series.prefixed = seen.prefixed;
         for (whole, row) in seen.shared {
             let row = self.label(&row);
             self.labels.insert(whole, row);
@@ -560,6 +605,17 @@ fn phrase(tex: &str) -> Option<(usize, usize, &str)> {
         i += 1;
     }
     None
+}
+
+/// The words a piece of text in a formula goes on from, as in
+/// `\text{by Eq.} \eqref{…}`. Without any, it is still no start of a sentence.
+fn words_before(tex: &str) -> String {
+    let tex = tex.strip_suffix("\\text{").unwrap_or(tex).trim_end();
+    tex.strip_suffix('}')
+        .and_then(|t| t.rsplit_once("\\text{"))
+        .map(|(_, words)| words.trim())
+        .filter(|words| !words.is_empty() && !words.contains(['{', '}']))
+        .map_or_else(|| "x ".into(), |words| format!("{words} "))
 }
 
 /// Without a place to break at the end.
@@ -997,8 +1053,25 @@ fn tag(number: &str) -> Option<&str> {
     if let Some(typed) = typed.and_then(|t| t.strip_suffix('}')) {
         return Some(typed);
     }
-    let bare = number.trim().trim_matches(|c| "()[]".contains(c));
-    (!bare.is_empty() && !bare.chars().any(|c| c.is_ascii_digit())).then_some(bare)
+    let bare = bare(number);
+    let counted = bare.ends_with(|c: char| c.is_ascii_alphanumeric())
+        && bare.chars().any(|c| c.is_ascii_digit());
+    (!bare.is_empty() && !counted).then_some(bare)
+}
+
+fn bare(number: &str) -> &str {
+    number.trim().trim_matches(|c| "()[]".contains(c))
+}
+
+/// Equations with a count of their own, such as those of a supplement.
+#[derive(Debug, Default)]
+pub(super) struct Series {
+    /// Numbers with letters in front that no class prints by itself.
+    prefixed: HashSet<String>,
+    /// The letters in use.
+    prefix: String,
+    /// In `(3a)`, `(3b)`, …
+    pub(super) lettered: bool,
 }
 
 /// Where in a list of blocks a run of `(1a)`, `(1b)`, … starts and ends.
@@ -1056,6 +1129,8 @@ struct Seen {
     /// Labels of whole blocks whose rows all have labels of their own, and the
     /// first of those: LaTeX allows one label per number.
     shared: Vec<(String, String)>,
+    /// See [`Series`].
+    prefixed: HashSet<String>,
 }
 
 impl Seen {
@@ -1114,7 +1189,9 @@ impl Seen {
     }
 
     fn number(&mut self, number: Option<&str>) {
-        let Some(number) = number else { return };
+        let Some(number) = number.filter(|n| !n.starts_with("\\tag{")) else {
+            return;
+        };
         let bare = number.trim_matches(|c| "()[]".contains(c));
         let bare = bare.trim_end_matches(|c: char| c.is_ascii_lowercase());
         if self.in_appendix {
@@ -1125,6 +1202,9 @@ impl Seen {
                 Some(rest) if digits(rest) => 1,
                 _ => 2,
             };
+            if slot == 2 {
+                self.prefixed(bare);
+            }
             self.appendix[slot] += 1;
             return;
         }
@@ -1134,7 +1214,19 @@ impl Seen {
             [Some(a), Some(b), Some(_)] if (a, b) == (self.section, self.subsection) => 1,
             _ => 2,
         };
+        if slot == 2 {
+            self.prefixed(bare);
+        }
         self.main[slot] += 1;
+    }
+
+    fn prefixed(&mut self, bare: &str) {
+        let count = bare.trim_start_matches(|c: char| c.is_ascii_uppercase());
+        let count = count.trim_start_matches(['.', '-']);
+        let fits = !count.is_empty() && count.chars().all(|c| c.is_ascii_digit());
+        if fits && count.len() < bare.len() {
+            self.prefixed.insert(bare.to_string());
+        }
     }
 
     fn decide(&self) -> Numbering {

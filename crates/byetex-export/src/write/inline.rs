@@ -175,7 +175,7 @@ impl Writer<'_> {
     }
 
     /// Prints the inside of some markup, which goes on with the sentence.
-    fn nested(&mut self, body: &[Inline], before: &str, out: &str) -> String {
+    pub(super) fn nested(&mut self, body: &[Inline], before: &str, out: &str) -> String {
         let tail = |s: &str| -> String {
             let mut last: Vec<char> = s.chars().rev().take(40).collect();
             last.reverse();

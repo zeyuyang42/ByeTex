@@ -442,6 +442,10 @@ pub fn grid(
         pseudocode_rows(table, out);
         return Ok(());
     }
+    if let Some(eq) = super::math::typed::rows_of(&table).filter(|_| ctx.figures == 0) {
+        out.push(Block::Equation(eq));
+        return Ok(());
+    }
     if let Some(list) = numbered_rows(&table) {
         out.push(Block::List(list));
         return Ok(());

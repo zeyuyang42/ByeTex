@@ -9,6 +9,7 @@ use typst::model::Numbering;
 use typst::routines::Pair;
 use typst_html::HtmlElem;
 
+use super::typed::in_brackets;
 use super::walk::Row;
 use crate::ir::{self, Block, Inline};
 use crate::lower::Ctx;
@@ -113,6 +114,11 @@ pub fn lower(
     collect(blocks, &mut inner, &mut words);
     let numbers: Vec<String> = words.into_iter().filter(|w| is_number(w)).collect();
     if !eq.numbered {
+        // The rule counts by itself.
+        let typed: Vec<&str> = numbers.iter().filter_map(|n| in_brackets(n)).collect();
+        if let [number] = typed.as_slice() {
+            super::typed::give(&mut eq, number);
+        }
         return Ok(eq);
     }
     if numbers.is_empty() {
@@ -166,7 +172,10 @@ fn is_number(text: &str) -> bool {
 fn collect(blocks: Vec<Block>, equations: &mut Vec<ir::Equation>, words: &mut Vec<String>) {
     for block in blocks {
         match block {
-            Block::Equation(eq) => equations.push(eq),
+            Block::Equation(eq) => {
+                words.extend(super::typed::typed_numbers(&eq));
+                equations.push(eq);
+            }
             Block::Par(body) => words.push(text_of(&body)),
             Block::Align(_, body) | Block::Boxed(body) => collect(body, equations, words),
             Block::Table(table) => {

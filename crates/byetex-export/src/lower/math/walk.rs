@@ -57,7 +57,22 @@ pub fn walk(
                     out.push(Raw::Marker);
                 } else if is_reference(elem) {
                     if let Some(end) = elem.location().and_then(|l| end_of(&pairs, i + 1, l)) {
-                        element(ctx, elem, &mut locator, styles, out)?;
+                        if elem.is::<RefElem>() {
+                            // Its show rule may print less than `Equation 1`.
+                            let mut inlines = Vec::new();
+                            let inside = &pairs[i + 1..end];
+                            crate::lower::inline::semantic(
+                                ctx,
+                                elem,
+                                inside,
+                                styles,
+                                &mut locator,
+                                &mut inlines,
+                            )?;
+                            set_part(ctx, inlines, styles, out);
+                        } else {
+                            element(ctx, elem, &mut locator, styles, out)?;
+                        }
                         for (inner, _) in &pairs[i + 1..=end] {
                             if let Some(tag) = inner.to_packed::<TagElem>() {
                                 ctx.tag(&tag.tag);
@@ -172,6 +187,8 @@ pub enum Mark {
     Letter(u8),
     /// This row has a number that the author typed, `\tag`.
     Tag(String),
+    /// `#h(1fr)`: what follows was meant for the margin.
+    Fill,
 }
 
 fn from_hex(hex: &str) -> Option<String> {
@@ -350,6 +367,8 @@ fn element(
                 em: em as f32,
                 weak: elem.weak.get(styles) && em != 0.0,
             });
+        } else {
+            out.push(Raw::Mark(Mark::Fill));
         }
     } else if elem.is::<AlignPointElem>() {
         out.push(Raw::Align);
@@ -579,7 +598,6 @@ fn element(
     Ok(())
 }
 
-/// Text-level elements, which reach us in a wrapper (see `engine`).
 /// The cells of a table or grid in a formula.
 fn grid_of(elem: &Content) -> Option<Arc<CellGrid>> {
     match (elem.to_packed::<TableElem>(), elem.to_packed::<GridElem>()) {
@@ -589,6 +607,7 @@ fn grid_of(elem: &Content) -> Option<Arc<CellGrid>> {
     }
 }
 
+/// Text-level elements, which reach us in a wrapper (see `engine`).
 fn wrapped(
     ctx: &mut Ctx,
     body: &Content,
@@ -603,11 +622,14 @@ fn wrapped(
         let bold = EquationElem::bold.set(true).wrap();
         return walk(ctx, &elem.body, locator, styles.chain(&bold), out);
     }
+    // Maths fonts have neither italics nor small capitals of this kind, so
+    // Typst prints plain letters.
     if let Some(elem) = body.to_packed::<EmphElem>() {
         let italic = EquationElem::italic.set(Some(true)).wrap();
-        return walk(ctx, &elem.body, locator, styles.chain(&italic), out);
+        let slanted = styles.chain(&italic);
+        let styles = if text_font(styles) { slanted } else { styles };
+        return walk(ctx, &elem.body, locator, styles, out);
     }
-    // Maths fonts have no small capitals, so Typst prints plain letters.
     if let Some(elem) = body.to_packed::<SmallcapsElem>() {
         return walk(ctx, &elem.body, locator, styles, out);
     }
@@ -656,27 +678,28 @@ fn wrapped(
     if crate::lower::inline::handles(body) {
         let mut inlines = Vec::new();
         crate::lower::inline::element(ctx, body, styles, locator, &mut inlines)?;
-        if inlines.is_empty() {
-            return Ok(());
-        }
-        let is_note = matches!(inlines.as_slice(), [Inline::Footnote { .. }]);
-        let tex = part(ctx, inlines);
-        let tex = if is_note {
-            tex
-        } else {
-            format!("\\text{{{tex}}}")
-        };
-        let mut item = made(
-            tex,
-            MathClass::Alphabetic,
-            styles,
-            Extent::new(2.0, 0.7, 0.2),
-        );
-        item.spaced = !is_note;
-        out.push(Raw::Item(Box::new(item)));
+        set_part(ctx, inlines, styles, out);
         return Ok(());
     }
     walk(ctx, body, locator, styles, out)
+}
+
+/// Puts text-level content into the formula.
+fn set_part(ctx: &mut Ctx, inlines: ir::Inlines, styles: StyleChain, out: &mut Out) {
+    if inlines.is_empty() {
+        return;
+    }
+    let is_note = matches!(inlines.as_slice(), [Inline::Footnote { .. }]);
+    let tex = part(ctx, inlines);
+    let tex = if is_note {
+        tex
+    } else {
+        format!("\\text{{{tex}}}")
+    };
+    let extent = Extent::new(2.0, 0.7, 0.2);
+    let mut item = made(tex, MathClass::Alphabetic, styles, extent);
+    item.spaced = !is_note;
+    out.push(Raw::Item(Box::new(item)));
 }
 
 /// Content reduced to one piece, for elements that act on "the" base.
@@ -737,6 +760,12 @@ fn single(
         }
     }
     Ok(item)
+}
+
+/// Whether the author chose a font for text here, which has italics.
+fn text_font(styles: StyleChain) -> bool {
+    let first = styles.get_ref(TextElem::font).into_iter().next();
+    first.is_some_and(|f| !f.as_str().contains("math"))
 }
 
 fn style_of(styles: StyleChain, c: char, italic: Option<bool>) -> MathStyle {
@@ -950,7 +979,8 @@ fn text(ctx: &mut Ctx, content: &str, styles: StyleChain, out: &mut Out) {
         return;
     }
     let unit = scale(size);
-    let italic = styles.get(EquationElem::italic).or(Some(false));
+    let slanted = text_font(styles) && Look::of(styles).italic;
+    let italic = styles.get(EquationElem::italic).or(Some(slanted));
     let bold = styles.get(EquationElem::bold) || Look::of(styles).bold;
     if let (Some(tex), false) = (figures(content, out), bold) {
         let mut item = Item::new(Body::Tex(tex), MathClass::Normal, size, color);

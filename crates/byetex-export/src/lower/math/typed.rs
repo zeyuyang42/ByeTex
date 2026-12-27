@@ -1,0 +1,1022 @@
+//! Equation numbers that the author typed: in the formula itself, in the cell
+//! of a grid next to it, or on the line after it. They become real numbers, and
+//! what the text says about `(2)` a live reference.
+
+use std::collections::{HashMap, HashSet};
+
+use super::number::text_of;
+use crate::ir::{self, Block, Equation, EquationRow, Inline, Inlines, RefTarget};
+
+/// What a number looks like as TeX: `\tag{…}` until [`settle`] has counted.
+fn tagged(number: &str) -> String {
+    format!("\\tag{{{number}}}")
+}
+
+fn tag_of(number: Option<&str>) -> Option<&str> {
+    number?.strip_prefix("\\tag{")?.strip_suffix('}')
+}
+
+/// How sure a mark in brackets is to be a number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// `1`, `2.3`, `A.1`, `4b`, `5'`.
+    Count,
+    /// `*`, `\star`, `\dagger`.
+    Sign,
+    /// `P`, `LP`, `ii`.
+    Name,
+}
+
+fn kind(bare: &str) -> Option<Kind> {
+    const SIGNS: &[&str] = &[
+        "*",
+        "**",
+        "***",
+        "\\star",
+        "\\star\\star",
+        "\\ast",
+        "\\ast\\ast",
+        "\\dagger",
+        "\\ddagger",
+        "\\diamond",
+        "\\sharp",
+        "\\natural",
+        "⋆",
+        "∗",
+        "†",
+        "‡",
+        "★",
+    ];
+    if SIGNS.contains(&bare) {
+        return Some(Kind::Sign);
+    }
+    let core = bare.trim_end_matches(['\'', '′', '*']);
+    let counted = {
+        let rest = core.strip_prefix(|c: char| c.is_ascii_uppercase());
+        let rest = rest.map_or(core, |r| r.trim_start_matches(['.', '-']));
+        let rest = rest.strip_suffix(|c: char| c.is_ascii_lowercase());
+        let rest = rest.unwrap_or_else(|| {
+            let rest = core.strip_prefix(|c: char| c.is_ascii_uppercase());
+            rest.map_or(core, |r| r.trim_start_matches(['.', '-']))
+        });
+        rest.split(['.', '-', '–'])
+            .all(|p| (1..=3).contains(&p.len()) && p.chars().all(|c| c.is_ascii_digit()))
+            && rest.split(['.', '-', '–']).count() <= 3
+    };
+    if counted && core != "0" {
+        return Some(Kind::Count);
+    }
+    let name = |s: &str| (1..=4).contains(&s.len()) && s.chars().all(|c| c.is_ascii_uppercase());
+    let roman = matches!(
+        bare,
+        "i" | "ii" | "iii" | "iv" | "v" | "vi" | "vii" | "viii" | "ix"
+    );
+    (name(core) || roman).then_some(Kind::Name)
+}
+
+/// What stands between the brackets that end `tex`, where they open, and
+/// whether they are set as text.
+fn last_brackets(tex: &str) -> Option<(&str, usize, bool)> {
+    let tex = tex.trim_end();
+    if let Some(open) = tex.strip_suffix('}') {
+        for command in WORDS {
+            if let Some((before, words)) = open.rsplit_once(command) {
+                if let Some(bare) = in_brackets(words) {
+                    return Some((bare, before.len(), true));
+                }
+            }
+        }
+        return None;
+    }
+    let open = tex.strip_suffix(')')?;
+    let at = open.rfind('(')?;
+    // Not the end of `f(1)`.
+    Some((plain(&open[at + 1..]), at, false))
+}
+
+const WORDS: &[&str] = &[
+    "\\text{",
+    "\\textup{",
+    "\\mathrm{",
+    "\\textbf{",
+    "\\mathbf{",
+];
+
+/// `(3)` → `3`.
+pub fn in_brackets(words: &str) -> Option<&str> {
+    let bare = words.trim().strip_prefix('(')?.strip_suffix(')')?;
+    (!bare.contains(['(', ')', '{', '}'])).then(|| bare.trim())
+}
+
+/// `\mathrm{P}` → `P`.
+fn plain(bare: &str) -> &str {
+    let bare = bare.trim();
+    WORDS
+        .iter()
+        .find_map(|c| bare.strip_prefix(c)?.strip_suffix('}'))
+        .filter(|inner| !inner.contains(['{', '}']))
+        .unwrap_or(bare)
+}
+
+/// Takes the spaces off one end; returns the rest and how wide they were.
+fn without_spaces(tex: &str) -> (&str, f32) {
+    const SPACES: &[(&str, f32)] = &[
+        ("\\qquad", 2.0),
+        ("\\quad", 1.0),
+        ("\\enspace", 0.5),
+        ("\\;", 0.3),
+        ("\\:", 0.2),
+        ("\\,", 0.17),
+        ("\\ ", 0.3),
+        ("~", 0.3),
+    ];
+    let mut tex = tex.trim_end();
+    let mut em = 0.0;
+    loop {
+        if let Some((rest, width)) = tex
+            .strip_suffix("em}")
+            .and_then(|t| t.rsplit_once("\\hspace{"))
+        {
+            if let Ok(width) = width.parse::<f32>() {
+                tex = rest.trim_end();
+                em += width;
+                continue;
+            }
+        }
+        // `\ ` may have lost its space.
+        if tex.ends_with('\\') && !tex.ends_with("\\\\") {
+            tex = tex[..tex.len() - 1].trim_end();
+            em += 0.3;
+            continue;
+        }
+        match SPACES.iter().find(|(s, _)| tex.ends_with(s)) {
+            Some((space, width)) => {
+                tex = tex[..tex.len() - space.len()].trim_end();
+                em += width;
+            }
+            None => return (tex, em),
+        }
+    }
+}
+
+fn is_cell_end(tex: &str) -> bool {
+    tex.ends_with('&') && !tex.ends_with("\\&")
+}
+
+/// Takes the typed number off a row. `fill`: there is a `#h(1fr)` in it.
+pub fn cut(row: &mut EquationRow, fill: bool) -> Option<String> {
+    let (bare, at, words) = last_brackets(&row.tex)?;
+    let kind = kind(bare)?;
+    let (rest, gap) = without_spaces(&row.tex[..at]);
+    let points = row.cells.len();
+    let own_cell = is_cell_end(rest) && points > 2;
+    let gap = match (fill, own_cell) {
+        (true, _) => 9.0,
+        (_, true) => gap + 1.0,
+        _ => gap,
+    };
+    let needed = match kind {
+        // `a \equiv b \quad (3)`
+        Kind::Count if rest.contains("\\equiv") => 1.9,
+        Kind::Count | Kind::Sign => 0.95,
+        Kind::Name if words => 0.95,
+        Kind::Name => 1.9,
+    };
+    let mut rest = rest;
+    while is_cell_end(rest) {
+        rest = without_spaces(&rest[..rest.len() - 1]).0;
+    }
+    if gap < needed || rest.is_empty() || rest.ends_with(['=', '+', '(']) {
+        return None;
+    }
+    let number = bare.to_string();
+    let width = 1000.0 * (gap.min(8.0) + 0.45 * number.len() as f32 + 0.8);
+    row.width = row.width.saturating_sub(width as u32);
+    row.tex.truncate(rest.len());
+    if points > 1 {
+        row.cells.truncate(row.tex.matches('&').count() + 1);
+    }
+    row.breaks.retain(|b| b.at < row.tex.len());
+    Some(number)
+}
+
+/// Finds typed numbers in the rows of a display that has none otherwise.
+pub fn read(eq: &mut Equation, fills: &[bool]) {
+    let fill = |i: usize| fills.get(i).copied().unwrap_or(false);
+    let before = eq.rows.clone();
+    let found: Vec<Option<String>> = eq
+        .rows
+        .iter_mut()
+        .enumerate()
+        .map(|(i, row)| cut(row, fill(i)))
+        .collect();
+    if found.iter().all(Option::is_none) {
+        return;
+    }
+    // `(1)` in a column of reasons is one of them.
+    let columns = |r: &EquationRow| r.tex.matches('&').count();
+    let widest = before.iter().zip(&found).filter(|(_, n)| n.is_some());
+    let widest = widest.map(|(r, _)| columns(r)).max().unwrap_or(0);
+    let reason = |(row, n): (&EquationRow, &Option<String>)| {
+        let last = row.tex.rsplit('&').next().unwrap_or_default();
+        n.is_none() && columns(row) >= widest.max(2) && last.contains("\\text")
+    };
+    if before.iter().zip(&found).any(reason) {
+        eq.rows = before;
+        return;
+    }
+    eq.numbered = true;
+    if let [one] = found.as_slice() {
+        eq.number = one.as_deref().map(tagged);
+        return;
+    }
+    eq.per_row = true;
+    for (row, number) in eq.rows.iter_mut().zip(found) {
+        row.numbered = number.is_some();
+        row.number = number.as_deref().map(tagged);
+    }
+}
+
+/// Sets the number that a show rule or a function drew next to a formula.
+pub fn give(eq: &mut Equation, bare: &str) {
+    eq.numbered = true;
+    eq.per_row = false;
+    eq.number = Some(tagged(bare));
+}
+
+/// The typed numbers of a display, in brackets.
+pub fn typed_numbers(eq: &Equation) -> Vec<String> {
+    let rows = eq.rows.iter().map(|r| r.number.as_deref());
+    rows.chain([eq.number.as_deref()])
+        .filter_map(tag_of)
+        .map(|n| format!("({n})"))
+        .collect()
+}
+
+// ---------- the whole paper ----------
+
+/// Joins numbers with their formulas and makes everything about them live.
+pub fn settle(body: &mut Vec<Block>) {
+    let mut moved = HashSet::new();
+    adopt(body, &mut moved);
+    let mut count = Count::new(body);
+    count.blocks(body);
+    if count.typed.is_empty() && moved.is_empty() {
+        return;
+    }
+    let mut mentions = Mentions {
+        labels: count.typed,
+        used: HashSet::new(),
+        moved,
+    };
+    each_text(body, &mut |text| mentions.text(text));
+    let unused: HashSet<String> = count
+        .made
+        .into_iter()
+        .filter(|l| !mentions.used.contains(l))
+        .collect();
+    each_equation(body, &mut |eq| {
+        eq.label.take_if(|l| unused.contains(l));
+        for row in &mut eq.rows {
+            row.label.take_if(|l| unused.contains(l));
+        }
+    });
+}
+
+/// The lists of blocks that are part of the running text of `block`.
+fn inner(block: &mut Block) -> Vec<&mut Vec<Block>> {
+    match block {
+        Block::List(list) => list.items.iter_mut().map(|i| &mut i.body).collect(),
+        Block::Terms(terms) => terms.iter_mut().map(|t| &mut t.1).collect(),
+        Block::Quote { body, .. } | Block::Align(_, body) | Block::Boxed(body) => vec![body],
+        Block::Theorem(theorem) => vec![&mut theorem.body],
+        _ => Vec::new(),
+    }
+}
+
+/// A number that is all a block says.
+fn lone_number(block: &Block) -> Option<String> {
+    match block {
+        Block::Par(body) if body.len() <= 3 => {
+            let text = text_of(body);
+            let bare = in_brackets(&text)?;
+            kind(bare).map(|_| bare.to_string())
+        }
+        Block::Align(_, body) => match body.as_slice() {
+            [one] => lone_number(one),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn unnumbered(block: &mut Block) -> Option<&mut Equation> {
+    match block {
+        Block::Equation(eq) if !eq.numbered => Some(eq),
+        _ => None,
+    }
+}
+
+fn adopt(blocks: &mut Vec<Block>, moved: &mut HashSet<String>) {
+    split_lines(blocks);
+    for block in blocks.iter_mut() {
+        for body in inner(block) {
+            adopt(body, moved);
+        }
+        let made = match block {
+            Block::Align(_, body) if matches!(body.as_slice(), [Block::Equation(_)]) => body.pop(),
+            Block::Boxed(body) => match body.as_mut_slice() {
+                [Block::Equation(eq)] => Some(Block::Equation(framed(eq))),
+                _ => None,
+            },
+            Block::Par(body) => formula_line(body).map(Block::Equation),
+            Block::Table(table) => rows_of(table).map(Block::Equation),
+            Block::Figure(figure) if figure.caption.is_none() && figure.panels.is_empty() => {
+                counted(
+                    &figure.word,
+                    &mut figure.label,
+                    figure.numbered,
+                    &figure.body,
+                    moved,
+                )
+            }
+            Block::Theorem(t) if t.name.is_none() => {
+                counted(&t.word, &mut t.label, t.numbered, &t.body, moved)
+            }
+            _ => None,
+        };
+        if let Some(made) = made {
+            *block = made;
+        }
+    }
+    let mut i = 0;
+    while i + 1 < blocks.len() {
+        let (left, right) = blocks.split_at_mut(i + 1);
+        let (a, b) = (&mut left[i], &mut right[0]);
+        // After the formula, or before it.
+        let gone = match (unnumbered(a), lone_number(b)) {
+            (Some(eq), Some(number)) => {
+                give(eq, &number);
+                Some(i + 1)
+            }
+            _ => match (lone_number(a), unnumbered(b)) {
+                (Some(number), Some(eq)) if kind(&number) == Some(Kind::Count) => {
+                    give(eq, &number);
+                    Some(i)
+                }
+                _ => None,
+            },
+        };
+        match gone {
+            Some(at) => {
+                blocks.remove(at);
+                i = at.max(1);
+            }
+            None => i += 1,
+        }
+    }
+}
+
+/// A display with a frame around it.
+pub fn framed(eq: &Equation) -> Equation {
+    let rows: Vec<&str> = eq.rows.iter().map(|r| r.tex.as_str()).collect();
+    let tex = match rows.as_slice() {
+        [one] => (*one).to_string(),
+        rows => format!(
+            "\\begin{{aligned}}\n{}\n\\end{{aligned}}",
+            rows.join(" \\\\\n")
+        ),
+    };
+    let width = eq.rows.iter().map(|r| r.width).max().unwrap_or(0);
+    Equation {
+        rows: vec![EquationRow {
+            tex: format!("\\boxed{{{tex}}}"),
+            width: width + 600,
+            ..Default::default()
+        }],
+        per_row: false,
+        ..eq.clone()
+    }
+}
+
+/// `… is #box(width: 100%)[#h(1fr) $display(E = m c^2)$ #h(1fr) (1)] and …`:
+/// a formula set large in the line, with a number, stands on its own.
+fn split_lines(blocks: &mut Vec<Block>) {
+    let mut at = 0;
+    while at < blocks.len() {
+        let found = match &blocks[at] {
+            Block::Par(body) if body.len() > 2 => body.windows(2).position(|pair| {
+                matches!(pair, [Inline::Math(tex), Inline::Text(text)]
+                    if tex.starts_with("\\displaystyle") && leading_number(text).is_some())
+            }),
+            _ => None,
+        };
+        at += 1;
+        let (Some(i), Some(Block::Par(body))) = (found, blocks.get_mut(at - 1)) else {
+            continue;
+        };
+        let mut tail = body.split_off(i);
+        let mut rest = tail.split_off(2);
+        let (Some(Inline::Text(text)), Some(Inline::Math(tex))) = (tail.pop(), tail.pop()) else {
+            continue;
+        };
+        let (number, after) = leading_number(&text).unwrap_or_default();
+        let mut eq = formula(&tex);
+        give(&mut eq, number);
+        if !after.trim().is_empty() {
+            rest.insert(0, Inline::Text(after.trim_start().to_string()));
+        }
+        let gone = !body.iter().any(|i| match i {
+            Inline::Text(t) => !t.trim().is_empty(),
+            _ => true,
+        });
+        if gone {
+            at -= 1;
+            blocks.remove(at);
+        }
+        blocks.insert(at, Block::Equation(eq));
+        if !rest.is_empty() {
+            blocks.insert(at + 1, Block::Par(rest));
+        }
+        at += 1;
+    }
+}
+
+/// `(1) and` → `1` and ` and`.
+fn leading_number(text: &str) -> Option<(&str, &str)> {
+    let (bare, rest) = text.trim_start().strip_prefix('(')?.split_once(')')?;
+    (kind(bare)? == Kind::Count).then_some((bare, rest))
+}
+
+/// `#h(1fr) $E = m c^2$ #h(1fr) (1)`.
+fn formula_line(body: &[Inline]) -> Option<Equation> {
+    let mut parts = body.iter().filter(|i| match i {
+        Inline::Text(t) => !t.trim().is_empty(),
+        Inline::NoBreakSpace | Inline::Break => false,
+        _ => true,
+    });
+    let Inline::Math(tex) = parts.next()? else {
+        return None;
+    };
+    let rest: Vec<Inline> = parts.cloned().collect();
+    let text = text_of(&rest);
+    let bare = in_brackets(&text)?;
+    if kind(bare)? != Kind::Count {
+        return None;
+    }
+    let mut eq = formula(tex);
+    give(&mut eq, bare);
+    Some(eq)
+}
+
+fn formula(tex: &str) -> Equation {
+    let tex = tex.trim();
+    let tex = tex.strip_prefix("\\displaystyle").unwrap_or(tex).trim();
+    Equation {
+        rows: vec![EquationRow {
+            tex: tex.replace("\\allowbreak ", ""),
+            numbered: true,
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+}
+
+/// A table without lines whose rows are formulas with a number, or a row of
+/// formulas.
+pub fn rows_of(table: &ir::Table) -> Option<Equation> {
+    let lined = table.rules.iter().any(|r| *r != ir::RowRule::None);
+    if lined || table.vrules.contains(&true) || table.rows.is_empty() {
+        return None;
+    }
+    let mut whole = Equation {
+        numbered: true,
+        ..Default::default()
+    };
+    let mut numbers = Vec::new();
+    let mut displays = true;
+    for row in &table.rows {
+        let mut tex = Vec::new();
+        let mut number = None;
+        for cell in row.cells.iter().filter(|c| !c.body.is_empty()) {
+            let [block] = cell.body.as_slice() else {
+                return None;
+            };
+            if let Some(found) = lone_number(block) {
+                if number.replace(found).is_some() {
+                    return None;
+                }
+                continue;
+            }
+            let block = match block {
+                Block::Align(_, inner) => inner.first()?,
+                other => other,
+            };
+            match block {
+                Block::Equation(eq) if !eq.numbered && eq.rows.len() == 1 => {
+                    tex.push(eq.rows.first()?.tex.clone());
+                }
+                Block::Par(body) => match body.as_slice() {
+                    [Inline::Math(one)] => {
+                        displays = false;
+                        tex.push(formula(one).rows.first()?.tex.clone());
+                    }
+                    _ => return None,
+                },
+                _ => return None,
+            }
+        }
+        if tex.is_empty() || tex.len() > 3 {
+            return None;
+        }
+        whole.rows.push(EquationRow {
+            tex: match tex.as_slice() {
+                [left, sign, right] => format!("{left} &{sign} {right}"),
+                all => all.join(" &"),
+            },
+            numbered: number.is_some(),
+            number: number.as_deref().map(tagged),
+            ..Default::default()
+        });
+        numbers.extend(number);
+    }
+    if let [one] = whole.rows.as_mut_slice() {
+        if numbers.is_empty() {
+            let several = displays && one.tex.contains(" &") && !one.tex.contains("\\begin");
+            if !several {
+                return None;
+            }
+            whole.numbered = false;
+            one.tex = one.tex.replace(" &", " \\qquad ");
+        }
+        one.tex = one.tex.replace(" &", " ");
+        whole.number = one.number.take();
+    } else if numbers.is_empty() {
+        return None;
+    } else {
+        whole.per_row = true;
+    }
+    Some(whole)
+}
+
+/// An equation in a figure of its own kind, only there to be counted.
+fn counted(
+    word: &str,
+    label: &mut Option<String>,
+    numbered: bool,
+    body: &[Block],
+    moved: &mut HashSet<String>,
+) -> Option<Block> {
+    let word = word.to_lowercase();
+    let called = ["eq", "gl", "éq", "ec", "formel", "formula"]
+        .iter()
+        .any(|w| word.starts_with(w));
+    if !called {
+        return None;
+    }
+    let one = match body {
+        [Block::Align(_, inner)] => inner,
+        body => body,
+    };
+    let [Block::Equation(eq)] = one else {
+        return None;
+    };
+    let mut eq = eq.clone();
+    eq.numbered |= numbered;
+    if let Some(label) = label.take() {
+        moved.insert(label.clone());
+        eq.label.get_or_insert(label);
+    }
+    Some(Block::Equation(eq))
+}
+
+/// Walks through the numbers as LaTeX will count them.
+#[derive(Default)]
+struct Count {
+    /// `2.3` rather than `7`.
+    dotted: bool,
+    section: usize,
+    letter: Option<char>,
+    last: usize,
+    /// Typed numbers and the labels of their equations.
+    typed: HashMap<String, String>,
+    /// Labels made here.
+    made: Vec<String>,
+    taken: HashSet<String>,
+}
+
+impl Count {
+    fn new(body: &mut [Block]) -> Self {
+        let mut count = Self::default();
+        let (mut dotted, mut all) = (0, 0);
+        each_equation(body, &mut |eq| {
+            count.taken.extend(eq.label.clone());
+            count
+                .taken
+                .extend(eq.rows.iter().filter_map(|r| r.label.clone()));
+            for number in numbers(eq) {
+                all += 1;
+                dotted += usize::from(bare_number(number).contains('.'));
+            }
+        });
+        count.dotted = 2 * dotted > all;
+        count
+    }
+
+    fn blocks(&mut self, blocks: &mut [Block]) {
+        for block in blocks {
+            match block {
+                Block::Heading {
+                    level: 1,
+                    numbered: true,
+                    ..
+                } => {
+                    self.section += 1;
+                    self.letter = self.letter.map(|c| char::from((c as u8).saturating_add(1)));
+                    if self.dotted || self.letter.is_some() {
+                        self.last = 0;
+                    }
+                }
+                Block::AppendixStart => {
+                    self.section = 0;
+                    self.letter = Some('@');
+                }
+                Block::Equation(eq) => self.equation(eq),
+                other => {
+                    for body in inner(other) {
+                        self.blocks(body);
+                    }
+                }
+            }
+        }
+    }
+
+    fn equation(&mut self, eq: &mut Equation) {
+        if !eq.numbered {
+            return;
+        }
+        if eq.per_row {
+            for row in eq.rows.iter_mut().filter(|r| r.numbered) {
+                self.number(&mut row.number, &mut row.label);
+            }
+        } else {
+            self.number(&mut eq.number, &mut eq.label);
+        }
+    }
+
+    fn number(&mut self, number: &mut Option<String>, label: &mut Option<String>) {
+        let Some(tag) = tag_of(number.as_deref()).map(str::to_string) else {
+            let bare = number.as_deref().map(bare_number).unwrap_or_default();
+            let digits = bare.trim_end_matches(|c: char| c.is_ascii_lowercase());
+            let digits = digits.rsplit(['.', '-']).next().unwrap_or_default();
+            match digits.trim_start_matches(char::is_alphabetic).parse() {
+                Ok(n) => self.last = n,
+                Err(_) if number.is_none() => self.last += 1,
+                Err(_) => {}
+            }
+            return;
+        };
+        let next = self.last + 1;
+        let same = match self.letter {
+            Some(letter) => tag == format!("{letter}.{next}") || tag == format!("{letter}{next}"),
+            None if self.dotted => tag == format!("{}.{next}", self.section),
+            None => tag == next.to_string(),
+        };
+        if same {
+            // LaTeX comes to the same number.
+            self.last = next;
+            *number = Some(format!("({tag})"));
+        }
+        let name = match kind(&tag) {
+            Some(Kind::Count) => format!("eq:{}", tag.replace(['\'', '′', '*'], "-prime")),
+            _ if tag.chars().all(|c| c.is_ascii_alphanumeric()) => format!("eq:{tag}"),
+            _ => format!("eq:mark{}", self.made.len() + 1),
+        };
+        if label.is_none() && !self.taken.contains(&name) {
+            self.taken.insert(name.clone());
+            self.made.push(name.clone());
+            *label = Some(name);
+        }
+        if let Some(label) = label {
+            // Used twice, a number says nothing about which one is meant.
+            let twice = self.typed.insert(tag.clone(), label.clone()).is_some();
+            if twice {
+                self.typed.insert(tag, String::new());
+            }
+        }
+    }
+}
+
+fn numbers(eq: &Equation) -> Vec<&str> {
+    let rows = eq.rows.iter().filter(|r| eq.per_row && r.numbered);
+    let rows = rows.filter_map(|r| r.number.as_deref());
+    let whole = eq.number.as_deref().filter(|_| !eq.per_row);
+    rows.chain(whole).collect()
+}
+
+fn bare_number(number: &str) -> &str {
+    tag_of(Some(number)).unwrap_or(number.trim_matches(|c| "()[]".contains(c)))
+}
+
+fn each_equation(blocks: &mut [Block], f: &mut dyn FnMut(&mut Equation)) {
+    for block in blocks {
+        if let Block::Equation(eq) = block {
+            f(eq);
+        }
+        for body in inner(block) {
+            each_equation(body, f);
+        }
+    }
+}
+
+fn each_text(blocks: &mut [Block], f: &mut dyn FnMut(&mut Inlines)) {
+    for block in blocks {
+        match block {
+            Block::Par(body) | Block::Heading { body, .. } => inside(body, f),
+            Block::Figure(figure) => {
+                if let Some(caption) = &mut figure.caption {
+                    inside(caption, f);
+                }
+            }
+            Block::Theorem(theorem) => {
+                if let Some(name) = &mut theorem.name {
+                    inside(name, f);
+                }
+            }
+            _ => {}
+        }
+        for body in inner(block) {
+            each_text(body, f);
+        }
+    }
+}
+
+fn inside(body: &mut Inlines, f: &mut dyn FnMut(&mut Inlines)) {
+    for inline in body.iter_mut() {
+        match inline {
+            Inline::Strong(b) | Inline::Emph(b) | Inline::Colored(_, b) | Inline::Quoted(b) => {
+                inside(b, f);
+            }
+            Inline::Footnote { body, .. } => each_text(body, f),
+            _ => {}
+        }
+    }
+    f(body);
+}
+
+struct Mentions {
+    labels: HashMap<String, String>,
+    used: HashSet<String>,
+    /// Labels that were on figures and are on equations now.
+    moved: HashSet<String>,
+}
+
+/// Words that a number in brackets after them belongs to.
+const NOUNS: &[&str] = &[
+    "eq",
+    "eqs",
+    "eqn",
+    "eqns",
+    "equation",
+    "equations",
+    "formula",
+    "formulas",
+    "formulae",
+    "relation",
+    "relations",
+    "system",
+    "inequality",
+    "inequalities",
+    "identity",
+    "identities",
+    "condition",
+    "conditions",
+    "constraint",
+    "constraints",
+    "expression",
+    "expressions",
+    "gleichung",
+    "gleichungen",
+    "gl",
+    "gln",
+    "glg",
+    "formel",
+    "formeln",
+    "éq",
+    "équation",
+    "équations",
+    "relación",
+    "ecuación",
+    "ecuaciones",
+    "ec",
+    "equazione",
+    "equazioni",
+    "equação",
+    "equações",
+];
+
+/// Words that lead to one in the middle of a sentence.
+const CUES: &[&str] = &[
+    "as",
+    "by",
+    "from",
+    "in",
+    "into",
+    "of",
+    "to",
+    "with",
+    "see",
+    "using",
+    "via",
+    "use",
+    "than",
+    "both",
+    "combining",
+    "satisfies",
+    "satisfy",
+    "solves",
+    "solve",
+    "solving",
+    "that",
+    "where",
+    "under",
+    "since",
+    "for",
+    "when",
+    "gives",
+    "implies",
+    "aus",
+    "nach",
+    "mit",
+    "wegen",
+    "siehe",
+    "und",
+    "von",
+    "par",
+    "de",
+    "dans",
+    "d'après",
+    "voir",
+    "por",
+    "en",
+    "da",
+    "di",
+    "con",
+    "adding",
+    "inserting",
+    "applying",
+    "minimizing",
+    "maximizing",
+    "subtracting",
+    "multiplying",
+    "differentiating",
+    "integrating",
+    "substituting",
+    "comparing",
+    "on",
+];
+
+impl Mentions {
+    fn text(&mut self, body: &mut Inlines) {
+        let mut before = String::new();
+        // The last thing was a reference, or a word that joins the next to it.
+        let mut listed = false;
+        let mut out = Vec::with_capacity(body.len());
+        for inline in std::mem::take(body) {
+            match inline {
+                Inline::Text(text) => self.split(&text, &mut before, &mut listed, &mut out),
+                Inline::Ref(mut r) => {
+                    if self.moved.contains(&r.label) {
+                        r.target = RefTarget::Equation;
+                    }
+                    before.push('\u{fffc}');
+                    listed = r.target == RefTarget::Equation;
+                    out.push(Inline::Ref(r));
+                }
+                // By `$(star)$`.
+                Inline::Math(tex) => {
+                    let label = in_brackets(&tex).filter(|b| kind(b) == Some(Kind::Sign));
+                    match label.and_then(|b| self.label(b)) {
+                        Some(label) => out.push(reference(label)),
+                        None => out.push(Inline::Math(tex)),
+                    }
+                    before.push('\u{fffc}');
+                    listed = false;
+                }
+                other => {
+                    before.push(match other {
+                        Inline::NoBreakSpace | Inline::Break => ' ',
+                        _ => '\u{fffc}',
+                    });
+                    listed = false;
+                    out.push(other);
+                }
+            }
+        }
+        *body = out;
+    }
+
+    fn label(&mut self, number: &str) -> Option<String> {
+        let label = self.labels.get(number).filter(|l| !l.is_empty())?;
+        self.used.insert(label.clone());
+        Some(label.clone())
+    }
+
+    fn split(&mut self, text: &str, before: &mut String, listed: &mut bool, out: &mut Inlines) {
+        let mut rest = text;
+        let mut done = String::new();
+        while let Some(open) = rest.find('(') {
+            let (head, tail) = rest.split_at(open);
+            before.push_str(head);
+            done.push_str(head);
+            let found = tail[1..]
+                .split_once(')')
+                .map(|(bare, _)| bare)
+                .filter(|bare| kind(bare).is_some());
+            let joined = *listed && is_joint(head);
+            let label = found
+                .filter(|_| joined || is_cue(before))
+                .and_then(|bare| self.label(bare));
+            let Some((bare, label)) = found.zip(label) else {
+                *listed = false;
+                before.push('(');
+                done.push('(');
+                rest = &tail[1..];
+                continue;
+            };
+            *listed = true;
+            // `Eq. (1)` stays on one line.
+            let noun = last_word(before).is_some_and(|w| NOUNS.contains(&w.as_str()));
+            if noun && done.ends_with(' ') {
+                done.pop();
+                push(out, &mut done);
+                out.push(Inline::NoBreakSpace);
+            }
+            push(out, &mut done);
+            out.push(reference(label));
+            before.push('\u{fffc}');
+            rest = &tail[bare.len() + 2..];
+        }
+        if !rest.is_empty() {
+            *listed = *listed && is_joint(rest);
+        }
+        before.push_str(rest);
+        done.push_str(rest);
+        push(out, &mut done);
+    }
+}
+
+fn push(out: &mut Inlines, text: &mut String) {
+    if !text.is_empty() {
+        out.push(Inline::Text(std::mem::take(text)));
+    }
+}
+
+fn reference(label: String) -> Inline {
+    Inline::Ref(ir::Ref {
+        label,
+        target: RefTarget::Equation,
+        supplement: Vec::new(),
+        custom: true,
+        page: false,
+        part: false,
+    })
+}
+
+/// What stands between the members of `(1), (2) and (3)`.
+fn is_joint(text: &str) -> bool {
+    let joint = text.trim().trim_start_matches(',').trim();
+    matches!(
+        joint,
+        "" | "and"
+            | "or"
+            | "to"
+            | "und"
+            | "bis"
+            | "et"
+            | "y"
+            | "e"
+            | "–"
+            | "-"
+            | "—"
+            | "&"
+            | "with"
+    )
+}
+
+fn last_word(before: &str) -> Option<String> {
+    let word = before
+        .trim_end()
+        .rsplit([' ', '\u{a0}', '(', '\n'])
+        .next()?;
+    let word = word.trim_end_matches('.').to_lowercase();
+    (!word.is_empty()).then_some(word)
+}
+
+fn is_cue(before: &str) -> bool {
+    if !before.ends_with([' ', '\u{a0}', '~']) {
+        return false;
+    }
+    last_word(before)
+        .is_some_and(|word| NOUNS.contains(&word.as_str()) || CUES.contains(&word.as_str()))
+}

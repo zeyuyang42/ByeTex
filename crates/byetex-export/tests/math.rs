@@ -727,3 +727,250 @@ fn lightning_in_any_order() {
     let latex = tex("lightning", "$x arrow.zigzag y$ and $gender.female$");
     assert!(latex.contains("{\\lightning}{\\mathord}{stmry}"), "{latex}");
 }
+
+const START: &str = "= Introduction\n\nThis sentence begins the text of the paper.\n\n";
+
+#[test]
+fn numbers_typed_into_formulas_are_real() {
+    let out = body(
+        "typed",
+        &format!(
+            "{START}The law
+$ E = m c^2 #h(3cm) (1) $
+then
+$ F = m a. quad quad (2) $
+then
+$ p = m v, quad \"(3)\" $
+then
+$ L = r times p #h(1fr) (4) $
+Not a number: $ a_n = 2^n, quad (n >= 1) $ and $ f(1) + g (2) $
+From (1) and (2) we get (3). See Eq. (4) or equations (1)--(3). It has (2) parts."
+        ),
+    );
+    assert!(
+        out.contains("\\begin{equation}\\label{eq:1}\nE = m c^2\n\\end{equation}"),
+        "{out}"
+    );
+    assert!(
+        out.contains("\\begin{equation}\\label{eq:2}\nF = ma.\n\\end{equation}"),
+        "{out}"
+    );
+    assert!(out.contains("p = mv,\n\\end{equation}"), "{out}");
+    assert!(out.contains("L = r \\times p\n\\end{equation}"), "{out}");
+    assert!(out.contains("a_n = 2^n, \\quad (n \\geq 1)"), "{out}");
+    assert!(out.contains("f(1) + g(2)"), "{out}");
+    assert!(
+        out.contains("From \\eqref{eq:1} and \\eqref{eq:2} we get (3)"),
+        "{out}"
+    );
+    assert!(out.contains("Eq.~\\eqref{eq:4}"), "{out}");
+    assert!(
+        out.contains("equations~\\eqref{eq:1}--\\eqref{eq:3}"),
+        "{out}"
+    );
+    assert!(out.contains("has (2) parts"), "{out}");
+}
+
+#[test]
+fn numbers_typed_next_to_rows_are_real() {
+    let out = body(
+        "typed-rows",
+        &format!(
+            "{START}The system
+$ x + y &= 1 && quad (1) \\
+  x - y &= 3 && quad (2) $
+and
+$ a &= b + c, \\
+  d &= e. #h(4em) & (3) $
+Adding (1) and (2) gives $x = 2$."
+        ),
+    );
+    assert!(
+        out.contains(
+            "\\begin{align}\nx + y &= 1 \\label{eq:1} \\\\\nx - y &= 3 \\label{eq:2}\n\\end{align}"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("a &= b + c, \\notag \\\\\nd &= e.\n\\end{align}"),
+        "{out}"
+    );
+}
+
+#[test]
+fn numbers_beside_formulas_are_real() {
+    let out = body(
+        "beside",
+        &format!(
+            "#let eqn(body, n) = grid(columns: (1fr, auto), align: (center, right + horizon), body, [(#n)])
+#let c = counter(\"eq\")
+#let neq(body) = {{ c.step(); block(width: 100%, {{ align(center, body); place(right + horizon, context c.display(\"(1)\")) }}) }}
+{START}The law is
+#eqn($ E = m c^2 $, 1)
+and
+#eqn($ F = m a $, 2)
+as (2) shows. Another way is
+#grid(columns: (1fr, auto, 1fr), align: horizon, [], $ p = m v $, align(right)[(3)])
+and with a table
+#table(columns: (1fr, 1cm), stroke: none, $ L = r times p $, [(4)])
+and on the line
+
+#h(1fr) $display(T = m v^2)$ #h(1fr) (5)
+
+and with a function #neq($ q = 1 $) which ends it."
+        ),
+    );
+    for (tex, label) in [
+        ("E = m c^2", ""),
+        ("F = ma", "\\label{eq:2}"),
+        ("p = mv", ""),
+        ("L = r \\times p", ""),
+        ("T = m v^2", ""),
+    ] {
+        let wanted = format!("\\begin{{equation}}{label}\n{tex}\n\\end{{equation}}");
+        assert!(out.contains(&wanted), "{wanted}\n{out}");
+    }
+    // Counts from one again.
+    assert!(out.contains("\\begin{equation}\\tag{1}\nq = 1"), "{out}");
+    assert!(out.contains("as \\eqref{eq:2} shows"), "{out}");
+}
+
+#[test]
+fn marks_as_numbers() {
+    let out = body(
+        "typed-marks",
+        &format!(
+            "#let num(x, n) = math.equation(block: true, numbering: _ => n, x)
+#set math.equation(numbering: \"(1)\")
+{START}#num($p = m v$, \"(1')\")
+#num($p = m w$, $(star)$)
+#num($p = m u$, \"(3a)\")
+$ q = 1 $
+#math.equation(block: true, numbering: none, $E = m c^2 quad quad (star)$)
+By $(star)$ it holds."
+        ),
+    );
+    assert!(out.contains("\\tag{$1'$}\np = mv"), "{out}");
+    assert!(out.contains("\\tag{$\\star$}\np = mw"), "{out}");
+    assert!(out.contains("\\tag{3a}\np = mu"), "{out}");
+    assert!(out.contains("\\begin{equation}\nq = 1"), "{out}");
+    assert!(out.contains("\\tag{$\\star$}\\label{eq:mark"), "{out}");
+    assert!(out.contains("By \\eqref{eq:mark"), "{out}");
+}
+
+#[test]
+fn supplements_number_with_a_letter() {
+    let out = body(
+        "supplement",
+        &format!(
+            "#set math.equation(numbering: \"(1)\")
+{START}$ a = b $
+= Supplement
+#counter(math.equation).update(0)
+#set math.equation(numbering: \"(S1)\")
+$ c = d $
+$ e = f $
+#counter(math.equation).update(1)
+#set math.equation(numbering: \"(1)\")
+$ g = h $"
+        ),
+    );
+    let at = |s: &str| out.find(s).unwrap_or_else(|| panic!("{s}\n{out}"));
+    let start = at("\\setcounter{equation}{0}\n\\renewcommand{\\theequation}{S\\arabic{equation}}");
+    let end = at("\\setcounter{equation}{1}\n\\renewcommand{\\theequation}{\\arabic{equation}}");
+    assert!(at("a = b") < start && start < at("c = d"), "{out}");
+    assert!(at("e = f") < end && end < at("g = h"), "{out}");
+    assert_eq!(out.matches("\\renewcommand").count(), 2, "{out}");
+}
+
+#[test]
+fn sections_in_typed_numbers() {
+    let out = body(
+        "typed-sections",
+        "#set heading(numbering: \"1.\")
+= Introduction
+This sentence begins the text of the paper.
+$ a = b #h(1fr) (1.1) $
+$ a = c #h(1fr) (1.2) $
+= Next
+$ c = d #h(1fr) (2.1) $
+By (1.2) and (2.1).",
+    );
+    assert!(!out.contains("\\tag"), "{out}");
+    assert!(
+        out.contains("By \\eqref{eq:1.2} and \\eqref{eq:2.1}"),
+        "{out}"
+    );
+}
+
+#[test]
+fn looks_that_maths_fonts_lack() {
+    check(
+        "emph",
+        &[
+            ("u_#[_eff_]", "u_{\\mathrm{eff}}"),
+            ("u_#emph[eff]", "u_{\\mathrm{eff}}"),
+            ("bold(sans(\"GL\"))", "\\boldsymbol{\\mathsf{GL}}"),
+            ("sans(\"GL\")", "\\mathsf{GL}"),
+            (
+                "u_#text(font: \"Libertinus Serif\", style: \"italic\")[eff]",
+                "u_{\\mathit{eff}}",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn references_in_formulas_say_what_the_page_says() {
+    let out = body(
+        "ref-inside",
+        &format!(
+            "#set math.equation(numbering: \"(1)\")
+#show ref: it => {{
+  let el = it.element
+  if el != none and el.func() == math.equation {{
+    link(el.location())[(#counter(math.equation).at(el.location()).first())]
+  }} else {{ it }}
+}}
+{START}$ a = b $ <one>
+$ c = d \"by\" #ref(<one>) $"
+        ),
+    );
+    assert!(out.contains("\\text{ by } \\text{\\eqref{one}}"), "{out}");
+    assert!(!out.contains("Equation"), "{out}");
+}
+
+#[test]
+fn frames_around_displays() {
+    let out = body(
+        "frames",
+        &format!(
+            "#set math.equation(numbering: \"(1)\")
+{START}#rect[$ a = b $]
+#block(stroke: 0.5pt, inset: 5pt)[$ c = d $]
+#align(center, box(stroke: 1pt, inset: 6pt, $ e &= f \\ &= g $))
+#figure(kind: \"eq\", supplement: [Equation], numbering: \"(1)\", $ h = i $) <e>
+See @e."
+        ),
+    );
+    assert!(out.contains("\\begin{equation}\n\\boxed{a = b}\n"), "{out}");
+    assert!(out.contains("\\begin{equation}\n\\boxed{c = d}\n"), "{out}");
+    assert!(
+        out.contains("\\boxed{\\begin{aligned}\ne &= f \\\\\n&= g"),
+        "{out}"
+    );
+    assert!(
+        out.contains("\\begin{equation}\\label{e}\nh = i\n\\end{equation}\nSee \\eqref{e}"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_mark_among_reasons_is_no_number() {
+    let out = body(
+        "reasons",
+        &format!("{START}$ a &= b && \"by induction\" \\ &= c && (1) $\nand $ a &= b + c && (1) \\ &= d. $"),
+    );
+    assert!(out.contains("&= c & & (1)"), "{out}");
+    assert!(out.contains("a &= b + c \\\\\n&= d. \\notag"), "{out}");
+}

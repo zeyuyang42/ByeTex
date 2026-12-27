@@ -233,7 +233,11 @@ fn words(
     let letters = !plain.is_empty() && plain.chars().all(|c| c.is_ascii_alphabetic());
     if letters && look.sans && !look.mono {
         let space = |on: bool| if on { "\\ " } else { "" };
-        return format!("{}\\mathsf{{{tex}}}{}", space(before), space(after));
+        let name = match look.bold {
+            true => format!("\\boldsymbol{{\\mathsf{{{tex}}}}}"),
+            false => format!("\\mathsf{{{tex}}}"),
+        };
+        return format!("{}{name}{}", space(before), space(after));
     }
     format!("{command}{{{}{tex}{}}}", space(before), space(after))
 }

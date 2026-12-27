@@ -396,17 +396,14 @@ pub fn block(
             Some(BlockBody::Content(body))
                 if body.is::<QuoteElem>() || body.is::<RawElem>() || body.is::<EquationElem>() =>
             {
+                let from = out.len();
                 block(ctx, body, styles, locator, out)?;
+                if let (true, [Block::Equation(eq)]) = (has_frame(elem, styles), &mut out[from..]) {
+                    *eq = super::math::typed::framed(eq);
+                }
             }
             Some(BlockBody::Content(body)) => {
-                let framed = is_framed(
-                    elem.fill.get_ref(styles).as_ref(),
-                    elem.stroke
-                        .get_cloned(styles)
-                        .iter()
-                        .filter(|s| matches!(s, Some(Some(_))))
-                        .count(),
-                );
+                let framed = has_frame(elem, styles);
                 let spare = elem.inset.get_cloned(styles).left;
                 let boxed = elem.inset.get_cloned(styles).unwrap_or_default() != Default::default()
                     || !elem.width.get(styles).is_auto();
@@ -664,6 +661,12 @@ fn container(ctx: &Ctx, inner: Vec<Block>, framed: bool, out: &mut Vec<Block>) {
         }
         Err(inner) => out.extend(inner),
     }
+}
+
+fn has_frame(elem: &BlockElem, styles: StyleChain) -> bool {
+    let sides = elem.stroke.get_cloned(styles);
+    let sides = sides.iter().filter(|s| matches!(s, Some(Some(_))));
+    is_framed(elem.fill.get_ref(styles).as_ref(), sides.count())
 }
 
 /// Lines above and below, or a bar at the side, do not make a box.

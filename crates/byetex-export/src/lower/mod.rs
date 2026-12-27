@@ -215,7 +215,8 @@ pub fn document(
         styles,
     )?;
     let parts = block::split_document(&mut ctx, &pairs, &mut locator)?;
-    let (front, body) = front::resolve(&mut ctx, captured, &info, parts, &mut locator, styles)?;
+    let (front, mut body) = front::resolve(&mut ctx, captured, &info, parts, &mut locator, styles)?;
+    math::typed::settle(&mut body);
 
     let lang = info.locale.unwrap_or_default().rfc_3066().to_string();
     let (cjk, glyphs) = graphic::glyphs(&mut ctx, &front, &body, &lang, &mut locator, styles)?;

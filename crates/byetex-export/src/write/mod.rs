@@ -59,6 +59,7 @@ pub struct Writer<'a> {
     /// Footnotes waiting for the end of the float or table they stand in.
     held_notes: Vec<String>,
     equation_numbers: math::Numbering,
+    series: math::Series,
     /// The text around is in italics, as in most theorems.
     italic: bool,
     /// The text around is upright and of normal weight, and the class has the
@@ -272,6 +273,7 @@ impl<'a> Writer<'a> {
             panel: None,
             held_notes: Vec::new(),
             equation_numbers: Default::default(),
+            series: Default::default(),
             italic: false,
             roman: false,
             refers_to_sections: false,

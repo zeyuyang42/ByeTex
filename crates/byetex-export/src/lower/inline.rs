@@ -129,7 +129,7 @@ pub fn inlines(ctx: &mut Ctx, pairs: &[Pair], locator: &mut SplitLocator) -> Sou
 
 /// Lowers an element that we read from its tag. `inside` is what a show rule
 /// may have made of it.
-fn semantic(
+pub fn semantic(
     ctx: &mut Ctx,
     elem: &Content,
     inside: &[Pair],
@@ -325,6 +325,11 @@ pub fn element(
                     let mut inner =
                         ctx.inlines(filled.as_ref().unwrap_or(body), locator, styles)?;
                     ctx.share = share;
+                    if let (true, [Inline::Held(blocks)]) = (framed, inner.as_mut_slice()) {
+                        if let [crate::ir::Block::Equation(eq)] = blocks.as_mut_slice() {
+                            *eq = super::math::typed::framed(eq);
+                        }
+                    }
                     super::graphic::shrink_inline(&mut inner, part);
                     Ok(inner)
                 },
