@@ -6,7 +6,7 @@ use typst::introspection::{MetadataElem, SplitLocator, TagElem};
 use typst::layout::{
     AlignElem, BlockBody, BlockElem, BoxElem, ColbreakElem, ColumnsElem, FixAlignment,
     FixedAlignment, GridElem, HElem, HideElem, MoveElem, PadElem, PagebreakElem, PlaceElem,
-    StackChild, StackElem, VElem,
+    PlacementScope, StackChild, StackElem, VElem,
 };
 use typst::layout::{RepeatElem, RotateElem, ScaleElem, SkewElem};
 use typst::math::EquationElem;
@@ -397,7 +397,11 @@ pub fn block(
         if !elem.float.get(styles) {
             ctx.seen.places += 1;
         }
-        out.extend(ctx.blocks(&elem.body, locator, styles)?);
+        let mut body = ctx.blocks(&elem.body, locator, styles)?;
+        if elem.scope.get(styles) == PlacementScope::Parent {
+            body.iter_mut().for_each(widen);
+        }
+        out.extend(body);
     } else if let Some(elem) = child.to_packed::<ScaleElem>() {
         out.extend(ctx.blocks(&elem.body, locator, styles)?);
     } else if let Some(elem) = child.to_packed::<RotateElem>() {
@@ -616,6 +620,15 @@ fn turned(
     }
     out.extend(inner);
     Ok(())
+}
+
+/// Figures across the page, like the content they stand in.
+fn widen(block: &mut Block) {
+    match block {
+        Block::Figure(figure) => figure.wide = true,
+        Block::Align(_, inner) => inner.iter_mut().for_each(widen),
+        _ => {}
+    }
 }
 
 /// Whether the author's show rule for lines puts numbers in front of them.
