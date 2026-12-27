@@ -536,8 +536,14 @@ fn parts_before(out: &mut Vec<Block>) -> Vec<ir::Panel> {
             && f.panels.is_empty()
             && matches!(f.kind, ir::FigureKind::Other(_)))
     };
-    let start = out.iter().rposition(|b| !is_part(b)).map_or(0, |i| i + 1);
-    out.drain(start..)
+    let start = out
+        .iter()
+        .rposition(|b| !is_part(b) && !is_blank(b))
+        .map_or(0, |i| i + 1);
+    let (parts, rest): (Vec<_>, Vec<_>) = out.drain(start..).partition(is_part);
+    out.extend(rest);
+    parts
+        .into_iter()
         .filter_map(|b| match b {
             Block::Figure(f) => Some(panel(f, 1.0)),
             _ => None,
