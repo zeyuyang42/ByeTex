@@ -1533,6 +1533,8 @@ pub fn sentences(text: &str) -> Vec<&str> {
         let word = word.clone().next().unwrap_or_default();
         let letters = word.chars().filter(|c| c.is_alphabetic()).count();
         let initials = letters > 0
+            // `Bee K.K.. Email: …`
+            && !word.ends_with('.')
             && letters <= 3
             && (letters == 1 || word.contains('.'))
             && word

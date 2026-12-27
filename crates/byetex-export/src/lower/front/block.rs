@@ -244,6 +244,11 @@ impl Hints {
         }
         // `Ann Bee, PhD, Cid Dee`
         let parts: Vec<&str> = text.split([',', ';']).map(str::trim).collect();
+        // `Ann Bee, Cid Dee, Eve Fox`
+        let full = |p: &&str| words::is_name(p) && p.contains(' ') && !words::is_place(p);
+        if parts.len() > 2 && parts.iter().all(full) {
+            cost += 1.5;
+        }
         if parts.last().is_some_and(|p| p.starts_with("and ")) {
             cost += 1.5;
         }

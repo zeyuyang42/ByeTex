@@ -381,7 +381,13 @@ fn number_marks(items: &mut [Item]) {
     let twice = |m: &char| before.iter().filter(|(b, _)| b == m).count() > 1;
     // `Ann Bee†, Cid Dee†` and `† Red Kite`
     let common = before.len() == 1 && behind.len() > 1 && behind.iter().all(|m| marks.contains(m));
-    if marks.len() < 2 && !common || marks.iter().any(twice) {
+    // `Ann Bee†` and `† Fraud Desk, Oslo, Norway`
+    let only = before.len() == 1
+        && behind.len() == 1
+        && before.iter().all(|(_, said)| {
+            words::is_place(said) || words::is_firm(said) || tags::ends_in_country(said)
+        });
+    if marks.len() < 2 && !(common || only && marks == behind) || marks.iter().any(twice) {
         return;
     }
     let number = |c: char| marks.iter().position(|m| *m == c).map(|at| at + 1);

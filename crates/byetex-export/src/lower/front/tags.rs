@@ -1327,6 +1327,8 @@ fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 
         (_, Title) => match rank(before) {
             0 => 0.0,
             3 if before == Date => -1.0,
+            // A name like the one above it is no title.
+            3 if before == Names && same_look && la.count <= 5 && lb.names > 0.9 => -12.0,
             3 if before == Names && above => -1.0,
             3 => -5.0,
             _ if before == Codes => -0.5,
