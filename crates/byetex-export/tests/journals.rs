@@ -537,6 +537,7 @@ fn a_licence_of_the_template_reaches_acm() {
     let paper = "#import \"t.typ\": paper\n#show: paper.with(title: \"A title\", conference: [EMPIR '25, Workshop on Programs, Brattholm])\n= One\nText.";
     let tex = exported("acm-sigconf", &[("p.typ", paper), ("t.typ", template)]);
     assert!(tex.contains("\\setcctype{by-nc}"), "{tex}");
+    assert!(tex.contains("\\def\\@ACM@copyright@check@cc{}"), "{tex}");
     assert!(
         tex.contains("\\acmConference[EMPIR '25]{Workshop on Programs}"),
         "{tex}"
