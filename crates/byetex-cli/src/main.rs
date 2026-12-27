@@ -3,6 +3,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
+#[cfg(feature = "export")]
+mod export;
+
 // `materialize_project` lives in byetex-core now; no local module needed.
 
 #[derive(Parser, Debug)]
@@ -232,6 +235,14 @@ enum Command {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+
+    /// Write a Typst paper as LaTeX in a journal's own class, ready to submit:
+    /// `byetex export paper.typ --journal ieee`. The output folder holds
+    /// `<stem>.tex`, the bibliography and every picture. A `.tex` input is
+    /// converted to Typst first, which moves a paper from one journal to
+    /// another in one step. `--list` prints the journals.
+    #[cfg(feature = "export")]
+    Export(export::Args),
 }
 
 #[derive(Subcommand, Debug)]
@@ -312,6 +323,8 @@ fn main() -> Result<()> {
                 );
             }
         }
+        #[cfg(feature = "export")]
+        Command::Export(args) => export::run(args),
         Command::Skills { action } => run_skills(action),
         Command::Corpus { action } => run_corpus(action),
         Command::AgentBrief {

@@ -1,0 +1,384 @@
+//! The neutral paper model: what the paper *is*, with no trace of Typst or of
+//! any one journal. `lower` fills it, `write` prints it.
+
+/// A whole paper.
+#[derive(Debug, Clone, Default)]
+pub struct Paper {
+    pub front: Front,
+    pub body: Vec<Block>,
+    /// Bibliography files to ship, in order.
+    pub bib: Vec<BibFile>,
+    pub assets: Vec<Asset>,
+    /// BCP 47 language of the document, e.g. `en` or `de`.
+    pub lang: String,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BibFile {
+    /// File name without directory, e.g. `refs.bib`.
+    pub name: String,
+    /// Always BibTeX text; Hayagriva YAML is converted.
+    pub text: String,
+}
+
+/// Title page data, by role.
+#[derive(Debug, Clone, Default)]
+pub struct Front {
+    pub title: Inlines,
+    pub subtitle: Inlines,
+    pub authors: Vec<Author>,
+    pub affiliations: Vec<Affiliation>,
+    pub abstract_: Vec<Block>,
+    pub keywords: Vec<Inlines>,
+    pub date: Inlines,
+    /// Acknowledgements, funding or notes found on the title page.
+    pub thanks: Vec<Inlines>,
+    /// Title-page text whose role we could not tell. Printed, never dropped.
+    pub unplaced: Vec<Inlines>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Author {
+    pub name: String,
+    /// Indices into [`Front::affiliations`].
+    pub affiliations: Vec<usize>,
+    pub email: Option<String>,
+    pub orcid: Option<String>,
+    pub url: Option<String>,
+    pub corresponding: bool,
+    pub equal_contribution: bool,
+    pub note: Option<Inlines>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Affiliation {
+    pub department: Option<String>,
+    /// The organisation; the whole affiliation when parts are unknown.
+    pub institution: String,
+    pub address: Option<String>,
+    pub city: Option<String>,
+    pub region: Option<String>,
+    pub postcode: Option<String>,
+    pub country: Option<String>,
+}
+
+pub type Inlines = Vec<Inline>;
+
+/// Block-level content.
+#[derive(Debug, Clone)]
+pub enum Block {
+    Heading {
+        level: usize,
+        body: Inlines,
+        label: Option<String>,
+        numbered: bool,
+    },
+    /// Everything after this is an appendix.
+    AppendixStart,
+    Par(Inlines),
+    List(List),
+    Terms(Vec<(Inlines, Vec<Block>)>),
+    Quote {
+        body: Vec<Block>,
+        attribution: Option<Inlines>,
+    },
+    Code {
+        text: String,
+        lang: Option<String>,
+    },
+    Equation(Equation),
+    Figure(Figure),
+    /// A table outside any figure.
+    Table(Table),
+    /// A picture outside any figure.
+    Graphic(Graphic),
+    Theorem(Theorem),
+    Algorithm(Algorithm),
+    Align(Align, Vec<Block>),
+    /// A framed or shaded box.
+    Boxed(Vec<Block>),
+    Rule,
+    PageBreak,
+    Bibliography {
+        title: Option<Inlines>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Debug, Clone)]
+pub struct List {
+    pub ordered: bool,
+    /// Numbering pattern as Typst writes it, e.g. `(a)`; ordered lists only.
+    pub pattern: Option<String>,
+    pub start: u64,
+    pub tight: bool,
+    pub items: Vec<ListItem>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ListItem {
+    pub number: Option<u64>,
+    pub label: Option<String>,
+    pub body: Vec<Block>,
+}
+
+/// A display equation. Rows are kept apart so that each can be numbered.
+#[derive(Debug, Clone, Default)]
+pub struct Equation {
+    /// LaTeX maths per row, `&` marking alignment points.
+    pub rows: Vec<EquationRow>,
+    pub numbered: bool,
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EquationRow {
+    pub tex: String,
+    /// Set by packages that number rows one by one.
+    pub label: Option<String>,
+    pub tag: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Figure {
+    pub kind: FigureKind,
+    pub body: Vec<Block>,
+    pub caption: Option<Inlines>,
+    pub label: Option<String>,
+    pub numbered: bool,
+    /// Spans both columns in a two-column class.
+    pub wide: bool,
+    pub placement: Placement,
+    /// Panels, when the body is a grid of sub-figures.
+    pub panels: Vec<Panel>,
+    pub panel_columns: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FigureKind {
+    Image,
+    Table,
+    Code,
+    /// Any other kind, with the word it is called by, e.g. `Scheme`.
+    Other(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Placement {
+    #[default]
+    Here,
+    Top,
+    Bottom,
+    Auto,
+}
+
+#[derive(Debug, Clone)]
+pub struct Panel {
+    pub body: Vec<Block>,
+    pub caption: Option<Inlines>,
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Table {
+    pub columns: Vec<Column>,
+    /// Number of leading rows that form the header.
+    pub header_rows: usize,
+    pub rows: Vec<Row>,
+    /// `rules[i]` is the line above row `i`; the last entry closes the table.
+    pub rules: Vec<RowRule>,
+    /// `vrules[i]` is true when a line runs before column `i`.
+    pub vrules: Vec<bool>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Column {
+    pub align: Option<Align>,
+    /// Share of the text width, when the column has a fixed or fractional width.
+    pub width: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Row {
+    pub cells: Vec<Cell>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Cell {
+    /// Zero-based column where the cell starts.
+    pub x: usize,
+    pub colspan: usize,
+    pub rowspan: usize,
+    pub align: Option<Align>,
+    pub fill: Option<Color>,
+    pub body: Vec<Block>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum RowRule {
+    #[default]
+    None,
+    /// Full width; thick lines become `\toprule`/`\bottomrule`.
+    Full { heavy: bool },
+    /// Half-open column ranges.
+    Partial(Vec<(usize, usize)>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Color {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+/// A picture file.
+#[derive(Debug, Clone)]
+pub struct Graphic {
+    /// Index into [`Paper::assets`].
+    pub asset: usize,
+    pub width: Option<Size>,
+    pub alt: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Size {
+    /// Fraction of the surrounding text width.
+    Relative(f64),
+    /// TeX big points (Typst `pt`).
+    Points(f64),
+}
+
+/// A picture to ship. Drawn ones are vector PDFs.
+#[derive(Debug, Clone)]
+pub struct Asset {
+    pub path: String,
+    pub data: Vec<u8>,
+    /// Natural width in points, when known.
+    pub width_pt: Option<f64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Theorem {
+    /// Environment family: `theorem`, `lemma`, `proof`, `definition`, …
+    pub kind: String,
+    /// The word printed, e.g. `Theorem` or `Satz`.
+    pub word: String,
+    pub name: Option<Inlines>,
+    pub label: Option<String>,
+    pub numbered: bool,
+    pub body: Vec<Block>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Algorithm {
+    pub caption: Option<Inlines>,
+    pub label: Option<String>,
+    pub numbered: bool,
+    /// Lines with their indent depth.
+    pub lines: Vec<(usize, Inlines)>,
+    pub line_numbers: bool,
+}
+
+/// Text-level content.
+#[derive(Debug, Clone)]
+pub enum Inline {
+    /// Plain Unicode text; the writer escapes it.
+    Text(String),
+    Break,
+    /// A tie, `~`.
+    NoBreakSpace,
+    Strong(Inlines),
+    Emph(Inlines),
+    SmallCaps(Inlines),
+    Underline(Inlines),
+    Strike(Inlines),
+    Sub(Inlines),
+    Super(Inlines),
+    Colored(Color, Inlines),
+    Highlight(Inlines),
+    /// Inline code.
+    Code(String),
+    /// Quoted text; the writer picks the marks.
+    Quoted(Inlines),
+    /// LaTeX maths without the dollars.
+    Math(String),
+    Ref(Ref),
+    Cite(Cite),
+    Link {
+        url: String,
+        body: Inlines,
+    },
+    /// Jump to a place in the paper that is not a numbered thing.
+    Jump {
+        label: String,
+        body: Inlines,
+    },
+    /// Empty anchor for a label on running text.
+    Anchor(String),
+    Footnote {
+        body: Vec<Block>,
+        label: Option<String>,
+    },
+    /// A second mark for an earlier footnote.
+    FootnoteRef(String),
+    Graphic(Graphic),
+}
+
+/// A live cross-reference.
+#[derive(Debug, Clone)]
+pub struct Ref {
+    pub label: String,
+    pub target: RefTarget,
+    /// Words before the number. Empty when the author asked for none.
+    pub supplement: Inlines,
+    /// The author wrote the supplement by hand (`@fig[Panel]`).
+    pub custom: bool,
+    /// Print the page number instead.
+    pub page: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RefTarget {
+    Heading { level: usize },
+    Appendix { level: usize },
+    Equation,
+    Figure(FigureKind),
+    Theorem(String),
+    Algorithm,
+    Footnote,
+    ListItem,
+    Other,
+}
+
+#[derive(Debug, Clone)]
+pub struct Cite {
+    pub items: Vec<CiteItem>,
+    pub form: CiteForm,
+}
+
+#[derive(Debug, Clone)]
+pub struct CiteItem {
+    pub key: String,
+    /// Page or section after the citation.
+    pub supplement: Option<Inlines>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CiteForm {
+    #[default]
+    Normal,
+    /// Author in the sentence, `Knuth (1984)`.
+    Prose,
+    Author,
+    Year,
+    Full,
+    /// Listed but not shown, `\nocite`.
+    Hidden,
+}

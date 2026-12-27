@@ -1,0 +1,303 @@
+//! Turns realized Typst content into the neutral model.
+//!
+//! [`Ctx`] carries the compiler engine, because most elements hold bodies that
+//! still have to be realized. A realized body is a flat list of
+//! `(element, styles)` pairs; [`block`] reads such lists as paragraphs and
+//! block elements, [`inline`] reads them as text.
+//!
+//! Elements that carry meaning are bracketed by start and end tags that hold
+//! the original element. When a show rule replaced such an element with
+//! something purely visual, we go by the tag: the journal's class decides how
+//! a heading looks, not the paper's template.
+
+pub mod bib;
+pub mod block;
+pub mod figure;
+pub mod front;
+pub mod graphic;
+pub mod inline;
+pub mod math;
+pub mod refs;
+pub mod table;
+
+use std::collections::HashMap;
+
+use typst::diag::SourceResult;
+use typst::engine::Engine;
+use typst::foundations::{Content, Func, StyleChain};
+use typst::introspection::{Location, Locator, SplitLocator, Tag, TagElem};
+use typst::model::DocumentInfo;
+use typst::routines::{Arenas, FragmentKind, Pair, RealizationKind};
+use typst::text::{FontStyle, TextElem};
+use typst::visualize::Paint;
+use typst_html::HtmlNode;
+
+use crate::ir;
+
+/// Things found while the paper was evaluated.
+pub struct Captured {
+    /// The function in `#show: paper.with(…)`, with its arguments.
+    pub template: Option<Func>,
+}
+
+/// Shared state for lowering one paper.
+pub struct Ctx<'a, 'e> {
+    pub engine: &'a mut Engine<'e>,
+    /// Everything the compiler may be asked about later, in order.
+    pub nodes: Vec<HtmlNode>,
+    pub assets: Vec<ir::Asset>,
+    pub bib: Vec<ir::BibFile>,
+    pub warnings: Vec<String>,
+    /// The look of ordinary text here; only departures from it are marked up.
+    pub base: Look,
+    /// Elements whose start tag sat just before the current paragraph.
+    pub open: Vec<Content>,
+    pub in_appendix: bool,
+    /// Hash of already drawn pictures → asset index.
+    pub drawn: HashMap<u128, usize>,
+}
+
+/// The visible text properties we turn into markup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Look {
+    pub bold: bool,
+    pub italic: bool,
+    pub color: Option<ir::Color>,
+}
+
+impl Look {
+    pub fn of(styles: StyleChain) -> Self {
+        let color = match styles.get_ref(TextElem::fill) {
+            Paint::Solid(color) => {
+                let c = color.to_rgb();
+                let byte = |v: f32| (v * 255.0).round() as u8;
+                let color = ir::Color {
+                    r: byte(c.red),
+                    g: byte(c.green),
+                    b: byte(c.blue),
+                };
+                (color != ir::Color { r: 0, g: 0, b: 0 }).then_some(color)
+            }
+            _ => None,
+        };
+        Self {
+            bold: styles.get(TextElem::weight).to_number() >= 600,
+            italic: styles.get(TextElem::style) != FontStyle::Normal,
+            color,
+        }
+    }
+}
+
+/// What a body is realized as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// Paragraphs and blocks.
+    Flow,
+    /// The inside of a paragraph.
+    Par,
+    Math,
+}
+
+/// Lowers the whole document. Also returns the nodes the introspector needs.
+pub fn document(
+    engine: &mut Engine,
+    content: &Content,
+    styles: StyleChain,
+    captured: &Captured,
+) -> SourceResult<(ir::Paper, Vec<HtmlNode>)> {
+    let mut ctx = Ctx {
+        engine,
+        nodes: Vec::new(),
+        assets: Vec::new(),
+        bib: Vec::new(),
+        warnings: Vec::new(),
+        base: Look::default(),
+        open: Vec::new(),
+        in_appendix: false,
+        drawn: HashMap::new(),
+    };
+    let mut info = DocumentInfo::default();
+    info.populate(styles);
+    info.populate_locale(styles);
+
+    let arenas = Arenas::default();
+    let mut locator = Locator::root().split();
+    let pairs = (ctx.engine.library.routines.realize)(
+        RealizationKind::Document { info: &mut info },
+        ctx.engine,
+        &mut locator,
+        &arenas,
+        content,
+        styles,
+    )?;
+    let parts = block::split_document(&mut ctx, &pairs, &mut locator)?;
+    let (front, body) = front::resolve(&mut ctx, captured, &info, parts, &mut locator, styles)?;
+
+    let paper = ir::Paper {
+        front,
+        body,
+        bib: std::mem::take(&mut ctx.bib),
+        assets: std::mem::take(&mut ctx.assets),
+        lang: info.locale.unwrap_or_default().rfc_3066().to_string(),
+        warnings: std::mem::take(&mut ctx.warnings),
+    };
+    Ok((paper, ctx.nodes))
+}
+
+impl Ctx<'_, '_> {
+    /// Realizes a body and passes the flat list to `f`, along with whether a
+    /// flow turned out to be a single run of text without paragraphs.
+    pub fn realize<R>(
+        &mut self,
+        kind: Kind,
+        content: &Content,
+        locator: Locator,
+        styles: StyleChain,
+        f: impl FnOnce(&mut Self, &[Pair], bool, &mut SplitLocator) -> SourceResult<R>,
+    ) -> SourceResult<R> {
+        self.engine.route.increase();
+        self.engine.route.check_html_depth().map_err(|e| {
+            ecow::eco_vec![typst::diag::SourceDiagnostic::error(
+                content.span(),
+                e.message().clone()
+            )]
+        })?;
+        let arenas = Arenas::default();
+        let mut locator = locator.split();
+        let mut fragment = FragmentKind::Block;
+        let pairs = (self.engine.library.routines.realize)(
+            match kind {
+                Kind::Flow => RealizationKind::Fragment {
+                    kind: &mut fragment,
+                },
+                Kind::Par => RealizationKind::Par,
+                Kind::Math => RealizationKind::Math,
+            },
+            self.engine,
+            &mut locator,
+            &arenas,
+            content,
+            styles,
+        )?;
+        let inline = kind == Kind::Flow && fragment == FragmentKind::Inline;
+        let out = f(self, &pairs, inline, &mut locator);
+        self.engine.route.decrease();
+        out
+    }
+
+    /// Lowers a body to blocks.
+    pub fn blocks(
+        &mut self,
+        content: &Content,
+        locator: &mut SplitLocator,
+        styles: StyleChain,
+    ) -> SourceResult<Vec<ir::Block>> {
+        let locator = locator.next(&content.span());
+        self.realize(
+            Kind::Flow,
+            content,
+            locator,
+            styles,
+            |ctx, pairs, inline, locator| {
+                if inline {
+                    let body = inline::inlines(ctx, pairs, locator)?;
+                    Ok(if body.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![ir::Block::Par(body)]
+                    })
+                } else {
+                    block::blocks(ctx, pairs, locator)
+                }
+            },
+        )
+    }
+
+    /// Lowers a body to text. Paragraph breaks become line breaks.
+    pub fn inlines(
+        &mut self,
+        content: &Content,
+        locator: &mut SplitLocator,
+        styles: StyleChain,
+    ) -> SourceResult<ir::Inlines> {
+        let locator = locator.next(&content.span());
+        self.realize(
+            Kind::Par,
+            content,
+            locator,
+            styles,
+            |ctx, pairs, _, locator| inline::inlines(ctx, pairs, locator),
+        )
+    }
+
+    /// Like [`Self::inlines`], with the current look taken as plain, so that
+    /// e.g. a bold heading does not come out as `\textbf`.
+    pub fn plain_inlines(
+        &mut self,
+        content: &Content,
+        locator: &mut SplitLocator,
+        styles: StyleChain,
+    ) -> SourceResult<ir::Inlines> {
+        let saved = std::mem::replace(&mut self.base, Look::of(styles));
+        let out = self.inlines(content, locator, styles);
+        self.base = saved;
+        out
+    }
+
+    pub fn warn(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        if !self.warnings.contains(&message) {
+            self.warnings.push(message);
+        }
+    }
+
+    /// Records a tag so that queries and counters can find it.
+    pub fn tag(&mut self, tag: &Tag) {
+        self.nodes.push(HtmlNode::Tag(tag.clone()));
+    }
+}
+
+/// The element a start tag stands for.
+pub fn started(content: &Content) -> Option<&Content> {
+    match &content.to_packed::<TagElem>()?.tag {
+        Tag::Start(elem, _) => Some(elem),
+        Tag::End(..) => None,
+    }
+}
+
+/// Index of the end tag for `location` in `pairs[from..]`.
+pub fn end_of(pairs: &[Pair], from: usize, location: Location) -> Option<usize> {
+    pairs[from..]
+        .iter()
+        .position(|(content, _)| match content.to_packed::<TagElem>() {
+            Some(tag) => matches!(tag.tag, Tag::End(loc, ..) if loc == location),
+            None => false,
+        })
+        .map(|i| from + i)
+}
+
+/// A LaTeX-safe label.
+pub fn label_name(label: typst::foundations::Label) -> String {
+    label.resolve().as_str().to_string()
+}
+
+/// The characters of a code element.
+pub fn raw_text(content: &Content) -> String {
+    match content.field_by_name("text") {
+        Ok(typst::foundations::Value::Str(s)) => s.to_string(),
+        _ => content.plain_text().to_string(),
+    }
+}
+
+/// Last part of a path given in the paper.
+pub fn file_name(path: &typst::foundations::PathOrStr) -> Option<String> {
+    use typst::foundations::PathOrStr;
+    let full = match path {
+        PathOrStr::Path(path) => path.vpath().get_without_slash().to_string(),
+        PathOrStr::Str(s) => s.to_string(),
+    };
+    full.rsplit(['/', '\\'])
+        .next()
+        .filter(|n| !n.is_empty())
+        .map(str::to_string)
+}

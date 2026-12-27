@@ -1,0 +1,135 @@
+//! Text-level printing.
+
+use super::Writer;
+use crate::ir::{CiteForm, Inline, Ref, RefTarget};
+use crate::journals::Citations;
+use crate::tex;
+
+impl Writer<'_> {
+    pub fn inlines(&mut self, body: &[Inline]) -> String {
+        let mut out = String::new();
+        for inline in body {
+            self.inline(inline, &mut out);
+        }
+        out
+    }
+
+    fn wrap(&mut self, command: &str, body: &[Inline], out: &mut String) {
+        let body = self.inlines(body);
+        out.push_str(&format!("\\{command}{{{body}}}"));
+    }
+
+    fn inline(&mut self, inline: &Inline, out: &mut String) {
+        match inline {
+            Inline::Text(text) => {
+                let text = self.text(text);
+                out.push_str(&text);
+            }
+            Inline::Break => out.push_str(" \\\\\n"),
+            Inline::NoBreakSpace => out.push('~'),
+            Inline::Strong(b) => self.wrap("textbf", b, out),
+            Inline::Emph(b) => self.wrap("emph", b, out),
+            Inline::SmallCaps(b) => self.wrap("textsc", b, out),
+            Inline::Underline(b) => self.wrap("underline", b, out),
+            Inline::Strike(b) => {
+                self.need_with("ulem", "normalem");
+                self.wrap("sout", b, out)
+            }
+            Inline::Sub(b) => self.wrap("textsubscript", b, out),
+            Inline::Super(b) => self.wrap("textsuperscript", b, out),
+            Inline::Colored(c, b) => {
+                self.need("xcolor");
+                let body = self.inlines(b);
+                out.push_str(&format!(
+                    "\\textcolor[HTML]{{{:02X}{:02X}{:02X}}}{{{body}}}",
+                    c.r, c.g, c.b
+                ));
+            }
+            Inline::Highlight(b) => {
+                let body = self.inlines(b);
+                out.push_str(&body);
+            }
+            Inline::Code(code) => {
+                let code = self.text(code);
+                out.push_str(&format!("\\texttt{{{code}}}"));
+            }
+            Inline::Quoted(b) => {
+                let body = self.inlines(b);
+                out.push_str(&format!("``{body}''"));
+            }
+            Inline::Math(math) => out.push_str(&format!("${math}$")),
+            Inline::Ref(r) => self.reference(r, out),
+            Inline::Cite(cite) => {
+                let keys: Vec<_> = cite.items.iter().map(|i| i.key.as_str()).collect();
+                let command = match (self.journal.citations, cite.form) {
+                    (_, CiteForm::Hidden) => "nocite",
+                    (Citations::Numeric, _) => "cite",
+                    (Citations::Natbib { .. }, CiteForm::Prose) => "citet",
+                    (Citations::Natbib { .. }, CiteForm::Author) => "citeauthor",
+                    (Citations::Natbib { .. }, CiteForm::Year) => "citeyear",
+                    (Citations::Natbib { .. }, _) => "citep",
+                };
+                let note = match cite.items.last().and_then(|i| i.supplement.as_ref()) {
+                    Some(note) => format!("[{}]", self.inlines(note)),
+                    None => String::new(),
+                };
+                out.push_str(&format!("\\{command}{note}{{{}}}", keys.join(",")));
+            }
+            Inline::Link { url, body } => {
+                self.need("hyperref");
+                let body = self.inlines(body);
+                out.push_str(&format!("\\href{{{}}}{{{body}}}", tex::url(url)));
+            }
+            Inline::Jump { label, body } => {
+                self.need("hyperref");
+                let body = self.inlines(body);
+                out.push_str(&format!("\\hyperref[{}]{{{body}}}", self.label(label)));
+            }
+            Inline::Anchor(label) => {
+                out.push_str(&format!("\\phantomsection\\label{{{}}}", self.label(label)));
+            }
+            Inline::Footnote { body, label } => {
+                let body = self.blocks(body);
+                out.push_str(&format!("\\footnote{{{}}}", body.trim()));
+                if let Some(label) = label {
+                    let at = out.len() - 1;
+                    out.insert_str(at, &format!("\\label{{{}}}", self.label(label)));
+                }
+            }
+            Inline::FootnoteRef(label) => {
+                out.push_str(&format!("\\footnotemark[\\ref{{{}}}]", self.label(label)));
+            }
+            Inline::Graphic(graphic) => {
+                let graphic = self.graphic(graphic);
+                out.push_str(&graphic);
+            }
+        }
+    }
+
+    fn reference(&mut self, r: &Ref, out: &mut String) {
+        let words = self.journal.words;
+        let house = match (&r.target, r.custom) {
+            (_, true) => None,
+            (RefTarget::Figure(crate::ir::FigureKind::Image), _) => words.figure,
+            (RefTarget::Figure(crate::ir::FigureKind::Table), _) => words.table,
+            (RefTarget::Heading { .. }, _) => words.section,
+            (RefTarget::Equation, _) => words.equation,
+            _ => None,
+        };
+        let word = match house {
+            Some(word) => word.to_string(),
+            None => self.inlines(&r.supplement),
+        };
+        if !word.is_empty() {
+            out.push_str(&word);
+            out.push('~');
+        }
+        let label = self.label(&r.label);
+        let command = match r.target {
+            _ if r.page => "pageref",
+            RefTarget::Equation => "eqref",
+            _ => "ref",
+        };
+        out.push_str(&format!("\\{command}{{{label}}}"));
+    }
+}

@@ -1,0 +1,28 @@
+[package]
+name = "byetex-export"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+# Higher than the workspace: this is what the Typst compiler crates need.
+rust-version = "1.92"
+description = "Typst -> LaTeX exporter in a journal's own class, built on the Typst compiler."
+keywords = ["latex", "typst", "exporter", "academic", "journal"]
+categories = ["text-processing"]
+
+[dependencies]
+comemo = "0.5"
+ecow = "0.2"
+typst = "=0.15.1"
+typst-eval = "=0.15.1"
+typst-html = "=0.15.1"
+typst-kit = { version = "=0.15.1", features = ["embedded-fonts", "scan-fonts"] }
+typst-layout = "=0.15.1"
+typst-library = "=0.15.1"
+typst-pdf = "=0.15.1"
+typst-realize = "=0.15.1"
+typst-syntax = "=0.15.1"
+
+[dev-dependencies]
+tempfile.workspace = true
