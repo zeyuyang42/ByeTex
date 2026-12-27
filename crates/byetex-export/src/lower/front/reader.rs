@@ -129,13 +129,60 @@ pub fn tidy(items: &mut Vec<Item>) {
     items.retain(|_| !twice.next().unwrap_or(false));
 }
 
+/// Puts a title that shares its line with the names on a line of its own.
+fn cut_title(front: &ir::Front, items: &mut Vec<Item>) {
+    let wanted = fold_words(&text::plain_no_marks(&front.title));
+    if wanted.is_empty() {
+        return;
+    }
+    let Some(at) = items.iter().position(|i| {
+        let have = fold_words(&i.text());
+        have.starts_with(&wanted) && have != wanted
+    }) else {
+        return;
+    };
+    let What::Line(line) = &mut items[at].what else {
+        return;
+    };
+    let all = plain(&line.body);
+    let end = all
+        .char_indices()
+        .map(|(i, c)| i + c.len_utf8())
+        .find(|&i| fold_words(&all[..i]) == wanted);
+    // Names or an address follow; else it is a longer title.
+    let Some(end) = end.filter(|&i| {
+        let rest = squeeze(&all[i..]);
+        let person = people::persons(&[Inline::Text(rest.clone())]);
+        rest.contains('@') || person.first().is_some_and(|p| words::is_name(&p.author.name))
+    }) else {
+        return;
+    };
+    let mut title = items[at].clone();
+    if let What::Line(line) = &mut title.what {
+        line.body = front.title.clone();
+    }
+    if let What::Line(line) = &mut items[at].what {
+        text::trim_start(&mut line.body, &[]);
+        page::cut_start(&mut line.body, end - (all.len() - all.trim_start().len()));
+        text::trim_start(&mut line.body, &[',', ';', '·', '|']);
+    }
+    items.insert(at, title);
+}
+
 /// Reads the page into `front`; marks the items that it used. `linked` when
 /// the template told for sure who works where.
-pub fn read(front: &mut ir::Front, items: &mut [Item], known: &Known, linked: bool) -> Reading {
+pub fn read(
+    front: &mut ir::Front,
+    items: &mut Vec<Item>,
+    known: &Known,
+    linked: bool,
+) -> Reading {
+    cut_title(front, items);
     let sure = known_title(front, items, known);
     if known.anonymous && front.authors.is_empty() {
         page::nobody(front, items);
     }
+    let sure_title = sure.as_ref().is_some_and(|r| !r.is_empty());
     let mut looks = tags::looks(items, known);
     let mut tags = tags::read(items, &looks, known, sure.clone(), false);
     let above = !tags.contains(&Tag::Names) && front.authors.is_empty();
@@ -145,12 +192,21 @@ pub fn read(front: &mut ir::Front, items: &mut [Item], known: &Known, linked: bo
     }
     // Whoever is named once helps to read what is said about him elsewhere.
     let named = names(items, &looks, &tags);
-    if known.authors.is_empty() && !named.is_empty() {
+    if known.authors.is_empty() && known.told.is_empty() && !named.is_empty() {
         for (at, look) in looks.iter_mut().enumerate() {
             let text = fold_words(&look.text);
             look.known_names = tags[at] != Tag::Names && named.iter().any(|n| text.contains(n));
         }
         tags = tags::read(items, &looks, known, sure, above);
+    }
+    let certain = sure_title || !front.title.is_empty() || !front.authors.is_empty();
+    if !tags::is_title_page(items, &looks, &tags, certain) {
+        // The paper begins with its text.
+        for (tag, item) in tags.iter_mut().zip(items.iter()) {
+            if item.from_body {
+                *tag = Tag::Body;
+            }
+        }
     }
     let start = tags
         .iter()
@@ -1294,8 +1350,11 @@ fn merge(front: &mut ir::Front, mut people: People, linked: bool) {
     }
     for (author, person) in front.authors.iter_mut().zip(people.persons) {
         let page = person.author;
-        // The template may know only the family name.
-        if of(&page.name).len() > of(&author.name).len() {
+        // The template may know only the family name, or no degrees.
+        let more = !author.name.contains(' ')
+            || page.name.starts_with(&author.name)
+            || words::without_title(&page.name) == author.name;
+        if more && of(&page.name).len() > of(&author.name).len() {
             author.name = page.name;
         }
         if take {

@@ -57,6 +57,8 @@ pub struct Look {
     pub byline: bool,
     /// A post or a street, neither of which is a name.
     pub post: bool,
+    /// `Anonymous Author(s)`
+    pub anonymous: bool,
     pub street: bool,
     pub dedication: bool,
     /// Words of somebody else, or where they come from.
@@ -127,17 +129,33 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
         .map(|a| fold(&squeeze(a)))
         .filter(|a| !a.is_empty())
         .collect();
+    // A sentence that is set like all others and tells nothing about the
+    // authors.
     let ordinary = |item: &Item| {
         item.line().is_some_and(|l| {
-            let count = tokens(&plain(&l.body)).len();
-            count >= 12
+            let text = plain(&l.body);
+            let count = text::count(&text);
+            let ends = text.trim_end().ends_with(['.', '?', ':', '!', '。']);
+            (count >= 12 || count >= 3 && ends && !l.bold && !item.centered)
                 && item.from_body
+                && item.cell.is_none()
                 && !set_off(item)
                 && lead(l).is_none()
                 && (l.size - usual).abs() < 0.05
+                && words::head_prefix(&text).is_none()
+                && leading_mark(&l.body).is_none()
+                && !text.contains('@')
+                && name_share(&l.body) < 0.6
+                && !(count < 40 && (words::is_place(&text) || words::history(&text).is_some()))
+                && !words::is_kind_of_text(&text)
+                && !words::says_equal(&text)
         })
     };
-    let plain_count = items.iter().filter(|i| ordinary(i)).count();
+    let long = |i: &&Item| ordinary(i) && text::count(&i.text()) >= 12;
+    let long_count = items.iter().filter(long).count();
+    let short_count = items.iter().filter(|i| ordinary(i)).count();
+    // Without sections below, every sentence may be the paper's own.
+    let plain_count = if known.closed { long_count } else { short_count };
     items
         .iter()
         .enumerate()
@@ -197,7 +215,17 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 section: opened
                     || count <= 8
                         && (line.bold || line.size > usual * 1.05)
-                        && words::is_section(&text),
+                        && words::is_section(&text)
+                    // `1. Methods`, but not `3 Ways to Cook` over the paper.
+                    || count <= 10
+                        && line.bold
+                        && item.from_body
+                        && !item.centered
+                        && line.size < usual * 1.3
+                        && numbered_word(&text)
+                        && names < 0.5
+                        && !words::is_place(&text)
+                        && !ends_in_country(&text),
                 marked,
                 places: own.count(),
                 summary,
@@ -208,6 +236,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 byline: people::byline(&text)
                     .is_some_and(|b| item.cell.is_none() || b.iter().any(|(_, p)| words::is_place(p))),
                 post: words::is_post(&text),
+                anonymous: super::shown::says_anonymous(&text) && count < 14,
                 street: !orcid && words::is_street(&rest),
                 dedication: words::is_dedication(&text),
                 epigraph,
@@ -319,6 +348,15 @@ fn starts_paper(text: &str) -> bool {
     words::is_section(head)
 }
 
+/// `2. Methods`
+fn numbered_word(text: &str) -> bool {
+    let rest = text.trim_start_matches(|c: char| c.is_ascii_digit());
+    let number = text.len() - rest.len();
+    (1..=2).contains(&number)
+        && rest.trim_start_matches(['.', ' ']).starts_with(char::is_uppercase)
+        && rest.starts_with(['.', ' '])
+}
+
 fn is_web(text: &str) -> bool {
     let lower = text.to_lowercase();
     let start = ["http", "www.", "doi", "arxiv", "issn", "isbn"];
@@ -351,6 +389,7 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 Body => -1.0,
                 _ => 0.0,
             },
+            Body if item.from_body && matches!(block, Block::Equation(_)) => 4.0,
             Body if item.from_body => 1.5,
             Body => -20.0,
             Abstract | Extra => 1.0,
@@ -392,6 +431,9 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
             return if tag == Label { 0.0 } else { -6.0 };
         }
     }
+    if look.anonymous {
+        return if tag == Names { 9.0 } else { -4.0 };
+    }
     if look.section {
         return if tag == Body { 14.0 } else { -6.0 };
     }
@@ -401,6 +443,14 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
     if look.dedication {
         return if tag == Note { 9.0 } else { -4.0 };
     }
+    // One such paragraph above the first section is a summary, several are
+    // the paper.
+    let own = look.plain > usize::from(known.closed);
+    let text = match tag {
+        Body => 0.0,
+        Abstract if known.closed && look.plain == 2 => 0.0,
+        _ => flag(own, 7.0),
+    };
     let bold = flag(line.bold, 1.0);
     let heading = line.heading.is_some();
     let size = if look.ratio > 0.0 {
@@ -409,7 +459,7 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
         0.0
     };
     let contact = look.mail || look.web;
-    match tag {
+    let points = match tag {
         Title => {
             4.0 * size.clamp(-2.0, 2.5)
                 + flag(look.largest, 3.0)
@@ -550,10 +600,7 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 - flag(look.places > 1, 6.0)
                 + flag(look.prose, 2.0)
                 + flag(words > 45.0, 2.0)
-                // One plain paragraph above the first section is a summary,
-                // several are the paper.
                 + flag(look.plain == 1 && known.closed, 3.0)
-                - flag(look.plain > 2 || look.plain > 0 && !known.closed, 5.0)
                 - flag(words < 8.0 && !look.part, 1.5)
                 - flag(words < 4.0 && !look.part, 2.0)
                 - flag(look.old || look.reference, 5.0)
@@ -588,7 +635,33 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 - flag(look.known_names && words < 40.0, 6.0)
                 - flag(line.size > 0.0 && size.abs() > 0.15, 2.0)
         }
-    }
+    };
+    points - text
+}
+
+/// Whether the page has a title page at all: a line that stands out as a
+/// title does, or a word that only a title page has.
+pub fn is_title_page(items: &[Item], looks: &[Look], tags: &[Tag], sure: bool) -> bool {
+    let lead = |look: &Look| {
+        matches!(look.lead, Some((Lead::Abstract | Lead::Keywords, _))) || look.anonymous
+    };
+    let mut lines = (0..items.len()).filter(|&i| tags[i] != Body);
+    let people = || {
+        (0..items.len()).any(|i| {
+            matches!(tags[i], Place | Contact) && (looks[i].place || looks[i].mail)
+                || tags[i] == Names && !looks[i].text.is_empty() && looks[i].marked
+        })
+    };
+    sure || lines.any(|i| {
+        let Some(line) = items[i].line() else {
+            return lead(&looks[i]);
+        };
+        let title = tags[i] == Title
+            && (looks[i].ratio > 1.15
+                || line.heading.is_some()
+                || (line.bold || items[i].centered) && (looks[i].count > 2 || people()));
+        title || lead(&looks[i]) || !items[i].from_body
+    }) || people()
 }
 
 fn line_italic(item: &Item) -> bool {
@@ -830,6 +903,7 @@ pub fn read(
         3 => -2.0,
         2 => -12.0,
         4 if tag == Codes => 0.0,
+        4 if tag == Abstract && looks[0].lead.is_none() => -6.0,
         4 => -2.0,
         _ => -3.0,
     };

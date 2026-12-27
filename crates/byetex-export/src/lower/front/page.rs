@@ -487,7 +487,7 @@ fn trim_marks(mut rest: Inlines) -> Inlines {
 }
 
 /// Removes the first `len` bytes of text, wherever the markup puts them.
-fn cut_start(body: &mut Inlines, mut len: usize) -> usize {
+pub fn cut_start(body: &mut Inlines, mut len: usize) -> usize {
     while len > 0 {
         let Some(first) = body.first_mut() else {
             break;
@@ -646,10 +646,11 @@ pub fn title_above(items: &[Item], at: usize, tags: &[Tag]) -> Option<Range<usiz
         .iter()
         .enumerate()
         .rposition(|(n, i)| {
-            let people = matches!(
-                tags.get(n),
-                Some(Tag::Names | Tag::Place | Tag::Contact | Tag::Label | Tag::Codes)
-            );
+            let people = match tags.get(n) {
+                Some(Tag::Names | Tag::Place | Tag::Contact | Tag::Codes) => true,
+                Some(Tag::Label) => !is_title(i),
+                _ => false,
+            };
             !matches!(i.what, What::Block(Block::Rule)) && !people
         })?;
     let last = items.get(end).filter(|i| is_title(i))?;
