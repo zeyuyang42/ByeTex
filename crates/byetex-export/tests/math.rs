@@ -1171,3 +1171,21 @@ fn typed_numbers_with_letters() {
     );
     assert_eq!(tex.matches("begin{subequations}").count(), 2, "{tex}");
 }
+
+#[test]
+fn other_looks_of_typed_numbers() {
+    let tex = body(
+        "typed-looks",
+        "$ a = b wide [1] $\n$ c = d wide \"Eq. (2)\" $\n$ e = f wide dots.c dots.c (3) $\n\
+         $ g = h wide \"(Eq. 4)\" $\n$ i = j #h(1fr) #text(gray)[(5)] $\n$ k = x_1 + dots.c + x_n $\n\
+         By Eq. 1, Eqs. 2 and 3, Eq. [4] and Equation 5, not in 2 or Table 3.",
+    );
+    assert!(!tex.contains("\\tag"), "{tex}");
+    assert_eq!(tex.matches("\\begin{equation}\\label").count(), 5, "{tex}");
+    assert!(
+        tex.contains(
+            "By Eq.~\\eqref{eq:1}, Eqs.~\\eqref{eq:2} and \\eqref{eq:3}, Eq.~\\eqref{eq:4} and Equation~\\eqref{eq:5}, not in 2 or Table 3."
+        ),
+        "{tex}"
+    );
+}

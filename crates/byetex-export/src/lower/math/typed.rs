@@ -74,24 +74,81 @@ fn kind(bare: &str) -> Option<Kind> {
     (name(core) || roman).then_some(Kind::Name)
 }
 
-/// What stands between the brackets that end `tex`, where they open, and
-/// whether they are set as text.
-fn last_brackets(tex: &str) -> Option<(&str, usize, bool)> {
+/// A number at the end of a formula.
+struct Last<'a> {
+    bare: &'a str,
+    at: usize,
+    /// Set as text.
+    words: bool,
+    /// `[3]`
+    square: bool,
+}
+
+/// What stands between the brackets that end `tex`.
+fn last_brackets(tex: &str) -> Option<Last<'_>> {
     let tex = tex.trim_end();
     if let Some(open) = tex.strip_suffix('}') {
-        for command in WORDS {
-            if let Some((before, words)) = open.rsplit_once(command) {
-                if let Some(bare) = in_brackets(words) {
-                    return Some((bare, before.len(), true));
-                }
-            }
+        if let Some((before, rest)) = open.rsplit_once("\\textcolor[HTML]{") {
+            let (_, inner) = rest.split_once("}{")?;
+            let last = last_brackets(inner).filter(|l| l.at == 0)?;
+            return Some(Last {
+                at: before.len(),
+                ..last
+            });
         }
-        return None;
+        return WORDS.iter().find_map(|command| {
+            let (before, words) = open.rsplit_once(command)?;
+            let square = in_square(words);
+            Some(Last {
+                bare: after_noun(words)
+                    .or(square)
+                    .or_else(|| in_brackets(words))?,
+                at: before.len(),
+                words: true,
+                square: square.is_some(),
+            })
+        });
     }
-    let open = tex.strip_suffix(')')?;
-    let at = open.rfind('(')?;
-    // Not the end of `f(1)`.
-    Some((plain(&open[at + 1..]), at, false))
+    let square = tex.ends_with(']');
+    let at = tex.rfind(if square { '[' } else { '(' })?;
+    let bare = match square {
+        true => in_square(&tex[at..])?,
+        // Not the end of `f(1)`.
+        false => plain(tex[at + 1..].strip_suffix(')')?),
+    };
+    Some(Last {
+        bare,
+        at,
+        words: false,
+        square,
+    })
+}
+
+/// `[3]` → `3`, for numbers only.
+fn in_square(words: &str) -> Option<&str> {
+    let bare = words.trim().strip_prefix('[')?.strip_suffix(']')?;
+    let digits = !bare.is_empty() && bare.chars().all(|c| c.is_ascii_digit() || c == '.');
+    (digits && kind(bare) == Some(Kind::Count)).then_some(bare)
+}
+
+/// `Eq. (3)`, `(Eq. 3)`
+fn after_noun(words: &str) -> Option<&str> {
+    let words = words.trim();
+    let inner = words.strip_prefix('(').and_then(|w| w.strip_suffix(')'));
+    let (noun, number) = inner.unwrap_or(words).rsplit_once(['.', ' ', '~'])?;
+    let bare = match inner {
+        Some(_) => number,
+        None => in_brackets(number)?,
+    };
+    (is_equation(&last_word(noun)?) && kind(bare) == Some(Kind::Count)).then_some(bare)
+}
+
+/// Whether a noun can only mean an equation.
+fn is_equation(noun: &str) -> bool {
+    NOUNS.contains(&noun)
+        && ["eq", "éq", "ec", "gl", "form"]
+            .iter()
+            .any(|start| noun.starts_with(start))
 }
 
 const WORDS: &[&str] = &[
@@ -159,15 +216,36 @@ fn without_spaces(tex: &str) -> (&str, f32) {
     }
 }
 
+/// `a = b \qquad \cdots\cdots (3)`: takes dots that lead to a number off.
+fn without_leaders(tex: &str) -> Option<(&str, f32)> {
+    let mut rest = tex;
+    let mut count = 0;
+    let mut gap = 0.0;
+    while let Some(shorter) = ["\\cdots", "\\ldots", "\\dots"]
+        .iter()
+        .find_map(|dots| rest.strip_suffix(dots))
+    {
+        count += 1;
+        (rest, gap) = without_spaces(shorter);
+    }
+    (count > 2 || count > 0 && gap > 0.9).then_some((rest, 9.0))
+}
+
 fn is_cell_end(tex: &str) -> bool {
     tex.ends_with('&') && !tex.ends_with("\\&")
 }
 
 /// Takes the typed number off a row. `fill`: there is a `#h(1fr)` in it.
 pub fn cut(row: &mut EquationRow, fill: bool) -> Option<String> {
-    let (bare, at, words) = last_brackets(&row.tex)?;
+    let Last {
+        bare,
+        at,
+        words,
+        square,
+    } = last_brackets(&row.tex)?;
     let kind = kind(bare)?;
     let (rest, gap) = without_spaces(&row.tex[..at]);
+    let (rest, gap) = without_leaders(rest).unwrap_or((rest, gap));
     let points = row.cells.len();
     let own_cell = is_cell_end(rest) && points > 2;
     let gap = match (fill, own_cell) {
@@ -177,7 +255,7 @@ pub fn cut(row: &mut EquationRow, fill: bool) -> Option<String> {
     };
     let needed = match kind {
         // `a \equiv b \quad (3)`
-        Kind::Count if rest.contains("\\equiv") => 1.9,
+        Kind::Count if square || rest.contains("\\equiv") => 1.9,
         Kind::Count | Kind::Sign => 0.95,
         Kind::Name if words => 0.95,
         Kind::Name => 1.9,
@@ -271,6 +349,7 @@ pub fn settle(body: &mut Vec<Block>) {
     });
     let mut mentions = Mentions {
         aliases,
+        bare: false,
         labels: count.typed,
         used: HashSet::new(),
         moved,
@@ -827,6 +906,8 @@ struct Mentions {
     lists: bool,
     /// Second labels of equations.
     aliases: HashMap<String, String>,
+    /// The list that is open has numbers without round brackets.
+    bare: bool,
 }
 
 /// Words that a number in brackets after them belongs to.
@@ -995,25 +1076,49 @@ impl Mentions {
         let lists = self.lists || is_enumeration(text);
         let mut rest = text;
         let mut done = String::new();
-        while let Some(open) = rest.find('(') {
+        while let Some(open) = number_start(rest, before) {
             let (head, tail) = rest.split_at(open);
             before.push_str(head);
             done.push_str(head);
-            let found = tail[1..]
-                .split_once(')')
-                .map(|(bare, _)| bare)
-                .filter(|bare| kind(bare).is_some());
+            let close = match tail.as_bytes()[0] {
+                b'(' => Some(')'),
+                b'[' => Some(']'),
+                _ => None,
+            };
+            let (bare, length) = match close {
+                Some(close) => match tail[1..].split_once(close) {
+                    Some((bare, _)) => (bare, bare.len() + 2),
+                    None => ("", 1),
+                },
+                None => {
+                    let end = tail.find(|c: char| !(c.is_alphanumeric() || c == '.'));
+                    let bare = tail[..end.unwrap_or(tail.len())].trim_end_matches('.');
+                    (bare, bare.len())
+                }
+            };
             let joined = *listed && is_joint(head);
-            let label = found
-                .filter(|_| joined || is_cue(before, lists))
-                .and_then(|bare| self.label(bare));
-            let Some((bare, label)) = found.zip(label) else {
+            let word = last_word(before).filter(|_| before.ends_with([' ', '\u{a0}', '~']));
+            let fits = match (close, kind(bare)) {
+                (_, None) => false,
+                (Some(')'), _) => joined || is_cue(before, lists),
+                // `Eq. 2`, `Eqs. [1] and [2]`
+                (_, Some(Kind::Count)) => {
+                    joined && self.bare || word.as_deref().is_some_and(is_equation)
+                }
+                _ => false,
+            };
+            let Some(label) = fits.then(|| self.label(bare)).flatten() else {
                 *listed = false;
-                before.push('(');
-                done.push('(');
-                rest = &tail[1..];
+                let skip = if close.is_some() { 1 } else { length };
+                before.push_str(&tail[..skip]);
+                done.push_str(&tail[..skip]);
+                rest = &tail[skip..];
                 continue;
             };
+            if let Some(word) = word.filter(|_| !joined) {
+                let several = word.ends_with('s') || word.ends_with('n') || word.ends_with('e');
+                self.bare = close != Some(')') && several;
+            }
             *listed = true;
             // `Eq. (1)` stays on one line.
             let noun = last_word(before).is_some_and(|w| NOUNS.contains(&w.as_str()));
@@ -1025,7 +1130,7 @@ impl Mentions {
             push(out, &mut done);
             out.push(reference(label));
             before.push('\u{fffc}');
-            rest = &tail[bare.len() + 2..];
+            rest = &tail[length..];
         }
         if !rest.is_empty() {
             *listed = *listed && is_joint(rest);
@@ -1054,6 +1159,16 @@ fn reference(label: String) -> Inline {
 }
 
 /// What stands between the members of `(1), (2) and (3)`.
+/// Where the next thing in `text` starts that can be a number.
+fn number_start(text: &str, before: &str) -> Option<usize> {
+    let mut last = before.chars().last();
+    text.char_indices().find_map(|(at, c)| {
+        let inside = last.is_some_and(|l| l.is_alphanumeric() || ".,-".contains(l));
+        last = Some(c);
+        ("([".contains(c) || c.is_ascii_digit() && !inside).then_some(at)
+    })
+}
+
 fn is_joint(text: &str) -> bool {
     let joint = text.trim().trim_start_matches(',').trim();
     matches!(
