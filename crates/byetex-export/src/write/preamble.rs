@@ -567,6 +567,10 @@ impl Writer<'_> {
         let at = encodings.len() - usize::from(script == Some(Script::Cyrillic));
         encodings.insert(at, "T1");
         self.need_with("fontenc", &encodings.join(","));
+        if self.few_foreign && self.can("fontenc") {
+            // Also where the class loads it: it takes more encodings later.
+            self.packages.insert("fontenc".into(), encodings.join(","));
+        }
 
         let main = match lang.as_str() {
             "en" => None,

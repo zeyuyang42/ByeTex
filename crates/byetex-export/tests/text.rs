@@ -802,6 +802,8 @@ fn a_few_greek_words_leave_the_class_alone() {
     let tex = run("prb", "We thank Ελένη Παππά.").tex;
     has(&tex, &["{\\fontencoding{LGR}\\selectfont Ελένη Παππά}"]);
     assert!(!tex.contains("{babel}"), "{tex}");
+    let tex = run("elsevier-cas", "We thank Ελένη Παππά.").tex;
+    has(&tex, &["\\usepackage[LGR,T1]{fontenc}"]);
     let long = "Много слов. ".repeat(20);
     has(
         &run("prb", &long).tex,
