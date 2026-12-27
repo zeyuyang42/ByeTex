@@ -2084,8 +2084,8 @@ fn from_the(people: &mut People, line: &str, mails: &mut Vec<Mails>) -> bool {
         return false;
     };
     let end = rest.match_indices(')').map(|(at, _)| at + 1);
-    let end = end.filter(|&at| rest[at..].is_empty() || rest[at..].starts_with(". "));
-    let Some(end) = end.last() else {
+    let mut end = end.filter(|&at| rest[at..].is_empty() || rest[at..].starts_with(". "));
+    let Some(end) = end.next_back() else {
         return false;
     };
     let mut found = Vec::new();

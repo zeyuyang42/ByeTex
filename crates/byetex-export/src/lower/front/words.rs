@@ -1048,8 +1048,6 @@ pub const FILLER: &[&str] = &[
     "email",
     "e",
     "mail",
-    "mails",
-    "emails",
     "address",
     "addresses",
     "orcid",
