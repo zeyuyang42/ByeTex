@@ -646,6 +646,19 @@ fn keywords_become_commands() {
 }
 
 #[test]
+fn jmlr_gives_up_the_commands_of_algorithm2e() {
+    let out = run_for(&pseudocode("+ *while* $a$ *do*\n  + go\n+ stop"), "jmlr");
+    has(
+        &out,
+        &[
+            "\\let\\While\\relax",
+            "\n\\usepackage[noend]{algpseudocode}",
+        ],
+    );
+    assert_eq!(out.tex.matches("{algpseudocode}").count(), 1);
+}
+
+#[test]
 fn keywords_that_do_not_fit_stay_text() {
     // One `end` for two loops, and a step on one line.
     let out = run(&pseudocode(
