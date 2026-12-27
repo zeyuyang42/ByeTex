@@ -78,6 +78,7 @@ pub fn run(args: Args) -> Result<()> {
         root: args.root,
         journal: args.journal,
         package_path: args.package_path,
+        own: None,
     };
     let is_latex = input
         .extension()

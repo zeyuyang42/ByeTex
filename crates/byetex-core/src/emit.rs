@@ -58,6 +58,7 @@ pub(crate) use macros::{
     harvest_macros_from_source, harvest_referenced_labels_from_source,
     harvest_uses_chapter_from_source, MacroDef,
 };
+pub(crate) use math::FRACTION;
 pub(crate) use math_symbols::lookup_math_symbol;
 pub(in crate::emit) use node_utils::{
     brace_balanced_end, ceil_char_boundary, color_command_parts, color_from_model_spec,
@@ -332,6 +333,8 @@ pub(crate) struct Emitter<'a> {
     /// additional label as a hidden equation block so all `\ref{...}`
     /// targets still resolve.
     pending_math_labels: Vec<String>,
+    /// Labels written inside the current formula, see `for_export`.
+    row_labels: Vec<String>,
     /// Captures `\bibliographystyle{plain}` so a following `\bibliography{refs}`
     /// can attach the style. Cleared after use.
     pending_bib_style: Option<String>,
@@ -580,6 +583,15 @@ pub(crate) struct Emitter<'a> {
     /// (`#<key>` / `#<equate:revoke>`), so they must be emitted in place rather
     /// than flushed after the closing `$`.
     in_per_line_env: bool,
+    /// The Typst is read by `byetex-export`, not compiled into a PDF: what
+    /// Typst has no words for (the number of one line of an `align`, an
+    /// unnumbered display) goes into marks that the exporter knows, and no
+    /// package has to be there.
+    pub(crate) for_export: bool,
+    /// Lines numbered so far in the `subequations` around, when exporting.
+    sub_equations: Option<u32>,
+    /// What the class commands of included files need, when exporting.
+    pub(crate) names: crate::respell::Names,
     /// Set when a `#subpar.grid(...)` is emitted; triggers the conditional
     /// `#import "@preview/subpar:0.2.2"` at the top of the document in `finish()`.
     used_subpar: bool,
@@ -1178,6 +1190,7 @@ impl<'a> Emitter<'a> {
             source_name,
             in_math: false,
             pending_math_labels: Vec::new(),
+            row_labels: Vec::new(),
             pending_bib_style: None,
             addbibresource_paths: Vec::new(),
             needs_heading_numbering: false,
@@ -1227,6 +1240,9 @@ impl<'a> Emitter<'a> {
             used_equate: false,
             equate_active: false,
             in_per_line_env: false,
+            for_export: false,
+            sub_equations: None,
+            names: Default::default(),
             used_subpar: false,
             author_affil_refs: Vec::new(),
             numbered_affils: std::collections::BTreeMap::new(),
@@ -1651,6 +1667,7 @@ impl<'a> Emitter<'a> {
         let is_document = self.saw_document_class
             || !self.metadata.is_title_block_empty()
             || !self.raw_authors.is_empty();
+        self.needs_equation_numbering |= self.for_export && is_document;
         if is_document {
             let body = std::mem::take(&mut self.out);
             self.flush_title_block(); // prepends title/authors/abstract/keywords (no-op if empty)
@@ -2069,6 +2086,7 @@ impl<'a> Emitter<'a> {
         // `\documentclass`, so without this it would default to `Unknown` and a
         // nested `\only<3>{…}` inside an overlay would leak its `<3>` spec as text.
         sub.detected_class = self.detected_class.clone();
+        sub.for_export = self.for_export;
         sub.beamer_has_section_slide = self.beamer_has_section_slide;
         // Content sub-emitted from inside a touying reveal (or a columns/block body)
         // is itself in an overlay context, so a further nested reveal must collapse
@@ -2356,7 +2374,7 @@ impl<'a> Emitter<'a> {
             // recursive walker would copy `\theta` verbatim.
             "command_name" if self.in_math => {
                 let text = &self.src[node.start_byte()..node.end_byte()];
-                if let Some(typst) = lookup_math_symbol(text) {
+                if let Some(typst) = self.math_symbol(text) {
                     self.push_math_symbol(typst);
                     return node.end_byte();
                 }
@@ -2364,7 +2382,7 @@ impl<'a> Emitter<'a> {
                 // `\mathcal` as just a `command_name`, dropping the
                 // `{T}` to a sibling). Use the brace-less wrap helper
                 // to consume the next source token directly.
-                if let Some((l, r)) = wrap_for_command_name(text) {
+                if let Some((l, r)) = self.math_wrap(text) {
                     return self.emit_math_wrap(node, l, r);
                 }
                 // `\text{X}`-family also commonly parses as a bare
@@ -2611,6 +2629,15 @@ impl<'a> Emitter<'a> {
                 // attachment stays — a ref then resolves to the block's FIRST
                 // line rather than its own, which is inexact but always resolves
                 // and is still strictly better than the pre-equate numbering.
+                // The exporter gets an anchor for every key, so there it works.
+                if self.for_export && self.in_per_line_env {
+                    if self.label_first_use(&l) {
+                        let _ = write!(self.out, "#<{l}> ");
+                        self.row_labels.push(l);
+                    }
+                    self.skip_until = self.skip_until.max(end);
+                    return end;
+                }
                 if !self
                     .pending_math_labels
                     .iter()
@@ -3088,6 +3115,22 @@ impl<'a> Emitter<'a> {
 
     // ─── Generic commands & macro expansion ───────────────────────────────────
 
+    /// The grammar gives a `{…}` to the command before it, also when that takes
+    /// no argument: the first cell in `\midrule {\bfseries a} & b`.
+    fn emit_groups_behind(&mut self, node: Node<'_>) {
+        if !self.out.ends_with([' ', '\n']) && first_curly_group(node).is_some() {
+            self.out.push(' ');
+        }
+        let mut cursor = node.walk();
+        let groups: Vec<Node<'_>> = node
+            .children(&mut cursor)
+            .filter(|c| c.kind().starts_with("curly_group"))
+            .collect();
+        for group in groups {
+            self.emit_node(group);
+        }
+    }
+
     fn emit_generic_command(&mut self, node: Node<'_>) -> usize {
         let name = command_name_text(node, self.src);
 
@@ -3521,6 +3564,9 @@ impl<'a> Emitter<'a> {
                 if end != node.end_byte() {
                     self.skip_until = self.skip_until.max(end);
                 }
+                if end == node.end_byte() {
+                    self.emit_groups_behind(node);
+                }
                 end
             }
             // Layout-only commands: drop silently and eat the trailing space
@@ -3547,6 +3593,7 @@ impl<'a> Emitter<'a> {
                         Some("\\hline") => tables::RULE_HLINE,
                         _ => tables::RULE_HEAVY,
                     });
+                    self.emit_groups_behind(node);
                 }
                 node.end_byte()
             }
@@ -3869,6 +3916,10 @@ impl<'a> Emitter<'a> {
                         }
                     }
                 }
+                node.end_byte()
+            }
+            Some("\\,") | Some("\\thinspace") if self.for_export && !self.in_math => {
+                self.out.push('\u{2009}');
                 node.end_byte()
             }
             Some("\\kern")
@@ -5644,7 +5695,7 @@ impl<'a> Emitter<'a> {
             self.out.push_str("#<equate:revoke>");
             return node.end_byte();
         }
-        if let Some(typst) = lookup_math_symbol(n) {
+        if let Some(typst) = self.math_symbol(n) {
             self.push_math_symbol(typst);
             return node.end_byte();
         }
@@ -5652,7 +5703,7 @@ impl<'a> Emitter<'a> {
         // is the single source of truth for the prefix/suffix pairs; both this
         // path and the bare-command_name path at the top of `emit_math_node`
         // delegate here so adding a new wrapper only requires one edit.
-        if let Some((l, r)) = wrap_for_command_name(n) {
+        if let Some((l, r)) = self.math_wrap(n) {
             return self.emit_math_wrap(node, l, r);
         }
         match n {
@@ -6207,7 +6258,14 @@ impl<'a> Emitter<'a> {
         }
         let inner = &children[start_skip..start_skip + inner_len];
 
-        self.with_sub_buffer(|emitter| {
+        // A caption is rendered after the body of its float. What was used up
+        // there (`\ref{a}` moves `skip_until`) is behind it and does not count.
+        let skip_until = self.skip_until;
+        let behind = skip_until > group.end_byte();
+        if behind {
+            self.skip_until = 0;
+        }
+        let rendered = self.with_sub_buffer(|emitter| {
             let mut last = inner[0].start_byte();
             for child in inner {
                 let cs = child.start_byte();
@@ -6219,7 +6277,11 @@ impl<'a> Emitter<'a> {
             emitter.safe_copy(last, end);
         })
         .trim()
-        .to_string()
+        .to_string();
+        if behind {
+            self.skip_until = skip_until;
+        }
+        rendered
     }
 
     /// Capture whatever `f` writes to `self.out` and return it; restore the

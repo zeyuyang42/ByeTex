@@ -151,3 +151,183 @@ fn a_file_without_a_class_is_no_paper() {
     assert!(!run.status.success());
     assert!(errors(&run).contains("\\documentclass"), "{}", errors(&run));
 }
+
+/// Exports `head` and `body` and returns the LaTeX and what was said.
+fn moved(source: &str, journal: &str) -> (String, String) {
+    let dir = project(source);
+    let run = export(dir.path(), &["paper.tex", "-j", journal, "-o", "out"]);
+    assert!(run.status.success(), "{}", errors(&run));
+    let tex = fs::read_to_string(dir.path().join("out/paper.tex")).unwrap();
+    (tex, errors(&run))
+}
+
+#[track_caller]
+fn has(tex: &str, parts: &[&str]) {
+    for part in parts {
+        assert!(tex.contains(part), "{part} is missing:\n{tex}");
+    }
+}
+
+#[test]
+fn the_title_page_of_elsarticle_moves() {
+    let (tex, _) = moved(
+        r"\documentclass[preprint,12pt]{elsarticle}
+\journal{Clay}
+\begin{document}
+\begin{frontmatter}
+\title{Drying of clay\tnoteref{t1}}
+\tnotetext[t1]{Funded by the Clay Foundation.}
+\author[a]{Fatima El Amrani\corref{cor1}}
+\ead{fatima@example.org}
+\author[a,b]{Pieter de Wit}
+\cortext[cor1]{Corresponding author}
+\affiliation[a]{organization={Atlas School}, city={Rabat}, country={Morocco}}
+\affiliation[b]{organization={Delta Institute}, city={Delft}, country={The Netherlands}}
+\begin{abstract}
+Clay cracks.
+\end{abstract}
+\begin{keyword}
+clay \sep cracks
+\end{keyword}
+\end{frontmatter}
+\section{Introduction}
+Text.
+\end{document}
+",
+        "prb",
+    );
+    has(
+        &tex,
+        &[
+            "\\title{Drying of clay}",
+            "\\author{Fatima El Amrani}",
+            "{fatima@example.org}",
+            "\\affiliation{Atlas School, Rabat, Morocco}",
+            "\\affiliation{Delta Institute, Delft, The Netherlands}",
+            "Funded by the Clay Foundation.",
+            "Clay cracks.",
+            "\\keywords{clay, cracks}",
+        ],
+    );
+}
+
+#[test]
+fn the_title_page_of_llncs_moves() {
+    let (tex, _) = moved(
+        r"\documentclass[runningheads]{llncs}
+\begin{document}
+\title{Clocked Automata}
+\author{Giulia Moser\inst{1}\orcidID{0000-0003-1415-9269} \and Henrik B{\o}gh\inst{1,2}}
+\institute{University of Bolzano, Bolzano, Italy \email{lab@example.org} \and
+Limfjord University, Aalborg, Denmark}
+\maketitle
+\begin{abstract}
+We decide emptiness.
+\keywords{Automata \and Clocks}
+\end{abstract}
+\section{Introduction}
+Text.
+\begin{credits}
+\subsubsection{\ackname} Funded by a grant.
+\end{credits}
+\end{document}
+",
+        "elsevier",
+    );
+    has(
+        &tex,
+        &[
+            "\\title{Clocked Automata}",
+            "{Giulia Moser",
+            "{Henrik Bøgh}",
+            "\\ead{lab@example.org}",
+            "University of Bolzano",
+            "Limfjord University",
+            "We decide emptiness.",
+            "Automata \\sep Clocks",
+            "*{Acknowledgments}",
+            "Funded by a grant.",
+        ],
+    );
+}
+
+#[test]
+fn numbers_of_equations_stay_with_their_lines() {
+    let (tex, said) = moved(
+        r"\documentclass[aps,prb,reprint]{revtex4-2}
+\usepackage{amsmath}
+\begin{document}
+\title{Rates}
+\author{Ada Lovelace}
+\affiliation{Analytical Lab, London, UK}
+\maketitle
+\section{\label{sec:a}Theory}
+\begin{align}
+a &= b/c \label{eq:a}\\
+b &= \phi \nonumber\\
+c &= \frac{x}{2} \label{eq:c}
+\end{align}
+\begin{subequations}\label{eq:both}
+\begin{eqnarray}
+u &=& 1, \label{eq:u}\\
+v &=& 2. \label{eq:v}
+\end{eqnarray}
+\end{subequations}
+\begin{equation*}
+z = 0
+\end{equation*}
+By (\ref{eq:a}), Eqs.~(\ref{eq:both}), \eqref{eq:v} and Sec.~\ref{sec:a}.
+\end{document}
+",
+        "ieee",
+    );
+    has(
+        &tex,
+        &[
+            "b/c",
+            "\\label{eq:a}",
+            "\\phi \\notag",
+            "\\frac{x}{2}",
+            "\\label{eq:c}",
+            "\\begin{subequations}\\label{eq:both}",
+            "u &= 1",
+            "\\label{eq:v}",
+            "\\begin{equation*}",
+            "By \\eqref{eq:a}, Eqs.~\\eqref{eq:both}, \\eqref{eq:v} and Sec.~\\ref{sec:a}.",
+        ],
+    );
+    assert_eq!(said, "");
+}
+
+#[test]
+fn the_same_journal_keeps_the_class_line() {
+    let source = r"\documentclass[sigconf,anonymous]{acmart}
+\acmConference[HCI '25]{Days of HCI}{May 2025}{Tampere}
+\ccsdesc[500]{Human-centered computing}
+\begin{document}
+\title{Kiosks}
+\author{Aino Salmela}
+\affiliation{\institution{Lakeside University}\city{Tampere}\country{Finland}}
+\begin{abstract}
+People whisper.
+\end{abstract}
+\maketitle
+\section{Introduction}
+Text.
+\end{document}
+";
+    let (tex, _) = moved(source, "acm-sigconf");
+    has(
+        &tex,
+        &[
+            "\\documentclass[sigconf,anonymous]{acmart}",
+            "\\acmConference[HCI '25]{Days of HCI}{May 2025}{Tampere}",
+            "\\ccsdesc[500]{Human-centered computing}",
+        ],
+    );
+    let (tex, _) = moved(source, "acm");
+    has(&tex, &["[acmsmall,nonacm]{acmart}", "\\ccsdesc[500]"]);
+    assert!(!tex.contains("\\acmConference"), "{tex}");
+    let (tex, _) = moved(source, "ieee");
+    assert!(!tex.contains("ccsdesc"), "{tex}");
+}

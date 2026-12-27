@@ -126,6 +126,25 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// A symbol by its LaTeX name. The exporter needs the letter that LaTeX
+    /// prints: `phi` and `epsilon` are the variants in Typst.
+    pub(in crate::emit) fn math_symbol(&self, name: &str) -> Option<&'static str> {
+        match name {
+            "\\phi" if self.for_export => Some("phi.alt"),
+            "\\varphi" if self.for_export => Some("phi"),
+            "\\epsilon" if self.for_export => Some("epsilon.alt"),
+            "\\varepsilon" if self.for_export => Some("epsilon"),
+            _ => lookup_math_symbol(name),
+        }
+    }
+
+    pub(in crate::emit) fn math_wrap(&self, name: &str) -> Option<(&'static str, &'static str)> {
+        match name {
+            "\\mathbf" if self.for_export => Some(("upright(bold(", "))")),
+            _ => crate::emit::wrap_for_command_name(name),
+        }
+    }
+
     /// Escape `;` inside any `(...)` group in the in-progress math
     /// body. Typst math treats `f(a; b)` as a 2-row matrix call —
     /// `\pi(\cdot; V)` (conditional-probability notation) would
@@ -136,6 +155,11 @@ impl<'a> Emitter<'a> {
     pub(in crate::emit) fn escape_math_semicolons(&mut self, body_start: usize) {
         if body_start > self.out.len() {
             return;
+        }
+        if self.for_export {
+            let body = with_plain_slashes(&self.out[body_start..]);
+            self.out.truncate(body_start);
+            self.out.push_str(&body);
         }
         let escaped = escape_paren_semicolons(&self.out[body_start..]);
         if escaped.len() != self.out.len() - body_start {
@@ -279,6 +303,9 @@ impl<'a> Emitter<'a> {
         self.balance_math_brackets(body_start);
         self.escape_math_semicolons(body_start);
         self.out.push_str(" $");
+        if self.for_export {
+            self.out.push_str(" <byetex:starred>");
+        }
         node.end_byte()
     }
 
@@ -391,7 +418,14 @@ impl<'a> Emitter<'a> {
         // same row splitter the matrix/cases emitters key on, so this sees the
         // rendered `\` breaks rather than guessing from the source.
         let multi_line = split_math_rows(&self.out[body_start..]).len() > 1;
-        if per_line_numbered && multi_line {
+        if self.for_export {
+            if env_name.starts_with("eqnarray") {
+                let body = with_one_point(&self.out[body_start..]);
+                self.out.truncate(body_start);
+                self.out.push_str(&body);
+            }
+            self.mark_rows(&env_name, body_start, per_line_numbered);
+        } else if per_line_numbered && multi_line {
             self.used_equate = true;
             self.equate_active = true;
         } else if multi_line {
@@ -423,6 +457,10 @@ impl<'a> Emitter<'a> {
         // wrapping in `#figure(kind: "equation", ...)` makes the
         // hidden stub a valid `@key` target.
         let labels = std::mem::take(&mut self.pending_math_labels);
+        let starred = env_name.ends_with('*') || env_name == "displaymath";
+        if self.for_export && starred && labels.is_empty() {
+            self.out.push_str(" <byetex:starred>");
+        }
         if let Some((first, rest)) = labels.split_first() {
             if self.label_first_use(first) {
                 let _ = write!(self.out, " <{}>", first);
@@ -448,7 +486,29 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
+        // An empty figure is what row-numbering packages put there, too.
+        for key in std::mem::take(&mut self.row_labels) {
+            let _ = write!(self.out, "\n#figure(kind: math.equation, supplement: none, [])<{key}>");
+        }
         node.end_byte()
+    }
+
+    /// Tells the exporter which lines of a display have numbers.
+    fn mark_rows(&mut self, env_name: &str, body_start: usize, per_line: bool) {
+        if env_name.ends_with('*') {
+            return;
+        }
+        let count = split_math_rows(&self.out[body_start..]).len() as u32;
+        let count = if per_line { count } else { 1 };
+        let mut marks = String::new();
+        if let Some(before) = &mut self.sub_equations {
+            let _ = write!(marks, "#<byetex:letter.{before}> ");
+            *before += count;
+        }
+        if count > 1 {
+            marks.push_str("#<byetex:rows> ");
+        }
+        self.out.insert_str(body_start, &marks);
     }
 
     /// Skip the math delimiters (`$`, `$$`, `\[`, `\]`) and emit interior
@@ -704,8 +764,9 @@ impl<'a> Emitter<'a> {
         }
         let _ = write!(
             self.out,
-            "({}) / ({})",
+            "({}) {} ({})",
             rendered[0].trim(),
+            if self.for_export { FRACTION } else { '/' },
             rendered[1].trim()
         );
         consumed_end
@@ -1902,4 +1963,55 @@ mod sanitize_text_tests {
         assert_eq!(Emitter::sanitize_math_text("plain"), "plain");
     }
 
+}
+
+/// Stands for the `/` of a `\frac` until the paper is finished, see
+/// [`with_plain_slashes`].
+pub(crate) const FRACTION: char = '\u{E0F1}';
+
+/// A `/` that the author typed is a sign and no fraction.
+fn with_plain_slashes(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut quoted = false;
+    let mut escaped = false;
+    for c in body.chars() {
+        if c == '/' && !quoted && !escaped {
+            out.push('\\');
+        }
+        quoted ^= c == '"' && !escaped;
+        escaped = c == '\\' && !escaped;
+        out.push(c);
+    }
+    out
+}
+
+/// `a &= & b` of an `eqnarray` is `a &= b` in every other display.
+fn with_one_point(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut points = 0;
+    let mut quoted = false;
+    let mut chars = body.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if !quoted => {
+                let next = chars.next();
+                if next.is_none_or(char::is_whitespace) {
+                    points = 0;
+                }
+                out.push(c);
+                out.extend(next);
+                continue;
+            }
+            '"' => quoted = !quoted,
+            '&' if !quoted => {
+                points += 1;
+                if points == 2 {
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        out.push(c);
+    }
+    out
 }

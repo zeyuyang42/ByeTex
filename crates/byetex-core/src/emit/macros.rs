@@ -511,6 +511,11 @@ impl<'a> Emitter<'a> {
         // exists for — kept hitting the very bug PR #452 fixed (review #1).
         // The substitution is byte-length-preserving, so every offset below
         // stays valid; `sanitize_label_key` and the final output pass restore it.
+        let source = match self.for_export {
+            true => crate::respell::respell(&source, &mut self.names),
+            false => source,
+        };
+        let source = crate::respell::labels_behind_titles(&source);
         let source = crate::ir::neutralize_ref_key_underscores(&source);
         let new_base = resolved.parent().map(Path::to_path_buf).unwrap_or(base_dir);
         let source_name = resolved.display().to_string();
@@ -593,6 +598,8 @@ impl<'a> Emitter<'a> {
         // and every `\begin{frame}` is flagged `unsupported_environment` and
         // dropped, instead of becoming a touying slide.
         sub.detected_class = self.detected_class.clone();
+        sub.for_export = self.for_export;
+        sub.names = self.names.clone();
         // Propagate the beamer section-slide flag so `\section`s in an `\input`-ed
         // body (set from the parent's `\usetheme{metropolis}` / `\AtBeginSection`)
         // render their divider slide instead of being tagged `<touying:hidden>`.

@@ -534,8 +534,19 @@ impl<'a> Emitter<'a> {
         let mut depth: i32 = 0;
         let mut cur: Option<LineSpec<'_>> = None;
         let mut seen_opt = false;
+        // Words and the commands between them are one `text` node; a `\State`
+        // can be inside: `x by \eqref{a} \State y`.
+        let mut children: Vec<Node<'_>> = Vec::new();
         let mut cursor = env.walk();
         for child in env.children(&mut cursor) {
+            if child.kind() == "text" && child.child_count() > 0 {
+                let mut inner = child.walk();
+                children.extend(child.children(&mut inner));
+            } else {
+                children.push(child);
+            }
+        }
+        for child in children {
             match child.kind() {
                 "begin" | "end" => continue,
                 // The `[1]` line-numbering option directly after `\begin`.
@@ -1016,8 +1027,11 @@ impl<'a> Emitter<'a> {
         parent_caption: Option<&str>,
         parent_labels: &[String],
     ) {
-        self.used_subpar = true;
         self.ensure_paragraph_break();
+        if self.for_export {
+            return self.emit_figure_grid(panels, cols, parent_kind, parent_caption, parent_labels);
+        }
+        self.used_subpar = true;
         self.out.push_str("#subpar.grid(\n");
         for (inner, label, _w) in panels {
             self.out.push_str("  ");
@@ -1053,6 +1067,36 @@ impl<'a> Emitter<'a> {
                 && self.label_first_use(l)
             {
                 let _ = write!(self.out, "\n#hide[#figure([]) <{}>]", l);
+            }
+        }
+    }
+
+    /// [`Self::emit_subpar_grid`] without the package: figures in a grid in a
+    /// figure, which the exporter reads as panels.
+    fn emit_figure_grid(
+        &mut self,
+        panels: &[(String, Option<String>, Option<f32>)],
+        cols: usize,
+        parent_kind: Option<&str>,
+        parent_caption: Option<&str>,
+        parent_labels: &[String],
+    ) {
+        let kind = parent_kind.unwrap_or("image");
+        let columns = vec!["1fr"; cols].join(", ");
+        let _ = writeln!(self.out, "#figure(grid(columns: ({columns},), gutter: 1em,");
+        for (inner, label, _) in panels {
+            let label = label.as_ref().filter(|l| self.label_first_use(l));
+            let label = label.map(|l| format!(" <{l}>")).unwrap_or_default();
+            let _ = writeln!(self.out, "  [#{inner}{label}],");
+        }
+        let _ = write!(self.out, "), kind: {kind}");
+        if let Some(caption) = parent_caption {
+            let _ = write!(self.out, ", caption: [{caption}]");
+        }
+        self.out.push(')');
+        if let Some(label) = self.pick_label_to_attach(parent_labels) {
+            if self.label_first_use(&label) {
+                let _ = write!(self.out, " <{label}>");
             }
         }
     }

@@ -757,6 +757,23 @@ fn parse_column_spec(spec: &str) -> (usize, Vec<String>, Vec<String>, Vec<Option
                     i = skip_balanced_braces(spec, i);
                 }
             }
+            // Numbers aligned at the point: dcolumn's `d` and `D{.}{.}{3}`,
+            // siunitx's `S[table-format=2.1]`. And any letter that the author
+            // made a column with `\newcolumntype`.
+            letter if letter.is_ascii_alphabetic() => {
+                let number = matches!(letter, 'd' | 'D' | 'S' | 's');
+                let align = if number { "right" } else { "left" };
+                aligns.push(resolve_col_align(align, &mut pending_align));
+                widths.push("auto".to_string());
+                styles.push(pending_style.take());
+                i += 1;
+                if bytes.get(i) == Some(&b'[') {
+                    i += spec[i..].find(']').map_or(0, |len| len + 1);
+                }
+                while bytes.get(i) == Some(&b'{') {
+                    i = skip_balanced_braces(spec, i);
+                }
+            }
             // Vertical rules and whitespace — ignore.
             _ => {
                 i += 1;
