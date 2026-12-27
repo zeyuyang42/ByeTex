@@ -410,6 +410,14 @@ impl Writer<'_> {
                     _ => self.cell(cell, wraps),
                 };
                 self.on_fill = around;
+                // Fractions as tall as two lines would touch those of the next
+                // row.
+                let tall = ["\\dfrac", "\\displaystyle", "matrix}"];
+                if !wraps && tall.iter().any(|t| body.contains(t)) {
+                    body = format!(
+                        "\\raisebox{{0pt}}[\\dimexpr\\height+3pt][\\dimexpr\\depth+3pt]{{{body}}}"
+                    );
+                }
                 if let Some(fill) = cell.fill.filter(|_| fill.is_none()) {
                     self.need("xcolor");
                     self.need("colortbl");

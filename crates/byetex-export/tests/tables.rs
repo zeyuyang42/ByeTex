@@ -355,3 +355,15 @@ fn tall_tables_of_nature_are_set_closer() {
     );
     lacks(&run_for(&table(6), "nature"), &["\\spacing"]);
 }
+
+#[test]
+fn tall_formulas_in_rows_keep_their_distance() {
+    let out = run("#table(columns: 2, stroke: none,\n\
+         [$ (a + b) / c $], [text],\n\
+         [$ (d + e) / f $], [$x_1$])");
+    has(
+        &out,
+        &["\\raisebox{0pt}[\\dimexpr\\height+3pt][\\dimexpr\\depth+3pt]{$\\displaystyle \\frac{a + b}{c}$} & text"],
+    );
+    assert_eq!(out.tex.matches("\\raisebox").count(), 2, "{}", out.tex);
+}
