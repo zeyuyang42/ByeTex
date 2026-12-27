@@ -215,6 +215,10 @@ pub fn figure(
         None => None,
     };
     let caption = caption.filter(|c| !c.is_empty());
+    if let (Some(caption), Some(number)) = (&caption, printed_number(ctx, elem, styles)) {
+        let caption = super::front::text::plain(caption);
+        ctx.float_numbers.insert(caption, number);
+    }
     let printed = supplement_word(elem);
     let mut role = role(elem);
     // Glossary entries and the like: text in a figure that has nothing of one,
@@ -508,7 +512,10 @@ fn body_or_drawing(
     let blocks = ctx.blocks(content, locator, styles)?;
     let seen = ctx.seen.since(mark.seen);
     // Panels are looked at one by one.
-    if seen.is_figure(words(&blocks), formulas(&blocks)) && !has_drawn_cells(&blocks) {
+    let (said, formulas) = (words(&blocks), formulas(&blocks));
+    let drawn = seen.is_figure(said, formulas)
+        || seen.text == 0 && said <= 2 * formulas && are_rules(&blocks);
+    if drawn && !has_drawn_cells(&blocks) {
         mark.undo(ctx);
         if let Some(graphic) = graphic::draw(ctx, content, styles, locator)? {
             ctx.seen.shapes += 1;
@@ -569,6 +576,18 @@ fn formulas(blocks: &[Block]) -> usize {
         count += line.iter().filter(|i| matches!(i, Inline::Math(_))).count();
     });
     count
+}
+
+/// Fractions with their names beside them: typing rules that only their places
+/// on the page hold together.
+fn are_rules(blocks: &[Block]) -> bool {
+    let mut alone = 0;
+    super::front::text::visit(&mut blocks.to_vec(), &mut |line| {
+        if let [Inline::Math(tex)] = line.as_slice() {
+            alone += usize::from(tex.contains("\\frac"));
+        }
+    });
+    alone > 1
 }
 
 /// Words a reader would see.

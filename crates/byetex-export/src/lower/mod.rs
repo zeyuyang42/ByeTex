@@ -14,6 +14,7 @@ pub mod algorithm;
 pub mod bib;
 pub mod block;
 pub mod figure;
+pub mod floats;
 pub mod front;
 pub mod graphic;
 pub mod headings;
@@ -89,6 +90,8 @@ pub struct Ctx<'a, 'e> {
     pub shown: block::Shown,
     /// The number of the last numbered heading.
     pub printed: Vec<u64>,
+    /// The numbers that the author's figures print, by their captions.
+    pub float_numbers: HashMap<String, String>,
     /// Headings of the appendix; filled on first use.
     pub appendix: Option<std::collections::HashSet<Location>>,
     /// Labels that links and references point at; filled on first use.
@@ -201,6 +204,7 @@ pub fn document(
         watch: front::Watch::default(),
         shown: block::Shown::Usual,
         printed: Vec::new(),
+        float_numbers: HashMap::new(),
         appendix: None,
         jumps: None,
     };
@@ -223,7 +227,7 @@ pub fn document(
 
     let lang = info.locale.unwrap_or_default().rfc_3066().to_string();
     let (cjk, glyphs) = graphic::glyphs(&mut ctx, &front, &body, &lang, &mut locator, styles)?;
-    let paper = ir::Paper {
+    let mut paper = ir::Paper {
         front,
         body,
         glyphs,
@@ -240,6 +244,7 @@ pub fn document(
         section_sign: ctx.section_sign,
         own: None,
     };
+    floats::finish(&mut paper, &ctx.float_numbers);
     Ok((paper, ctx.nodes))
 }
 

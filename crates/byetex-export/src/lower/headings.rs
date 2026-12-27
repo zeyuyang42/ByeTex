@@ -645,6 +645,11 @@ fn own_signs(text: &str, named: &dyn Fn(&[u64]) -> bool) -> bool {
 }
 
 /// A further number behind `, ` or ` and `.
+/// The same for the numbers of other things.
+pub fn next_in_list(text: &str) -> Option<(usize, usize, Vec<u64>)> {
+    another(text, Kind::Section)
+}
+
 fn another(text: &str, kind: Kind) -> Option<(usize, usize, Vec<u64>)> {
     const BETWEEN: &[&str] = &[
         ", and ", " and ", " und ", " y ", " et ", " e ", " и ", ", ", "–", " to ", " bis ",

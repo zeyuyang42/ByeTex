@@ -1,0 +1,472 @@
+//! Captions that the author typed and numbered by hand, and the places in the
+//! text that name a figure or table by its number.
+
+use std::collections::{HashMap, HashSet};
+
+use super::bib::everywhere;
+use super::block::count_of;
+use super::front::text;
+use super::headings::next_in_list;
+use super::theorem::slice;
+use crate::ir::{self, Block, Figure, FigureKind, Inline, Inlines, Ref, RefTarget};
+
+const FIGURE: &[&str] = &[
+    "figure",
+    "figures",
+    "fig.",
+    "figs.",
+    "fig",
+    "abbildung",
+    "abbildungen",
+    "abb.",
+    "figura",
+    "figuras",
+    "figure",
+    "рисунок",
+    "рис.",
+    "рисунке",
+];
+const TABLE: &[&str] = &[
+    "table",
+    "tables",
+    "tab.",
+    "tabelle",
+    "tabellen",
+    "tableau",
+    "tableaux",
+    "tabla",
+    "tablas",
+    "tabela",
+    "tabelas",
+    "tabella",
+    "tabelle",
+    "таблица",
+    "таблице",
+    "табл.",
+];
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Sort {
+    Figure,
+    Table,
+}
+
+impl Sort {
+    fn of(kind: &FigureKind) -> Option<Self> {
+        match kind {
+            FigureKind::Image => Some(Self::Figure),
+            FigureKind::Table => Some(Self::Table),
+            _ => None,
+        }
+    }
+
+    fn named(word: &str) -> Option<Self> {
+        let word = word.to_lowercase();
+        if FIGURE.contains(&word.as_str()) {
+            Some(Self::Figure)
+        } else {
+            TABLE.contains(&word.as_str()).then_some(Self::Table)
+        }
+    }
+
+    fn kind(self) -> FigureKind {
+        match self {
+            Self::Figure => FigureKind::Image,
+            Self::Table => FigureKind::Table,
+        }
+    }
+}
+
+/// `printed`: the numbers of the figures in the author's PDF by their captions.
+pub fn finish(paper: &mut ir::Paper, printed: &HashMap<String, String>) {
+    let failed = captions(&mut paper.body);
+    link(paper, printed, &failed);
+}
+
+/// `Table 2. Results` at the front of a line: what it names, the number and
+/// the characters before the title.
+struct Typed {
+    sort: Sort,
+    number: u64,
+    len: usize,
+}
+
+fn typed(line: &Inlines) -> Option<Typed> {
+    let words = text::plain(line);
+    let start = words.len() - words.trim_start().len();
+    let rest = &words[start..];
+    let end = rest.find([' ', '\u{a0}', '\u{202f}'])?;
+    let sort = Sort::named(&rest[..end]).filter(|_| rest.starts_with(char::is_uppercase))?;
+    let after = rest[end..].trim_start();
+    let size = after
+        .find(|c: char| !c.is_ascii_digit() && !"IVX".contains(c))
+        .unwrap_or(after.len());
+    let number = single(&after[..size])?;
+    let behind = &after[size..];
+    let title = behind.trim_start_matches(['.', ':', '|', '—', '–', ')', ' ', '\u{a0}']);
+    let len = words.len() - title.len();
+    let closed = behind.starts_with(['.', ':', '|']) || {
+        // `*Table 1* Results`.
+        let set_off = match line.iter().find(|i| !matches!(i, Inline::Anchor(_))) {
+            Some(Inline::Strong(b) | Inline::SmallCaps(b)) => {
+                let label = text::plain(b);
+                words[..len].trim() == label.trim()
+            }
+            _ => false,
+        };
+        set_off || behind.trim_start().starts_with(['—', '–', '|'])
+    };
+    (closed && title.chars().any(char::is_alphabetic)).then(|| Typed {
+        sort,
+        number,
+        len: words[..len].chars().count(),
+    })
+}
+
+fn single(number: &str) -> Option<u64> {
+    match count_of(number).as_slice() {
+        [n @ 1..=99] => Some(*n),
+        _ => None,
+    }
+}
+
+fn title(line: &Inlines, len: usize) -> Inlines {
+    let mut title = slice(line, len, usize::MAX);
+    // A caption all in italics is the author's way to set it off.
+    while let [Inline::Emph(inner)] = title.as_slice() {
+        title = inner.clone();
+    }
+    title
+}
+
+/// The line of a paragraph, also of one that stands in the middle.
+fn line(block: &Block) -> Option<&Inlines> {
+    match block {
+        Block::Par(line) => Some(line),
+        Block::Align(_, inner) => match inner.as_slice() {
+            [one] => line(one),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn is_thing(block: &Block) -> bool {
+    match block {
+        Block::Table(_) | Block::Graphic(_) | Block::Boxed(_) | Block::Code { .. } => true,
+        Block::Grid(grid) => grid.cells.iter().all(|c| c.body.iter().all(is_thing)),
+        Block::Figure(f) => f.caption.is_none() && f.panels.is_empty() && !f.numbered,
+        Block::Align(_, inner) => matches!(inner.as_slice(), [one] if is_thing(one)),
+        _ => false,
+    }
+}
+
+/// Makes floats of tables and pictures with a typed caption, where the numbers
+/// are those that the class will print. Returns the sorts where they are not.
+fn captions(body: &mut Vec<Block>) -> HashSet<Sort> {
+    let is_caption = |b: &Block| line(b).is_some_and(|l| typed(l).is_some());
+    let mut blocks: Vec<Block> = Vec::with_capacity(body.len());
+    for block in std::mem::take(body) {
+        match block {
+            Block::Align(_, inner)
+                if inner.iter().any(is_caption)
+                    && inner.iter().any(is_thing)
+                    && inner.iter().all(|b| is_caption(b) || is_thing(b)) =>
+            {
+                blocks.extend(inner);
+            }
+            other => blocks.push(other),
+        }
+    }
+    // The caption that goes with each block, and the captions themselves.
+    let mut owner: HashMap<usize, usize> = HashMap::new();
+    let mut taken: HashSet<usize> = HashSet::new();
+    let mut failed: HashSet<Sort> = HashSet::new();
+    for (at, block) in blocks.iter().enumerate() {
+        let Some(caption) = line(block).and_then(typed) else {
+            continue;
+        };
+        let (above, below) = (at.checked_sub(1), Some(at + 1));
+        let order = match caption.sort {
+            Sort::Figure => [above, below],
+            Sort::Table => [below, above],
+        };
+        let free = |i: &usize| !owner.contains_key(i) && blocks.get(*i).is_some_and(is_thing);
+        match order.into_iter().flatten().find(free) {
+            Some(thing) => {
+                owner.insert(thing, at);
+                taken.insert(at);
+            }
+            None => {
+                failed.insert(caption.sort);
+            }
+        }
+    }
+    let mut count: HashMap<Sort, u64> = HashMap::new();
+    let mut hits: HashSet<usize> = HashSet::new();
+    for (at, block) in blocks.iter().enumerate() {
+        let (found, auto) = match (owner.get(&at), block) {
+            (Some(caption), _) => (line(&blocks[*caption]).and_then(typed), None),
+            (None, Block::Figure(f)) => (
+                f.caption.as_ref().and_then(typed),
+                Sort::of(&f.kind).filter(|_| f.numbered && f.caption.is_some()),
+            ),
+            _ => continue,
+        };
+        let Some(sort) = auto.or(found.as_ref().map(|t| t.sort)) else {
+            continue;
+        };
+        let n = count.entry(sort).or_default();
+        *n += 1;
+        match found {
+            Some(t) if t.sort == sort && t.number == *n => {
+                hits.insert(at);
+            }
+            Some(_) if auto.is_none() => {
+                failed.insert(sort);
+            }
+            _ => {}
+        }
+    }
+    let sort_at = |at: usize| match (owner.get(&at), &blocks[at]) {
+        (Some(caption), _) => line(&blocks[*caption]).and_then(typed),
+        (None, Block::Figure(f)) => f.caption.as_ref().and_then(typed),
+        _ => None,
+    };
+    hits.retain(|at| sort_at(*at).is_some_and(|t| !failed.contains(&t.sort)));
+    let gone: HashSet<usize> = hits
+        .iter()
+        .filter_map(|at| owner.get(at).copied())
+        .collect();
+    let lines: HashMap<usize, Inlines> = hits
+        .iter()
+        .filter_map(|at| Some((*at, line(&blocks[*owner.get(at)?])?.clone())))
+        .collect();
+    for (at, block) in blocks.into_iter().enumerate() {
+        if gone.contains(&at) {
+            continue;
+        }
+        if !hits.contains(&at) {
+            body.push(block);
+            continue;
+        }
+        body.push(match (lines.get(&at), block) {
+            (Some(caption), block) => float(caption, block),
+            (None, Block::Figure(mut f)) => {
+                if let Some((caption, t)) = f.caption.as_ref().and_then(|c| Some((c, typed(c)?))) {
+                    f.caption = Some(title(caption, t.len));
+                    f.kind = t.sort.kind();
+                    f.numbered = true;
+                }
+                Block::Figure(f)
+            }
+            (None, block) => block,
+        });
+    }
+    failed
+}
+
+fn float(caption: &Inlines, mut thing: Block) -> Block {
+    while let Block::Align(_, inner) = &mut thing {
+        match inner.pop() {
+            Some(one) => thing = one,
+            None => break,
+        }
+    }
+    let Some(t) = typed(caption) else {
+        return thing;
+    };
+    let caption = Some(title(caption, t.len));
+    if let Block::Figure(f) = thing {
+        return Block::Figure(Figure {
+            kind: t.sort.kind(),
+            caption,
+            numbered: true,
+            ..f
+        });
+    }
+    Block::Figure(Figure {
+        kind: t.sort.kind(),
+        word: match t.sort {
+            Sort::Figure => "Figure".into(),
+            Sort::Table => "Table".into(),
+        },
+        body: vec![thing],
+        caption,
+        label: None,
+        numbered: true,
+        wide: false,
+        placement: ir::Placement::Here,
+        panels: Vec::new(),
+        panel_columns: 0,
+        letters: ir::Letters::Lower,
+    })
+}
+
+/// `Table 1 shows` follows the number that the class prints, which may be `I`.
+fn link(paper: &mut ir::Paper, printed: &HashMap<String, String>, failed: &HashSet<Sort>) {
+    let mut places: HashMap<(Sort, u64), usize> = HashMap::new();
+    let mut twice = failed.clone();
+    let mut count: HashMap<Sort, u64> = HashMap::new();
+    let mut labels: HashMap<usize, String> = HashMap::new();
+    for (at, block) in paper.body.iter().enumerate() {
+        let Block::Figure(f) = block else { continue };
+        labels.extend(f.label.clone().map(|label| (at, label)));
+        let (Some(sort), Some(caption), true) = (Sort::of(&f.kind), &f.caption, f.numbered) else {
+            continue;
+        };
+        let n = count.entry(sort).or_default();
+        *n += 1;
+        let number = match printed.get(&text::plain(caption)) {
+            Some(number) => number.parse().ok(),
+            None => Some(*n),
+        };
+        if let Some(number) = number {
+            if places.insert((sort, number), at).is_some() {
+                twice.insert(sort);
+            }
+        }
+    }
+    places.retain(|(sort, _), _| !twice.contains(sort));
+    if places.is_empty() {
+        return;
+    }
+    let taken: HashSet<String> = labels.values().cloned().collect();
+    let mut named = |sort: Sort, number: u64| -> Option<Inline> {
+        let at = *places.get(&(sort, number))?;
+        let label = labels.entry(at).or_insert_with(|| {
+            let mut label = match sort {
+                Sort::Figure => format!("fig-{number}"),
+                Sort::Table => format!("tab-{number}"),
+            };
+            while taken.contains(&label) {
+                label.push('x');
+            }
+            label
+        });
+        Some(Inline::Ref(Ref {
+            label: label.clone(),
+            target: RefTarget::Figure(sort.kind()),
+            supplement: Vec::new(),
+            custom: false,
+            page: false,
+            part: false,
+        }))
+    };
+    everywhere(paper, &mut |line| {
+        let mut out: Inlines = Vec::with_capacity(line.len());
+        for i in 0..line.len() {
+            let Inline::Text(t) = &line[i] else {
+                out.push(line[i].clone());
+                continue;
+            };
+            let after_cite = i > 0 && matches!(line[i - 1], Inline::Cite(_));
+            let before_cite = matches!(line.get(i + 1), Some(Inline::Cite(_)));
+            out.extend(named_in(t, after_cite, before_cite, &mut named));
+        }
+        *line = out;
+    });
+    for (at, label) in labels {
+        if let Block::Figure(f) = &mut paper.body[at] {
+            f.label = Some(label);
+        }
+    }
+}
+
+/// Cuts `Figures 2 and 3a` at its numbers.
+fn named_in(
+    text: &str,
+    after_cite: bool,
+    before_cite: bool,
+    named: &mut dyn FnMut(Sort, u64) -> Option<Inline>,
+) -> Inlines {
+    let mut out: Inlines = Vec::new();
+    let mut done = 0;
+    let mut from = 0;
+    while let Some((start, len, sort, number)) = next(text, from) {
+        from = start + len;
+        let rest = text[from..].trim_start();
+        // `Figure 2 of [5]`, `Table 1 in their paper`.
+        let foreign = after_cite && start < 16
+            || before_cite && rest.chars().count() < 6
+            || ["of ", "in ", "from ", "von ", "aus ", "de "]
+                .iter()
+                .any(|w| rest.starts_with(w));
+        if foreign {
+            continue;
+        }
+        let (mut start, mut len, mut number) = (start, len, number);
+        while let Some(place) = named(sort, number) {
+            out.push(Inline::Text(text[done..start].to_string()));
+            out.push(place);
+            done = start + len;
+            from = done;
+            match next_in_list(&text[done..]) {
+                Some((gap, more, count)) if count.len() == 1 => {
+                    (start, len, number) = (done + gap, more, count[0]);
+                }
+                _ => break,
+            }
+        }
+    }
+    if done < text.len() {
+        out.push(Inline::Text(text[done..].to_string()));
+    }
+    out
+}
+
+/// The next number behind a word such as `Figure`: where it is and how long.
+fn next(text: &str, from: usize) -> Option<(usize, usize, Sort, u64)> {
+    for (at, c) in text[from..].char_indices() {
+        let at = from + at;
+        let digit = c.is_ascii_digit();
+        if !digit && !"IVX".contains(c) {
+            continue;
+        }
+        let before = &text[..at];
+        let bare = before.trim_end_matches([' ', '\u{a0}', '\u{202f}']);
+        if bare.len() == before.len() {
+            continue;
+        }
+        let mut words = bare
+            .rsplit(|c: char| c.is_whitespace() || matches!(c, '(' | '[' | '—' | '–' | '\u{a0}'));
+        let word = words.next().unwrap_or_default();
+        let Some(sort) = Sort::named(word) else {
+            continue;
+        };
+        // Those are somewhere else.
+        let kind = words.next().unwrap_or_default().to_lowercase();
+        let elsewhere = [
+            "suppl", "supp.", "support", "extended", "data", "their", "his", "her",
+        ]
+        .iter()
+        .any(|w| kind.starts_with(w));
+        if elsewhere || !digit && !(sort == Sort::Table && word.starts_with(char::is_uppercase)) {
+            continue;
+        }
+        let len = text[at..]
+            .find(|c: char| {
+                if digit {
+                    !c.is_ascii_digit()
+                } else {
+                    !"IVX".contains(c)
+                }
+            })
+            .unwrap_or(text.len() - at);
+        let mut rest = text[at + len..].chars();
+        let (one, two) = (rest.next(), rest.next());
+        let part = |c: char| c.is_ascii_lowercase();
+        let whole = match one {
+            Some('.' | '-' | '/' | '−') => !two.is_some_and(char::is_alphanumeric),
+            Some('%') => false,
+            // `Figure 2a`.
+            Some(c) if part(c) => !two.is_some_and(char::is_alphanumeric),
+            Some(c) => !c.is_alphanumeric(),
+            None => true,
+        };
+        if let (true, Some(number)) = (whole, single(&text[at..at + len])) {
+            return Some((at, len, sort, number));
+        }
+    }
+    None
+}

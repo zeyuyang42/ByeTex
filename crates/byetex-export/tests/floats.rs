@@ -973,3 +973,83 @@ fn captions_keep_clear_of_the_table_under_them() {
     );
     lacks(&run_for(table, "ieee"), &["belowcaptionskip"]);
 }
+
+#[test]
+fn typing_rules_set_by_hand_stay_in_place() {
+    let paper = |around: &str| {
+        run_for(
+            &format!(
+                "#let infer(name, c, p) = box(baseline: 40%, stack(dir: ltr, spacing: 4pt, math.equation(math.frac(p, c)), align(horizon, smallcaps(name))))\n\
+                 #figure({around}{{\nset align(center)\ninfer(\"Var\", $Gamma tack x$, $x in Gamma$)\nh(1em)\ninfer(\"App\", $Gamma tack e e'$, $Gamma tack e$)\nv(8pt)\ninfer(\"Abs\", $Gamma tack lambda x$, $x tack e$)\n}}), caption: [Rules.])"
+            ),
+            "ieee",
+        )
+    };
+    for around in ["block(stroke: .5pt, inset: 10pt, width: 100%, ", "block("] {
+        has(&paper(around), &["\\includegraphics"]);
+    }
+}
+
+#[test]
+fn typed_captions_become_captions() {
+    let table = "#table(columns: 2)[a][b]";
+    let box_ = "#rect(width: 3cm)[A]";
+    let above = format!("Table 1 has it, and Figures 1 and 2 show more.\n\n*Table 1.* Results of the tests.\n\n{table}\n\n#align(center)[{box_}\n\nFig. 1: The setup.]\n\n{box_}\n\n_Figure 2. The result._\n\nMore in Table 1, in Fig. 2a and in Supplementary Figure 1.");
+    let tex = run_for(&above, "ieee");
+    has(
+        &tex,
+        &[
+            "\\caption{Results of the tests.}\n\\label{tab-1}",
+            "\\caption{The setup.}\n\\label{fig-1}",
+            "\\caption{The result.}\n\\label{fig-2}",
+            "Table~\\ref{tab-1} has it, and Figures~\\ref{fig-1} and \\ref{fig-2} show",
+            "in Fig.~\\ref{fig-2}a and in Supplementary Figure 1",
+        ],
+    );
+    // Below the table, in another language, inside a figure without a number.
+    let tex = run_for(
+        &format!("#set text(lang: \"de\")\nTabelle 1 zeigt es.\n\n{table}\n\n#align(center)[Tabelle 1: Ergebnisse.]\n\n#figure({}, numbering: none, supplement: none, caption: [Abb. 1: Aufbau.])", &box_[1..]),
+        "elsevier",
+    );
+    has(
+        &tex,
+        &[
+            "Tabelle~\\ref{tab-1} zeigt",
+            "\\caption{Ergebnisse.}",
+            "\\caption{Aufbau.}",
+        ],
+    );
+}
+
+#[test]
+fn typed_captions_with_other_numbers_stay() {
+    let tex = run_for(
+        "Table 3 has it.\n\n*Table 3.* From the first paper.\n\n#table(columns: 2)[a][b]",
+        "ieee",
+    );
+    has(
+        &tex,
+        &["Table 3 has it", "\\textbf{Table 3.} From the first paper."],
+    );
+    let tex = run_for(
+        "Table 1. shows nothing, there is none.\n\nTable 2 neither.",
+        "ieee",
+    );
+    lacks(&tex, &["\\ref", "\\caption"]);
+}
+
+#[test]
+fn a_number_typed_in_a_numbered_caption_is_not_doubled() {
+    let tex = run_for(
+        "Figure 1 is it, as is Fig. 2 of the first paper.\n#figure(rect[A], caption: [Figure 1. The setup.])\n#figure(rect[B], caption: [Figure 1 of the last paper, redrawn.])",
+        "prl",
+    );
+    has(
+        &tex,
+        &[
+            "\\caption{The setup.}",
+            "\\caption{Figure 1 of the last paper",
+            "Figure~\\ref{fig-1} is it, as is Fig. 2 of",
+        ],
+    );
+}
