@@ -20,7 +20,9 @@ usual Typst folders, from `packages/` in the project, or from `--package-path`.
 - **Title page.** Title, authors, affiliations, e-mails, ORCIDs, notes, abstract
   and keywords go into the commands the class has for them, whether they came
   from a template call or were typed by hand. What the page does not print stays
-  out: the names behind an anonymous submission are never written.
+  out: the names behind an anonymous submission are never written. A line the
+  new class has no place for (the old journal's name, "Received …") is kept word
+  for word in a `% From the original title page:` comment, and a note says so.
 - **Equations** are native LaTeX, numbered, labelled and broken as in the paper.
 - **References and citations** are live (`\ref`, `\eqref`, `\cite`), and the
   bibliography is a `.bib` file in the journal's style.
