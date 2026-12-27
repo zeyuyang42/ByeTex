@@ -550,6 +550,30 @@ fn hidden_authors_stay_hidden() {
 }
 
 #[test]
+fn hidden_thanks_stay_hidden() {
+    let p = with_template(
+        r#"#let conf(title: none, authors: (), funding: none, acknowledgments: none, short-authors: none, anonymous: true, abstract: none, body) = {
+  align(center)[#text(17pt, strong(title))
+
+    #if anonymous [Anonymous Author(s)] else { authors.map(a => a.name).join(", ") }]
+  [*Abstract.* #abstract]
+  body
+  if not anonymous [#heading(numbering: none)[Acknowledgments] #acknowledgments #funding]
+}"#,
+        r#"#import "template.typ": conf
+#show: conf.with(title: [A Title], abstract: [We show something short here.], short-authors: "Secret-Name et al.",
+  funding: [Funded by the Secret Trust, grant 12.], acknowledgments: [We thank our colleagues at Secret University for coffee.],
+  authors: ((name: "Ann Secret-Name"),))
+= Introduction
+Text."#,
+    );
+    for journal in ["ieee", "acm-sigconf", "prl", "elsevier", "lncs"] {
+        let tex = byetex_export::write::write(&p, find(journal).unwrap()).tex;
+        assert!(!tex.contains("Secret"), "{journal}: {tex}");
+    }
+}
+
+#[test]
 fn only_what_the_page_prints_about_authors() {
     let p = blind(false);
     assert_eq!(names(&p.front), ["Ann Secret-Name"]);

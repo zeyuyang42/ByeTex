@@ -261,6 +261,10 @@ impl Hidden {
 
 /// Takes everything about people out of `front` that the page does not print.
 pub fn keep_back(front: &mut ir::Front, shown: &Shown, hidden: &mut Hidden) {
+    // Thanks to a funder or a colleague tell as much as a name.
+    let before = front.thanks.len();
+    front.thanks.retain(|t| shown.text(&plain(t)));
+    hidden.notes += before - front.thanks.len();
     let before = front.authors.len();
     front.authors.retain(|a| shown.name(&a.name));
     hidden.authors += before - front.authors.len();
