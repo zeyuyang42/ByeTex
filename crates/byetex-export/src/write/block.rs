@@ -1,7 +1,8 @@
 //! Block-level printing.
 
 use super::Writer;
-use crate::ir::{Align, Block, Equation, Inlines, List};
+use crate::ir::{Align, Block, Inlines, List};
+use crate::journals::Citations;
 
 const SECTIONS: &[&str] = &[
     "section",
@@ -14,8 +15,27 @@ const SECTIONS: &[&str] = &[
 impl Writer<'_> {
     pub fn blocks(&mut self, blocks: &[Block]) -> String {
         let mut out = String::new();
-        for block in blocks {
+        let runs = super::math::lettered_runs(blocks);
+        for (i, block) in blocks.iter().enumerate() {
+            if runs.iter().any(|r| r.0 == i) {
+                while out.ends_with("\n\n") {
+                    out.pop();
+                }
+                out.push_str("\\begin{subequations}\n");
+            }
+            // An equation is a part of its paragraph; other things are not.
+            if out.ends_with('\n') && !out.ends_with("\n\n") && !matches!(block, Block::Par(_)) {
+                out.push('\n');
+            }
             self.block(block, &mut out);
+            if runs.iter().any(|r| r.1 == i) {
+                let gap = out.ends_with("\n\n");
+                out.truncate(out.trim_end().len());
+                out.push_str("\n\\end{subequations}\n");
+                if gap {
+                    out.push('\n');
+                }
+            }
         }
         out
     }
@@ -38,8 +58,10 @@ impl Writer<'_> {
                 out.push_str("\n\n");
             }
             Block::AppendixStart => {
-                out.push_str("\\appendix\n");
+                out.push_str("\\appendix");
+                out.push('\n');
                 out.push_str(&self.theorems_in_appendix());
+                out.push_str(self.appendix_numbers());
                 out.push('\n');
             }
             Block::Par(body) => {
@@ -97,6 +119,26 @@ impl Writer<'_> {
             Block::Boxed(body) => self.boxed(body, out),
             Block::Rule => out.push_str("\\noindent\\hrulefill\n\n"),
             Block::PageBreak => {}
+            Block::References(items) => {
+                // Typed entries tell natbib neither author nor year.
+                if let Citations::Natbib { author_year: true } = self.journal.citations {
+                    self.define("\\setcitestyle{numbers,square}");
+                }
+                out.push_str(&format!("\\begin{{thebibliography}}{{{}}}\n", items.len()));
+                for item in items {
+                    let body = self.inlines(&item.body);
+                    let label = match &item.label {
+                        Some(label) => format!("[{{{}}}]", self.text(label)),
+                        None => String::new(),
+                    };
+                    out.push_str(&format!(
+                        "\\bibitem{label}{{{}}} {}\n",
+                        item.key,
+                        body.trim()
+                    ));
+                }
+                out.push_str("\\end{thebibliography}\n\n");
+            }
             Block::Bibliography { .. } => {
                 let bib = self.bibliography();
                 out.push_str(&bib);
@@ -266,30 +308,6 @@ impl Writer<'_> {
         }
         self.need("enumitem");
         format!("[{}]", options.join(","))
-    }
-
-    fn equation(&mut self, eq: &Equation, out: &mut String) {
-        // Text runs on around an equation, so no blank line before it.
-        while out.ends_with("\n\n") {
-            out.pop();
-        }
-        let label = match &eq.label {
-            Some(label) => format!("\\label{{{}}}", self.label(label)),
-            None => String::new(),
-        };
-        let star = if eq.numbered { "" } else { "*" };
-        let rows: Vec<_> = eq.rows.iter().map(|r| r.tex.as_str()).collect();
-        let body = if rows.len() > 1 || rows.iter().any(|r| r.contains('&')) {
-            format!(
-                "\\begin{{aligned}}\n{}\n\\end{{aligned}}",
-                rows.join(" \\\\\n")
-            )
-        } else {
-            rows.join("")
-        };
-        out.push_str(&format!(
-            "\\begin{{equation{star}}}{label}\n{body}\n\\end{{equation{star}}}\n"
-        ));
     }
 }
 

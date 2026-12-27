@@ -1,0 +1,422 @@
+//! Title pages: whatever way a paper carries its data, it lands in `Front`,
+//! and nothing is lost or said twice.
+
+use std::path::Path;
+
+use byetex_export::ir::{Block, Front, Inline, Paper};
+use byetex_export::{read, Options};
+
+fn paper(files: &[(&str, &str)]) -> Paper {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, text) in files {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    read(&dir.path().join(files[0].0), &Options::default()).unwrap()
+}
+
+fn one(text: &str) -> Paper {
+    paper(&[("paper.typ", text)])
+}
+
+fn with_template(template: &str, text: &str) -> Paper {
+    paper(&[("paper.typ", text), ("template.typ", template)])
+}
+
+fn words(body: &[Inline]) -> String {
+    let mut out = String::new();
+    for inline in body {
+        match inline {
+            Inline::Text(t) => out.push_str(t),
+            Inline::Break | Inline::NoBreakSpace => out.push(' '),
+            Inline::Strong(b)
+            | Inline::Emph(b)
+            | Inline::SmallCaps(b)
+            | Inline::Super(b)
+            | Inline::Link { body: b, .. } => out.push_str(&words(b)),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn said(blocks: &[Block]) -> String {
+    let mut out = String::new();
+    for block in blocks {
+        match block {
+            Block::Par(b) | Block::Heading { body: b, .. } => {
+                out.push_str(&words(b));
+                out.push('\n');
+            }
+            Block::Align(_, b) | Block::Boxed(b) => out.push_str(&said(b)),
+            Block::Bibliography { .. } => out.push_str("<bibliography>\n"),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn names(front: &Front) -> Vec<&str> {
+    front.authors.iter().map(|a| a.name.as_str()).collect()
+}
+
+fn keywords(front: &Front) -> Vec<String> {
+    front.keywords.iter().map(|k| words(k)).collect()
+}
+
+fn houses(front: &Front, author: usize) -> Vec<&str> {
+    front.authors[author]
+        .affiliations
+        .iter()
+        .map(|&i| front.affiliations[i].institution.as_str())
+        .collect()
+}
+
+/// A template with the usual look; `head` prints the data.
+fn template(params: &str, head: &str) -> String {
+    format!("#let paper({params}, body) = {{\n  align(center)[{head}]\n  body\n}}\n")
+}
+
+#[test]
+fn authors_with_their_own_fields() {
+    let p = with_template(
+        &template(
+            "title: none, authors: (), abstract: none, index-terms: ()",
+            "#text(20pt)[#title] #for a in authors [#a.name, #a.department, #a.organization, #a.location, #a.email \\ ] *Abstract* #abstract #index-terms.join([, ])",
+        ),
+        r#"#import "template.typ": paper
+#show: paper.with(
+  title: [On *Things*],
+  abstract: [First part.
+
+  Second part with $x$.],
+  authors: (
+    (name: "Ada One", department: [Dept. of A], organization: [Uni A], location: [Town, Norway], email: "ada@a.org"),
+    (name: "Bo Two", department: [Dept. of B], organization: [Uni B], location: [City, Peru], email: "bo@b.org"),
+  ),
+  index-terms: ("one", "two words"),
+)
+= Introduction
+Text here."#,
+    );
+    let f = &p.front;
+    assert_eq!(words(&f.title), "On Things");
+    assert_eq!(names(f), ["Ada One", "Bo Two"]);
+    assert_eq!(f.authors[1].email.as_deref(), Some("bo@b.org"));
+    assert_eq!(houses(f, 0), ["Uni A"]);
+    let a = &f.affiliations[0];
+    assert_eq!(a.department.as_deref(), Some("Dept. of A"));
+    assert_eq!(a.city.as_deref(), Some("Town"));
+    assert_eq!(a.country.as_deref(), Some("Norway"));
+    assert_eq!(f.abstract_.len(), 2);
+    assert_eq!(keywords(f), ["one", "two words"]);
+    assert!(f.unplaced.is_empty(), "{:?}", f.unplaced);
+    assert_eq!(said(&p.body), "Introduction\nText here.\n");
+}
+
+#[test]
+fn affiliations_by_index_key_and_list() {
+    let head = "#title #authors.map(a => a.name).join([, ])";
+    for (table, first, both) in [
+        (r#"([Uni A], [Uni B])"#, "1", "(1, 2)"),
+        (r#"(a: [Uni A], b: [Uni B])"#, r#""a""#, r#""a,b""#),
+        (
+            r#"((id: 1, name: "Uni A"), (id: 2, name: "Uni B"))"#,
+            "1",
+            r#""1,2""#,
+        ),
+        (
+            r#"((key: "x", institution: "Uni A"), (key: "y", institution: "Uni B"))"#,
+            r#"("x",)"#,
+            r#"("x", "y")"#,
+        ),
+    ] {
+        let p = with_template(
+            &template("title: none, authors: (), affiliations: ()", head),
+            &format!(
+                r#"#import "template.typ": *
+#show: doc => paper(title: "T", authors: ((name: "Ada One", affiliation: {first}), (name: "Bo Two", affiliation: {both})), affiliations: {table}, doc)
+= A
+B"#
+            ),
+        );
+        assert_eq!(houses(&p.front, 0), ["Uni A"], "{table}");
+        assert_eq!(houses(&p.front, 1), ["Uni A", "Uni B"], "{table}");
+    }
+}
+
+#[test]
+fn a_call_with_a_content_block() {
+    let p = with_template(
+        &template("title: none, author: none", "#title #author"),
+        "#import \"template.typ\": *\n#paper(title: [T T], author: \"Ada One and Bo Two\")[\n= A\nB\n]\n",
+    );
+    assert_eq!(words(&p.front.title), "T T");
+    assert_eq!(names(&p.front), ["Ada One", "Bo Two"]);
+    assert_eq!(said(&p.body), "A\nB\n");
+}
+
+#[test]
+fn german_french_and_spanish_names() {
+    for (params, args, word) in [
+        (
+            "titel: none, autoren: (), zusammenfassung: none, schlagworte: ()",
+            r#"titel: "Titel", autoren: ("Ada Eins", "Bo Zwei"), zusammenfassung: [Kurz.], schlagworte: ("a", "b")"#,
+            "Titel",
+        ),
+        (
+            "titre: none, auteurs: (), résumé: none, mots-clés: ()",
+            r#"titre: "Titre", auteurs: ("Ada Un", "Bo Deux"), résumé: [Court.], mots-clés: ("a", "b")"#,
+            "Titre",
+        ),
+        (
+            "título: none, autores: (), resumen: none, palabras-clave: ()",
+            r#"título: "Título", autores: ("Ada Uno", "Bo Dos"), resumen: [Breve.], palabras-clave: ("a", "b")"#,
+            "Título",
+        ),
+    ] {
+        let p = with_template(
+            &format!("#let paper({params}, body) = body"),
+            &format!("#import \"template.typ\": *\n#show: paper.with({args})\n= A\nB"),
+        );
+        assert_eq!(words(&p.front.title), word);
+        assert_eq!(p.front.authors.len(), 2, "{word}");
+        assert_eq!(p.front.abstract_.len(), 1, "{word}");
+        assert_eq!(keywords(&p.front), ["a", "b"], "{word}");
+    }
+}
+
+#[test]
+fn what_the_template_adds_below_comes_last() {
+    let p = paper(&[
+        (
+            "paper.typ",
+            r#"#import "t.typ": *
+#show: paper.with(title: [T], acknowledgements: [We thank Eve.], bib: bibliography("r.bib"))
+= A
+See @k."#,
+        ),
+        (
+            "t.typ",
+            "#let paper(title: none, acknowledgements: none, bib: none, body) = {\n [#title]\n body\n heading(numbering: none)[Acknowledgements]\n acknowledgements\n bib\n}",
+        ),
+        ("r.bib", "@misc{k, title={K}, year=2000}"),
+    ]);
+    assert_eq!(
+        said(&p.body),
+        "A\nSee .\nAcknowledgements\nWe thank Eve.\n<bibliography>\n"
+    );
+}
+
+#[test]
+fn text_without_a_role_is_kept_once() {
+    let p = with_template(
+        "#let paper(title: none, report-line: none, abstract: none, body) = { [#title]; parbreak(); report-line; parbreak(); [*Abstract* #abstract]; body }",
+        "#import \"template.typ\": *\n#show: paper.with(title: [T], report-line: [Report of the Harbour Committee], abstract: [Short.])\n= A\nB",
+    );
+    assert_eq!(p.front.unplaced.len(), 1);
+    assert_eq!(
+        words(&p.front.unplaced[0]),
+        "Report of the Harbour Committee"
+    );
+    assert_eq!(said(&p.body), "A\nB\n");
+}
+
+#[test]
+fn a_title_page_made_by_hand() {
+    let p = one(r#"#set page(columns: 1)
+#align(center)[
+  #text(18pt, weight: "bold")[A Study of Hand-Made Pages]
+
+  Ada One#super[1,\*], Bo Two#super[1,2]
+
+  #super[1] Department of Pages, University of Alba, Alba, Italy \
+  #super[2] Institute of Paper, Oslo, Norway
+
+  #super[\*] Corresponding author: ada\@alba.org
+]
+#align(center)[*Abstract*]
+We study pages. They are white.
+
+*Keywords:* pages, paper
+
+= Introduction
+Text."#);
+    let f = &p.front;
+    assert_eq!(words(&f.title), "A Study of Hand-Made Pages");
+    assert_eq!(names(f), ["Ada One", "Bo Two"]);
+    assert_eq!(f.authors[1].affiliations, [0, 1]);
+    assert!(f.authors[0].corresponding);
+    assert_eq!(f.authors[0].email.as_deref(), Some("ada@alba.org"));
+    assert_eq!(f.affiliations[0].institution, "University of Alba");
+    assert_eq!(said(&f.abstract_), "We study pages. They are white.\n");
+    assert_eq!(keywords(f), ["pages", "paper"]);
+    assert_eq!(said(&p.body), "Introduction\nText.\n");
+}
+
+#[test]
+fn a_grid_of_authors() {
+    let p = one(r#"#align(center, text(17pt)[*Grids and Their Authors*])
+#grid(columns: (1fr, 1fr), align: center,
+  [Ada One \ University of Alba \ #link("mailto:ada@alba.org")],
+  [Bo Two \ Oslo Institute of Technology \ #link("mailto:bo@oslo.org")])
+#align(center)[#set par(justify: false)
+  *Abstract* \
+  Short text of it.
+]
+= Introduction
+Text."#);
+    let f = &p.front;
+    assert_eq!(names(f), ["Ada One", "Bo Two"]);
+    assert_eq!(houses(f, 1), ["Oslo Institute of Technology"]);
+    assert_eq!(f.authors[0].email.as_deref(), Some("ada@alba.org"));
+    assert_eq!(said(&f.abstract_).trim(), "Short text of it.");
+    assert_eq!(said(&p.body), "Introduction\nText.\n");
+}
+
+#[test]
+fn the_shape_our_own_converter_writes() {
+    let p = one(r#"#align(center)[
+  #text(size: 1.728em)[Fast Widgets]
+  #v(0.6em)
+  Jane A. Doe#super[1], Björn Åkesson#super[2]
+  #v(0.3em)
+  #text(size: 0.9em)[
+    #super[1] Northfield University #linebreak()
+    #super[2] Eastlake Institute
+  ]
+  #v(0.3em)
+  #text(size: 0.85em, style: "italic")[jane\@example.org]
+  #v(0.4em)
+  March 2025
+]
+#text(size: 0.9em, weight: "bold")[#emph[Abstract]—We build $n$ widgets.]
+#v(0.3em)
+#text(size: 0.9em)[*Keywords:* widgets, speed]
+= Introduction
+Old @a.
+#figure(kind: "bibitem", supplement: none, [A. Author, 2001.]) <a>"#);
+    let f = &p.front;
+    assert_eq!(names(f), ["Jane A. Doe", "Björn Åkesson"]);
+    assert_eq!(houses(f, 1), ["Eastlake Institute"]);
+    assert_eq!(words(&f.date), "March 2025");
+    assert_eq!(keywords(f), ["widgets", "speed"]);
+    // The bold face was the class's.
+    assert!(matches!(&f.abstract_[0], Block::Par(b) if matches!(b[0], Inline::Text(_))));
+    assert!(matches!(p.body.last(), Some(Block::References(l)) if l.len() == 1));
+}
+
+#[test]
+fn a_paper_without_a_title_page_stays_whole() {
+    let p = one("Some opening words that nobody would call a title.\n\n= Introduction\nText.");
+    assert!(p.front.title.is_empty());
+    assert_eq!(
+        said(&p.body),
+        "Some opening words that nobody would call a title.\nIntroduction\nText.\n"
+    );
+}
+
+#[test]
+fn document_data_is_the_last_resort() {
+    let p = one("#set document(title: \"Only Here\", author: (\"Ada One\", \"Bo Two\"), keywords: (\"k\",))\n= A\nB");
+    assert_eq!(words(&p.front.title), "Only Here");
+    assert_eq!(names(&p.front), ["Ada One", "Bo Two"]);
+    assert_eq!(keywords(&p.front), ["k"]);
+}
+
+#[test]
+fn show_rules_that_are_no_template() {
+    let p = with_template(
+        &template("title: none, abstract: none", "#title #abstract"),
+        r#"#import "template.typ": *
+#let plain(body) = { set text(lang: "en"); body }
+#show: plain
+#show: paper.with(title: [T], abstract: [Short.])
+#show: columns.with(2)
+= A
+B
+#show: plain
+= C
+D"#,
+    );
+    assert_eq!(words(&p.front.title), "T");
+    assert_eq!(said(&p.body), "A\nB\nC\nD\n");
+}
+
+#[test]
+fn a_text_in_other_files() {
+    let p = paper(&[
+        (
+            "paper.typ",
+            "#import \"t.typ\": *\n#show: paper.with(title: [T], abstract: [Short.])\n#include \"s/a.typ\"\n#include \"s/b.typ\"",
+        ),
+        ("t.typ", &template("title: none, abstract: none", "#title #abstract")),
+        ("s/a.typ", "= A\nOne."),
+        ("s/b.typ", "= B\nTwo."),
+    ]);
+    assert_eq!(said(&p.body), "A\nOne.\nB\nTwo.\n");
+}
+
+#[test]
+fn dev_fixture_has_all_its_authors() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/dev/paper.typ");
+    let p = read(&path, &Options::default()).unwrap();
+    assert!(!p.front.title.is_empty());
+    assert!(!p.front.authors.is_empty());
+    assert!(!p.front.abstract_.is_empty());
+}
+
+#[test]
+fn addresses_below_the_paper_are_not_said_twice() {
+    let p = with_template(
+        r#"#let ams(title: none, authors: (), abstract: none, body) = {
+  align(center, strong(title))
+  [Abstract. #abstract]
+  body
+  for a in authors { block[#a.department, #a.organization \ _Email address:_ #a.email] }
+  [Typeset with care.]
+}"#,
+        r#"#import "template.typ": *
+#show: ams.with(title: [T], abstract: [Short.], authors: ((name: "Ada One", department: [Department of Maths], organization: [University of Alba], email: "ada@alba.org"),))
+= A
+B"#,
+    );
+    assert_eq!(said(&p.body), "A\nB\nTypeset with care.\n");
+}
+
+#[test]
+fn data_in_one_dictionary() {
+    let p = with_template(
+        "#let paper(metadata: (:), body) = { [#metadata.title]; body }",
+        r#"#import "template.typ": *
+#show: paper.with(metadata: (title: "T", authors: ((name: "Ada One", affiliations: ("a",)),), affiliations: ((id: "a", name: "University of Alba"),), abstract: [Short.]))
+= A
+B"#,
+    );
+    assert_eq!(words(&p.front.title), "T");
+    assert_eq!(houses(&p.front, 0), ["University of Alba"]);
+}
+
+#[test]
+fn an_id_shared_with_another_author() {
+    let p = with_template(
+        &template("title: none, authors: ()", "#title"),
+        r#"#import "template.typ": *
+#show: paper.with(title: "T", authors: ((name: "Ada One", affiliation: "University of Alba", id: "a"), (name: "Bo Two", id: "a")))
+= A
+B"#,
+    );
+    assert_eq!(houses(&p.front, 1), ["University of Alba"]);
+}
+
+#[test]
+fn a_description_serves_as_the_abstract() {
+    let long = "We study pages of paper. ".repeat(8);
+    let p = one(&format!(
+        "#set document(title: \"T\", description: \"{long}\")\n= A\nB"
+    ));
+    assert_eq!(p.front.abstract_.len(), 1);
+    let p = one("#set document(title: \"T\", description: \"A paper on pages.\")\n= A\nB");
+    assert!(p.front.abstract_.is_empty());
+}

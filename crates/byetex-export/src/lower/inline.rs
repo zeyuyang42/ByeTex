@@ -1,9 +1,9 @@
 //! Text-level lowering.
 
 use typst::diag::SourceResult;
-use typst::foundations::{Content, StyleChain, SymbolElem};
+use typst::foundations::{Content, Resolve, StyleChain, SymbolElem};
 use typst::introspection::{SplitLocator, TagElem};
-use typst::layout::{BoxElem, HElem, InlineElem};
+use typst::layout::{BoxElem, HElem, InlineElem, Spacing};
 use typst::math::EquationElem;
 use typst::model::{
     CiteElem, CiteGroup, DirectLinkElem, EmphElem, FigureElem, FootnoteBody, FootnoteElem,
@@ -13,6 +13,7 @@ use typst::routines::Pair;
 use typst::text::{
     HighlightElem, LinebreakElem, OverlineElem, RawElem, SmallcapsElem, SmartQuoteElem,
     SmartQuoter, SmartQuotes, SpaceElem, StrikeElem, SubElem, SuperElem, TextElem, UnderlineElem,
+    WeightDelta,
 };
 use typst::visualize::ImageElem;
 use typst_html::HtmlElem;
@@ -65,7 +66,10 @@ pub fn inlines(ctx: &mut Ctx, pairs: &[Pair], locator: &mut SplitLocator) -> Sou
         let Some(end) = elem.location().and_then(|loc| end_of(pairs, i, loc)) else {
             continue;
         };
-        element(ctx, &elem, pairs[end].1, locator, &mut out)?;
+        let styles = super::math::styles_inside(&pairs[i..end])
+            .filter(|_| elem.is::<EquationElem>())
+            .unwrap_or(pairs[end].1);
+        element(ctx, &elem, styles, locator, &mut out)?;
         for (inner, _) in &pairs[i..=end] {
             if let Some(tag) = inner.to_packed::<TagElem>() {
                 ctx.tag(&tag.tag);
@@ -81,8 +85,13 @@ pub fn inlines(ctx: &mut Ctx, pairs: &[Pair], locator: &mut SplitLocator) -> Sou
             if let Some(elem) = started(child) {
                 // `show heading: box` puts a heading into the paragraph.
                 let boxed = ctx.hold && (elem.is::<HeadingElem>() || elem.is::<FigureElem>());
-                if is_semantic(elem) || boxed {
+                if let Some(name) = super::block::marker(elem) {
+                    out.push(Inline::Anchor(name));
+                } else if is_semantic(elem) || boxed {
                     if let Some(end) = elem.location().and_then(|loc| end_of(pairs, i + 1, loc)) {
+                        let styles = super::math::styles_inside(&pairs[i + 1..end])
+                            .filter(|_| elem.is::<EquationElem>())
+                            .unwrap_or(styles);
                         element(ctx, elem, styles, locator, &mut out)?;
                         for (inner, _) in &pairs[i + 1..=end] {
                             if let Some(tag) = inner.to_packed::<TagElem>() {
@@ -178,7 +187,11 @@ pub fn element(
             }
         }
     } else if let Some(elem) = child.to_packed::<StrongElem>() {
-        let body = ctx.inlines(&elem.body, locator, styles)?;
+        // Maths in it is bold too.
+        let delta = TextElem::delta
+            .set(WeightDelta(elem.delta.get(styles)))
+            .wrap();
+        let body = ctx.inlines(&elem.body, locator, styles.chain(&delta))?;
         out.push(Inline::Strong(body));
     } else if let Some(elem) = child.to_packed::<EmphElem>() {
         let body = ctx.inlines(&elem.body, locator, styles)?;
@@ -211,11 +224,7 @@ pub fn element(
             hold(ctx, child, styles, locator, out)?;
         } else if elem.block.get(styles) {
             let eq = super::math::display(ctx, elem, locator, styles)?;
-            let rows: Vec<_> = eq.rows.into_iter().map(|r| r.tex).collect();
-            out.push(Inline::Math(format!(
-                "\\displaystyle {}",
-                rows.join(" \\quad ")
-            )));
+            out.push(Inline::Math(super::math::in_line(&eq)));
         } else {
             out.push(Inline::Math(super::math::inline(
                 ctx, elem, locator, styles,
@@ -252,8 +261,6 @@ pub fn element(
         }
     } else if let Some(elem) = child.to_packed::<HElem>() {
         if ctx.pseudocode {
-            use typst::foundations::Resolve;
-            use typst::layout::Spacing;
             let mark = match elem.amount {
                 Spacing::Fr(_) => super::algorithm::FILL.to_string(),
                 Spacing::Rel(rel) => {
@@ -263,6 +270,15 @@ pub fn element(
                 }
             };
             push_raw(out, &mark);
+            return Ok(());
+        }
+        // A wide gap may be all that sets two authors apart.
+        let wide = match elem.amount {
+            Spacing::Fr(_) => true,
+            Spacing::Rel(rel) => rel.resolve(styles).abs.to_pt() >= 9.0,
+        };
+        if ctx.watch.open && wide {
+            push_raw(out, &super::front::text::GAP.to_string());
         } else if !elem.amount.is_zero() {
             push_raw(out, " ");
         }
@@ -312,11 +328,7 @@ pub fn flatten(blocks: Vec<crate::ir::Block>) -> Inlines {
             Block::Theorem(theorem) => flatten(theorem.body),
             Block::Grid(grid) => flatten(grid.cells.into_iter().flat_map(|c| c.body).collect()),
             Block::Graphic(graphic) => vec![Inline::Graphic(graphic)],
-            Block::Equation(eq) => eq
-                .rows
-                .into_iter()
-                .map(|r| Inline::Math(r.tex.replace('&', "")))
-                .collect(),
+            Block::Equation(eq) => vec![Inline::Math(super::math::in_line(&eq))],
             Block::Code { text, .. } => vec![Inline::Code(text)],
             Block::Figure(figure) => {
                 let mut inner = figure.body;
@@ -373,8 +385,15 @@ pub fn flatten(blocks: Vec<crate::ir::Block>) -> Inlines {
 }
 
 /// Adds text with the markup its styles call for.
-fn push_text(ctx: &Ctx, out: &mut Inlines, text: String, styles: StyleChain) {
+fn push_text(ctx: &mut Ctx, out: &mut Inlines, text: String, styles: StyleChain) {
     let look = Look::of(styles);
+    if ctx.watch.open {
+        ctx.watch.runs.push(super::front::Run {
+            text: text.clone(),
+            size: styles.resolve(TextElem::size).to_pt(),
+            bold: look.bold,
+        });
+    }
     let base = ctx.base;
     if look == base || text.trim().is_empty() {
         push_raw(out, &text);
@@ -443,15 +462,24 @@ fn replay(quoter: &mut SmartQuoter, out: &[Inline], quotes: &SmartQuotes) {
     }
 }
 
+fn join(a: &mut Inlines, b: Inlines) {
+    for inline in b {
+        match (a.last_mut(), inline) {
+            (Some(Inline::Text(a)), Inline::Text(b)) => a.push_str(&b),
+            (_, inline) => a.push(inline),
+        }
+    }
+}
+
 /// Merges neighbouring text and equal markup, trims the ends.
 pub fn tidy(input: Inlines) -> Inlines {
     let mut out: Inlines = Vec::with_capacity(input.len());
     for inline in input {
         match (out.last_mut(), inline) {
             (Some(Inline::Text(a)), Inline::Text(b)) => a.push_str(&b),
-            (Some(Inline::Strong(a)), Inline::Strong(b)) => a.extend(b),
-            (Some(Inline::Emph(a)), Inline::Emph(b)) => a.extend(b),
-            (Some(Inline::Colored(c, a)), Inline::Colored(d, b)) if *c == d => a.extend(b),
+            (Some(Inline::Strong(a)), Inline::Strong(b)) => join(a, b),
+            (Some(Inline::Emph(a)), Inline::Emph(b)) => join(a, b),
+            (Some(Inline::Colored(c, a)), Inline::Colored(d, b)) if *c == d => join(a, b),
             (_, inline) => out.push(inline),
         }
     }

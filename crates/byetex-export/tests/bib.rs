@@ -1,0 +1,284 @@
+//! Bibliography data: BibTeX has to take it, in any style.
+
+use byetex_export::ir::{Block, Inline, Paper};
+use byetex_export::{export, read, Options};
+
+fn dir(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, text) in files {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    dir
+}
+
+fn paper(files: &[(&str, &str)]) -> Paper {
+    let dir = dir(files);
+    read(&dir.path().join(files[0].0), &Options::default()).unwrap()
+}
+
+/// The one file that `entries` become.
+fn bib(entries: &str) -> String {
+    let p = paper(&[("p.typ", "#bibliography(\"r.bib\")"), ("r.bib", entries)]);
+    p.bib[0].text.clone()
+}
+
+fn yaml(entries: &str) -> String {
+    let p = paper(&[("p.typ", "#bibliography(\"r.yml\")"), ("r.yml", entries)]);
+    assert_eq!(p.bib[0].name, "r.bib");
+    p.bib[0].text.clone()
+}
+
+fn cites(paper: &Paper) -> Vec<String> {
+    let mut out = Vec::new();
+    for block in &paper.body {
+        if let Block::Par(body) = block {
+            for inline in body {
+                if let Inline::Cite(c) = inline {
+                    out.extend(c.items.iter().map(|i| i.key.clone()));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[track_caller]
+fn has(text: &str, needles: &[&str]) {
+    for needle in needles {
+        assert!(text.contains(needle), "no {needle} in\n{text}");
+    }
+}
+
+#[test]
+fn biblatex_becomes_bibtex() {
+    let out = bib(r"
+@article{a, author={Roe, A.}, title={T}, journaltitle={J}, date={2006-05-02}, pages={1-9}, langid={english}, file={/home/x.pdf}}
+@thesis{t, author={Roe, A.}, title={T}, type={mathesis}, institution={U}, date={1999}, location={Bonn}}
+@report{r, author={Roe, A.}, title={T}, institution={I}, date={2001/2003}}
+@online{o, author={Roe, A.}, title={T}, url={https://x.org/a\_b%20c}, urldate={2024-01-02}, date={2020}}
+@inproceedings{c, author={Roe, A.}, title={T}, crossref={p}}
+@proceedings{p, title={Proc. of X}, date={2015}, publisher={P}, location={Paris}}
+");
+    has(
+        &out,
+        &[
+            "journal = {J}",
+            "year = {2006}",
+            "month = may",
+            "pages = {1--9}",
+            "@mastersthesis{t",
+            "school = {U}",
+            "address = {Bonn}",
+            "@techreport{r",
+            "year = {2001--2003}",
+            "@misc{o",
+            "url = {https://x.org/a_b%20c}",
+            "note = {Accessed: 2024-01-02}",
+            "booktitle = {Proc. of X}",
+        ],
+    );
+    for gone in ["langid", "file", "crossref", "journaltitle", "date ="] {
+        assert!(!out.contains(gone), "{gone} in\n{out}");
+    }
+}
+
+#[test]
+fn characters_that_latex_trips_over() {
+    let out = bib(
+        "@article{a, author={Müller, Jörg and Çelik, Şule}, title={R&D at 50% – a_b of ²³⁵U and α}, journal={A \\& B}, year={2000}}
+@article{b, author={O\\'Brien, S\\\"oren}, title={A set \\{x\\} and $\\alpha_{1}$}, journal={J}, year={2000}}",
+    );
+    has(
+        &out,
+        &[
+            "{M{\\\"u}ller, J{\\\"o}rg and {\\c C}elik, {\\c S}ule}",
+            "50\\% -- a\\_b of {$^{235}$}{U} and {$\\alpha$}",
+            "R\\&D",
+            "journal = {A \\& B}",
+            "O{\\'{B}}rien, S{\\\"{o}}ren",
+            "{\\textbraceleft}x{\\textbraceright} and $\\alpha_{1}$",
+        ],
+    );
+}
+
+#[test]
+fn names_keep_their_capitals_in_titles() {
+    let out = bib("@article{a, title={Spin waves in the disordered Ising model with DeepSeek}, journal={J}, year={2000}}
+@article{b, title={{Own} choice of the Author}, journal={J}, year={2000}}
+@article{d, title={Über das Gedächtnis}, journal={J}, year={2000}}
+@article{c, title={Optimal Auctions with Ambiguity}, journal={J}, year={2000}}");
+    has(
+        &out,
+        &[
+            "Spin waves in the disordered {Ising} model with {DeepSeek}",
+            "title = {{Own} choice of the Author}",
+            "title = {Optimal Auctions with Ambiguity}",
+            "das {Ged{\\\"a}chtnis}",
+        ],
+    );
+}
+
+#[test]
+fn too_many_commas() {
+    let out = bib("@article{a, author={Roe, A., Doe, J., Poe, B., Low, C.}, title={T}, journal={J}, year={2000}}");
+    has(&out, &["{Roe, A. and Doe, J. and Poe, B. and Low, C.}"]);
+}
+
+#[test]
+fn keys_that_bibtex_cannot_take() {
+    let p = paper(&[
+        (
+            "p.typ",
+            "@müller:2020 and @Smith08 and @smith08.\n#bibliography(\"r.bib\")",
+        ),
+        (
+            "r.bib",
+            "@misc{müller:2020, title={A}}\n@misc{Smith08, title={B}}\n@misc{smith08, title={C}}",
+        ),
+    ]);
+    assert_eq!(cites(&p), ["muller:2020", "Smith08", "smith08-2"]);
+    has(
+        &p.bib[0].text,
+        &["@misc{muller:2020,", "@misc{Smith08,", "@misc{smith08-2,"],
+    );
+}
+
+#[test]
+fn yaml_becomes_bibtex() {
+    let out = yaml(
+        r#"
+stokes:
+  type: article
+  title: On the Motion of Pendulums
+  author: Stokes, George Gabriel
+  date: 1851-03
+  page-range: 8-106
+  serial-number: {doi: 10.1/x}
+  parent: {type: periodical, title: Trans. & Proc., volume: 9, issue: 2}
+incropera:
+  type: book
+  title: Heat
+  author: ["Incropera, Frank P.", {name: Berg, given-name: Ann, prefix: van den}]
+  date: 2007
+  edition: 6
+  publisher: {name: John Wiley & Sons, location: Hoboken}
+walsh:
+  type: chapter
+  title: An introduction
+  author: Walsh, John B.
+  date: 1986
+  parent: {type: book, title: École d'Été, publisher: Springer}
+gum:
+  type: report
+  title: Guide
+  author: Joint Committee for Guides
+  date: 2008
+talk:
+  type: article
+  title: Talk
+  parent: {type: proceedings, title: Proc. of X}
+"#,
+    );
+    has(
+        &out,
+        &[
+            "@article{stokes",
+            "journal = {Trans. \\& Proc.}",
+            "volume = {9}",
+            "number = {2}",
+            "pages = {8--106}",
+            "month = mar",
+            "doi = {10.1/x}",
+            "edition = {6th}",
+            "publisher = {John Wiley \\& Sons}",
+            "address = {Hoboken}",
+            "Incropera, Frank P. and van den Berg, Ann",
+            "@incollection{walsh",
+            "booktitle = {{\\'E}cole d'{\\'E}t{\\'e}}",
+            "author = {{Joint Committee for Guides}}",
+            "@inproceedings{talk",
+        ],
+    );
+}
+
+#[test]
+fn several_files_bytes_and_all_entries() {
+    let files = [
+        (
+            "p.typ",
+            "#bibliography((\"sub/one two.bib\", \"b.yaml\", bytes(\"@misc{c, title={C}}\")), full: true)",
+        ),
+        ("sub/one two.bib", "@misc{a, title={A}}"),
+        ("b.yaml", "b: {type: misc, title: B}"),
+    ];
+    let p = paper(&files);
+    let names: Vec<_> = p.bib.iter().map(|b| b.name.as_str()).collect();
+    assert_eq!(names, ["one-two.bib", "b.bib", "refs.bib"]);
+    let dir = dir(&files);
+    let out = export(&dir.path().join("p.typ"), &Options::default()).unwrap();
+    has(&out.tex, &["\\nocite{*}", "\\bibliography{one-two,b,refs}"]);
+}
+
+fn references(paper: &Paper) -> Vec<(String, Option<String>)> {
+    paper
+        .body
+        .iter()
+        .flat_map(|b| match b {
+            Block::References(list) => list.clone(),
+            _ => Vec::new(),
+        })
+        .map(|r| (r.key, r.label))
+        .collect()
+}
+
+#[test]
+fn typed_lists_with_labels_are_live() {
+    let entries = [
+        "[1] A. Author, 2001.\n\n[2] B. Author, 2002.\n\n[3] C. Author, 2003.",
+        "#set enum(numbering: \"[1]\")\n+ A. Author, 2001.\n+ B. Author, 2002.\n+ C. Author, 2003.",
+        "+ A. Author, 2001.\n+ B. Author, 2002.\n+ C. Author, 2003.",
+        "#grid(columns: 2, [[1]], [A. Author, 2001.], [[2]], [B. Author, 2002.], [[3]], [C. Author, 2003.])",
+    ];
+    for list in entries {
+        let p = paper(&[(
+            "p.typ",
+            &format!(
+                "= A\nSee [1] and [1–3], in [0, 1].\n\n= References\n{list}\n\n= Appendix\nEnd."
+            ),
+        )]);
+        assert_eq!(cites(&p), ["ref1", "ref1", "ref2", "ref3"], "{list}");
+        assert_eq!(references(&p).len(), 3, "{list}");
+        assert!(matches!(p.body.last(), Some(Block::Par(_))));
+        let headings = p.body.iter().filter(|b| matches!(b, Block::Heading { .. }));
+        assert_eq!(headings.count(), 2, "{list}");
+    }
+}
+
+#[test]
+fn typed_lists_without_labels_stay_text() {
+    let p = paper(&[(
+        "p.typ",
+        "= A\nAs Author (2001) says.\n= References\n- A. Author, 2001.\n- B. Author, 2002.",
+    )]);
+    assert!(references(&p).is_empty());
+    assert!(p.body.iter().any(|b| matches!(b, Block::List(_))));
+}
+
+#[test]
+fn one_heading_over_the_list() {
+    let p = paper(&[
+        (
+            "p.typ",
+            "= A\n@a\n= Bibliography\n#bibliography(\"r.bib\", title: none)",
+        ),
+        ("r.bib", "@misc{a, title={A}}"),
+    ]);
+    let headings = p.body.iter().filter(|b| matches!(b, Block::Heading { .. }));
+    assert_eq!(headings.count(), 1);
+    assert!(matches!(
+        p.body.last(),
+        Some(Block::Bibliography { title: Some(_) })
+    ));
+}

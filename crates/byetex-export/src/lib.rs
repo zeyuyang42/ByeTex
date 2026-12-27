@@ -100,7 +100,11 @@ pub fn read(input: &Path, options: &Options) -> Result<ir::Paper, Error> {
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(256 << 20)
-            .spawn_scoped(scope, || engine::evaluate(&world))
+            .spawn_scoped(scope, || {
+                let mut paper = engine::evaluate(&world)?;
+                lower::bib::finish(&mut paper);
+                Ok(paper)
+            })
             .map_err(|e| Error::Io(input.to_path_buf(), e.to_string()))?
             .join()
             .unwrap_or_else(|_| {

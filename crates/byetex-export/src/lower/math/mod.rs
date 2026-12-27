@@ -1,0 +1,190 @@
+//! Equations → LaTeX maths.
+//!
+//! [`walk`] reads realized content element by element into pieces, [`item`]
+//! puts the pieces next to each other the way a careful author would type
+//! them. Realizing first means that the paper's own functions, show rules and
+//! `context` have run, also inside a formula.
+
+mod item;
+mod matrix;
+mod number;
+pub mod symbols;
+mod walk;
+
+use typst::diag::SourceResult;
+use typst::foundations::{Content, Packed, StyleChain};
+use typst::introspection::SplitLocator;
+use typst::math::{EquationElem, MathSize};
+use typst::routines::Pair;
+use typst::text::{TextElem, WeightDelta};
+use typst::{World, WorldExt};
+
+use self::item::Env;
+use super::{label_name, Ctx};
+use crate::ir;
+
+pub use self::number::styles_inside;
+
+/// An equation in running text.
+pub fn inline(
+    ctx: &mut Ctx,
+    elem: &Packed<EquationElem>,
+    locator: &mut SplitLocator,
+    styles: StyleChain,
+) -> SourceResult<String> {
+    let mut raw = Vec::new();
+    walk::walk(ctx, &elem.body, locator, styles, &mut raw)?;
+    let env = Env {
+        size: MathSize::Text,
+        color: ctx.base.color,
+    };
+    let tex = walk::close(raw, env).tex;
+    let WeightDelta(delta) = styles.get(TextElem::delta);
+    let weight = i64::from(styles.get(TextElem::weight).to_number()) + delta;
+    // In `*strong*` text.
+    Ok(if weight >= 600 && !tex.is_empty() {
+        format!("\\boldsymbol{{{tex}}}")
+    } else {
+        tex
+    })
+}
+
+/// A displayed equation.
+pub fn display(
+    ctx: &mut Ctx,
+    elem: &Packed<EquationElem>,
+    locator: &mut SplitLocator,
+    styles: StyleChain,
+) -> SourceResult<ir::Equation> {
+    let display = EquationElem::size.set(MathSize::Display).wrap();
+    let styles = styles.chain(&display);
+    let mut raw = Vec::new();
+    walk::walk(ctx, &elem.body, locator, styles, &mut raw)?;
+    let env = Env {
+        size: MathSize::Display,
+        color: ctx.base.color,
+    };
+    let numbering = elem.numbering.get_ref(styles).as_ref();
+    let number = match numbering {
+        Some(numbering) => number::shown(ctx, elem, numbering, locator, styles)?,
+        None => None,
+    };
+    let rows = walk::split(raw, env);
+    let single = rows.len() == 1;
+    let rows: Vec<ir::EquationRow> = rows
+        .into_iter()
+        .map(|row| {
+            let mut tex = row.tex();
+            let mut breaks = Vec::new();
+            if single {
+                // Nothing to align with.
+                tex = row.cells.iter().fold(String::new(), |mut out, cell| {
+                    let at = out.len() + usize::from(!out.is_empty() && !cell.tex.is_empty());
+                    breaks.extend(cell.breaks.iter().map(|b| ir::Break {
+                        at: b.at + at,
+                        ..*b
+                    }));
+                    if !out.is_empty() && !cell.tex.is_empty() {
+                        out.push(' ');
+                    }
+                    out.push_str(&cell.tex);
+                    out
+                });
+            } else {
+                breaks = number::row_breaks(&row, &tex);
+            }
+            let milli = |em: f32| (em.max(0.0) * 1000.0) as u32;
+            ir::EquationRow {
+                cells: row
+                    .cells
+                    .iter()
+                    .map(|c| ir::EquationCell {
+                        width: milli(c.extent.width),
+                        sign: c.dangling,
+                    })
+                    .collect(),
+                width: milli(row.width()),
+                tex,
+                label: row.label,
+                // Unless marked; only used when rows are numbered one by one.
+                numbered: !row.marked,
+                breaks,
+                ..Default::default()
+            }
+        })
+        .collect();
+    let per_row = numbering.is_some() && rows.iter().any(|r| r.label.is_some());
+    Ok(ir::Equation {
+        rows,
+        numbered: numbering.is_some(),
+        label: elem.label().map(label_name),
+        number,
+        per_row,
+        ends_par: ends_par(ctx, elem),
+    })
+}
+
+/// Whether the author left an empty line after the equation. Typst's layout
+/// does not tell, as it indents no paragraph there.
+fn ends_par(ctx: &Ctx, elem: &Packed<EquationElem>) -> bool {
+    let span = elem.span();
+    let world = &ctx.engine.world;
+    let after = || {
+        let source = world.source(span.id()?).ok()?;
+        let range = world.range(span)?;
+        let text = source.text();
+        if !text.get(range.clone())?.ends_with('$') {
+            return None;
+        }
+        let rest = text.get(range.end..)?.trim_start_matches([' ', '\t']);
+        let rest = match rest.strip_prefix('<') {
+            Some(label) => label.split_once('>')?.1,
+            None => rest,
+        };
+        let blank = &rest[..rest.len() - rest.trim_start().len()];
+        Some(blank.matches('\n').count() > 1)
+    };
+    after().unwrap_or(false)
+}
+
+/// A tagged equation between blocks; `shown` is what its show rules made of it.
+pub fn block(
+    ctx: &mut Ctx,
+    elem: &Content,
+    shown: &[Pair],
+    styles: StyleChain,
+    locator: &mut SplitLocator,
+    out: &mut Vec<ir::Block>,
+) -> SourceResult<()> {
+    let Some(elem) = elem.to_packed::<EquationElem>() else {
+        return Ok(());
+    };
+    if elem.block.get(styles) {
+        let eq = number::lower(ctx, elem, shown, styles, locator)?;
+        if !eq.rows.is_empty() {
+            out.push(ir::Block::Equation(eq));
+        }
+    } else {
+        let styles = styles_inside(shown).unwrap_or(styles);
+        let tex = inline(ctx, elem, locator, styles)?;
+        out.push(ir::Block::Par(vec![ir::Inline::Math(tex)]));
+        for (inner, _) in shown {
+            if let Some(tag) = inner.to_packed::<typst::introspection::TagElem>() {
+                ctx.tag(&tag.tag);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A displayed equation where only a line of text fits, e.g. in a caption.
+pub fn in_line(eq: &ir::Equation) -> String {
+    let rows: Vec<&str> = eq.rows.iter().map(|r| r.tex.as_str()).collect();
+    match rows.as_slice() {
+        [one] => format!("\\displaystyle {one}"),
+        rows => format!(
+            "\\begin{{aligned}} {} \\end{{aligned}}",
+            rows.join(" \\\\ ")
+        ),
+    }
+}

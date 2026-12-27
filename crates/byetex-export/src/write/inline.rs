@@ -59,7 +59,12 @@ impl Writer<'_> {
                 let body = self.inlines(b);
                 out.push_str(&format!("``{body}''"));
             }
-            Inline::Math(math) => out.push_str(&format!("${math}$")),
+            // `$$` would open a display.
+            Inline::Math(tex) if tex.trim().is_empty() => {}
+            Inline::Math(math) => {
+                let math = self.math(math);
+                out.push_str(&format!("${math}$"));
+            }
             Inline::Ref(r) => self.reference(r, out),
             Inline::Cite(cite) => {
                 let keys: Vec<_> = cite.items.iter().map(|i| i.key.as_str()).collect();
