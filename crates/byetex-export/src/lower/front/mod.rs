@@ -168,6 +168,7 @@ pub fn resolve(
     }
     let mut items = lines.items;
     page::read(&mut front, &mut items, &known);
+    contacts(&mut front, &mut items);
     let titled = !front.title.is_empty();
     fall_back(&mut front, info, &known);
     if front.authors.is_empty() && (hidden.any_author() || known.anonymous) {
@@ -202,6 +203,12 @@ pub fn resolve(
     }
 
     let kept = leftovers(ctx, &mut front, &mut items, &told, by_template);
+    // `Doctoral thesis, extended chapter`: a note on the title.
+    let (kinds, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut front.unplaced)
+        .into_iter()
+        .partition(|l| words::is_kind_of_text(&plain(l)));
+    front.unplaced = rest;
+    front.thanks.extend(kinds);
     let mut text = kept;
     if !whole {
         let used = items
@@ -228,6 +235,17 @@ pub fn resolve(
     } else {
         text.append(&mut body);
         body = text;
+    }
+    // The line below the title page is part of its look.
+    if let (true, Some(at)) = (
+        titled,
+        body.iter().position(
+            |b| !matches!(b, Block::Par(p) if matches!(p.as_slice(), [Inline::Anchor(_)])),
+        ),
+    ) {
+        if matches!(body[at], Block::Rule) {
+            body.remove(at);
+        }
     }
     if lone && titled {
         raise_headings(&mut body);
@@ -333,6 +351,39 @@ fn split_names(names: &[ecow::EcoString]) -> Vec<String> {
         .collect()
 }
 
+/// `Contact: ann@x.org` on a line of its own belongs to one of the authors.
+fn contacts(front: &mut ir::Front, items: &mut [Item]) {
+    let end = items.iter().rposition(|i| i.used).map_or(0, |at| at + 2);
+    for item in items.iter_mut().take(end).filter(|i| !i.used) {
+        item.used = item
+            .line()
+            .and_then(|line| page::contact(&line.body))
+            .is_some_and(|mails| contact(front, mails));
+    }
+    let lines = std::mem::take(&mut front.unplaced);
+    for line in lines {
+        let known = page::contact(&line).is_some_and(|mails| contact(front, mails));
+        if !known {
+            front.unplaced.push(line);
+        }
+    }
+}
+
+/// Whether all of these addresses found their authors.
+fn contact(front: &mut ir::Front, mut mails: Vec<String>) -> bool {
+    mails.retain(|m| !front.authors.iter().any(|a| a.email.as_ref() == Some(m)));
+    let mut crowd = people::People::default();
+    for author in std::mem::take(&mut front.authors) {
+        crowd.persons.push(people::Person {
+            author,
+            marks: Vec::new(),
+        });
+    }
+    let open = crowd.mails(mails, None);
+    front.authors = crowd.persons.into_iter().map(|p| p.author).collect();
+    open.is_empty()
+}
+
 /// Metadata of the PDF, for what is still missing.
 fn fall_back(front: &mut ir::Front, info: &DocumentInfo, known: &Known) {
     if front.title.is_empty() && !known.title.is_empty() {
@@ -365,6 +416,14 @@ fn settle(front: &mut ir::Front) {
                 *t = rest.to_string();
             }
         }
+    }
+    // `(Received 3 June; accepted 14 August)` is no date of the paper.
+    let line = squeeze(&plain(&front.date));
+    let line = line.trim_matches(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '.'));
+    if words::is_history(line) {
+        front.date.clear();
+        let line = data::capital(line).replace(") (", "; ");
+        front.thanks.push(vec![Inline::Text(format!("{line}."))]);
     }
     // `[500]Computer systems~Widgets`, ACM's classes, printed after the keywords.
     let mut classes = Vec::new();

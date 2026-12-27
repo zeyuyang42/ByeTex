@@ -110,7 +110,13 @@ fn address(w: &mut Writer, a: &Affiliation) -> String {
     .into_iter()
     .filter_map(|(key, value)| {
         let value = value.filter(|v| !v.is_empty())?;
-        Some(format!("{key}={{{}}}", w.text(value)))
+        let mut text = w.text(value);
+        // elsarticle expands the value; most symbols do not survive that.
+        let plain = |c: char| c.is_ascii() || c.is_alphabetic() && c < '\u{250}';
+        if text.contains('\\') || !text.chars().all(plain) {
+            text = format!("\\unexpanded{{{text}}}");
+        }
+        Some(format!("{key}={{{text}}}"))
     })
     .collect::<Vec<_>>()
     .join(",\n  ")

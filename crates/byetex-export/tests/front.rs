@@ -587,6 +587,17 @@ fn names_in_a_page_header_are_printed() {
     assert!(!p.front.anonymous);
 }
 
+#[test]
+fn symbols_in_an_address_survive_elsarticle() {
+    let p = by_hand(
+        "Ann Bee#super[1]",
+        "#super[1] Institute № 5, University of Alba, Oslo, Norway",
+    );
+    let tex = byetex_export::write::write(&p, find("elsevier").unwrap()).tex;
+    assert!(tex.contains("={\\unexpanded{Institute № 5"), "{tex}");
+    assert!(tex.contains("city={Oslo}"), "{tex}");
+}
+
 fn by_hand(names: &str, rest: &str) -> Paper {
     one(&format!(
         "#align(center)[\n#text(16pt)[*A Title*]\n\n{names}\n\n{rest}\n]\n*Abstract.* We show something short here.\n\n= Introduction\nText."
@@ -697,6 +708,42 @@ Text."#,
     );
     assert_eq!(names(f), ["Ann Bee", "Cid Dee"]);
     assert_eq!(houses(f, 1), ["South College"]);
+    assert_eq!(f.authors[1].email.as_deref(), Some("cid@example.org"));
+    assert_eq!(said(&p.body), "Introduction\nText.\n");
+    assert_eq!(p.body.len(), 2, "{:?}", p.body);
+}
+
+#[test]
+fn small_lines_of_a_title_page() {
+    let p = one(r#"#align(center)[
+  #text(17pt)[*A Title*]
+
+  Ann Bee#super[1], Cid Dee#super[1]
+
+  #super[1]North University, Oslo, Norway
+
+  Doctoral thesis, extended chapter
+
+  (Received 3 June 2025; accepted 14 August 2025)
+]
+*Abstract.* We show something short.
+
+Contact: #link("mailto:cid@example.org")
+
+#line(length: 100%)
+
+= Introduction
+Text."#);
+    let f = &p.front;
+    let thanks: Vec<String> = f.thanks.iter().map(|t| words(t)).collect();
+    assert_eq!(
+        thanks,
+        [
+            "Received 3 June 2025; accepted 14 August 2025.",
+            "Doctoral thesis, extended chapter"
+        ]
+    );
+    assert!(f.date.is_empty());
     assert_eq!(f.authors[1].email.as_deref(), Some("cid@example.org"));
     assert_eq!(said(&p.body), "Introduction\nText.\n");
     assert_eq!(p.body.len(), 2, "{:?}", p.body);

@@ -527,6 +527,12 @@ fn lead_word(body: &[Inline]) -> String {
     format!("{}.", squeeze(&all[..end]))
 }
 
+/// The addresses in a line that has nothing else to say, `Contact: ann@x.org`.
+pub fn contact(line: &Inlines) -> Option<Vec<String>> {
+    let (mails, rest) = line_mails(line);
+    (!mails.is_empty() && people::only_filler(&rest)).then_some(mails)
+}
+
 /// Where the text under a run-in heading ends.
 fn extent(
     items: &[Item],
@@ -537,7 +543,10 @@ fn extent(
     closed: bool,
 ) -> usize {
     let own = &items[at];
-    let next_lead = |i: &Item| i.line().and_then(lead).is_some();
+    let next_lead = |i: &Item| {
+        i.line()
+            .is_some_and(|l| lead(l).is_some() || contact(&l.body).is_some())
+    };
     let stop = items[at + 1..]
         .iter()
         .position(next_lead)
