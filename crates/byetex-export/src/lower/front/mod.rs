@@ -140,6 +140,14 @@ pub fn resolve(
     page::read(&mut front, &mut items, &known);
     let titled = !front.title.is_empty();
     fall_back(&mut front, info, &known);
+    if let (true, Some(about)) = (front.abstract_.is_empty(), &info.description) {
+        // A full abstract, not a line for search engines or a copy of the text.
+        let words = tokens(about);
+        let copied = body.iter().any(|b| contains(&text::block_words(b), &words));
+        if words.len() >= 30 && !copied {
+            front.abstract_.push(text::par(&squeeze(about)));
+        }
+    }
     settle(&mut front);
 
     for note in thanks {
@@ -319,17 +327,15 @@ fn settle(front: &mut ir::Front) {
     // `[500]Computer systems~Widgets`, ACM's classes, printed after the keywords.
     let mut classes = Vec::new();
     for keyword in &mut front.keywords {
-        let class = plain(keyword)
-            .find("[500]")
-            .or(plain(keyword).find("[300]"));
-        if let (Some(at), [Inline::Text(t), rest @ ..]) = (class, &mut keyword[..]) {
-            if at < t.len() {
-                let mut tail = vec![Inline::Text(t.split_off(at))];
-                tail.extend(rest.iter().cloned());
-                t.truncate(t.trim_end().len());
-                keyword.truncate(1);
-                classes.push(tail);
-            }
+        let [Inline::Text(t), rest @ ..] = &mut keyword[..] else {
+            continue;
+        };
+        if let Some(at) = t.find("[500]").or(t.find("[300]")) {
+            let mut tail = vec![Inline::Text(t.split_off(at))];
+            tail.extend(rest.iter().cloned());
+            t.truncate(t.trim_end().len());
+            keyword.truncate(1);
+            classes.push(tail);
         }
     }
     front.unplaced.extend(classes);

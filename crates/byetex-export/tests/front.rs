@@ -409,3 +409,14 @@ B"#,
     );
     assert_eq!(houses(&p.front, 1), ["University of Alba"]);
 }
+
+#[test]
+fn a_description_serves_as_the_abstract() {
+    let long = "We study pages of paper. ".repeat(8);
+    let p = one(&format!(
+        "#set document(title: \"T\", description: \"{long}\")\n= A\nB"
+    ));
+    assert_eq!(p.front.abstract_.len(), 1);
+    let p = one("#set document(title: \"T\", description: \"A paper on pages.\")\n= A\nB");
+    assert!(p.front.abstract_.is_empty());
+}
