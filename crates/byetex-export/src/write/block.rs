@@ -4,14 +4,6 @@ use super::Writer;
 use crate::ir::{Align, Block, Inlines, List};
 use crate::journals::Citations;
 
-const SECTIONS: &[&str] = &[
-    "section",
-    "subsection",
-    "subsubsection",
-    "paragraph",
-    "subparagraph",
-];
-
 impl Writer<'_> {
     pub fn blocks(&mut self, blocks: &[Block]) -> String {
         let mut out = String::new();
@@ -48,7 +40,8 @@ impl Writer<'_> {
                 label,
                 numbered,
             } => {
-                let command = SECTIONS[level.saturating_sub(1).min(SECTIONS.len() - 1)];
+                let commands = self.headings();
+                let command = commands[level.saturating_sub(1).min(commands.len() - 1)];
                 let star = if *numbered { "" } else { "*" };
                 let (short, body) = self.heading(body);
                 let short = if *numbered { short } else { String::new() };

@@ -99,6 +99,39 @@ impl Writer<'_> {
         )
     }
 
+    /// Whether a footnote can have more than one paragraph.
+    pub(super) fn notes_take_paragraphs(&self) -> bool {
+        !matches!(self.journal.class, "revtex4-2" | "jmlr" | "quantumarticle")
+    }
+
+    /// The commands for headings, from the top down.
+    pub(super) fn headings(&self) -> &'static [&'static str] {
+        const ALL: &[&str] = &[
+            "section",
+            "subsection",
+            "subsubsection",
+            "paragraph",
+            "subparagraph",
+        ];
+        match self.journal.class {
+            "IEEEtran" | "llncs" | "smfart" => &ALL[..4],
+            "worlddev" => &ALL[..3],
+            "tufte-handout" => &["section", "subsection", "paragraph"],
+            _ => ALL,
+        }
+    }
+
+    /// What `\captionof` and the like need besides their package.
+    pub(super) fn free_captions(&mut self) {
+        if self.journal.class == "mnras" {
+            // The class sets captions up in its own floats only.
+            self.define(
+                "\\providecommand{\\tablename}{Table}\n\
+                 \\makeatletter\\let\\@makecaption\\SFB@makefigurecaption\\makeatother",
+            );
+        }
+    }
+
     pub(super) fn lettering(&self) -> Lettering {
         match self.journal.class {
             "acmart" => Lettering::Subcaption,

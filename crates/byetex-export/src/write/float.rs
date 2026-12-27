@@ -137,6 +137,7 @@ impl Writer<'_> {
             }
         }
         if self.in_box && caption.contains("\\caption{") {
+            self.free_captions();
             self.define(CAPTION_OF);
             caption = caption.replacen("\\caption{", &format!("\\captionof{{{env}}}{{"), 1);
         }
@@ -160,8 +161,13 @@ impl Writer<'_> {
                 Placement::Bottom => "b",
                 Placement::Auto => "tb",
             };
+            // This class prints the placement.
+            let place = match (self.journal.class, env.as_str()) {
+                ("nature", "figure" | "table") => String::new(),
+                _ => format!("[{place}]"),
+            };
             out.push_str(&format!(
-                "\\begin{{{env}{star}}}[{place}]\n\\centering\n{first}{second}\\end{{{env}{star}}}\n\n"
+                "\\begin{{{env}{star}}}{place}\n\\centering\n{first}{second}\\end{{{env}{star}}}\n\n"
             ));
         }
     }
@@ -184,6 +190,7 @@ impl Writer<'_> {
             "pt" => "continuação",
             _ => "continued",
         };
+        self.free_captions();
         let numbered = caption.contains("\\caption{");
         let mut caption = caption;
         for (i, piece) in pieces.iter().enumerate() {
@@ -221,6 +228,7 @@ impl Writer<'_> {
             name.push_str("float");
         }
         self.need("newfloat");
+        self.free_captions();
         let word = self.text(word);
         self.define(&format!(
             "\\DeclareFloatingEnvironment[name={word},placement=htbp]{{{name}}}"
@@ -477,8 +485,8 @@ impl Writer<'_> {
     /// The environment for algorithms, and whether it comes without lines.
     fn algorithm_float(&mut self) -> (&'static str, bool) {
         let name = match self.journal.class {
-            // The package breaks the floats of REVTeX.
-            "revtex4-2" => "algorithm",
+            // The package breaks the floats of these classes.
+            "revtex4-2" | "quantumarticle" => "algorithm",
             // The class loads algorithm2e, which has the name.
             "jmlr" => "pseudocode",
             _ => {
@@ -487,6 +495,7 @@ impl Writer<'_> {
             }
         };
         self.need("newfloat");
+        self.free_captions();
         self.define(&format!(
             "\\DeclareFloatingEnvironment[name=Algorithm,placement=htbp]{{{name}}}"
         ));
@@ -502,6 +511,7 @@ impl Writer<'_> {
             (false, _) => (format!("\\begin{{{env}}}[htbp]"), format!("\\end{{{env}}}")),
             (true, false) => (format!("\\begin{{{env}}}[H]"), format!("\\end{{{env}}}")),
             (true, true) => {
+                self.free_captions();
                 self.define(CAPTION_OF);
                 (
                     "\\par\\smallskip\\noindent\\begin{minipage}{\\linewidth}".into(),
