@@ -664,7 +664,9 @@ fn twins(items: &[Item], looks: &mut [Look]) {
             && !look.old
             && !look.text.contains(|c: char| c == ',' || c.is_ascii_digit())
     };
-    let end = looks.iter().position(|l| l.lead.is_some());
+    // A letter is signed below its text.
+    let text = |l: &Look| l.lead.is_some() || l.prose && !l.byline && l.count > 14;
+    let end = looks.iter().position(text);
     let all: Vec<usize> = (0..end.unwrap_or(looks.len()).min(80))
         .filter(|&at| items[at].line().is_some_and(|l| l.heading.is_none()) && name(at))
         .collect();

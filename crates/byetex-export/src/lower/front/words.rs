@@ -2536,6 +2536,10 @@ pub fn is_name(text: &str) -> bool {
     if words.is_empty() || words.len() > 7 || text.chars().count() > 70 {
         return false;
     }
+    // `Dear Editor,` opens a letter.
+    if words.len() > 1 && matches!(words[0], "Dear" | "Sehr" | "Liebe" | "Chère" | "Cher") {
+        return false;
+    }
     if text.chars().any(|c| {
         c.is_numeric()
             || matches!(

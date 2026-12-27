@@ -1044,6 +1044,19 @@ pub fn read(items: &[Item], looks: &[Look], tags: &[Tag], known: &Known) -> Opti
     }
     let (cost, pieces, heads) = out?;
     let mut block = units(&pieces, &heads);
+    // `Report of the Harbour Committee` alone names nobody.
+    let told = |u: &Unit| !u.places.is_empty() || !u.mails.is_empty();
+    let own = |u: &Unit| {
+        u.who
+            .iter()
+            .any(|p| p.author.email.is_some() || p.author.note.is_some())
+    };
+    if lines.len() == 1
+        && tags[lines[0]] != Tag::Names
+        && !block.units.iter().any(|u| told(u) || own(u))
+    {
+        return None;
+    }
     block.used = lines;
     (cost < 900.0 && !block.units.is_empty()).then_some(block)
 }
