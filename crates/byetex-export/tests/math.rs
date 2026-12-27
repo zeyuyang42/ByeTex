@@ -495,7 +495,7 @@ fn the_source_reads_as_typed_by_hand() {
             ("c?(x)^d", "c?(x)^d"),
             ("integral f dif tau", "\\int f \\,\\mathrm{d}\\tau"),
             ("x \"if\" w , y", "x \\text{ if } w, y"),
-            ("x^#smallcaps[Ab]", "x^{\\textsc{Ab}}"),
+            ("x^#smallcaps[Ab]", "x^{\\mathrm{Ab}}"),
             ("(dif f)/(dif x)", "\\frac{\\mathrm{d}f}{\\mathrm{d}x}"),
             (
                 "(a/b)(c/d)",
@@ -631,4 +631,47 @@ fn concatenation_and_other_signs() {
             ),
         ],
     );
+}
+
+#[test]
+fn tables_in_formulas_are_arrays() {
+    let latex = tex(
+        "moves",
+        "$ #table(columns: 3, stroke: none, align: center, [I], $x_0$, [], [II], [], $x_1$) $",
+    );
+    assert!(latex.contains("\\begin{matrix}"), "{latex}");
+    assert!(latex.contains("x_0"), "{latex}");
+    assert!(!latex.contains("\\includegraphics"), "{latex}");
+}
+
+/// Maths fonts have no small capitals: Typst prints the letters as typed.
+#[test]
+fn small_capitals_in_formulas() {
+    let latex = tex("caps", "$R_#smallcaps[cI]$");
+    assert!(!latex.contains("\\textsc"), "{latex}");
+    assert!(latex.contains("cI"), "{latex}");
+}
+
+/// A line ends before the fraction, not inside the braces.
+#[test]
+fn long_left_sides_keep_brackets_whole() {
+    let latex = tex(
+        "treat",
+        "#set page(columns: 2)\n$ E{q_0 (Z, X) | W, A = 0, X} &= 1 / (P(A = 0 | W, X)), \\
+  E{q_1 (Z, M, X) | W, A = 1, M, X} &= E{q_0 (Z, X) | W, A = 0, M, X} (P(A = 0 | W, M, X)) / (P(A = 1 | W, M, X)). $",
+    );
+    assert!(
+        latex.contains("&\\quad = E\\{q_0(Z, X) \\mid W, A = 0, M, X\\} \\\\\n&\\qquad \\frac"),
+        "{latex}"
+    );
+}
+
+/// Nothing can break inside a brace: the formula shrinks to the line.
+#[test]
+fn wide_braces_shrink() {
+    let latex = tex(
+        "brace",
+        "#set page(columns: 2)\n$ U = &a \\ &- underbrace(alpha (1 - F^(n-1)(b slash beta)) E[v - max_(j != i) b_j | b \"loses\", v > max_j b_j], \"regret\") $",
+    );
+    assert!(latex.contains("max width=0.92\\columnwidth"), "{latex}");
 }

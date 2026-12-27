@@ -72,7 +72,7 @@ fn widths(ctx: &Ctx, grid: &CellGrid, styles: StyleChain) -> Vec<Option<f64>> {
 }
 
 // Gutter tracks sit between content tracks, so every other one is real.
-fn step(grid: &CellGrid) -> usize {
+pub fn step(grid: &CellGrid) -> usize {
     if grid.has_gutter {
         2
     } else {
@@ -80,7 +80,7 @@ fn step(grid: &CellGrid) -> usize {
     }
 }
 
-fn cell_body(cell: &Cell) -> Content {
+pub fn cell_body(cell: &Cell) -> Content {
     if let Some(c) = cell.body.to_packed::<TableCell>() {
         c.body.clone()
     } else if let Some(c) = cell.body.to_packed::<GridCell>() {
@@ -320,7 +320,7 @@ fn border(first: Option<Side>, second: Option<Side>) -> Option<f64> {
 
 /// The line above row `y`, put together from drawn lines and cell borders the
 /// way Typst does it: a drawn line wins over the borders.
-fn row_rule(grid: &CellGrid, y: usize, columns: usize, rows: usize) -> ir::RowRule {
+pub fn row_rule(grid: &CellGrid, y: usize, columns: usize, rows: usize) -> ir::RowRule {
     // Per column: which line it belongs to, and how thick it is.
     let mut parts: Vec<Option<(usize, f64)>> = vec![None; columns];
     let above_below = |x: usize| {
@@ -385,7 +385,7 @@ fn row_rule(grid: &CellGrid, y: usize, columns: usize, rows: usize) -> ir::RowRu
 }
 
 /// Whether a line runs before column `x` along most of the table.
-fn column_rule(grid: &CellGrid, x: usize, columns: usize, rows: usize) -> bool {
+pub fn column_rule(grid: &CellGrid, x: usize, columns: usize, rows: usize) -> bool {
     let mut open = 0;
     let mut lined = 0;
     for y in 0..rows {

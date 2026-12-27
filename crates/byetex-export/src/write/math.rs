@@ -350,7 +350,8 @@ impl Writer<'_> {
                 let wide = columns > 1 && total > limit * 19 / 20;
                 if let Some(lines) = wide.then(|| stacked(rows, limit)).flatten() {
                     (surround("split", &lines), "equation")
-                } else if wide {
+                } else if wide || (columns < 2 && stiff(rows, limit)) {
+                    let inner = if columns == 1 { "aligned" } else { inner };
                     (shrunk(&surround(inner, &lines)), "equation")
                 } else if numbered {
                     (surround(inner, &lines), "equation")
@@ -629,7 +630,7 @@ fn spread(rows: &[EquationRow], limit: u32) -> (Vec<String>, usize) {
     (lines, columns)
 }
 
-/// A long left side that only the first row has: it gets a line of its own.
+/// Long left sides: what does not fit beside them goes under them.
 fn hanging(rows: &[EquationRow], limit: u32) -> Option<Vec<String>> {
     let mut lines = Vec::new();
     for (i, row) in rows.iter().enumerate() {
@@ -637,16 +638,51 @@ fn hanging(rows: &[EquationRow], limit: u32) -> Option<Vec<String>> {
             return None;
         };
         let (left, right) = (row.tex[..point].trim(), &row.tex[point + 1..]);
-        let width = row.cells.get(1)?.width;
-        if left.is_empty() == (i == 0) || !row.cells[1].sign || width + 2500 > limit {
+        let [before, after] = row.cells[..] else {
+            return None;
+        };
+        let goes_on = |r: &EquationRow| r.tex.trim_start().starts_with('&');
+        let hangs = left.is_empty() || rows.get(i + 1).is_some_and(goes_on) || row.width > limit;
+        if (i == 0 && left.is_empty()) || before.width > limit {
             return None;
         }
-        if i == 0 {
+        if !hangs {
+            lines.push(format!("& {left} {}", unspaced(right)));
+            continue;
+        }
+        if !after.sign {
+            return None;
+        }
+        let room = limit.saturating_sub(2500);
+        let parts = fold(row, point + 1, before.width, room);
+        let ends = parts.iter().skip(1).map(|p| p.before).chain([row.width]);
+        let fits = |(p, end): (&Line, u32)| {
+            p.kind != BreakKind::Inner && end.saturating_sub(p.before) <= room
+        };
+        if !parts.iter().zip(ends).all(fits) {
+            return None;
+        }
+        if !left.is_empty() {
             lines.push(format!("& {left}"));
         }
-        lines.push(format!("&\\quad {}", unspaced(right)));
+        for part in &parts {
+            let space = match part.kind {
+                BreakKind::Relation => "\\quad",
+                _ => "\\qquad",
+            };
+            let text = unspaced(&row.tex[part.from..part.to]);
+            lines.push(format!("&{space} {text}"));
+        }
     }
     Some(lines)
+}
+
+/// Whether a row is too wide and nothing breaks it.
+fn stiff(rows: &[EquationRow], limit: u32) -> bool {
+    let left = |r: &EquationRow| r.cells.first().map_or(0, |c| c.width);
+    let widest = rows.iter().map(left).max().unwrap_or(0);
+    rows.iter()
+        .any(|r| r.breaks.is_empty() && r.width + widest.saturating_sub(left(r)) > limit * 21 / 20)
 }
 
 /// `a &= b, & c &= d` with too little room: one statement below the other.

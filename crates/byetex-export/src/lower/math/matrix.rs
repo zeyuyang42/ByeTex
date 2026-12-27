@@ -3,14 +3,16 @@
 use typst::diag::SourceResult;
 use typst::foundations::{Content, Packed, StyleChain};
 use typst::introspection::SplitLocator;
-use typst::layout::HAlignment;
+use typst::layout::grid::resolve::{CellGrid, Entry};
+use typst::layout::{GridCell, HAlignment};
 use typst::math::*;
+use typst::model::TableCell;
 use unicode_math_class::MathClass;
 
 use super::item::*;
 use super::symbols;
 use super::walk::{split_cells, walk};
-use crate::lower::{Ctx, Look};
+use crate::lower::{table, Ctx, Look};
 
 /// Lowers every cell; a cell splits further at its own alignment points.
 fn cells(
@@ -263,6 +265,51 @@ fn matrix(
     };
     push(out, tex, styles, extent, fenced);
     Ok(())
+}
+
+/// A table in a formula, such as the moves of a game. `false`: it has cells
+/// that an array cannot hold.
+pub fn table(
+    ctx: &mut Ctx,
+    grid: &CellGrid,
+    locator: &mut SplitLocator,
+    styles: StyleChain,
+    out: &mut Vec<Raw>,
+) -> SourceResult<bool> {
+    let step = table::step(grid);
+    let width = grid.cols.len().div_ceil(step);
+    let height = grid.rows.len().div_ceil(step);
+    let cells: Vec<_> = grid.entries.iter().filter_map(Entry::as_cell).collect();
+    if width == 0 || cells.len() != width * height || cells.iter().any(|c| c.fill.is_some()) {
+        return Ok(false);
+    }
+    let bodies: Vec<Content> = cells.iter().map(|c| table::cell_body(c)).collect();
+    let content: Vec<Vec<&Content>> = bodies.chunks(width).map(|r| r.iter().collect()).collect();
+    let align = cells
+        .first()
+        .and_then(|c| match c.body.to_packed::<TableCell>() {
+            Some(c) => Some(c.align.get(styles)),
+            None => c.body.to_packed::<GridCell>().map(|c| c.align.get(styles)),
+        })
+        .and_then(|align| align.custom()?.x())
+        .unwrap_or(HAlignment::Left);
+    let across: Vec<usize> = (0..=height)
+        .filter(|&y| table::row_rule(grid, y, width, height) != Default::default())
+        .collect();
+    let down: Vec<usize> = (0..=width)
+        .filter(|&x| table::column_rule(grid, x, width, height))
+        .collect();
+    matrix(
+        ctx,
+        &content,
+        (None, None),
+        align,
+        (&across, &down),
+        locator,
+        styles,
+        out,
+    )?;
+    Ok(true)
 }
 
 pub fn mat(

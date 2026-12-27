@@ -1,16 +1,19 @@
 //! Walks realized maths content, mirroring `typst-library/src/math/ir`.
 
+use std::sync::Arc;
+
 use codex::styling::{MathStyle, MathVariant};
 use typst::diag::SourceResult;
 use typst::foundations::{Content, NativeElement, Packed, Resolve, StyleChain, SymbolElem};
 use typst::introspection::{MetadataElem, SplitLocator, TagElem};
-use typst::layout::{BoxElem, Em, HElem, HideElem, Rel, Spacing};
+use typst::layout::grid::resolve::CellGrid;
+use typst::layout::{BoxElem, Em, GridElem, HElem, HideElem, Rel, Spacing};
 use typst::math::*;
-use typst::model::{EmphElem, FootnoteElem, LinkElem, RefElem, StrongElem};
+use typst::model::{EmphElem, FootnoteElem, LinkElem, RefElem, StrongElem, TableElem};
 use typst::routines::{Arenas, RealizationKind};
 use typst::text::{
-    BottomEdge, BottomEdgeMetric, LinebreakElem, RawElem, SpaceElem, TextElem, TextSize, TopEdge,
-    TopEdgeMetric,
+    BottomEdge, BottomEdgeMetric, LinebreakElem, RawElem, SmallcapsElem, SpaceElem, TextElem,
+    TextSize, TopEdge, TopEdgeMetric,
 };
 use typst::utils::default_math_class;
 use typst::visualize::RectElem;
@@ -544,6 +547,10 @@ fn element(
             Some(body) if plain => frame(ctx, body, locator, styles, out)?,
             _ => draw(ctx, elem.pack_ref(), locator, styles, out)?,
         }
+    } else if let Some(grid) = grid_of(elem) {
+        if !super::matrix::table(ctx, &grid, locator, styles, out)? {
+            draw(ctx, elem, locator, styles, out)?;
+        }
     } else if let Some(elem) = elem.to_packed::<HtmlElem>() {
         if let Some(body) = elem.body.get_ref(styles) {
             wrapped(ctx, body, locator, styles, out)?;
@@ -559,6 +566,15 @@ fn element(
 }
 
 /// Text-level elements, which reach us in a wrapper (see `engine`).
+/// The cells of a table or grid in a formula.
+fn grid_of(elem: &Content) -> Option<Arc<CellGrid>> {
+    match (elem.to_packed::<TableElem>(), elem.to_packed::<GridElem>()) {
+        (Some(table), _) => table.grid.clone(),
+        (_, Some(grid)) => grid.grid.clone(),
+        _ => None,
+    }
+}
+
 fn wrapped(
     ctx: &mut Ctx,
     body: &Content,
@@ -576,6 +592,10 @@ fn wrapped(
     if let Some(elem) = body.to_packed::<EmphElem>() {
         let italic = EquationElem::italic.set(Some(true)).wrap();
         return walk(ctx, &elem.body, locator, styles.chain(&italic), out);
+    }
+    // Maths fonts have no small capitals, so Typst prints plain letters.
+    if let Some(elem) = body.to_packed::<SmallcapsElem>() {
+        return walk(ctx, &elem.body, locator, styles, out);
     }
     if body.is::<RawElem>() {
         let raw = crate::lower::raw_text(body);

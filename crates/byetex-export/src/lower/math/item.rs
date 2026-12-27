@@ -1211,6 +1211,7 @@ fn write(out: &mut Group, token: &Token, compact: bool, depth: &mut usize) {
                 out.soft.push((out.tex.len(), milli(out.extent.width)));
             }
             out.pause = matches!(&item.body, Body::Text { after: true, .. });
+            let closed = out.last_class == Some(MathClass::Closing);
             out.last_class = Some(item.rclass);
             out.unit = unit(&tex);
             out.extent.width += token.gap;
@@ -1235,8 +1236,8 @@ fn write(out: &mut Group, token: &Token, compact: bool, depth: &mut usize) {
             let factor = *depth == 0
                 && !compact
                 && token.infix.is_none()
-                && out.after_tall
-                && matches!(item.class, MathClass::Large | MathClass::Opening);
+                && (out.after_tall && matches!(item.class, MathClass::Large | MathClass::Opening)
+                    || closed && tex.starts_with("\\frac"));
             if factor {
                 out.breaks.push(Break {
                     at: out.tex.len(),
