@@ -232,16 +232,16 @@ pub fn block(
             numbered: numbering.is_some(),
         });
     } else if let Some(elem) = child.to_packed::<TitleElem>() {
-        if let Ok(value) = elem.clone().pack().field_by_name("body") {
-            if let typst::foundations::Value::Content(body) = value {
-                let body = ctx.plain_inlines(&body, locator, styles)?;
-                out.push(Block::Heading {
-                    level: 0,
-                    body,
-                    label: None,
-                    numbered: false,
-                });
-            }
+        if let Ok(typst::foundations::Value::Content(body)) =
+            elem.clone().pack().field_by_name("body")
+        {
+            let body = ctx.plain_inlines(&body, locator, styles)?;
+            out.push(Block::Heading {
+                level: 0,
+                body,
+                label: None,
+                numbered: false,
+            });
         }
     } else if let Some(elem) = child.to_packed::<EquationElem>() {
         if elem.block.get(styles) {
@@ -346,11 +346,11 @@ pub fn block(
                     }
                     let plain = framed || !boxed;
                     if !plain {
-                        ctx.watch.mark(out, BOX_OPEN);
+                        ctx.mark(out, BOX_OPEN);
                     }
                     container(ctx, inner, framed, out);
                     if !plain {
-                        ctx.watch.mark(out, BOX_CLOSE);
+                        ctx.mark(out, BOX_CLOSE);
                     }
                     Ok(())
                 })?;
@@ -383,9 +383,9 @@ pub fn block(
         if ctx.pseudocode {
             algorithm::shift(&mut inner, em(elem.left.get(styles), styles));
         }
-        ctx.watch.mark(out, BOX_OPEN);
+        ctx.mark(out, BOX_OPEN);
         out.extend(inner);
-        ctx.watch.mark(out, BOX_CLOSE);
+        ctx.mark(out, BOX_CLOSE);
     } else if let Some(elem) = child.to_packed::<ColumnsElem>() {
         out.extend(ctx.blocks(&elem.body, locator, styles)?);
     } else if let Some(elem) = child.to_packed::<MoveElem>() {

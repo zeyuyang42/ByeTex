@@ -362,8 +362,6 @@ pub fn element(
         }
     } else if let Some(elem) = child.to_packed::<HElem>() {
         if ctx.pseudocode {
-            use typst::foundations::Resolve;
-            use typst::layout::Spacing;
             let mark = match elem.amount {
                 Spacing::Fr(_) => super::algorithm::FILL.to_string(),
                 Spacing::Rel(rel) => {

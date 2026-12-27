@@ -288,6 +288,13 @@ impl Ctx<'_, '_> {
         }
     }
 
+    /// A mark for reading the title page, which has no figures in this sense.
+    pub fn mark(&self, out: &mut Vec<ir::Block>, name: &str) {
+        if self.figures == 0 && !self.pseudocode {
+            self.watch.mark(out, name);
+        }
+    }
+
     /// Records a tag so that queries and counters can find it.
     pub fn tag(&mut self, tag: &Tag) {
         self.nodes.push(HtmlNode::Tag(tag.clone()));

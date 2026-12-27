@@ -393,10 +393,6 @@ impl Writer<'_> {
                 inner.trim().replace("\n\n", "\\par ")
             }
             [Block::Graphic(graphic)] => self.graphic(graphic),
-            [Block::Equation(eq)] => {
-                let rows: Vec<_> = eq.rows.iter().map(|r| r.tex.replace('&', "")).collect();
-                format!("${}$", rows.join(" \\quad "))
-            }
             [Block::Table(table)] => {
                 let fit = Fit::default();
                 self.table(table, &fit).trim().to_string()
@@ -453,8 +449,10 @@ fn words(body: &[Inline]) -> Vec<Vec<Inline>> {
     words
 }
 
+type Wrap = fn(Vec<Inline>) -> Inline;
+
 /// Text set off as a whole, and how to set it off again.
-fn unwrap(body: &[Inline]) -> (&[Inline], fn(Vec<Inline>) -> Inline) {
+fn unwrap(body: &[Inline]) -> (&[Inline], Wrap) {
     match body {
         [Inline::Strong(inner)] => (inner, Inline::Strong),
         [Inline::Emph(inner)] => (inner, Inline::Emph),

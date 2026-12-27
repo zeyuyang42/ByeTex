@@ -168,7 +168,7 @@ fn notes_under_a_table() {
 
 #[test]
 fn a_small_grid_of_words_is_a_table() {
-    let out = run("#grid(columns: 3, [Elle], [est], [là], [3SG], [be], [there])");
+    let out = run("= Data\n#grid(columns: 3, [Elle], [est], [là], [3SG], [be], [there])");
     has(&out, &["Elle & est & là \\\\\n3SG & be & there"]);
 }
 

@@ -339,27 +339,11 @@ pub fn grid(
     locator: &mut SplitLocator,
     out: &mut Vec<Block>,
 ) -> SourceResult<()> {
-    if ctx.watch.open && ctx.figures == 0 {
-        let grid = elem.grid.clone().unwrap();
-        for entry in &grid.entries {
-            if let Entry::Cell(cell) = entry {
-                let body = match cell.body.to_packed::<typst::layout::GridCell>() {
-                    Some(c) => c.body.clone(),
-                    None => cell.body.clone(),
-                };
-                ctx.watch.mark(out, super::front::CELL);
-                out.extend(ctx.blocks(&body, locator, styles)?);
-            }
-        }
-        ctx.watch.mark(out, super::front::CELLS_END);
-        return Ok(());
-    }
     let Some(grid) = elem.grid.clone() else {
         return Ok(());
     };
     let seen = ctx.seen;
     let table = cells(ctx, &grid, styles, locator)?;
-    let _ = seen;
     if ctx.pseudocode {
         pseudocode_rows(table, out);
         return Ok(());
@@ -370,24 +354,26 @@ pub fn grid(
     }
     let drawn = ctx.seen.shapes + ctx.seen.places + ctx.seen.images + ctx.seen.frames
         > seen.shapes + seen.places + seen.images + seen.frames;
-    if !drawn && is_data(&table) {
+    // On the title page, unlined rows of short entries are the authors.
+    let lined = table.rules.iter().any(|r| *r != ir::RowRule::None);
+    if !drawn && is_data(&table) && (lined || !ctx.watch.before_headings()) {
         ctx.seen.text += 1;
         out.push(Block::Table(table));
         return Ok(());
     }
     if ctx.figures > 0 && table.columns.len() * table.rows.len() > 1 {
-        let columns = table.columns.len();
-        out.push(Block::Grid(side_by_side(table, columns)));
+        out.push(Block::Grid(side_by_side(table)));
         return Ok(());
     }
     for cell in table.rows.into_iter().flat_map(|r| r.cells) {
+        ctx.mark(out, super::front::CELL);
         out.extend(cell.body);
     }
-    ctx.watch.mark(out, super::front::CELLS_END);
+    ctx.mark(out, super::front::CELLS_END);
     Ok(())
 }
 
-pub fn side_by_side(table: ir::Table, columns: usize) -> ir::Grid {
+pub fn side_by_side(table: ir::Table) -> ir::Grid {
     let given: f64 = table.columns.iter().filter_map(|c| c.width).sum();
     let open = table.columns.iter().filter(|c| c.width.is_none()).count();
     let rest = ((1.0 - given) / open.max(1) as f64).max(0.05);
@@ -401,7 +387,6 @@ pub fn side_by_side(table: ir::Table, columns: usize) -> ir::Grid {
     if sum > 1.0 {
         widths.iter_mut().for_each(|w| *w /= sum);
     }
-    let _ = columns;
     let cells = table
         .rows
         .into_iter()

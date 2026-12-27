@@ -5,6 +5,7 @@ mod class;
 mod code;
 mod float;
 mod inline;
+mod math;
 mod measure;
 mod math;
 mod preamble;

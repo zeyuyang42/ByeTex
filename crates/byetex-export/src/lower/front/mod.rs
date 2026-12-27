@@ -60,6 +60,11 @@ impl Default for Watch {
 }
 
 impl Watch {
+    /// Nothing but the title page so far.
+    pub fn before_headings(&self) -> bool {
+        self.open && self.headings == 0
+    }
+
     /// A mark for the block list, while the title page is being read.
     pub fn mark(&self, out: &mut Vec<Block>, name: &str) {
         if self.open {
