@@ -40,9 +40,7 @@ pub fn column_width(styles: StyleChain) -> f64 {
     let auto = 2.5 / 21.0 * width.min(height);
     let margin = styles.get(PageElem::margin);
     let side = |s: Option<Smart<Rel<typst::layout::Length>>>| match s {
-        Some(Smart::Custom(rel)) => {
-            rel.rel.get() * width + rel.abs.resolve(styles).to_pt()
-        }
+        Some(Smart::Custom(rel)) => rel.rel.get() * width + rel.abs.resolve(styles).to_pt(),
         _ => auto,
     };
     let text = match margin {
@@ -101,9 +99,8 @@ pub fn image(
         (image.width() * scale, image.height() * scale)
     });
     let aspect = natural.map(|(w, h)| w / h.max(1e-6));
-    let resolve = |rel: Rel<typst::layout::Length>| {
-        rel.rel.get() * full + rel.abs.resolve(styles).to_pt()
-    };
+    let resolve =
+        |rel: Rel<typst::layout::Length>| rel.rel.get() * full + rel.abs.resolve(styles).to_pt();
     let width = match elem.width.get(styles) {
         Smart::Custom(rel) => Some((resolve(rel), rel.rel.get() > 0.0)),
         Smart::Auto => None,
@@ -249,8 +246,7 @@ fn whole(frame: Frame) -> Option<Frame> {
     let (right, bottom) = (max.x.max(frame.width()), max.y.max(frame.height()));
     let size = Size::new(right - left, bottom - top);
     let fine = |v: Abs| v.to_pt().is_finite() && v.to_pt() >= 0.5;
-    if !fine(size.x) || !fine(size.y)
-    {
+    if !fine(size.x) || !fine(size.y) {
         return None;
     }
     if (size.x - frame.width()).to_pt() < 0.3 && (size.y - frame.height()).to_pt() < 0.3 {

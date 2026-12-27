@@ -208,9 +208,7 @@ fn owner(grid: &CellGrid, x: usize, y: usize, columns: usize) -> Option<(usize, 
     let index = y * columns + x;
     match grid.entries.get(index)? {
         Entry::Cell(cell) => Some((index, cell)),
-        Entry::Merged { parent } => {
-            Some((*parent, grid.entries.get(*parent)?.as_cell()?))
-        }
+        Entry::Merged { parent } => Some((*parent, grid.entries.get(*parent)?.as_cell()?)),
     }
 }
 
@@ -276,9 +274,12 @@ fn row_rule(grid: &CellGrid, y: usize, columns: usize, rows: usize) -> ir::RowRu
     }
     if covered == columns {
         let width = parts.iter().flatten().map(|(_, w)| *w).fold(0.0, f64::max);
-        let groups: std::collections::BTreeSet<_> = parts.iter().flatten().map(|(i, _)| i).collect();
+        let groups: std::collections::BTreeSet<_> =
+            parts.iter().flatten().map(|(i, _)| i).collect();
         if groups.len() == 1 {
-            return ir::RowRule::Full { heavy: width > 0.75 };
+            return ir::RowRule::Full {
+                heavy: width > 0.75,
+            };
         }
     }
     let mut ranges: Vec<(usize, usize)> = Vec::new();
@@ -318,7 +319,10 @@ fn column_rule(grid: &CellGrid, x: usize, columns: usize, rows: usize) -> bool {
         let mut line = border.into_iter().flatten().any(|s| visible(s).is_some());
         for drawn in grid.vlines.get(x).into_iter().flatten() {
             if drawn.start <= y && drawn.end.is_none_or(|end| y < end.get()) {
-                line = drawn.stroke.as_deref().is_some_and(|s| visible(s).is_some());
+                line = drawn
+                    .stroke
+                    .as_deref()
+                    .is_some_and(|s| visible(s).is_some());
             }
         }
         lined += usize::from(line);
@@ -429,7 +433,10 @@ fn pseudocode_rows(table: ir::Table, out: &mut Vec<Block>) {
                 continue;
             }
             if let Some(Block::Par(first)) = body.first_mut() {
-                if line.iter().any(|i| !matches!(i, Inline::Text(t) if t == "\u{e002}")) {
+                if line
+                    .iter()
+                    .any(|i| !matches!(i, Inline::Text(t) if t == "\u{e002}"))
+                {
                     line.push(Inline::Text(algorithm::FILL.to_string()));
                 }
                 line.append(first);
@@ -509,18 +516,23 @@ fn is_data(table: &ir::Table) -> bool {
     }
     let lined = table.rules.iter().any(|r| *r != ir::RowRule::None);
     let mut filled = 0;
-    let short = table.rows.iter().flat_map(|r| &r.cells).all(|cell| {
-        match cell.body.as_slice() {
+    let short = table
+        .rows
+        .iter()
+        .flat_map(|r| &r.cells)
+        .all(|cell| match cell.body.as_slice() {
             [] => true,
             [Block::Par(p)] => {
                 filled += 1;
                 figure::words_inline(p) <= if lined { 30 } else { 6 }
                     && !p.iter().any(|i| {
-                        matches!(i, Inline::Break | Inline::Link { .. } | Inline::Footnote { .. })
+                        matches!(
+                            i,
+                            Inline::Break | Inline::Link { .. } | Inline::Footnote { .. }
+                        )
                     })
             }
             _ => false,
-        }
-    });
+        });
     short && filled * 2 > table.columns.len() * table.rows.len()
 }

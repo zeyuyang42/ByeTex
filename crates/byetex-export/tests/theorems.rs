@@ -122,31 +122,62 @@ fn theorem_from_a_show_rule() {
          #show figure.where(kind: \"thm\"): it => block[*#it.supplement #context it.counter.display(it.numbering).* #it.body]\n\
          #thm(t: [Gauß])[Es gilt.] <s>\nNach @s.",
     );
-    has(&out, &["\\newtheorem{theorem}{Satz}", "[Gau", "\\label{s}\nEs gilt.", "Satz~\\ref{s}"]);
+    has(
+        &out,
+        &[
+            "\\newtheorem{theorem}{Satz}",
+            "[Gau",
+            "\\label{s}\nEs gilt.",
+            "Satz~\\ref{s}",
+        ],
+    );
 }
 
 #[test]
 fn odd_numbers_are_kept() {
-    let out = run(
-        "#let t(n, body) = block[*Theorem #n.* #emph(body)]\n#t(1)[A.]\n#t(4)[B.]\n#t[A][C.]",
+    let out =
+        run("#let t(n, body) = block[*Theorem #n.* #emph(body)]\n#t(1)[A.]\n#t(4)[B.]\n#t[A][C.]");
+    has(
+        &out,
+        &[
+            "\\setcounter{theorem}{3}",
+            "\\renewcommand{\\thetheorem}{A}",
+        ],
     );
-    has(&out, &["\\setcounter{theorem}{3}", "\\renewcommand{\\thetheorem}{A}"]);
 }
 
 #[test]
 fn unnumbered_remarks() {
     let out = run("#let r(body) = block[_Remark._ #body]\n#r[Short.]\n#r[Shorter.]");
-    has(&out, &["\\newtheorem*{remark}{Remark}", "\\begin{remark}\nShort."]);
+    has(
+        &out,
+        &["\\newtheorem*{remark}{Remark}", "\\begin{remark}\nShort."],
+    );
 }
 
 #[test]
 fn a_proof_after_a_displayed_claim() {
-    let out = run("*Lemma 1.* _Let $a = 1$. Then_\n$ b = 2 $\n\n_Proof._ By hand. $square$\n\nMore text.");
-    has(&out, &["Let $a = 1$. Then\n", "\\end{lemma}\n\n\\begin{proof}\nBy hand.\n\\end{proof}"]);
+    let out = run(
+        "*Lemma 1.* _Let $a = 1$. Then_\n$ b = 2 $\n\n_Proof._ By hand. $square$\n\nMore text.",
+    );
+    has(
+        &out,
+        &[
+            "Let $a = 1$. Then\n",
+            "\\end{lemma}\n\n\\begin{proof}\nBy hand.\n\\end{proof}",
+        ],
+    );
 }
 
 #[test]
 fn a_display_inside_emphasis_stays_a_display() {
     let out = run("#let thm(n, body) = block[*#n.* #emph(body)]\n#set math.equation(numbering: \"(1)\")\n#thm[Theorem 1][Let $a = 1$. Then $ b = 2 $ <bb> as claimed.]\n\nBy @bb we are done.");
-    has(&out, &["\\begin{theorem}\nLet $a = 1$. Then\n\\begin{equation}\\label{bb}", "as claimed.\n\\end{theorem}", "\\eqref{bb}"]);
+    has(
+        &out,
+        &[
+            "\\begin{theorem}\nLet $a = 1$. Then\n\\begin{equation}\\label{bb}",
+            "as claimed.\n\\end{theorem}",
+            "\\eqref{bb}",
+        ],
+    );
 }

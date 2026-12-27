@@ -23,7 +23,13 @@ impl Writer<'_> {
             .lines()
             .map(|l| {
                 l.chars()
-                    .map(|c| if c == '\t' { 4.0 } else { super::measure::em(c).max(0.5) / 0.5 })
+                    .map(|c| {
+                        if c == '\t' {
+                            4.0
+                        } else {
+                            super::measure::em(c).max(0.5) / 0.5
+                        }
+                    })
                     .sum::<f64>()
             })
             .fold(0.0, f64::max);

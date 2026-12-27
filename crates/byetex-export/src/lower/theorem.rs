@@ -152,15 +152,27 @@ const WORDS: &[(&str, &[&str])] = &[
     ),
     (
         "hypothesis",
-        &["hypothesis", "hypothese", "hypothèse", "hipótesis", "ipotesi"],
+        &[
+            "hypothesis",
+            "hypothese",
+            "hypothèse",
+            "hipótesis",
+            "ipotesi",
+        ],
     ),
     ("notation", &["notation", "notación", "notazione"]),
-    ("property", &["property", "eigenschaft", "propriété", "propiedad"]),
+    (
+        "property",
+        &["property", "eigenschaft", "propriété", "propiedad"],
+    ),
     ("observation", &["observation", "beobachtung"]),
     ("fact", &["fact", "tatsache", "fait"]),
     ("result", &["result", "ergebnis", "résultat", "resultado"]),
     ("problem", &["problem", "problème", "problema"]),
-    ("exercise", &["exercise", "aufgabe", "exercice", "ejercicio"]),
+    (
+        "exercise",
+        &["exercise", "aufgabe", "exercice", "ejercicio"],
+    ),
     ("note", &["note", "notiz"]),
     ("condition", &["condition", "bedingung"]),
     ("criterion", &["criterion", "kriterium", "critère"]),
@@ -234,9 +246,7 @@ pub struct Head {
 pub fn take_head(blocks: &mut Vec<Block>, known: Option<&str>) -> Option<Head> {
     let first = first_par(blocks)?;
     let chars = plain(first, false);
-    let mut at = skip(&chars, 0, |c| {
-        c.is_whitespace() || "▶▷►▪■●◆•§".contains(c)
-    });
+    let mut at = skip(&chars, 0, |c| c.is_whitespace() || "▶▷►▪■●◆•§".contains(c));
 
     let rest: String = chars[at..].iter().map(|(c, _)| *c).collect();
     let lower = rest.to_lowercase();
@@ -346,7 +356,11 @@ fn take_proof_head(blocks: &mut Vec<Block>) -> Option<Option<Inlines>> {
     })?;
     let mut stop = end;
     // The separator may be set in plain type.
-    let sep = skip(&chars, skip(&chars, stop, char::is_whitespace), is_separator);
+    let sep = skip(
+        &chars,
+        skip(&chars, stop, char::is_whitespace),
+        is_separator,
+    );
     if sep > skip(&chars, stop, char::is_whitespace) {
         stop = sep;
     }
@@ -372,8 +386,10 @@ fn is_about(rest: &str) -> bool {
     let rest = rest.trim();
     let mut words = rest.split([' ', '\u{a0}']);
     let first = words.next().unwrap_or_default();
-    if !["of", "von", "de", "du", "des", "der", "del", "di", "for", "sketch", "outline", "(sketch)"]
-        .contains(&first)
+    if ![
+        "of", "von", "de", "du", "des", "der", "del", "di", "for", "sketch", "outline", "(sketch)",
+    ]
+    .contains(&first)
     {
         return false;
     }
@@ -458,7 +474,11 @@ pub fn in_flow(blocks: Vec<Block>) -> Vec<Block> {
                 let italic = is_emph(&one);
                 while matches!(rest.front(), Some(Block::Equation(_))) {
                     one.extend(rest.pop_front());
-                    if italic && rest.front().is_some_and(|b| is_emph(std::slice::from_ref(b))) {
+                    if italic
+                        && rest
+                            .front()
+                            .is_some_and(|b| is_emph(std::slice::from_ref(b)))
+                    {
                         one.extend(rest.pop_front());
                     }
                 }
@@ -473,10 +493,10 @@ pub fn in_flow(blocks: Vec<Block>) -> Vec<Block> {
 /// Set in italics as a whole, but for maths and the like.
 fn is_emph(blocks: &[Block]) -> bool {
     matches!(blocks.last(), Some(Block::Par(p)) if matches!(p.first(), Some(Inline::Emph(_)))
-        && p.iter().all(|i| match i {
-            Inline::Text(t) => !t.chars().any(char::is_alphabetic),
-            _ => true,
-        }))
+    && p.iter().all(|i| match i {
+        Inline::Text(t) => !t.chars().any(char::is_alphabetic),
+        _ => true,
+    }))
 }
 
 /// The class sets the body in its own style, so italics that cover all of it
@@ -507,7 +527,9 @@ pub fn upright(blocks: &mut [Block]) {
     }
 }
 
-const QED: &[&str] = &["∎", "◻", "□", "■", "▪", "◼", "⬜", "◀", "◁", "☐", "▢", "⊓⊔", "◽", "◾"];
+const QED: &[&str] = &[
+    "∎", "◻", "□", "■", "▪", "◼", "⬜", "◀", "◁", "☐", "▢", "⊓⊔", "◽", "◾",
+];
 const QED_TEX: &[&str] = &[
     "square",
     "blacksquare",
@@ -792,10 +814,13 @@ fn number(chars: &[(char, bool)], at: usize) -> (Option<String>, usize) {
             || matches!(c, '.' | '-')
                 && !text.is_empty()
                 && chars.get(end + 1).is_some_and(|(n, _)| {
-                    n.is_ascii_digit() || n.is_ascii_uppercase() && *c == '.' && {
-                        // "Theorem 1.Let" is a missing space, not a number.
-                        !chars.get(end + 2).is_some_and(|(m, _)| m.is_ascii_lowercase())
-                    }
+                    n.is_ascii_digit()
+                        || n.is_ascii_uppercase() && *c == '.' && {
+                            // "Theorem 1.Let" is a missing space, not a number.
+                            !chars
+                                .get(end + 2)
+                                .is_some_and(|(m, _)| m.is_ascii_lowercase())
+                        }
                 })
             || c.is_ascii_lowercase() && text.ends_with(|c: char| c.is_ascii_digit());
         if !fits {

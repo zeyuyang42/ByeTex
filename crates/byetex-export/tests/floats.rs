@@ -36,7 +36,8 @@ fn lacks(out: &Export, needles: &[&str]) {
 
 fn pdfs(out: &Export) -> usize {
     let pdf = out.assets.iter().filter(|a| a.path.ends_with(".pdf"));
-    pdf.inspect(|a| assert!(a.data.starts_with(b"%PDF"))).count()
+    pdf.inspect(|a| assert!(a.data.starts_with(b"%PDF")))
+        .count()
 }
 
 #[test]
@@ -59,14 +60,12 @@ fn image_files_ship_and_svg_becomes_pdf() {
 
 #[test]
 fn a_drawing_is_one_picture() {
-    let out = run(
-        "#figure(block(width: 6cm, height: 2cm, {\n\
+    let out = run("#figure(block(width: 6cm, height: 2cm, {\n\
            place(rect(width: 2cm, height: 1cm)[Encoder])\n\
            place(dx: 4cm, rect(width: 2cm, height: 1cm)[Decoder])\n\
            place(dx: 2cm, dy: .5cm, line(length: 2cm))\n\
            place(dx: 2.5cm, dy: .1cm)[latent]\n\
-         }), caption: [The model.])",
-    );
+         }), caption: [The model.])");
     assert_eq!(pdfs(&out), 1);
     lacks(&out, &["Encoder", "latent"]);
     has(&out, &["\\caption{The model.}"]);
@@ -102,7 +101,11 @@ fn a_framed_text_stays_text() {
     );
     has(
         &out,
-        &["We found that the method", "Shaded words", "\\begin{framed}"],
+        &[
+            "We found that the method",
+            "Shaded words",
+            "\\begin{framed}",
+        ],
     );
     assert_eq!(pdfs(&out), 0);
 }
@@ -135,7 +138,10 @@ fn lettered_grid_cells_are_panels() {
         "columns: 1, image(\"a.png\"), [(a) Maximum load], image(\"b.png\"), [(b) Sensitivity]",
     ] {
         let out = run(&format!("#figure(grid({grid}), caption: [Both.])"));
-        has(&out, &["\\subfloat[Maximum load]", "\\subfloat[Sensitivity]"]);
+        has(
+            &out,
+            &["\\subfloat[Maximum load]", "\\subfloat[Sensitivity]"],
+        );
         lacks(&out, &["(a)", "(b)"]);
     }
 }
@@ -187,7 +193,15 @@ fn listings_are_floats() {
         "#show figure.where(kind: raw): set figure(supplement: [Listing])\n\
          #figure(```py\nprint(1)\n```, caption: [One line.]) <l>\nSee @l.",
     );
-    has(&out, &["\\begin{listing}", "print(1)", "\\caption{One line.}", "Listing~\\ref{l}"]);
+    has(
+        &out,
+        &[
+            "\\begin{listing}",
+            "print(1)",
+            "\\caption{One line.}",
+            "Listing~\\ref{l}",
+        ],
+    );
 }
 
 #[test]
@@ -261,25 +275,48 @@ fn list_patterns_and_starts() {
         "#set enum(numbering: \"(a)\")\n+ one\n+ two\n\nText.\n\n#enum(start: 4, numbering: \"i.\")[four][five]\n\n\
          #set enum(numbering: \"1.a)\")\n+ outer\n  + inner",
     );
-    has(&out, &["\\alph{enumi}", "\\roman{enumi}", "\\setcounter{enumi}{3}", "\\alph{enumii}"]);
+    has(
+        &out,
+        &[
+            "\\alph{enumi}",
+            "\\roman{enumi}",
+            "\\setcounter{enumi}{3}",
+            "\\alph{enumii}",
+        ],
+    );
 }
 
 #[test]
 fn plain_lists_stay_plain() {
     let out = run("+ one\n+ two\n  - deep\n\n- a\n- b\n\n/ Term: what it is");
-    has(&out, &["\\begin{enumerate}\n\\item one", "\\begin{itemize}\n\\item deep", "\\item[Term] what it is"]);
+    has(
+        &out,
+        &[
+            "\\begin{enumerate}\n\\item one",
+            "\\begin{itemize}\n\\item deep",
+            "\\item[Term] what it is",
+        ],
+    );
     lacks(&out, &["enumi", "setcounter"]);
 }
 
 #[test]
 fn numbered_grid_rows_are_a_list() {
     let out = run("#grid(columns: (2em, 1fr), [(1)], [Elle est partie.], [(2)], [Il est venu.])");
-    has(&out, &["\\begin{enumerate}", "(\\arabic{enumi})", "\\item Elle est partie."]);
+    has(
+        &out,
+        &[
+            "\\begin{enumerate}",
+            "(\\arabic{enumi})",
+            "\\item Elle est partie.",
+        ],
+    );
 }
 
 #[test]
 fn centred_things_do_not_nest_floats() {
-    let out = run("#align(center)[#figure(image(\"a.png\"), caption: [X.])]\n\n#align(center)[Words.]");
+    let out =
+        run("#align(center)[#figure(image(\"a.png\"), caption: [X.])]\n\n#align(center)[Words.]");
     has(&out, &["\\begin{center}\nWords.\n\\end{center}"]);
     lacks(&out, &["\\begin{center}\n\\begin{figure}"]);
 }
@@ -287,7 +324,10 @@ fn centred_things_do_not_nest_floats() {
 #[test]
 fn a_figure_in_a_box_does_not_float() {
     let out = run("Lead-in text that is longer than the box, so that the box is not taken for the paper itself, as a call with one big block at the end would be.\n\n#block(stroke: 1pt, inset: 4pt)[Some words. #figure(image(\"a.png\"), caption: [X.]) <x>]");
-    has(&out, &["\\begin{framed}", "\\captionof{figure}{X.}", "\\label{x}"]);
+    has(
+        &out,
+        &["\\begin{framed}", "\\captionof{figure}{X.}", "\\label{x}"],
+    );
     lacks(&out, &["\\begin{figure}"]);
 }
 
@@ -312,4 +352,16 @@ fn letters_from_the_start_are_no_appendix() {
 fn block_quotes() {
     let out = run("Before.\n\n#quote(block: true, attribution: [A. Writer])[To be.]\n\nAfter.");
     has(&out, &["\\begin{quote}\nTo be.", "A. Writer"]);
+}
+
+#[test]
+fn run_in_headings_are_headings() {
+    let out = run("#set heading(numbering: \"1.\")\n#show heading: it => strong[#counter(heading).display() #it.body.]\n#show heading: box\n\n= First\nWords after it.\n\n= Second <s>\nMore, see @s.");
+    has(
+        &out,
+        &[
+            "\\section{First}\n\nWords after it.",
+            "\\section{Second}\n\\label{s}",
+        ],
+    );
 }
