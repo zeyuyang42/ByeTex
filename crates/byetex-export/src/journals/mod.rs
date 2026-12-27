@@ -17,7 +17,7 @@ mod general;
 mod humanities;
 mod ieee;
 mod mathematics;
-mod parts;
+pub(crate) mod parts;
 mod sciences;
 mod springer;
 

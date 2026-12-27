@@ -263,7 +263,14 @@ fn fixed_phrases_are_the_papers_own() {
     for journal in all() {
         let tex = print(journal.id, &paper);
         let head = tex.split("\\section").next().unwrap();
-        for english in ["is with", "are with", "Contributed", "Manuscript dated"] {
+        assert!(tex.contains("Mots-clefs"), "{}", journal.id);
+        for english in [
+            "is with",
+            "are with",
+            "Equal contribution",
+            "Manuscript dated",
+            "Correspondence",
+        ] {
             assert!(!head.contains(english), "{}: {english}\n{head}", journal.id);
         }
         // These classes print equal notes once, or with each name in one list.
@@ -285,6 +292,6 @@ fn fixed_phrases_are_the_papers_own() {
     }
     for id in ["ieee", "acm-sigconf", "prb", "elsevier", "lncs"] {
         let tex = print(id, &paper);
-        has(&tex, &["Autrice correspondante", "Mots-clefs"]);
+        has(&tex, &["Autrice correspondante"]);
     }
 }

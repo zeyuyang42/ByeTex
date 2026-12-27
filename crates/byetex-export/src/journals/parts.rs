@@ -107,6 +107,21 @@ pub fn split_name(name: &str) -> (String, String) {
     (parts[..at].join(" "), parts[at..].join(" "))
 }
 
+/// For classes that take the first byte of each name for its initial.
+pub fn whole_initials(name: &str) -> String {
+    let mut out = String::new();
+    let mut start = true;
+    for c in name.chars() {
+        if start && !c.is_ascii() {
+            out.push_str(&format!("{{{c}}}"));
+        } else {
+            out.push(c);
+        }
+        start = c.is_whitespace();
+    }
+    out
+}
+
 /// `A. M. Turing`.
 pub fn initials(name: &str) -> String {
     let (given, family) = split_name(name);
@@ -150,7 +165,17 @@ pub fn and(w: &Writer) -> &'static str {
         "fr" => "et",
         "es" => "y",
         "it" | "pt" => "e",
+        "ca" | "pl" => "i",
         "nl" => "en",
+        "cs" => "a",
+        "sv" => "och",
+        "da" => "og",
+        "tr" => "ve",
+        "ru" => "и",
+        "uk" => "і",
+        "el" => "και",
+        "zh" => "和",
+        "ja" => "と",
         _ => "and",
     }
 }
@@ -417,7 +442,7 @@ pub fn thanks_behind(w: &mut Writer, say: Say, before: usize, between: &str) -> 
             .iter()
             .map(|note| match note {
                 Note::New(_, text) => format!("\\thanks{{{text}}}"),
-                Note::Again(n) => format!("\\footnotemark[{n}]"),
+                Note::Again(n) => format!("\\protect\\footnotemark[{n}]"),
             })
             .collect();
         notes.join(between)

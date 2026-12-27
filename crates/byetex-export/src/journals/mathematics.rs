@@ -258,7 +258,7 @@ fn jmlr(w: &mut Writer) -> String {
                 .iter()
                 .map(|note| match note {
                     Note::New(_, text) => whole_thanks(text),
-                    Note::Again(n) => format!("\\footnotemark[{n}]"),
+                    Note::Again(n) => format!("\\protect\\footnotemark[{n}]"),
                 })
                 .collect();
             let note = if note.is_empty() {
@@ -270,11 +270,7 @@ fn jmlr(w: &mut Writer) -> String {
                 .email
                 .as_deref()
                 .map_or(String::new(), |m| format!(" \\Email{{{}}}", w.text(m)));
-            // The class takes the first byte of a name for its initial.
-            let mut name = w.name(&author.name);
-            if let Some(first) = name.chars().next().filter(|c| !c.is_ascii()) {
-                name.replace_range(..first.len_utf8(), &format!("{{{first}}}"));
-            }
+            let name = parts::whole_initials(&w.name(&author.name));
             lines.push(format!("\\Name{{{name}{note}}}{mail}"));
         }
         for &i in &group[0].affiliations {

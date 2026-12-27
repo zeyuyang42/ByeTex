@@ -257,19 +257,74 @@ impl Writer<'_> {
 
     /// Fixed words of the class that babel leaves in English.
     fn class_words(&mut self) {
-        let lang = self.lang();
+        let lang = self.lang().to_string();
         if lang == "en" {
             return;
         }
         let word = self.keywords_word();
         let word = self.keep_case(crate::tex::escape(&word));
         let mut lines = Vec::new();
+        let and = crate::journals::parts::and(self);
+        if and != "and" && self.packages.contains_key("authblk") {
+            lines.push(format!(
+                "\\renewcommand{{\\Authand}}{{ {and} }}\\renewcommand{{\\Authands}}{{ {and} }}"
+            ));
+        }
+        // Words that a class has no command for.
+        let mut patch = |command: &str, from: &str, to: &str| {
+            lines.push(format!(
+                "\\makeatletter\\patchcmd{{\\{command}}}{{{from}}}{{{to}}}{{}}{{}}\\makeatother"
+            ));
+        };
+        let abstract_ = if babel_name(&lang).is_some() || self.paper.cjk.is_some() {
+            "\\abstractname"
+        } else {
+            "Abstract"
+        };
+        match self.journal.class {
+            "mnras" => {
+                patch("@abstract", "ABSTRACT", abstract_);
+                patch("@keywords", "Key words", &word);
+            }
+            "jmlr" => {
+                patch("abstract", "Abstract", abstract_);
+                patch("keywords", "Keywords", &word);
+            }
+            "spie" => {
+                patch("abstract", "ABSTRACT", abstract_);
+                patch("keywords", "Keywords", &word);
+            }
+            "itaxpf" | "worlddev" | "ecca" => patch("endabstract", "Key words", &word),
+            "oup-authoring-template" => patch("keywords", "Key words", &word),
+            "aomart" => patch("@setkeywords", "Keywords", &word),
+            "achemso" => patch("acs@keywords@print", "Keywords", &word),
+            _ => {}
+        }
+        if lines.last().is_some_and(|l| l.contains("\\patchcmd")) {
+            self.need("etoolbox");
+        }
         match self.journal.class {
             "IEEEtran" => lines.push(format!("\\def\\IEEEkeywordsname{{{word}}}")),
             "acmart" => lines.push(format!("\\def\\keywordsname{{{word}}}")),
-            "revtex4-2" => lines.push(format!(
-                "\\makeatletter\\def\\@keys@name{{{word}: }}\\makeatother"
+            "revtex4-2" => {
+                lines.push(format!(
+                    "\\makeatletter\\def\\@keys@name{{{word}: }}\\makeatother"
+                ));
+                if and != "and" {
+                    lines.push(format!("\\def\\andname{{{and}}}"));
+                }
+            }
+            "aastex631" => lines.push(format!(
+                "\\makeatletter\\def\\@keys@name{{\\textit{{{word}:}}~}}\\makeatother"
             )),
+            // babel sets the English word again when the document starts.
+            "amsart" | "amsproc" | "ijmart" | "smfart" => lines.push(format!(
+                "\\AddToHook{{begindocument/end}}{{\\def\\keywordsname{{{word}}}}}"
+            )),
+            "apa7" => lines.push(format!(
+                "\\AddToHook{{begindocument/end}}{{\\def\\keywordname{{{word}}}}}"
+            )),
+            "ascelike" => lines.push(format!("\\def\\KeyWordName{{{word}}}")),
             "elsarticle" => {
                 lines.push(format!("\\keywordtitle{{{word}}}"));
                 if self.paper.cjk.is_some() || babel_name(self.lang()).is_some() {

@@ -364,3 +364,13 @@ fn french_marks_stay_with_their_word() {
     );
     has(&tex, &["Il dit «~oui~»~; et $x$~: non~!"]);
 }
+
+#[test]
+fn an_equation_number_has_one_pair_of_parentheses() {
+    let body = "As the model (@eq) says (@eq, @two), see (by @eq).";
+    has(
+        &refs("ieee", body),
+        &["model \\eqref{eq} says (Equation~\\eqref{eq}, Table~\\ref{two}), see (by \\eqref{eq})."],
+    );
+    has(&refs("elsevier", body), &["model (Eq.~\\eqref{eq}) says"]);
+}

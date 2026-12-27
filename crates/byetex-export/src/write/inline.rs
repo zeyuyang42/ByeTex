@@ -137,14 +137,35 @@ impl Writer<'_> {
     pub fn inlines(&mut self, body: &[Inline]) -> String {
         let before = self.before.take().unwrap_or_default();
         let mut out = String::new();
+        let mut skip = false;
         for (i, inline) in body.iter().enumerate() {
+            let next = match body.get(i + 1) {
+                Some(Inline::Text(t)) => t.as_str(),
+                _ => "",
+            };
             if let Inline::Cite(cite) = inline {
                 self.cited_later = cite
                     .items
                     .iter()
                     .all(|item| cites(&body[i + 1..], &item.key));
             }
-            self.inline(inline, &before, &mut out);
+            match inline {
+                Inline::Text(text) if std::mem::take(&mut skip) => {
+                    let text = text.strip_prefix(')').unwrap_or(text);
+                    self.inline(&Inline::Text(text.to_string()), &before, &mut out);
+                }
+                Inline::Ref(r) => {
+                    let at = out.len();
+                    self.reference(r, &before, next, &mut out);
+                    // The number brings its own parentheses.
+                    let inside = out[..at].ends_with('(') && next.starts_with(')');
+                    if inside && out[at..].starts_with("\\eqref") {
+                        out.remove(at - 1);
+                        skip = true;
+                    }
+                }
+                _ => self.inline(inline, &before, &mut out),
+            }
         }
         // A bracket after `\\`, `\item` and the like would be read as an option.
         if out.starts_with('[') && before.is_empty() {
@@ -304,7 +325,7 @@ impl Writer<'_> {
                     out.push_str(&format!("${math}$"));
                 }
             }
-            Inline::Ref(r) => self.reference(r, before, out),
+            Inline::Ref(r) => self.reference(r, before, "", out),
             Inline::Cite(cite) => self.cite(cite, before, out),
             Inline::Link { url, body } => self.link(url, body, before, out),
             Inline::Jump { label, body } => {
@@ -578,7 +599,7 @@ impl Writer<'_> {
         }
     }
 
-    fn reference(&mut self, r: &Ref, before: &str, out: &mut String) {
+    fn reference(&mut self, r: &Ref, before: &str, next: &str, out: &mut String) {
         self.targets.insert(r.label.clone());
         let label = self.label(&r.label);
         if !self.exists(&label) {
@@ -601,7 +622,10 @@ impl Writer<'_> {
             RefTarget::Equation => words.equation,
             _ => None,
         };
-        let house = house.map(|w| if start { w.start } else { w.mid });
+        // `((3), Table 1)` is hard to read, so the word stays there.
+        let first =
+            context.ends_with('(') && r.target == RefTarget::Equation && !next.starts_with(')');
+        let house = house.map(|w| if start || first { w.start } else { w.mid });
         // An equation number alone looks like a list item at the start of a
         // sentence.
         let lonely = start && r.target == RefTarget::Equation && !r.page;

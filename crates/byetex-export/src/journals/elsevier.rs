@@ -226,7 +226,7 @@ fn cas(w: &mut Writer) -> String {
         };
         out.push_str(&format!(
             "\\author{marks}{{{}}}{options}\n",
-            w.name(&author.name)
+            parts::whole_initials(&w.name(&author.name))
         ));
         if author.corresponding {
             out.push_str("\\cormark[1]\n");
@@ -270,7 +270,13 @@ fn cas(w: &mut Writer) -> String {
     out.push_str(&notes);
     out.push('\n');
     out.push_str(&parts::abstract_env(w));
-    out.push_str(&parts::keywords_env(w, "keywords", " \\sep "));
+    let mut keywords = parts::keywords_env(w, "keywords", " \\sep ");
+    if w.lang() != "en" {
+        let word = crate::tex::escape(&w.keywords_word());
+        let begin = "\\begin{keywords}";
+        keywords = keywords.replacen(begin, &format!("{begin}[{word}]"), 1);
+    }
+    out.push_str(&keywords);
     out.push_str("\\maketitle\n\n");
     out.push_str(&parts::unplaced(w));
     out
