@@ -633,3 +633,178 @@ fn a_sentence_whose_words_all_stand_elsewhere_is_missed() {
         "{lost:?}"
     );
 }
+
+/// Sentences that are little more than references.
+const REFERRING: &[&str] = &[
+    // Equations, typed and automatic
+    "By (2) and formula (1) and Eq. (2) it holds.",
+    "(1) and (2) give the bound.",
+    "From (1) it follows.",
+    "This is (2).",
+    "Now use (1), (2) and (1) again.",
+    "Equations (1) and (2) are what we need here.",
+    "Both hold by Eq. (1) and by Eq. (2).",
+    "By @eq-a and formula @eq-b and @eq-a it holds.",
+    "@eq-a and @eq-b give the bound.",
+    "It then follows from @eq-b.",
+    "We put @eq-a into @eq-b and are done.",
+    "See @eq-a, @eq-b and (1) for it.",
+    "Then (1) is the same as @eq-b.",
+    // Figures and tables
+    "See @fig-a and @tab-a for this.",
+    "@fig-a and @fig-b show the same.",
+    "As @tab-a and @fig-b show, it is so.",
+    "Figure 1 and Table 1 show it.",
+    "This is shown in Fig. 1 and Fig. 2.",
+    "Compare Figs. 1 and 2 with Table 1.",
+    "In @tab-a it is less than in @fig-a.",
+    "It is so (see @fig-a, @fig-b and @tab-a).",
+    // Sections and statements
+    "See @sec-a and @sec-b for this.",
+    "@sec-b is about the same as @sec-a.",
+    "In Section 1 and Section 2 we do so.",
+    "Sections 1 and 2 do the rest of it.",
+    "As in Sec. 1, see also Sec. 2 here.",
+    "By @thm-a and @thm-b it holds.",
+    "@thm-a is the same as @thm-b.",
+    "By Theorem 1 and by Theorem 2 it is so.",
+    "Then use @thm-a with (1) and @sec-b.",
+    // Works, in numbers and by names
+    "See @bee and @dee for this.",
+    "@bee and @dee and @fox do the same.",
+    "This is as in @bee @dee.",
+    "It was done by @dee[p. 3] and is in @fox.",
+    "#cite(<bee>, form: \"prose\") and #cite(<dee>, form: \"prose\") say so.",
+    "It is so (see @bee, @dee and @fox).",
+    "As in #cite(<fox>, form: \"prose\"), we use @bee here.",
+    // Notes
+    "It is so.#footnote[See (1) and (2).]",
+    "This #footnote[By @eq-a.] and that #footnote[By @eq-b.] is so.",
+    "Then so is it, by (1).#footnote[And by @thm-a.]",
+    // All together
+    "By @eq-a, @fig-a, @sec-a and @bee it is so.",
+    "@thm-a, @tab-a and (2) give it.",
+    "It is in Fig. 1, Table 1, Eq. (1) and @dee.",
+    "See (1) and [2] or @fox for it.",
+];
+
+/// The same with a list of works that the author has typed.
+const TYPED: &[&str] = &[
+    "See [1] and [2] for this.",
+    "[1], [2] and [3] do the same.",
+    "It is so [1, 2], but see [3].",
+    "By [2] and formula (1) and [1, 3] it holds.",
+    "This is as in [1]–[3].",
+    "It is so.#super[1,2] It is not.#super[3]",
+    "Bee (2001) and Dee (2005) say so.",
+    "It is so (Bee, 2001; Fox and Dee, 2011).",
+    "We do as Dee (2005) and as in Eq. (2).",
+    "As in Ref. [2], (1) and Fig. 1 do.",
+];
+
+const REFERRED: &str = "#set heading(numbering: \"1.\")
+#set math.equation(numbering: \"(1)\")
+#let theorem = figure.with(kind: \"theorem\", supplement: [Theorem])
+#show figure.where(kind: \"theorem\"): it => block[#strong[#it.supplement #context it.counter.display(it.numbering).] #emph(it.body)]
+= Gates <sec-a>
+Harbour gates fail more often than their builders expected.
+$ p = rho g h $ <eq-a>
+$ q = rho v $ <eq-b>
+#figure(rect(width: 2cm), caption: [Old gate]) <fig-a>
+#figure(rect(width: 3cm), caption: [New gate]) <fig-b>
+#figure(table(columns: 2, [Gate], [Width], [A], [4 m]), caption: [Gate widths]) <tab-a>
+= Bounds <sec-b>
+#theorem[Every gate closes.] <thm-a>
+#theorem[No gate opens.] <thm-b>
+";
+
+const WORKS: &str = "@article{bee, author={Bee, Ann}, title={On Gates}, journal={Tides}, year={2001}}
+@article{dee, author={Dee, Cleo and Bee, Ann}, title={On Seals}, journal={Tides}, year={2005}}
+@article{fox, author={Fox, Eve and Dee, Cleo and Bee, Ann}, title={On Eels}, journal={Tides}, year={2011}}
+";
+
+#[test]
+fn sentences_made_of_references_are_no_loss() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("paper.typ");
+    std::fs::write(dir.path().join("works.bib"), WORKS).unwrap();
+    let mut wrong = Vec::new();
+    let mut look = |what: &str, body: &str, style: &str| {
+        let list = format!("#bibliography(\"works.bib\", style: \"{style}\")");
+        std::fs::write(&path, format!("{REFERRED}\n{body}\n\n{list}\n")).unwrap();
+        let paper = read(&path, &Options::default()).unwrap();
+        for id in ["ieee", "acm-sigconf", "elsevier", "lncs", "prl"] {
+            let export = write::write(&paper, journals::find(id).unwrap());
+            let ours = |w: &&String| {
+                w.contains("did not get into") || w.contains("put back") || w.contains("twice")
+            };
+            wrong.extend(
+                export
+                    .warnings
+                    .iter()
+                    .filter(ours)
+                    .map(|w| format!("{style} {id} {what}: {w}")),
+            );
+        }
+    };
+    for sentence in REFERRING {
+        look(sentence, sentence, "ieee");
+        look(sentence, sentence, "apa");
+    }
+    let typed = "#show bibliography: none\n= References\n[1] A. Bee, On Gates, Tides, 2001.\n\n[2] C. Dee, On Seals, Tides, 2005.\n\n[3] E. Fox and C. Dee, On Eels, Tides, 2011.\n\n";
+    for sentence in TYPED {
+        look(sentence, &format!("{sentence}\n\n{typed}"), "ieee");
+    }
+    look(
+        "all typed",
+        &format!("{}\n\n{typed}", TYPED.join("\n\n")),
+        "ieee",
+    );
+    for style in ["ieee", "apa", "chicago-notes"] {
+        look("all", &REFERRING.join("\n\n"), style);
+        look("one paragraph", &REFERRING.join(" "), style);
+    }
+    assert!(wrong.is_empty(), "{}:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+#[test]
+fn a_short_sentence_with_typed_numbers_is_no_loss() {
+    let source = "= One\nIt follows from Kramers' formula and the wave equation.\n\n\
+        $ x = 1 #h(1fr) (1) $\n\n$ y = 2 #h(1fr) (2) $\n\n\
+        By (2) and formula (1) and Eq. (2) it holds.\n";
+    for id in ["ieee", "acm-sigconf", "elsevier", "lncs", "prl"] {
+        let export = write::write(&paper(source), journals::find(id).unwrap());
+        let told: Vec<_> = export
+            .warnings
+            .iter()
+            .filter(|w| w.contains("did not get"))
+            .collect();
+        assert!(told.is_empty(), "{id}: {told:?}");
+    }
+}
+
+/// What makes room for references hides no real loss.
+#[test]
+fn passages_beside_references_are_still_missed() {
+    let sentence = "Every sluice keeper in (2) and [3] knows these numbers by heart.";
+    let source = format!(
+        "= One\nHarbour gates fail more often than their builders expected.\n\n\
+         {sentence}\n\n\
+         The pumps are switched off at night. $ x = 1 $\n\n\
+         Seals wear out $y #footnote[Divers measured this seal thickness under water.]$ in spring.\n"
+    );
+    let paper = paper(&source);
+    let whole = tex(&paper);
+    let told = |tex: &str| -> Vec<String> {
+        let lost = net::missing(&paper, tex);
+        lost.into_iter().map(|l| l.text).collect()
+    };
+    assert_eq!(told(&whole), Vec::<String>::new(), "{whole}");
+    for part in ["Every sluice keeper", "Divers measured this seal"] {
+        let line = whole.lines().find(|l| l.contains(part)).unwrap();
+        let from = line.find(part).unwrap();
+        let end = from + line[from..].find('.').unwrap();
+        let told = told(&whole.replace(&line[from..end], ""));
+        assert!(told.iter().any(|t| t.contains(part)), "{part}: {told:?}");
+    }
+}
