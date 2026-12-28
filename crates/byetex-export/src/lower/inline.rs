@@ -231,6 +231,13 @@ pub fn semantic(
             }
         }
     }
+    if let Some(eq) = elem.to_packed::<EquationElem>() {
+        if ctx.hold && eq.block.get(styles) {
+            return holding(ctx, out, |ctx, out| {
+                super::math::block(ctx, elem, inside, styles, locator, out)
+            });
+        }
+    }
     let Some(reference) = elem.to_packed::<RefElem>() else {
         return element(ctx, elem, styles, locator, out);
     };
@@ -600,9 +607,19 @@ fn hold(
     locator: &mut SplitLocator,
     out: &mut Inlines,
 ) -> SourceResult<()> {
+    holding(ctx, out, |ctx, out| {
+        super::block::block(ctx, child, styles, locator, out)
+    })
+}
+
+fn holding(
+    ctx: &mut Ctx,
+    out: &mut Inlines,
+    lower: impl FnOnce(&mut Ctx, &mut Vec<crate::ir::Block>) -> SourceResult<()>,
+) -> SourceResult<()> {
     let hold = std::mem::replace(&mut ctx.hold, false);
     let mut blocks = Vec::new();
-    let result = super::block::block(ctx, child, styles, locator, &mut blocks);
+    let result = lower(ctx, &mut blocks);
     ctx.hold = hold;
     result?;
     use crate::ir::Block;

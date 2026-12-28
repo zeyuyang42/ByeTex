@@ -9,6 +9,7 @@ mod guard;
 mod inline;
 mod math;
 mod measure;
+mod numbers;
 mod place;
 mod preamble;
 mod table;
@@ -59,7 +60,10 @@ pub struct Writer<'a> {
     panel: Option<f64>,
     /// Footnotes waiting for the end of the float or table they stand in.
     held_notes: Vec<String>,
-    equation_numbers: math::Numbering,
+    numbers: numbers::Counter,
+    /// Equations of the appendix count by its letter, followed by this.
+    appendix_sep: Option<String>,
+    in_appendix: bool,
     series: math::Series,
     /// The text around is in italics, as in most theorems.
     italic: bool,
@@ -105,6 +109,10 @@ struct Known {
     labels: Option<HashSet<String>>,
     targets: HashSet<String>,
     hyperref: bool,
+    /// The numbers of the equations.
+    numbers: Vec<Option<String>>,
+    /// Sections have numbers, though the class prints none by itself.
+    sections: bool,
 }
 
 pub fn write(paper: &Paper, journal: &Journal) -> Export {
@@ -122,6 +130,8 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
         ),
         hyperref: first.packages.contains_key("hyperref") || journal.provides.contains(&"hyperref"),
         targets: first.targets,
+        numbers: first.numbers.wanted,
+        sections: first.refers_to_sections,
     };
     let mut w = Writer::new(paper, journal, known);
     let mut tex = w.document();
@@ -393,7 +403,9 @@ impl<'a> Writer<'a> {
             shrink: 1.0,
             panel: None,
             held_notes: Vec::new(),
-            equation_numbers: Default::default(),
+            numbers: Default::default(),
+            appendix_sep: None,
+            in_appendix: false,
             series: Default::default(),
             italic: false,
             roman: false,

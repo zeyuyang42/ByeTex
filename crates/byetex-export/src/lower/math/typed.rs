@@ -124,6 +124,11 @@ fn last_brackets(tex: &str) -> Option<Last<'_>> {
     })
 }
 
+/// `a = b \quad (3)`
+pub(super) fn ends_in_number(tex: &str) -> bool {
+    last_brackets(tex).is_some_and(|last| kind(last.bare).is_some())
+}
+
 /// `[3]` → `3`, for numbers only.
 fn in_square(words: &str) -> Option<&str> {
     let bare = words.trim().strip_prefix('[')?.strip_suffix(']')?;

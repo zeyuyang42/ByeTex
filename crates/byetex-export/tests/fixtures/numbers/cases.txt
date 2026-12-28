@@ -1,0 +1,535 @@
+@@ part head
+#set heading(numbering: "1")
+#let theorem(name: none, body) = figure(kind: "theorem", supplement: [Theorem], block(width: 100%, align(left)[*Theorem #context counter(figure.where(kind: "theorem")).display().* #emph(body)]))
+#show figure.where(kind: "theorem"): it => it.body
+#let proof(body) = block(width: 100%)[_Proof._ #body #h(1fr) $square$]
+@@ part all
+= One
+Gates close at night.
+$ "qa" = 1 $ <a>
+Pumps are switched off.
+$ "qb" = 2 $
+#theorem[Every gate holds, and
+$ "qc" = 3 $ <c>
+follows from
+$ "qd" = 4 $
+as we know.] <t>
+#proof[We begin with
+$ "qe" = 5 $
+and end with
+$ "qf" = 6 $ <f>
+as wanted.]
+- The first item has $ "qg" = 7 $ <g> in it.
+- The second item has $ "qh" = 8 $ in it.
+#block(inset: 5pt, stroke: 1pt, width: 100%)[In a frame we have
+$ "qi" = 9 $ <i>
+and
+$ "qj" = 10 $]
+#figure([$ "qk" = 11 $ <k> $ "ql" = 12 $], caption: [Two formulas.], kind: image, supplement: [Figure]) <fig>
+A note.#footnote[It says $ "qm" = 13 $ <m> and $ "qn" = 14 $ here.]
+$ "qo" &= 15 \ "qoo" &= 16 $ <o>
+$ "qp" &= 17 \ "qpp" &= 18 $
+#quote(block: true)[We quote
+$ "qq" = 19 $ <q>
+and
+$ "qr" = 20 $]
+RR1 @a; RR2 @c; RR3 @f; RR4 @g; RR5 @i; RR6 @k; RR7 @m; RR8 @o; RR9 @q;
+@@ part cells
+= Two
+Before the table.
+$ "ra" = 1 $ <ra>
+#figure(table(columns: 2, [Gate], [Law], [A], [$ "rb" = 2 $ <rb>], [B], [$ "rc" = 3 $]), caption: [Laws.])
+After the table.
+$ "rd" = 4 $ <rd>
+SS1 @ra; SS2 @rb; SS3 @rd;
+@@ part columns
+= Three
+#columns(2)[Left we have
+$ "sa" = 1 $ <sa>
+and
+$ "sb" = 2 $
+#colbreak()
+Right we have a few words more, so that the two formulas do not stand beside each other on the page, whatever the font.
+$ "sc" = 3 $ <sc>
+and that is all.]
+UU1 @sa; UU2 @sc;
+@@ part appendix
+#counter(heading).update(0)
+#set heading(numbering: "A", supplement: [Appendix])
+= More
+$ "ta" = 1 $ <ta>
+$ "tb" = 2 $
+$ "tc" = 3 $ <tc>
+= Still more
+$ "td" = 4 $ <td>
+VV1 @ta; VV2 @tc; VV3 @td;
+@@ case usual: head all cells columns appendix
+#set math.equation(numbering: "(1)")
+@@ case labelled-by-update: head all cells columns appendix
+#set math.equation(numbering: "(1)")
+#show math.equation: it => if it.block and it.fields().at("label", default: none) == none and it.numbering != none [
+  #counter(math.equation).update(n => n - 1)
+  #math.equation(block: true, numbering: none, it.body)
+] else { it }
+@@ case labelled-by-has: head all cells columns appendix
+#set math.equation(numbering: "(1)")
+#show math.equation.where(block: true): it => {
+  if it.has("label") or it.numbering == none { it } else {
+    counter(math.equation).update(v => v - 1)
+    math.equation(it.body, block: true, numbering: none)
+  }
+}
+@@ case labelled-by-fields: head all cells columns appendix
+#set math.equation(numbering: "(1)")
+#show math.equation: it => {
+  let fields = it.fields()
+  if not it.block or "label" in fields or it.numbering == none { return it }
+  let body = fields.remove("body")
+  fields.numbering = none
+  [#counter(math.equation).update(v => calc.max(0, v - 1))#math.equation(..fields, body)]
+}
+@@ case labelled-by-numbering: head all cells columns appendix
+#show math.equation: it => {
+  if it.block and it.fields().keys().contains("label") {
+    math.equation(block: true, numbering: "(1)", it)
+  } else { it }
+}
+#show ref: it => if it.element != none and it.element.func() == math.equation { link(it.element.location(), numbering("(1)", counter(math.equation).at(it.element.location()).first() + 1)) } else { it }
+@@ case labelled-by-where: head all cells columns appendix
+#set math.equation(numbering: "(1)")
+#show math.equation.where(block: true, label: none): set math.equation(numbering: none)
+@@ case labelled-by-query: head all cells columns appendix
+#set math.equation(numbering: "(1)")
+#show math.equation.where(block: true): it => {
+  if it.numbering == none { return it }
+  if it.has("label") and query(ref.where(target: it.label)).len() > 0 { it } else {
+    counter(math.equation).update(v => v - 1)
+    math.equation(block: true, numbering: none, it.body)
+  }
+}
+@@ case labelled-by-figured: head all cells columns appendix
+#show heading.where(level: 1): it => { counter(math.equation).update(0); it }
+#show math.equation: it => {
+  if not it.block or not it.has("label") or str(it.label).starts-with("eqt:") { return it }
+  let number = counter(heading).get().first()
+  let eq = math.equation(it.body, block: true, numbering: n => numbering("(1.1)", number, n))
+  [#eq #label("eqt:" + str(it.label))]
+}
+#show ref: it => if not str(it.target).starts-with("eqt:") { ref(label("eqt:" + str(it.target))) } else { it }
+@@ case labelled-by-equate: head
+#import "@preview/equate:0.3.2": equate
+#set math.equation(numbering: "(1.1)")
+#show: equate.with(breakable: true, sub-numbering: true, number-mode: "label")
+= One
+$ "qa" = 1 $ <a>
+$ "qb" &= 1 #<b1> \ "qbb" &= 2 $ <b>
+$ "qc" &= 1 #<c1> \ "qcc" &= 2 #<c2> $
+$ "qd" = 1 $
+RR1 @a; RR2 @b1; RR3 @c1; RR4 @c2;
+@@ case every-line-equate: head all cells columns appendix
+#import "@preview/equate:0.3.2": equate
+#set math.equation(numbering: "(1)")
+#show: equate.with(sub-numbering: false)
+@@ case letters-equate: head all cells columns appendix
+#import "@preview/equate:0.3.2": equate
+#set math.equation(numbering: "(1a)")
+#show: equate.with(sub-numbering: true)
+@@ case unnumbered-by-label: head
+#set math.equation(numbering: "(1)")
+#show selector(<nonum>): set math.equation(numbering: none)
+= One
+$ "qa" = 1 $ <a>
+$ "qb" = 1 $ <nonum>
+#theorem[We have $ "qc" = 1 $ <nonum> and $ "qd" = 1 $ <d>]
+$ "qe" = 1 $
+RR1 @a; RR2 @d;
+@@ case by-section: head all cells columns appendix
+#set math.equation(numbering: n => numbering("(1.1)", counter(heading).get().first(), n))
+#show heading.where(level: 1): it => counter(math.equation).update(0) + it
+@@ case by-section-content: head all cells columns appendix
+#set math.equation(numbering: n => [(#counter(heading).get().first().#n)], supplement: [Eq.])
+#show heading.where(level: 1): it => counter(math.equation).update(0) + it
+@@ case by-section-dash: head all cells columns appendix
+#set math.equation(numbering: n => numbering("(1-1)", counter(heading).get().first(), n))
+#show heading.where(level: 1): it => counter(math.equation).update(0) + it
+@@ case by-section-labelled: head all cells columns appendix
+#set math.equation(numbering: n => numbering("(1.1)", counter(heading).get().first(), n))
+#show heading.where(level: 1): it => counter(math.equation).update(0) + it
+#show math.equation.where(block: true): it => {
+  if it.has("label") or it.numbering == none { it } else {
+    counter(math.equation).update(v => v - 1)
+    math.equation(it.body, block: true, numbering: none)
+  }
+}
+@@ case by-subsection: head
+#set heading(numbering: "1.1")
+#set math.equation(numbering: n => numbering("(1.1.1)", ..counter(heading).get(), n))
+#show heading: it => counter(math.equation).update(0) + it
+= One
+== Alpha
+$ "qa" = 1 $ <a>
+$ "qb" = 2 $
+== Beta
+$ "qc" = 3 $ <c>
+= Two
+== Gamma
+$ "qd" = 4 $ <d>
+RR1 @a; RR2 @c; RR3 @d;
+@@ case left: head all cells columns appendix
+#set math.equation(numbering: "(1)", number-align: left + horizon)
+@@ case last-line: head all cells columns appendix
+#set math.equation(numbering: "(1)", number-align: right + bottom)
+@@ case square: head all cells columns appendix
+#set math.equation(numbering: "[1]")
+@@ case bare: head all cells columns appendix
+#set math.equation(numbering: "1.")
+@@ case eq-inside: head all cells columns appendix
+#set math.equation(numbering: "(Eq. 1)")
+@@ case roman: head all
+#set math.equation(numbering: "(i)")
+@@ case capitals: head
+#set math.equation(numbering: "(A)")
+= One
+$ "qa" = 1 $ <a>
+$ "qb" = 1 $
+$ "qc" = 1 $ <c>
+RR1 @a; RR2 @c;
+@@ case stars: head
+#set math.equation(numbering: "(*)")
+= One
+$ "qa" = 1 $ <a>
+$ "qb" = 1 $
+$ "qc" = 1 $ <c>
+RR1 @a; RR2 @c;
+@@ case appendix-letter-dot: head
+#set math.equation(numbering: "(1)")
+= One
+$ "qa" = 1 $ <a>
+$ "qb" = 2 $
+#counter(heading).update(0)
+#set heading(numbering: "A", supplement: [Appendix])
+#show heading.where(level: 1): it => counter(math.equation).update(0) + it
+#set math.equation(numbering: n => numbering("(A.1)", counter(heading).get().first(), n))
+= More
+$ "ta" = 1 $ <ta>
+$ "tb" = 2 $
+= Still more
+$ "tc" = 3 $ <tc>
+#theorem[Here $ "td" = 1 $ <td>]
+RR1 @a; RR2 @ta; RR3 @tc; RR4 @td;
+@@ case appendix-letter: head
+#set math.equation(numbering: "(1)")
+= One
+$ "qa" = 1 $ <a>
+$ "qb" = 2 $
+#let appendix(body) = {
+  counter(heading).update(0)
+  set heading(numbering: "A.1", supplement: [Appendix])
+  counter(math.equation).update(0)
+  set math.equation(numbering: n => "(A" + str(n) + ")")
+  body
+}
+#show: appendix
+= More
+$ "ta" = 1 $ <ta>
+$ "tb" = 2 $
+RR1 @a; RR2 @ta;
+@@ case appendix-letter-goes-on: head
+#set math.equation(numbering: "(1)")
+= One
+$ "qa" = 1 $ <a>
+$ "qb" = 2 $
+#counter(heading).update(0)
+#set heading(numbering: "A", supplement: [Appendix])
+#set math.equation(numbering: n => numbering("(A.1)", counter(heading).get().first(), n))
+= More
+$ "ta" = 1 $ <ta>
+$ "tb" = 2 $
+= Still more
+$ "tc" = 3 $ <tc>
+RR1 @a; RR2 @ta; RR3 @tc;
+@@ case supplement: head
+#set math.equation(numbering: "(1)")
+= One
+$ "qa" = 1 $ <a>
+$ "qb" = 2 $
+#counter(math.equation).update(0)
+#set math.equation(numbering: n => "(S" + str(n) + ")")
+= Supplementary notes
+$ "ta" = 1 $ <ta>
+$ "tb" = 2 $
+$ "tc" = 3 $ <tc>
+RR1 @a; RR2 @ta; RR3 @tc;
+@@ case restart: head
+#set math.equation(numbering: "(1)")
+= One
+$ "qa" = 1 $ <a>
+$ "qb" = 2 $
+#counter(math.equation).update(0)
+= Two
+$ "qc" = 3 $ <c>
+$ "qd" = 4 $
+#counter(math.equation).update(9)
+$ "qe" = 5 $ <e>
+$ "qf" = 6 $
+RR1 @a; RR2 @c; RR3 @e;
+@@ case starts-at-seven: head all
+#set math.equation(numbering: "(1)")
+#counter(math.equation).update(6)
+@@ case letters-by-counter: head
+#set math.equation(numbering: "(1)")
+= One
+$ "qa" = 1 $ <a>
+#[
+#counter(math.equation).step()
+#let main = context counter(math.equation).get().first()
+#set math.equation(numbering: (..n) => numbering("(1a)", 2, calc.max(1, n.pos().first() - 2)))
+$ "qb" = 1 $ <b>
+Text in between.
+$ "qc" = 1 $ <c>
+]
+#counter(math.equation).update(2)
+$ "qd" = 1 $ <d>
+RR1 @a; RR2 @b; RR3 @c; RR4 @d;
+@@ case letters-by-levels: head
+#set math.equation(numbering: (..n) => numbering("(1a)", ..n))
+= One
+$ "qa" = 1 $ <a>
+#counter(math.equation).step()
+#counter(math.equation).update((..n) => (n.pos().first(), 0))
+#show math.equation.where(block: true): it => { if counter(math.equation).get().len() > 1 { it } else { it } }
+$ "qb" = 1 $ <b>
+RR1 @a; RR2 @b;
+@@ case one-letter-alone: head
+#set math.equation(numbering: "(1)")
+= One
+$ "qa" = 1 $ <a>
+#counter(math.equation).update(0)
+#math.equation(block: true, numbering: _ => "(1a)", $"qb" = 1$) <b>
+$ "qc" = 1 $ <c>
+RR1 @a; RR2 @b; RR3 @c;
+@@ case marks: head
+#set math.equation(numbering: "(1)")
+#let mark(sign, body) = { math.equation(block: true, numbering: _ => [(#sign)], body); counter(math.equation).update(n => n - 1) }
+= One
+$ "qa" = 1 $ <a>
+#mark([P], $"qb" = 1$)
+#theorem[We have #mark($star$, $"qc" = 1$) here.]
+$ "qd" = 1 $ <d>
+By (P), RR1 @a; RR2 @d;
+@@ case marks-labelled: head
+#set math.equation(numbering: "(1)")
+= One
+$ "qa" = 1 $ <a>
+#math.equation(block: true, numbering: _ => [(LP)], $"qb" = 1$) <b>
+#counter(math.equation).update(n => n - 1)
+$ "qc" = 1 $ <c>
+#[#set math.equation(numbering: _ => "(1')")
+$ "qd" = 1 $ <d>
+#counter(math.equation).update(n => n - 1)]
+$ "qe" = 1 $ <e>
+RR1 @a; RR2 @b; RR3 @c; RR4 @d; RR5 @e;
+@@ case typed: head
+= One
+$ "qa" = 1 wide wide (1) $
+$ "qb" = 1 wide wide (2) $
+#theorem[We have $ "qc" = 1 wide wide (3) $ here.]
+$ "qd" = 1 $
+$ "qe" = 1 wide wide (7) $
+$ "qf" = 1 wide wide (8) $
+RR1 Eq. (1); RR2 (3); RR3 Eqs. (7) and (8); RR4 formula (2);
+@@ case typed-by-section: head
+= One
+$ "qa" = 1 wide wide (1.1) $
+$ "qb" = 1 wide wide (1.2) $
+= Two
+$ "qc" = 1 wide wide (2.1) $
+$ "qd" = 1 wide wide (2.5) $
+$ "qe" = 1 wide wide (2.6) $
+RR1 Eq. (1.1); RR2 (2.1); RR3 Eqs. (2.5) and (2.6);
+@@ case shared-by-figure: head
+#set math.equation(numbering: "(1)")
+= One
+$ "qa" = 1 $ <a>
+#math.equation(block: true, $"qb" = 1 quad "and" quad "qbb" = 2$) <b>
+$ "qc" = 1 $ <c>
+RR1 @a; RR2 @b; RR3 @c;
+@@ case cases-in-one: head
+#set math.equation(numbering: "(1)")
+= One
+$ "qa" = cases(1 "if" x > 0, 0 "else") $ <a>
+$ "qb" = mat(u, v; w, z) $ <b>
+$ "qc" &= 1 \ &= 2 \ "qcc" &= 3 $ <c>
+$ "qd" &= 1, \ "qdd" &= 2 $ <d>
+RR1 @a; RR2 @b; RR3 @c; RR4 @d;
+@@ case restated: head
+#set math.equation(numbering: "(1)")
+= One
+$ "qa" = 1 $ <a>
+$ "qb" = 1 $ <b>
+We repeat the first.
+#context { let n = counter(math.equation).at(<a>).first(); math.equation(block: true, numbering: _ => numbering("(1)", n), $"qc" = 1$); counter(math.equation).update(v => v - 1) }
+$ "qd" = 1 $ <d>
+#counter(math.equation).update(1)
+$ "qe" = 1 $
+#counter(math.equation).update(3)
+$ "qf" = 1 $ <f>
+RR1 @a; RR2 @b; RR3 @d; RR4 @f;
+@@ case off-and-on: head
+= One
+$ "qa" = 1 $
+#set math.equation(numbering: "(1)")
+$ "qb" = 1 $ <b>
+#set math.equation(numbering: none)
+$ "qc" = 1 $
+#theorem[Here $ "qd" = 1 $ and on.]
+#set math.equation(numbering: "(1)")
+$ "qe" = 1 $ <e>
+#[#set math.equation(numbering: none)
+$ "qf" = 1 $]
+$ "qg" = 1 $ <g>
+#math.equation(block: true, numbering: none, $"qh" = 1$)
+$ "qi" = 1 $ <i>
+RR1 @b; RR2 @e; RR3 @g; RR4 @i;
+@@ case hidden-numbers-count: head
+#set math.equation(numbering: "(1)")
+= One
+$ "qa" = 1 $ <a>
+#math.equation(block: true, numbering: _ => none, $"qb" = 1$)
+$ "qc" = 1 $ <c>
+#show math.equation.where(block: true): it => if it.has("label") { it } else { align(center, math.equation(block: false, math.display(it.body))) }
+$ "qd" = 1 $
+$ "qe" = 1 $ <e>
+RR1 @a; RR2 @c; RR3 @e;
+@@ case references: head
+#set math.equation(numbering: "(1)")
+= One
+$ "qa" = 1 $ <a>
+$ "qb" = 1 $ <b>
+$ "qc" = 1 $ <c>
+#theorem[Here $ "qd" = 1 $ <d> by @a.]
+$ "qe" = 1 $ <e>
+RR1 @a; RR2 Eq. @b; RR3 @c[Equation]; RR4 @d[Eqs.]--@e[]; RR5 (see @a and @b); RR6 Eqs. (@a[], @c[]); RR7 Eq. (3); RR8 Equation 3; RR9 Eqs. (3)--(5);
+@@ case references-by-rule: head
+#set math.equation(numbering: "(1)")
+#show ref: it => {
+  let el = it.element
+  if el != none and el.func() == math.equation {
+    link(el.location(), [Eq. #numbering(el.numbering, ..counter(math.equation).at(el.location()))])
+  } else { it }
+}
+= One
+$ "qa" = 1 $ <a>
+$ "qb" = 1 $ <b>
+#theorem[Here $ "qd" = 1 $ <d> by @a.]
+RR1 @a; RR2 @b and @d; RR3 (cf. @d);
+@@ case own-supplement: head
+#set math.equation(numbering: "(1)", supplement: [Eq.])
+= One
+$ "qa" = 1 $ <a>
+$ "qb" = 1 $ <b>
+#set math.equation(supplement: none)
+$ "qc" = 1 $ <c>
+RR1 @a; RR2 @b; RR3 @c; RR4 Eq. @c;
+@@ case abstract
+#set document(title: "Gates at night")
+#let paper(abstract: none, body) = {
+  align(center, text(17pt)[*Gates at night*])
+  align(center)[Ann Bee \ Tide Institute]
+  set math.equation(numbering: "(1)")
+  heading(numbering: none, outlined: false, level: 1)[Abstract]
+  abstract
+  set heading(numbering: "1")
+  body
+}
+#show: paper.with(abstract: [We study gates that obey $ "qa" = 1 $ <a> at night, and pumps with $ "qb" = 2 $ in the day.])
+= One
+$ "qc" = 1 $ <c>
+$ "qd" = 1 $
+RR1 @a; RR2 @c;
+@@ case ctheorems: all cells
+#import "@preview/ctheorems:1.1.3": *
+#show: thmrules
+#set heading(numbering: "1.")
+#set math.equation(numbering: "(1)")
+#let theorem = thmbox("theorem", "Theorem", base_level: 1)
+#let proof = thmproof("proof", "Proof")
+#show math.equation.where(block: true): it => {
+  if it.has("label") or it.numbering == none { it } else {
+    counter(math.equation).update(v => v - 1)
+    math.equation(it.body, block: true, numbering: none)
+  }
+}
+@@ case theorion: all cells
+#import "@preview/theorion:0.4.0": *
+#show: show-theorion
+#set heading(numbering: "1.")
+#set math.equation(numbering: "(1)")
+#show math.equation.where(block: true): it => {
+  if it.has("label") or it.numbering == none { it } else {
+    counter(math.equation).update(v => v - 1)
+    math.equation(it.body, block: true, numbering: none)
+  }
+}
+@@ case plain-theorems: all cells
+#set heading(numbering: "1.")
+#set math.equation(numbering: "(1)")
+#let count = counter("thm")
+#let theorem(body) = { count.step(); block(width: 100%)[*Theorem #context count.display().* _#body _] }
+#let proof(body) = [_Proof._ #body #h(1fr) $square$ #parbreak()]
+#show math.equation: it => if it.block and not it.has("label") and it.numbering != none [
+  #counter(math.equation).update(n => n - 1)
+  #math.equation(block: true, numbering: none, it.body)
+] else { it }
+@@ case chapter-in-theorem: head
+#set math.equation(numbering: n => numbering("(1.1)", 3, n))
+= One
+Gates close at night.
+#theorem[Here $ "qa" = 1 $ <a> holds.]
+$ "qb" = 2 $
+= Two
+- An item $ "qc" = 3 $ <c>
+$ "qd" = 4 $ <d>
+RR1 @a; RR2 @c; RR3 @d;
+@@ case chapter-by-section: head
+#set math.equation(numbering: n => numbering("(1.1)", counter(heading).get().first(), n))
+#show heading.where(level: 1): it => counter(math.equation).update(0) + it
+#counter(heading).update(3)
+= One
+- An item $ "qa" = 1 $ <a>
+$ "qb" = 2 $
+= Two
+#theorem[Here $ "qc" = 3 $ <c> holds.]
+$ "qd" = 4 $ <d>
+RR1 @a; RR2 @c; RR3 @d;
+@@ case appendix-in-proof: head
+#set math.equation(numbering: "(1)")
+= One
+$ "qa" = 1 $ <a>
+$ "qb" = 2 $
+#counter(heading).update(0)
+#set heading(numbering: "A", supplement: [Appendix])
+#show heading.where(level: 1): it => counter(math.equation).update(0) + it
+#set math.equation(numbering: n => numbering("(A.1)", counter(heading).get().first(), n))
+= More
+#proof[We have $ "ta" = 1 $ <ta> as wanted.]
+$ "tb" = 2 $
+= Still more
+#proof[We have $ "tc" = 3 $ <tc> as wanted.]
+$ "td" = 4 $ <td>
+RR1 @a; VV1 @ta; VV2 @tc; VV3 @td;
+@@ case forms-in-groups: head
+#set math.equation(numbering: "(1)")
+= One
+$ "qa" = 1 $ <a>
+#set math.equation(numbering: n => "(S" + str(n) + ")")
+#counter(math.equation).update(0)
+#theorem[Here $ "qb" = 2 $ <b> holds.]
+$ "qc" = 3 $
+$ "qd" = 4 $ <d>
+#set math.equation(numbering: "(1)")
+#counter(math.equation).update(1)
+- An item $ "qe" = 5 $ <e>
+$ "qf" = 6 $
+$ "qg" = 7 $ <g>
+RR1 @a; RR2 @b; RR3 @d; RR4 @e; RR5 @g;
