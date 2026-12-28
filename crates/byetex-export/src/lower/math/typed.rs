@@ -272,6 +272,7 @@ pub fn cut(row: &mut EquationRow, fill: bool) -> Option<String> {
     let width = 1000.0 * (gap.min(8.0) + 0.45 * number.len() as f32 + 0.8);
     row.width = row.width.saturating_sub(width as u32);
     row.tex.truncate(rest.len());
+    row.square = square;
     if points > 1 {
         row.cells.truncate(row.tex.matches('&').count() + 1);
     }
@@ -348,6 +349,10 @@ pub fn settle(body: &mut Vec<Block>) {
             aliases.insert(alias, label.clone());
         }
     });
+    let mut square = false;
+    each_equation(body, &mut |eq| {
+        square |= eq.rows.iter().any(|r| r.square);
+    });
     let mut mentions = Mentions {
         aliases,
         bare: false,
@@ -356,6 +361,7 @@ pub fn settle(body: &mut Vec<Block>) {
         moved,
         lists: has_lists(body),
         cited: has_typed_works(body),
+        square,
     };
     each_text(body, &mut |text| mentions.text(text));
     let unused: HashSet<String> = count
@@ -480,6 +486,7 @@ pub fn framed(eq: &Equation) -> Equation {
         rows: vec![EquationRow {
             tex: format!("\\boxed{{{tex}}}"),
             width: width + 600,
+            square: eq.rows.iter().any(|r| r.square),
             ..Default::default()
         }],
         per_row: false,
@@ -915,6 +922,8 @@ struct Mentions {
     lists: bool,
     /// A list of references starts with `[1]`.
     cited: bool,
+    /// Equations have numbers like `[1]`.
+    square: bool,
     /// Second labels of equations.
     aliases: HashMap<String, String>,
     /// The list that is open has numbers without round brackets.
@@ -1116,17 +1125,18 @@ impl Mentions {
                 (Some(')' | '）'), _) => {
                     joined || is_cue(before, lists) || before.ends_with(['式', '程'])
                 }
-                // `Kramers' formula [6]` cites; only `Eq. [6]` does not.
+                // Where works have such numbers, `Kramers' formula [6]` cites one
+                // and only `Eq. [6]` does not.
                 (Some(']'), Some(Kind::Count)) if self.cited => {
                     joined && self.bare
                         || word.as_deref().is_some_and(is_equation)
                             && before.trim_end().ends_with('.')
                 }
+                // No equation of this paper looks like that.
+                (Some(']'), _) if !self.square => false,
                 // `Eq. 2`, `Eqs. [1] and [2]`
                 (_, Some(Kind::Count)) => {
-                    // `Kramers' formula [6]` cites a paper.
-                    let fits = |w: &str| is_equation(w) && (close.is_none() || w.len() < 5);
-                    joined && self.bare || word.as_deref().is_some_and(fits)
+                    joined && self.bare || word.as_deref().is_some_and(is_equation)
                 }
                 _ => false,
             };
