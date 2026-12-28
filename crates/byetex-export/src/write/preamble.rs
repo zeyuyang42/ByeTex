@@ -215,7 +215,6 @@ impl Writer<'_> {
             journal.class,
             "mnras" | "ascelike" | "aastex631" | "spie" | "oup-authoring-template"
         ) && self.has_accented_capitals()
-            && self.paper.cjk.is_none()
         {
             // TeX's own way to capitals leaves letters outside ASCII as they
             // are, or breaks them.

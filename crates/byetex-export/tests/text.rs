@@ -1933,5 +1933,33 @@ fn a_matrix_in_a_heading_in_capitals() {
 #[test]
 fn a_lunate_epsilon_in_code_is_declared() {
     let tex = run("ieee", "= Zero\n= One\n```\nα = ϵ\n```\nIn the text ϵ.").tex;
-    has(&tex, &["\\AtBeginDocument{\\DeclareUnicodeCharacter{03F5}{\\ensuremath{\\epsilon}}}"]);
+    has(
+        &tex,
+        &["\\AtBeginDocument{\\DeclareUnicodeCharacter{03F5}{\\ensuremath{\\epsilon}}}"],
+    );
+}
+
+#[test]
+fn greek_capitals_in_a_paper_with_chinese_words() {
+    for journal in ["mnras", "spie", "aas", "asce"] {
+        let tex = run(journal, "= Zero\nText 中文.\n= Über Ἀῃ 中文\nText.").tex;
+        has(
+            &tex,
+            &["\\let\\uppercase\\MakeTextUppercase", "\\NoCaseChange{"],
+        );
+    }
+}
+
+#[test]
+fn links_in_headings_in_capitals_keep_their_names() {
+    let paper = "#set heading(numbering: \"1\")\n= Zero <a>\nText.\n= On @a and #link(\"https://a.b/cd\")[a site]\nText.";
+    for journal in ["mnras", "spie", "aas", "asce"] {
+        let tex = run(journal, paper).tex;
+        let heading = tex.lines().find(|l| l.starts_with("\\section{On")).unwrap();
+        assert!(
+            !heading.contains("\\ref{") && !heading.contains("https"),
+            "{heading}"
+        );
+        has(&tex, &["{\\ref{a}}", "\\href{https://a.b/cd}{"]);
+    }
 }

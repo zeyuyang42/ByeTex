@@ -702,29 +702,36 @@ fn lacks_capital(c: char) -> bool {
 /// and units with a micro sign, whose capital is another letter. `parts`
 /// collects them.
 pub fn caseless(text: &str, parts: &mut Vec<String>) -> String {
-    const DRAWN: &[(&str, usize)] = &[
-        ("\\includegraphics", 1),
-        ("\\rtltext", 1),
-        ("\\rtlword", 2),
-        ("\\adjustbox", 2),
-        ("\\textcircled", 1),
-    ];
+    // The commands, and how many arguments go with them. Names of labels,
+    // works and places in the web would be others in capitals.
+    let arguments = |name: &str| match name {
+        "includegraphics" | "rtltext" | "textcircled" => Some(1),
+        "rtlword" | "adjustbox" | "href" | "hyperref" => Some(2),
+        "ref" | "eqref" | "pageref" | "nameref" | "autoref" | "cref" | "Cref" | "url" => Some(1),
+        _ => name.starts_with("cite").then_some(1),
+    };
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
     while let Some(c) = text[at..].chars().next() {
         let rest = &text[at..];
-        let drawn = DRAWN.iter().find_map(|(command, count)| {
-            let mut end = command.len();
-            let mut inside = rest.strip_prefix(command)?;
-            if inside.starts_with('[') {
-                let close = inside.find(']')? + 1;
-                (inside, end) = (&inside[close..], end + close);
+        let drawn = rest.strip_prefix('\\').and_then(|after| {
+            let letters = |c: char| c.is_ascii_alphabetic();
+            let name = &after[..after.find(|c| !letters(c)).unwrap_or(after.len())];
+            let mut count = arguments(name)?;
+            let mut end = 1 + name.len();
+            if rest[end..].starts_with('*') {
+                end += 1;
             }
-            for _ in 0..*count {
-                let close = closing(inside.strip_prefix('{')?) + 2;
-                (inside, end) = (inside.get(close..)?, end + close);
+            while rest[end..].starts_with('[') {
+                end += rest[end..].find(']')? + 1;
+                if name == "hyperref" {
+                    count = 1;
+                }
             }
-            Some(end)
+            for _ in 0..count {
+                end += closing(rest[end..].strip_prefix('{')?) + 2;
+            }
+            rest.get(..end).map(|_| end)
         });
         let unit = (c == 'µ').then(|| {
             let letters = |c: char| c.is_alphabetic();
@@ -853,11 +860,9 @@ pub fn has_stacked_accents(tex: &str) -> bool {
             .find_map(|(_, a)| text.strip_prefix(a)?.strip_prefix('{'))
             .is_some()
     };
-    ACCENTS.iter().any(|(_, a)| {
-        tex.split(&format!("{a}{{"))
-            .skip(1)
-            .any(accent)
-    })
+    ACCENTS
+        .iter()
+        .any(|(_, a)| tex.split(&format!("{a}{{")).skip(1).any(accent))
 }
 
 /// Puts combining marks on a letter; the ones below go outermost.
