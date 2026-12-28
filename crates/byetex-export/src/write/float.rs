@@ -994,7 +994,7 @@ fn own_lettering(kind: &str) -> String {
 }
 
 /// Rows of inference rules are set as one paragraph, with room between them.
-fn join_rules(body: &[Block]) -> Vec<Block> {
+pub(super) fn join_rules(body: &[Block]) -> Vec<Block> {
     use crate::lower::math::rules::are_rules;
     let mut out: Vec<Block> = Vec::new();
     for block in body {

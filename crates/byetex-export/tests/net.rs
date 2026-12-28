@@ -824,3 +824,17 @@ fn letters_that_latex_writes_as_commands_are_not_missed() {
         &export.tex[..300]
     );
 }
+
+#[test]
+fn words_that_references_print_are_no_second_copy() {
+    let law = |name: &str| {
+        format!("#[#set math.equation(numbering: _ => [({name})])\n$ a b = c $ <{name}>]\n")
+    };
+    let source = format!(
+        "{HEAD}#show ref: it => link(it.element.location(), smallcaps(str(it.target)))\n{BODY}\n{}{}\n\
+         The law of @associativity and the other law of @commutativity are known; so is all of @associativity.\n",
+        law("associativity"),
+        law("commutativity")
+    );
+    assert_eq!(alarms(&source), Vec::<String>::new());
+}

@@ -309,6 +309,14 @@ fn command<'t>(rest: &'t str, out: &mut Words) -> &'t str {
             if !(joins && after.starts_with('{')) {
                 out.text.push(' ');
             }
+            // A short form for heads of pages: `\section[One]{One}`
+            let short = after.strip_prefix('[').and_then(|a| a.split_once("]{"));
+            if let Some((short, long)) = short.filter(|(s, l)| !s.is_empty() && l.starts_with(s)) {
+                out.aside.push_str(short);
+                out.aside.push('\n');
+                out.text.push(' ');
+                return long;
+            }
             // `\lineskip=8pt`
             match after.strip_prefix('=') {
                 Some(value) => {
@@ -376,6 +384,7 @@ mod tests {
             text("\\begin{figure}[htbp]\\fbox{\\parbox{\\dimexpr\\linewidth-2\\fboxsep}{\\lineskip=8pt a}}\\end{figure}"),
             "a"
         );
+        assert_eq!(text("\\acmConference[A b]{A b}{May} c"), "A b May c");
         assert_eq!(text("\\adjustbox{max width=\\linewidth}{$x$} b"), "b");
         assert_eq!(
             text("\\begin{tabular}[t]{@{}l@{}}Punu\\\\ Puno\\end{tabular}"),

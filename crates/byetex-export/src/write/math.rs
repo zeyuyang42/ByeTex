@@ -1192,7 +1192,8 @@ fn tag(number: &str) -> Option<&str> {
         return Some(typed);
     }
     let bare = bare(number);
-    let counted = bare.ends_with(|c: char| c.is_ascii_alphanumeric())
+    let counted = !bare.contains('\\')
+        && bare.ends_with(|c: char| c.is_ascii_alphanumeric())
         && bare.chars().any(|c| c.is_ascii_digit());
     (!bare.is_empty() && !counted).then_some(bare)
 }

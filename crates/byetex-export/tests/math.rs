@@ -1602,3 +1602,35 @@ fn brackets_that_latex_has_only_tall_are_drawn_when_small() {
     );
     assert!(tex.contains("includegraphics"), "{tex}");
 }
+
+#[test]
+fn centred_rules_one_below_the_other_have_room_between_them() {
+    let tex = body(
+        "rules-below",
+        &format!(
+            "{TREES}= One\n\n#align(center)[\n#infer(name: \"One\", $A$, $B$)\n\n#infer(name: \"Two\", $C$, $D$)]"
+        ),
+    );
+    assert!(tex.contains("\\lineskip=8pt"), "{tex}");
+    assert!(tex.contains("\\textsc{One}$ \\\\\n$"), "{tex}");
+}
+
+#[test]
+fn names_of_equations_keep_their_index() {
+    let tex = body(
+        "index-names",
+        "#set math.equation(numbering: \"(1)\")\n\
+         #let ax(name, body) = math.equation(block: true, numbering: _ => [(#name)], body)\n\
+         #ax([U#sub[S]], $a = 1$) <us>\n#ax($upright(M)_1$, $b = 1$) <mone>\n\
+         #ax([MT#super[$prime$]], $c = 1$) <mt>\n#ax(smallcaps[Assoc], $d = 1$) <as>\n\
+         By @us, @mone, @mt and @as.\n",
+    );
+    for tag in [
+        "\\tag{$\\text{U}_{\\text{S}}$}\\label{us}",
+        "\\tag{$\\mathrm{M}_1$}\\label{mone}",
+        "\\tag{$\\text{MT}^{\\prime}$}\\label{mt}",
+        "\\tag{$\\text{\\textsc{Assoc}}$}\\label{as}",
+    ] {
+        assert!(tex.contains(tag), "{tag}: {tex}");
+    }
+}
