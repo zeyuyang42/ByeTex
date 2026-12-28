@@ -177,7 +177,7 @@ fn wide_figures_span_columns() {
     let out = run(
         "#set page(columns: 2)\n#figure(image(\"a.png\"), scope: \"parent\", placement: top, caption: [W.])",
     );
-    has(&out, &["\\begin{figure*}[t]", "\\end{figure*}"]);
+    has(&out, &["\\begin{figure*}[tp]", "\\end{figure*}"]);
 }
 
 #[test]
@@ -1146,6 +1146,21 @@ fn a_formula_in_a_figure_has_no_number_when_a_rule_says_so() {
     };
     let without = paper("#show figure.where(kind: image): set math.equation(numbering: none)");
     has(&without, &["\\begin{equation}\\label{x}"]);
-    assert_eq!(without.tex.matches("\\begin{equation}").count(), 1, "{}", without.tex);
+    assert_eq!(
+        without.tex.matches("\\begin{equation}").count(),
+        1,
+        "{}",
+        without.tex
+    );
     assert_eq!(paper("").tex.matches("\\begin{equation}").count(), 2);
+}
+
+#[test]
+fn a_figure_too_tall_for_the_top_of_a_page_gets_one_of_its_own() {
+    // With `[t]` alone it would wait for the end of the paper, and so would
+    // all figures behind it.
+    for (place, out) in [("top", "[tp]"), ("bottom", "[bp]"), ("auto", "[tbp]")] {
+        let paper = format!("= One\n#figure(image(\"a.png\"), caption: [A.], placement: {place})");
+        has(&run(&paper), &[&format!("\\begin{{figure}}{out}")]);
+    }
 }

@@ -805,3 +805,30 @@ fn statements_in_cells_and_notes_are_text() {
     );
     assert_eq!(out.tex.matches("\\begin{lemma}").count(), 2, "{}", out.tex);
 }
+
+#[test]
+fn a_picture_first_in_a_statement_stands_below_its_heading() {
+    let paper = |part: &str| {
+        "#let ejemplo = figure.with(kind: \"example\", supplement: [Example])\n\
+         #show figure.where(kind: \"example\"): it => block[*#it.supplement #it.counter.display().* #it.caption.body #it.body]\n\
+         = Zero\n= One\n#ejemplo(caption: [A long name of the example.], PART)\n\nText.\n\n\
+         #ejemplo(caption: [Code.], ```py\nx = 1\n```)"
+            .replace("PART", part)
+    };
+    let pictures = [
+        "line(length: 50%, angle: 10deg)",
+        "box(width: 90pt, height: 20pt, place(line(length: 50pt, angle: 10deg)))",
+    ];
+    for journal in ["ieee", "lncs", "acm-sigconf"] {
+        for picture in pictures {
+            let tex = run_for(&paper(picture), journal);
+            has(
+                &tex,
+                &[
+                    "[A long name of the example]\\leavevmode\n\\begin{center}\n\\includegraphics",
+                    "[Code]\\leavevmode\n",
+                ],
+            );
+        }
+    }
+}

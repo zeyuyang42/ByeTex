@@ -210,10 +210,10 @@ impl Writer<'_> {
             let place = match figure.placement {
                 Placement::Here if wide => "tp",
                 Placement::Here => "htbp",
-                Placement::Top => "t",
-                Placement::Bottom if wide => "t",
-                Placement::Bottom => "b",
-                Placement::Auto => "tb",
+                Placement::Top => "tp",
+                Placement::Bottom if wide => "tp",
+                Placement::Bottom => "bp",
+                Placement::Auto => "tbp",
             };
             // These classes print the placement; nature's figures do not float.
             let place = match (self.journal.class, env.as_str()) {

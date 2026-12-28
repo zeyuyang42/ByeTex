@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use super::Writer;
-use crate::ir::{Block, Theorem};
+use crate::ir::{Block, Inline, Theorem};
 
 /// What the whole paper needs, worked out before anything is printed.
 #[derive(Debug, Default)]
@@ -653,6 +653,9 @@ impl Writer<'_> {
                 let one = std::mem::replace(&mut self.one_paragraph, true);
                 let name = self.inlines(name);
                 self.one_paragraph = one;
+                // The class ends its heading with a full stop.
+                let bare = name.strip_suffix('.').filter(|n| !n.ends_with('.'));
+                let name = bare.map(str::to_string).unwrap_or(name);
                 if name.contains(']') {
                     format!("[{{{name}}}]")
                 } else {
@@ -707,7 +710,14 @@ impl Writer<'_> {
         let kind = theorem.kind.as_str();
         let italic = kind != "proof" && looks < if ams { 1 } else { 2 };
         let around = std::mem::replace(&mut self.italic, italic);
-        let mut body = self.blocks(&theorem.body);
+        let mut inner = theorem.body.clone();
+        if let Some(Block::Par(line)) = inner.first() {
+            if let [Inline::Graphic(graphic)] = line.as_slice() {
+                // It would run on in the line of the heading.
+                inner[0] = Block::Graphic(graphic.clone());
+            }
+        }
+        let mut body = self.blocks(&inner);
         self.italic = around;
         body.truncate(body.trim_end().len());
         if env == "proof" && !ams {
@@ -729,8 +739,15 @@ impl Writer<'_> {
                 _ => {}
             }
         }
-        let gap = if matches!(theorem.body.first(), Some(Block::List(_) | Block::Terms(_))) {
-            // Otherwise the first item runs on in the heading's line.
+        // Lists of LaTeX's kind keep the heading in one box, which no line can
+        // break, or run on in its line.
+        let first = body.trim_start().strip_prefix("\\begin{");
+        let first = first.and_then(|b| b.split('}').next());
+        let list = first.is_some_and(|env| {
+            let runs = ["equation", "align", "gather", "multline", "figure", "table"];
+            !runs.contains(&env.trim_end_matches('*'))
+        });
+        let gap = if list || matches!(inner.first(), Some(Block::List(_) | Block::Terms(_))) {
             "\\leavevmode"
         } else {
             ""
