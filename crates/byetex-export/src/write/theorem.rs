@@ -403,6 +403,9 @@ fn nested(events: &[Event], groups: &[usize], total: usize) -> Vec<Option<usize>
         else {
             continue;
         };
+        if shown.starts_with('@') {
+            continue;
+        }
         let mut host = None;
         for (group, (number, since)) in &mut last {
             if *group == groups[*env]
@@ -439,6 +442,7 @@ fn cost(events: &[Event], fixes: &[Fix], groups: &[usize], counted: &[usize]) ->
     used.zip(fixes)
         .map(|(env, fix)| match fix {
             Fix::None => 0,
+            Fix::Tag(again) if again.starts_with('@') => 0,
             Fix::Set(_) => 2,
             Fix::Tag(_) => {
                 let shares = counted
@@ -570,6 +574,9 @@ impl Writer<'_> {
                 out.push_str(&format!("\\newtheorem*{{{name}}}{{{word}}}\n"));
             } else if let Some(host) = env.under {
                 let host = plan.base(&plan.envs[host]);
+                // The class's lemmas have no counter of their own.
+                let shared = self.journal.class == "spie" && class.contains(&host);
+                let host = if shared { "theorem" } else { host };
                 out.push_str(&format!("\\newtheorem{{{name}}}{{{word}}}[{host}]\n"));
             } else if base != name {
                 out.push_str(&format!("\\newtheorem{{{name}}}[{base}]{{{word}}}\n"));
@@ -620,7 +627,11 @@ impl Writer<'_> {
         if let Some(number) = theorem.number.as_ref().filter(|_| theorem.numbered) {
             head = format!("{head} {number}");
         }
-        let mut head = self.text(head.trim());
+        let (word, again) = head.split_once(" @").unwrap_or((&head, ""));
+        let mut head = self.text(word.trim());
+        if !again.is_empty() {
+            head = format!("{head}~\\ref{{{}}}", self.label(again));
+        }
         if let Some(name) = &theorem.name {
             head = format!("{head} ({})", self.inlines(name));
         }
@@ -771,7 +782,10 @@ impl Writer<'_> {
         );
         match fix {
             Fix::Tag(tag) => {
-                let tag = self.text(&tag);
+                let tag = match tag.strip_prefix('@') {
+                    Some(label) => format!("\\ref{{{}}}", self.label(label)),
+                    None => self.text(&tag),
+                };
                 let counter = printed.as_deref().unwrap_or(&env);
                 out.push_str(&format!(
                     "{{\\renewcommand{{\\the{counter}}}{{{tag}}}%\n{text}}}\n\n"

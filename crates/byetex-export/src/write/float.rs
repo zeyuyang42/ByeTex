@@ -34,7 +34,19 @@ impl Writer<'_> {
             std::mem::replace(&mut self.in_box, boxed),
             std::mem::take(&mut self.in_float),
         );
+        let env = self.float_name(figure);
+        let count = self.count_float(&env, figure);
+        let last = self.floats_last();
+        let start = out.len();
+        if !last {
+            out.push_str(&count);
+        }
         self.float(figure, out);
+        if last {
+            // It has to go along to the end of the paper.
+            let at = out[start..].find("\\centering\n").unwrap_or(0);
+            out.insert_str(start + at, &count);
+        }
         (self.in_box, self.in_float) = outer;
         let notes = self.release_notes();
         out.push_str(&notes);
@@ -60,8 +72,6 @@ impl Writer<'_> {
             .collect();
         let wide = self.spans_page(figure);
 
-        let count = self.count_float(&env, figure);
-        out.push_str(&count);
         self.in_float = true;
         let mut caption = self.caption(figure);
         if let ([table], [Block::Table(_)], [fit]) =
@@ -317,6 +327,13 @@ impl Writer<'_> {
             }
             self.caption_text(&caption)
         });
+        // nature.cls prints and counts captions at the end of the paper.
+        let within = self.journal.class == "nature" && self.float_name(figure) == "figure";
+        let label = figure.label.as_ref();
+        let label = label.map(|l| format!("\\label{{{}}}", self.label(l)));
+        if let (Some(text), Some(label), true, true) = (&text, &label, figure.numbered, within) {
+            return format!("\\caption{{{label}{text}}}\n");
+        }
         match text {
             Some(text) if figure.numbered => out.push_str(&format!("\\caption{{{text}}}\n")),
             Some(text) => out.push_str(&format!(
@@ -326,8 +343,8 @@ impl Writer<'_> {
             None if figure.numbered && figure.label.is_some() => out.push_str("\\caption{}\n"),
             None => {}
         }
-        if let Some(label) = &figure.label {
-            out.push_str(&format!("\\label{{{}}}\n", self.label(label)));
+        if let Some(label) = label {
+            out.push_str(&format!("{label}\n"));
         }
         out
     }

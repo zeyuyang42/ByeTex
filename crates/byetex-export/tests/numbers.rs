@@ -178,7 +178,10 @@ fn a_restated_theorem_keeps_its_number() {
         let tex = run("lncs", &format!("{make}{rest}{again}\n\nText. See @main.")).tex;
         missing(&tex, &["\\textbf{\\ref", "\\textbf{Theorem"]);
         assert_eq!(tex.matches("\\begin{theorem}").count(), 3, "{tex}");
-        has(&tex, &["\\setcounter{theorem}{0}\n\\begin{theorem}"]);
+        has(
+            &tex,
+            &["{\\renewcommand{\\thetheorem}{\\ref{main}}%\n\\begin{theorem}"],
+        );
     }
 }
 
@@ -212,4 +215,33 @@ fn springer_counts_statements_of_the_author_by_section() {
     let tex = run("lncs", source).tex;
     missing(&tex, &["{arabic"]);
     has(&tex, &["{\\thesection.\\arabic{claimenv}}"]);
+}
+
+#[test]
+fn classes_that_print_figures_in_their_own_way() {
+    let source = "#set heading(numbering: \"1.\")\n= One\n#figure(rect(), caption: [One]) <a>\n\
+                  #counter(figure.where(kind: image)).update(0)\n#set figure(numbering: n => \"S\" + str(n))\n\
+                  #figure(rect(), caption: [Two]) <b>\nSee @a and @b.";
+    // Figures of these stand at the end, and so must what changes their numbers.
+    for journal in ["apa", "asce", "worlddev"] {
+        let tex = run(journal, source).tex;
+        has(
+            &tex,
+            &["\\gdef\\thefigure{S\\arabic{figure}}\n\\setcounter{figure}{0}\n"],
+        );
+        let start = tex.rfind("\\begin{figure}").unwrap();
+        assert!(tex[start..].contains("\\gdef\\thefigure"), "{tex}");
+    }
+    let tex = run("nature", source).tex;
+    has(
+        &tex,
+        &["\\caption{\\label{a}One}", "\\caption{\\label{b}Two}"],
+    );
+    missing(&tex, &["\\thefigure"]);
+    let words = "#figure(rect(), caption: [One])\n\
+                 #figure(rect(), caption: [Two], supplement: [Supplementary Figure])";
+    has(
+        &run("mnras", words).tex,
+        &["\\def\\fnum@figure{Supplementary Figure \\thefigure}"],
+    );
 }

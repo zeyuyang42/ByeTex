@@ -321,6 +321,9 @@ impl Writer<'_> {
                      \\def\\thesubsubsectiondis{\\thesubsubsection.}\n",
                 );
             }
+            "worlddev" => out.push_str(
+                "\\titleformat{\\section}[block]{\\normalfont\\filcenter}{\\thesection. }{0pt}{\\secformat}\n",
+            ),
             "revtex4-2" => {
                 out.push_str(subs);
                 out.push_str(
@@ -333,10 +336,26 @@ impl Writer<'_> {
         out
     }
 
+    /// These classes print figures and tables after the text.
+    pub(super) fn floats_last(&self) -> bool {
+        matches!(self.journal.class, "apa7" | "ascelike" | "worlddev")
+    }
+
+    /// Gives a command another meaning, also from inside a float.
+    fn set(&self, name: &str, meaning: &str) -> String {
+        match self.floats_last() {
+            true => format!("\\gdef\\{name}{{{meaning}}}\n"),
+            false => format!("\\renewcommand{{\\{name}}}{{{meaning}}}\n"),
+        }
+    }
+
     /// Brings the counter of a float to the number that the paper prints.
     pub(super) fn count_float(&mut self, env: &str, figure: &Figure) -> String {
         let mut out = String::new();
-        if env == "algorithm" || !has_number(figure) {
+        let class = self.journal.class;
+        // nature.cls counts its figures all by itself.
+        let by_class = env == "algorithm" || class == "nature" && env == "figure";
+        if by_class || !has_number(figure) {
             return out;
         }
         let always = super::preamble::float_word(&self.paper.body, env).unwrap_or_default();
@@ -360,7 +379,13 @@ impl Writer<'_> {
             && matches!(env, "figure" | "table")
         {
             let name = self.text(word);
-            out.push_str(&format!("\\renewcommand{{\\{env}name}}{{{name}}}\n"));
+            // The words of this class are not in a command.
+            out.push_str(&match class {
+                "mnras" => {
+                    format!("\\makeatletter\\def\\fnum@{env}{{{name} \\the{env}}}\\makeatother\n")
+                }
+                _ => self.set(&format!("{env}name"), &name),
+            });
             count.word = word.to_string();
         }
         let Some(number) = figure.number.clone() else {
@@ -370,6 +395,8 @@ impl Writer<'_> {
         };
         let main = zone == Zone::Main;
         let sign = if main { bounds.main } else { bounds.after };
+        // Printed at the end of the paper, where sections are over.
+        let sign = sign.filter(|_| !self.floats_last());
         let digits = number.trim_end_matches(|c: char| c.is_ascii_digit()).len();
         let (prefix, digits) = number.split_at(digits);
         let due = count.last + 1;
@@ -422,10 +449,10 @@ impl Writer<'_> {
                 (None, "IEEEtran" | "revtex4-2") if env == "table" => counter(Numerals::Roman),
                 (None, _) => counter(Numerals::Arabic),
             };
-            let line = format!("\\renewcommand{{\\the{env}}}{{{own}}}");
+            let line = self.set(&format!("the{env}"), &own);
             match main && sign.is_some() {
-                true => self.define(&line),
-                false => out.push_str(&format!("{line}\n")),
+                true => self.define(line.trim_end()),
+                false => out.push_str(&line),
             }
         }
         if n != due {
@@ -436,7 +463,7 @@ impl Writer<'_> {
         }
         if again && !count.within && self.known.hyperref {
             // Links go by these names, each of which has to be there once.
-            out.push_str(&format!("\\def\\theH{env}{{{all}.\\arabic{{{env}}}}}\n"));
+            out.push_str(&format!("\\gdef\\theH{env}{{{all}.\\arabic{{{env}}}}}\n"));
         }
         count.changed = false;
         count.look = look;

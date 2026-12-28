@@ -1710,7 +1710,7 @@ fn rare_signs_in_code_and_bibliography() {
             "{219D}{\\ensuremath{\\rightsquigarrow}}",
             "{03D6}{\\ensuremath{\\varpi}}",
             "{02BC}{\\textquoteright{}}",
-            "{02C8}{\\glyphpicture",
+            "{02C8}{\\nobreak\\glyphpicture",
         ],
     );
 }

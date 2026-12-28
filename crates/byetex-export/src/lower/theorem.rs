@@ -441,7 +441,8 @@ fn number_of(r: &crate::ir::Ref) -> String {
     format!("@{}", r.label)
 }
 
-/// Gives statements that are said once more the numbers they had.
+/// Gives statements that are said once more the numbers they had; `@label`
+/// stays where a reference can print it.
 pub fn finish(paper: &mut crate::ir::Paper) {
     let mut numbers = std::collections::HashMap::new();
     each(&mut paper.body, &mut |t| {
@@ -453,7 +454,11 @@ pub fn finish(paper: &mut crate::ir::Paper) {
     });
     each(&mut paper.body, &mut |t| {
         if let Some(label) = t.number.as_ref().and_then(|n| n.strip_prefix('@')) {
-            t.number = numbers.get(label).cloned();
+            let number = numbers.get(label);
+            // One with a label of its own is referred to by a plain number.
+            if t.label.is_some() || number.is_none() {
+                t.number = number.cloned();
+            }
         }
     });
 }
