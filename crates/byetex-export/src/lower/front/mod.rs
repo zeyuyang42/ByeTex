@@ -1836,6 +1836,10 @@ fn leftovers(
             continue;
         }
         printed.push(words.clone());
+        if let Some(note) = hidden_link(&body).filter(|_| tag != Tag::Codes) {
+            front.thanks.push(note);
+            continue;
+        }
         match tag {
             Tag::Codes | Tag::Keywords => front.unplaced.push(body),
             _ if old_text(front, &body) => {}
@@ -1860,6 +1864,39 @@ fn leftovers(
         }
     }
     out
+}
+
+/// `Code: https://…` for a line that only says `Code` and leads there: on paper,
+/// or in a comment, the address would be lost.
+fn hidden_link(body: &Inlines) -> Option<Inlines> {
+    let mut links = Vec::new();
+    text::visit_inlines(&mut body.clone(), &mut |line| {
+        links.extend(line.iter().filter_map(|i| match i {
+            Inline::Link { url, .. } if url.starts_with("http") => Some(url.clone()),
+            _ => None,
+        }));
+    });
+    let [url] = links.as_slice() else {
+        return None;
+    };
+    let line = squeeze(&plain(body));
+    let line = line.trim_matches(|c: char| !c.is_alphanumeric() && !"()".contains(c));
+    let bare = url.split("://").nth(1)?.trim_end_matches('/');
+    let host = bare.split('/').next()?;
+    let known = ["doi.org", "orcid.org", "creativecommons.org", "crossmark"];
+    if line.is_empty()
+        || tokens(line).len() > 8
+        || line.contains(host)
+        || known.iter().any(|k| host.contains(k))
+        || words::is_licence(line)
+    {
+        return None;
+    }
+    let link = Inline::Link {
+        url: url.clone(),
+        body: vec![Inline::Text(url.clone())],
+    };
+    Some(vec![Inline::Text(format!("{line}: ")), link])
 }
 
 /// `v2 | 2025-10-19 | second year of data`: a small table of dates.

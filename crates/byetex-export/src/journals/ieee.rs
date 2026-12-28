@@ -66,7 +66,9 @@ fn whereabouts(w: &mut Writer, authors: &[Author]) -> Vec<String> {
         (Some(a), None) if a.corresponding => a.email.as_deref().map(parts::email),
         _ => None,
     };
-    for group in parts::groups(authors) {
+    let groups = parts::groups(authors);
+    let all = groups.len() == 1;
+    for group in groups {
         let names: Vec<String> = group.iter().map(|a| parts::short_name(w, a)).collect();
         let names = parts::enumerate(w, &names);
         let places: Vec<String> = group[0]
@@ -112,7 +114,11 @@ fn whereabouts(w: &mut Writer, authors: &[Author]) -> Vec<String> {
             } else {
                 let places = places.join("; ");
                 let places = places.trim_end_matches('.');
-                format!("{names}{} {places}{mails}.", parts::colon(w))
+                match all && group.len() > 1 {
+                    // Everybody works there.
+                    true => format!("{places}{mails}."),
+                    false => format!("{names}{} {places}{mails}.", parts::colon(w)),
+                }
             });
         } else if !mails.is_empty() {
             out.push(format!("{names}{mails}."));

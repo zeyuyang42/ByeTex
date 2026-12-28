@@ -3301,6 +3301,9 @@ fn a_word_to_the_reader_is_no_place() {
         let told = &p.front.asides;
         assert!(told.iter().any(|a| a == line), "{told:?}");
     }
+    // Set as the text is, it may be its first sentence.
+    let p = one("#align(center)[#text(17pt)[*Fog Lamps*]\n\nAnn Bee]\n\nComments are welcome.\n\nThe town lies on a river and has a market on every day but one.\n\n= Lamps\nThey hang over the gates.");
+    assert!(said(&p.body).starts_with("Comments are welcome."));
 }
 
 #[test]
@@ -3321,9 +3324,10 @@ fn the_conference_in_the_middle_of_a_line() {
     assert_eq!(event.short, "WSL 2026");
     let p = foot("Journal of Lamps · DOI 10.1000/lamps.2024.7");
     assert_eq!(p.front.event.unwrap().doi, "10.1000/lamps.2024.7");
-    // Of the data
-    let p = foot("Data: https://doi.org/10.1000/lamps.2024.7");
-    assert!(p.front.event.is_none_or(|e| e.doi.is_empty()));
+    for other in ["Data", "This article corrects"] {
+        let p = foot(&format!("{other}: https://doi.org/10.1000/lamps.2024.7"));
+        assert!(p.front.event.is_none_or(|e| e.doi.is_empty()), "{other}");
+    }
 }
 
 #[test]
@@ -3376,4 +3380,26 @@ fn somebody_who_works_for_himself() {
         "{tex}"
     );
     assert!(tex.contains("C. Dee is with North College"), "{tex}");
+}
+
+#[test]
+fn a_link_that_shows_no_address() {
+    let template = "#let paper(title: none, authors: (), repo: none, body) = {\n  align(center)[#text(17pt)[*#title*]\n\n#authors.join(\", \")]\n  align(center, link(repo)[Code])\n  body\n}";
+    let p = with_template(template, &format!("#import \"template.typ\": paper\n#show: paper.with(title: [Fog Lamps], authors: (\"Ann Bee\", \"Cid Dee\"), repo: \"https://example.org/lamps\")\n{TEXT}"));
+    let tex = tex_of(&p, "ieee");
+    let head = tex.split("\\maketitle").next().unwrap();
+    assert!(
+        head.contains("Code: \\url{https://example.org/lamps}"),
+        "{tex}"
+    );
+}
+
+#[test]
+fn authors_who_all_work_at_one_place() {
+    let p = one(&format!("#set text(lang: \"fr\")\n#align(center)[#text(17pt)[*Lampes et brouillard*]\n\nAnn Bee, Cid Dee\n\nUniversité de Lille, France]\n\n{TEXT}"));
+    let tex = tex_of(&p, "ieee");
+    assert!(
+        tex.contains("\\thanks{Université de Lille, France.}"),
+        "{tex}"
+    );
 }

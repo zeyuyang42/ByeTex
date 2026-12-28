@@ -165,7 +165,7 @@ fn name_before(text: &str) -> Option<String> {
 /// The paper's own DOI: behind the word, or in the publisher's line.
 fn own_doi(text: &str) -> Option<String> {
     let lower = text.to_lowercase();
-    // Of the data, or of another version
+    // Of the data, or of another text
     const OTHERS: &[&str] = &[
         "data",
         "code",
@@ -177,6 +177,12 @@ fn own_doi(text: &str) -> Option<String> {
         "zenodo",
         "arxiv",
         "repository",
+        "corrects",
+        "correction",
+        "original article",
+        "translat",
+        "companion",
+        "related",
     ];
     if OTHERS.iter().any(|w| lower.contains(w)) {
         return None;
