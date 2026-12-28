@@ -120,8 +120,14 @@ fn words_of_number(ctx: &mut Ctx, target: &Content) -> Option<String> {
     }
     let number = super::block::whole_number(ctx, heading, styles)?;
     let words = words_before_number(number.trim_end_matches([':', '.', ' ']))?;
-    let letters = words.chars().any(char::is_alphabetic);
-    letters.then_some(words)
+    let mut chars = words.chars();
+    let first = chars.next().filter(|c| c.is_alphabetic())?;
+    // `APPENDIX A` is the look of the heading.
+    let loud = words.chars().all(|c| !c.is_lowercase());
+    Some(match loud {
+        true => format!("{first}{}", chars.as_str().to_lowercase()),
+        false => words,
+    })
 }
 
 /// The words in `Fig. 3a`, `Eq. (2.1)`, `(4)`; `None` when there is no number.

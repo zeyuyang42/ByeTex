@@ -4,7 +4,7 @@
 use typst::diag::SourceResult;
 use typst::engine::Engine;
 use typst::foundations::{Content, NativeElement, Packed, Smart, StyleChain, Value};
-use typst::introspection::{Locator, SplitLocator};
+use typst::introspection::{Location, Locator, SplitLocator};
 use typst::layout::{AlignElem, Alignment, PlacementScope};
 use typst::math::EquationElem;
 use typst::model::{FigureElem, FigureKind, Refable, TableElem};
@@ -130,6 +130,23 @@ fn word(elem: &Packed<FigureElem>, kind: &str) -> String {
     }
 }
 
+/// What this content says at a place in the paper.
+pub fn text_at(ctx: &mut Ctx, content: &Content, at: Location, styles: StyleChain) -> String {
+    let mut asks = false;
+    let _ = content.traverse(&mut |c: Content| {
+        asks |= c.is::<typst::foundations::ContextElem>();
+        std::ops::ControlFlow::<()>::Continue(())
+    });
+    if !asks {
+        return content.plain_text().to_string();
+    }
+    let link = typst::introspection::LocatorLink::measure(at, content.span());
+    let text = aside(ctx, |ctx| {
+        ctx.plain_inlines(content, &mut Locator::link(&link).split(), styles)
+    });
+    text.map_or_else(|_| String::new(), |t| super::front::text::plain(&t))
+}
+
 /// The number the author's PDF prints.
 fn printed_number(ctx: &mut Ctx, elem: &Packed<FigureElem>, styles: StyleChain) -> Option<String> {
     let numbering = elem.numbering.get_cloned(styles)?;
@@ -139,7 +156,7 @@ fn printed_number(ctx: &mut Ctx, elem: &Packed<FigureElem>, styles: StyleChain) 
         .counter()
         .display_at(engine, location, styles, &numbering, elem.span())
         .ok()?;
-    let text = number.plain_text();
+    let text = text_at(ctx, &number, location, styles);
     let text = text.trim().trim_end_matches('.');
     (!text.is_empty()).then(|| text.to_string())
 }

@@ -192,3 +192,24 @@ fn equations_count_on_in_the_appendix() {
     has(&run("prl", &source).tex, &[on]);
     missing(&run("ieee", &source).tex, &["\\counterwithout"]);
 }
+
+#[test]
+fn a_number_may_ask_for_the_chapter() {
+    let source = "#let chapter = state(\"c\", 4)\n#set figure(numbering: n => [#context chapter.get().#n])\n\
+                  #figure(rect(), caption: [A])\nText.";
+    for journal in ["ieee", "lncs"] {
+        has(
+            &run(journal, source).tex,
+            &["\\renewcommand{\\thefigure}{4.\\arabic{figure}}"],
+        );
+    }
+}
+
+#[test]
+fn springer_counts_statements_of_the_author_by_section() {
+    let source = "#set heading(numbering: \"1\")\n= One\n*Claim 1.1.* _It is so._\n\n*Claim 1.2.* _It is so._\n\n\
+                  = Two\n*Claim 2.1.* _It is so._\n\nText.";
+    let tex = run("lncs", source).tex;
+    missing(&tex, &["{arabic"]);
+    has(&tex, &["{\\thesection.\\arabic{claimenv}}"]);
+}

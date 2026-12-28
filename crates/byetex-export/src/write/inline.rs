@@ -988,8 +988,7 @@ impl Writer<'_> {
             _ if self.journal.class != "article" => word,
             _ => format!("{word}~§"),
         };
-        let by_class =
-            matches!(r.target, RefTarget::Appendix { .. }) && self.journal.appendix_word;
+        let by_class = matches!(r.target, RefTarget::Appendix { .. }) && self.journal.appendix_word;
         let by_class = by_class && in_letters && !r.page;
         if by_class && word_is_appendix(&word) {
             // `\ref` prints it.

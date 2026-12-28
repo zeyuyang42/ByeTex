@@ -1403,7 +1403,9 @@ impl Seen {
         Numbering {
             main: best(self.main).map(|i| i + 1),
             appendix: best(self.appendix).map(|i| i == 0),
-            on: self.on.filter(|_| self.appendix[..2] == [0, 0] && best(self.main).is_none()),
+            on: self
+                .on
+                .filter(|_| self.appendix[..2] == [0, 0] && best(self.main).is_none()),
         }
     }
 }

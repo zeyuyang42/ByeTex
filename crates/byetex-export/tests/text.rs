@@ -591,7 +591,15 @@ fn an_appendix_numbered_by_a_function() {
         assert_eq!(tex.matches("\\appendix").count(), 1, "{tex}");
         has(&tex, &["See \\ref{a}, \\ref{b} and \\ref{c}."]);
         let tex = text("lncs", &source);
-        has(&tex, &["See Sect.~\\ref{a}, Sect.~\\ref{b} and"]);
+        let first = match word {
+            "" => "Sect.",
+            "Anhang " => "Anhang",
+            _ => "Appendix",
+        };
+        has(
+            &tex,
+            &[&format!("See {first}~\\ref{{a}}, Sect.~\\ref{{b}} and")],
+        );
     }
 }
 

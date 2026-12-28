@@ -1432,11 +1432,12 @@ pub(super) fn whole_number(
     elem: &typst::foundations::Packed<HeadingElem>,
     styles: StyleChain,
 ) -> Option<String> {
+    let at = elem.location()?;
     let numbering = elem.numbering.get_ref(styles).as_ref()?;
-    let number =
-        elem.counter()
-            .display_at(ctx.engine, elem.location()?, styles, numbering, elem.span());
-    Some(number.ok()?.plain_text().to_string())
+    let number = elem
+        .counter()
+        .display_at(ctx.engine, at, styles, numbering, elem.span());
+    Some(super::figure::text_at(ctx, &number.ok()?, at, styles))
 }
 
 /// The number of a heading as a function of the author's prints it.
@@ -1449,10 +1450,11 @@ fn printed_number(
     let numbering @ Numbering::Func(_) = elem.numbering.get_ref(styles).as_ref()? else {
         return None;
     };
-    let number =
-        elem.counter()
-            .display_at(ctx.engine, elem.location()?, styles, numbering, elem.span());
-    Some(number.ok()?.plain_text().to_string())
+    let at = elem.location()?;
+    let number = elem
+        .counter()
+        .display_at(ctx.engine, at, styles, numbering, elem.span());
+    Some(super::figure::text_at(ctx, &number.ok()?, at, styles))
 }
 
 /// What a show rule does to the number of a heading.

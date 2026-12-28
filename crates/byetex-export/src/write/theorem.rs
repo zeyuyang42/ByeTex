@@ -801,10 +801,7 @@ fn springer(env: &Env, base: &str, host: Option<&str>, within: usize) -> String 
         format!("\\spnewtheorem{{{name}}}[{base}]{{{word}}}{looks}\n")
     } else if within > 0 {
         let line = format!("\\spnewtheorem{{{name}}}{{{word}}}[section]{looks}\n");
-        format!(
-            "{line}{}",
-            number_format(name, 1, "arabic").replace("\\arabic{section}", "\\thesection")
-        )
+        format!("{line}{}", number_format(name, 1, "\\thesection"))
     } else {
         format!("\\spnewtheorem{{{name}}}{{{word}}}{looks}\n")
     }

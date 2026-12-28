@@ -40,7 +40,11 @@ impl Zone {
             Self::Main => "\\arabic{section}".into(),
             Self::Letters => "\\Alph{section}".into(),
             Self::Own(series) => {
-                format!("{}\\{}{{section}}", series.prefix, series.numerals.command())
+                format!(
+                    "{}\\{}{{section}}",
+                    series.prefix,
+                    series.numerals.command()
+                )
             }
         }
     }
@@ -100,9 +104,17 @@ fn key(figure: &Figure) -> String {
 /// `Supplementary Figure`, `Extended Data Fig.`: another series.
 pub(super) fn is_other_series(word: &str) -> bool {
     let word = word.to_lowercase();
-    ["suppl", "extended", "online", "additional", "append", "anhang", "annex"]
-        .iter()
-        .any(|w| word.contains(w))
+    [
+        "suppl",
+        "extended",
+        "online",
+        "additional",
+        "append",
+        "anhang",
+        "annex",
+    ]
+    .iter()
+    .any(|w| word.contains(w))
 }
 
 type Shown = (Zone, u64, String);
@@ -168,10 +180,13 @@ fn bound(shown: &[Shown], main: bool) -> Option<&'static str> {
     [".", "-", "–", ""].into_iter().find(|sign| {
         // `A1` in the only appendix may just as well be a sign before a number.
         let sure = !sign.is_empty() || (!main && other && first.0 == Zone::Letters);
-        sure && std::iter::once(first).chain(of.clone()).all(|(zone, at, number)| {
-            let rest = number.strip_prefix(&zone.label(*at));
-            rest.and_then(|r| r.strip_prefix(sign)).is_some_and(is_digits)
-        })
+        sure && std::iter::once(first)
+            .chain(of.clone())
+            .all(|(zone, at, number)| {
+                let rest = number.strip_prefix(&zone.label(*at));
+                rest.and_then(|r| r.strip_prefix(sign))
+                    .is_some_and(is_digits)
+            })
     })
 }
 
@@ -360,7 +375,9 @@ impl Writer<'_> {
         let due = count.last + 1;
         let counter = |numerals: Numerals| format!("\\{}{{{env}}}", numerals.command());
         let letter = number.bytes().next().filter(|_| number.len() == 1);
-        let letter = letter.filter(u8::is_ascii_uppercase).map(|b| u64::from(b - b'A') + 1);
+        let letter = letter
+            .filter(u8::is_ascii_uppercase)
+            .map(|b| u64::from(b - b'A') + 1);
         let letters = Some(counter(Numerals::Letters));
         let (look, n) = match digits.parse::<u64>() {
             Ok(n) if sign.is_some() => {
@@ -419,9 +436,7 @@ impl Writer<'_> {
         }
         if again && !count.within && self.known.hyperref {
             // Links go by these names, each of which has to be there once.
-            out.push_str(&format!(
-                "\\def\\theH{env}{{{all}.\\arabic{{{env}}}}}\n"
-            ));
+            out.push_str(&format!("\\def\\theH{env}{{{all}.\\arabic{{{env}}}}}\n"));
         }
         count.changed = false;
         count.look = look;

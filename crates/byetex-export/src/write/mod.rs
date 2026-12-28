@@ -515,7 +515,9 @@ fn order(body: &[ir::Block], journal: &Journal) -> Vec<ir::Block> {
     let Some(at) = body.iter().position(list) else {
         return body;
     };
-    let appendix = body[at..].iter().any(|b| matches!(b, Block::AppendixStart | Block::Series(_)));
+    let appendix = body[at..]
+        .iter()
+        .any(|b| matches!(b, Block::AppendixStart | Block::Series(_)));
     // Lists by chapter stay in their chapters.
     let several = body.iter().filter(|b| list(b)).count() > 1;
     if !journal.references_last || !appendix || several {
