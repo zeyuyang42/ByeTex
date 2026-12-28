@@ -777,6 +777,16 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
         subtitle.iter().for_each(|&i| items[i].used = true);
     }
     title.iter().for_each(|&i| items[i].used = true);
+    // `CHAPTER THREE` over the title
+    if let Some(at) = title.first().and_then(|t| t.checked_sub(1)) {
+        let line = items[at].text();
+        if !items[at].used && words::is_chapter(&line) {
+            let line = squeeze(line.trim_end_matches([':', '.', ' ']));
+            let head = format!("{}: ", words::in_small_letters(&line));
+            front.title.insert(0, Inline::Text(head));
+            items[at].used = true;
+        }
+    }
     title_note(front, items, &tags, start);
 
     let (people, doubt) = authors(front, items, &looks, &tags, known);
@@ -1178,6 +1188,7 @@ fn abstracts(
                 *body = text::trim(std::mem::take(body), &[]);
             }
         }
+        let picture = picture_of(&mut blocks);
         let words: Vec<String> = blocks.iter().flat_map(text::block_words).collect();
         let told = given
             && (super::coverage(&words, &printed) * 10 >= words.len() * 8
@@ -1199,7 +1210,55 @@ fn abstracts(
             front.abstract_.append(&mut blocks);
         }
         items[at..end].iter_mut().for_each(|i| i.used = true);
+        if let Some(picture) = picture {
+            items[end - 1].what = What::Block(picture);
+            items[end - 1].used = false;
+        }
         at = end;
+    }
+}
+
+/// The picture that sums the paper up, with the few words below it. It stands
+/// beside the abstract, and no class takes it there.
+fn picture_of(blocks: &mut Vec<Block>) -> Option<Block> {
+    // On a line of its own, not a sign between the words of a sentence.
+    let line_of = |line: &Inlines| {
+        (0..line.len()).find(|&i| {
+            matches!(line[i], Inline::Graphic(_))
+                && (i == 0 || matches!(line[i - 1], Inline::Break))
+                && matches!(line.get(i + 1), None | Some(Inline::Break))
+                && text::words(&line[i..]).len() <= 25
+        })
+    };
+    let at = blocks.iter().position(|b| match b {
+        Block::Par(line) => line_of(line).is_some(),
+        Block::Graphic(_) | Block::Figure(_) => true,
+        _ => false,
+    })?;
+    let mut all = Vec::new();
+    let mut from = at;
+    if let Block::Par(line) = &mut blocks[at] {
+        let below = line.split_off(line_of(line).unwrap_or_default());
+        if matches!(line.last(), Some(Inline::Break)) {
+            line.pop();
+        }
+        all.push(Block::Par(below));
+        from += usize::from(!line.is_empty());
+        if line.is_empty() {
+            blocks.remove(at);
+        }
+    } else {
+        all.push(blocks.remove(at));
+    }
+    // Words between two parts of the abstract are none of the picture.
+    let rest = &blocks[from..];
+    let words: usize = rest.iter().map(|b| text::block_words(b).len()).sum();
+    if words <= 25 && rest.iter().all(|b| matches!(b, Block::Par(_))) {
+        all.extend(blocks.drain(from..));
+    }
+    match all.as_slice() {
+        [Block::Figure(_)] => all.pop(),
+        _ => Some(Block::Align(ir::Align::Center, all)),
     }
 }
 

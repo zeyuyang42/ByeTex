@@ -2,6 +2,7 @@
 
 use super::{parts, word, Journal, Words, BASE};
 use crate::ir::Author;
+use crate::lower::front::words;
 use crate::write::Writer;
 
 const IEEE: Journal = Journal {
@@ -65,7 +66,9 @@ fn whereabouts(w: &mut Writer, authors: &[Author]) -> Vec<String> {
         (Some(a), None) if a.corresponding => a.email.as_deref().map(parts::email),
         _ => None,
     };
-    for group in parts::groups(authors) {
+    let groups = parts::groups(authors);
+    let all = groups.len() == 1;
+    for group in groups {
         let names: Vec<String> = group.iter().map(|a| parts::short_name(w, a)).collect();
         let names = parts::enumerate(w, &names);
         let places: Vec<String> = group[0]
@@ -87,8 +90,23 @@ fn whereabouts(w: &mut Writer, authors: &[Author]) -> Vec<String> {
                 mails.join("; ")
             ),
         };
+        // `Freelance writer, Accra` is no house that one is with.
+        let own = |&i: &usize| {
+            let house = w.paper.front.affiliations.get(i);
+            house.is_some_and(|a| {
+                let line = [a.department.as_deref(), Some(&a.institution)];
+                line.into_iter().flatten().any(words::is_independent)
+            })
+        };
+        let alone = group[0].affiliations.iter().any(own);
+        if let ([place], [_], true, "en") = (&places[..], &group[..], alone, w.lang()) {
+            if let Some(role) = role(place) {
+                out.push(format!("{names} is {role}{mails}."));
+                continue;
+            }
+        }
         if !places.is_empty() {
-            out.push(if w.lang() == "en" {
+            out.push(if w.lang() == "en" && !alone {
                 let is = if group.len() > 1 { "are" } else { "is" };
                 let places = places.join(", and also with ");
                 let places = places.trim_end_matches('.');
@@ -96,7 +114,11 @@ fn whereabouts(w: &mut Writer, authors: &[Author]) -> Vec<String> {
             } else {
                 let places = places.join("; ");
                 let places = places.trim_end_matches('.');
-                format!("{names}{} {places}{mails}.", parts::colon(w))
+                match all && group.len() > 1 {
+                    // Everybody works there.
+                    true => format!("{places}{mails}."),
+                    false => format!("{names}{} {places}{mails}.", parts::colon(w)),
+                }
             });
         } else if !mails.is_empty() {
             out.push(format!("{names}{mails}."));
@@ -319,6 +341,21 @@ fn conference(w: &mut Writer) -> String {
     out.push_str(&parts::keywords_env(w, "IEEEkeywords", ", "));
     out.push_str(&parts::unplaced(w));
     out
+}
+
+/// `a freelance writer, Accra` for `Freelance writer, Accra`; nothing for
+/// `Independent, Accra`.
+fn role(place: &str) -> Option<String> {
+    let first = place.split(',').next()?;
+    let (word, what) = first.split_once(' ')?;
+    let article = if word.to_lowercase().starts_with(['a', 'e', 'i', 'o']) {
+        "an"
+    } else {
+        "a"
+    };
+    let rest = place.trim_end_matches('.').strip_prefix(first)?;
+    let line = format!("{word} {what}").to_lowercase();
+    Some(format!("{article} {line}{rest}"))
 }
 
 /// "is with the Department of …", as IEEE writes it.

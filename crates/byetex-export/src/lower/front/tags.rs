@@ -350,6 +350,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                     || text.contains('年') && text.chars().count() < 16 && words::date(&text).is_some(),
                 old: words::is_kind_of_text(&text)
                     || words::submission(&text).is_some()
+                    || words::is_request(&text) && !ordinary(item)
                     // `*CITATION* Bee, A. (2025). …`
                     || matches!(line.body.first(), Some(Inline::Strong(b))
                         if line.body.len() > 1 && words::is_about_text(&plain(b))),

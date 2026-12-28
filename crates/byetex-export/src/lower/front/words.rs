@@ -1665,6 +1665,68 @@ fn is_registration(line: &str) -> bool {
         && !is_place(line)
 }
 
+/// `Comments welcome`, `Please do not cite without permission`
+pub fn is_request(line: &str) -> bool {
+    const ASKS: &[&str] = &[
+        "comments welcome",
+        "comments are welcome",
+        "comments are very welcome",
+        "comments most welcome",
+        "comments and suggestions welcome",
+        "comments and suggestions are welcome",
+        "please do not cite",
+        "please do not quote",
+        "please do not circulate",
+        "please do not distribute",
+        "please do not share",
+        "do not cite",
+        "do not quote",
+        "do not circulate",
+        "do not distribute",
+        "not for citation",
+        "not for circulation",
+        "not for distribution",
+        "work in progress",
+        "preliminary draft",
+        "preliminary version",
+        "preliminary and incomplete",
+        "kommentare willkommen",
+        "nicht zitieren",
+        "bitte nicht zitieren",
+        "commentaires bienvenus",
+        "ne pas citer",
+    ];
+    // `Work in progress is hard to count` is a sentence.
+    const THEN: &[&str] = &[
+        "or", "and", "without", "before", "please", "not", "do", "ohne", "sans",
+    ];
+    let asked = tokens(line);
+    let whole = asked.join(" ");
+    let rest = ASKS.iter().filter_map(|w| whole.strip_prefix(w));
+    let ends = |rest: &str| {
+        let next = rest.split_whitespace().next();
+        next.is_none_or(|w| THEN.contains(&w) || date(rest).is_some())
+    };
+    asked.len() <= 14 && rest.into_iter().any(ends)
+}
+
+/// `Chapter Three` for `CHAPTER THREE`, and `Chapter IV` for `CHAPTER IV`.
+pub fn in_small_letters(line: &str) -> String {
+    if line.chars().any(char::is_lowercase) {
+        return line.to_string();
+    }
+    let small = |word: &str| {
+        let mut letters = word.chars();
+        let first = letters.next();
+        let rest = letters.as_str();
+        match word.chars().all(|c| "IVXL".contains(c)) {
+            true => word.to_string(),
+            false => first.into_iter().collect::<String>() + &rest.to_lowercase(),
+        }
+    };
+    line.split(' ').map(small).collect::<Vec<_>>().join(" ")
+}
+
 /// `CHAPTER THREE`, `Kapitel 4`
 pub fn is_chapter(line: &str) -> bool {
     const CHAPTERS: &[&str] = &[
@@ -3520,9 +3582,11 @@ pub fn is_place(text: &str) -> bool {
     if words.iter().any(compound) {
         return true;
     }
+    // `mit` is a word of its own in German.
+    let spelled = |w: &str| text.split(|c: char| !c.is_alphanumeric()).any(|t| t == w);
     words
         .iter()
-        .filter(|t| !t.starts_with("centered"))
+        .filter(|t| !t.starts_with("centered") && (*t != "mit" || spelled("MIT")))
         .any(|t| {
             PLACES.iter().any(|p| {
                 if *p == "khoa" {

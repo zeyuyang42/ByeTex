@@ -359,6 +359,7 @@ fn compile(world: &dyn World) -> SourceResult<ir::Paper> {
     let empty = EmptyIntrospector;
     let untraced = Traced::default();
     let mut previous: Option<PaperIntrospector> = None;
+    let pages = NonZeroUsize::new(captured.pages.layout().pages).unwrap_or(NonZeroUsize::MIN);
     let mut last = None;
     for _ in 0..MAX_ITERS {
         let constraint = Constraint::new();
@@ -376,7 +377,7 @@ fn compile(world: &dyn World) -> SourceResult<ir::Paper> {
             route: Route::default(),
         };
         let (mut paper, nodes) = lower::document(&mut engine, &content, styles, &captured)?;
-        let next = PaperIntrospector(HtmlIntrospector::new(&nodes));
+        let next = PaperIntrospector(HtmlIntrospector::new(&nodes), pages);
         let stable = constraint.validate(&next as &dyn Introspector);
         let delayed = sink.delayed();
         if stable {
@@ -401,8 +402,9 @@ fn compile(world: &dyn World) -> SourceResult<ir::Paper> {
 }
 
 /// Answers the paper's questions about itself. There are no pages, so every
-/// element reports page 1, which keeps `here().page()` working.
-struct PaperIntrospector(HtmlIntrospector);
+/// element reports page 1, which keeps `here().page()` working. How many there
+/// are is known, for papers that print it.
+struct PaperIntrospector(HtmlIntrospector, NonZeroUsize);
 
 impl Introspector for PaperIntrospector {
     fn query(&self, selector: &Selector) -> EcoVec<Content> {
@@ -430,7 +432,7 @@ impl Introspector for PaperIntrospector {
         self.0.locator(key, base)
     }
     fn pages(&self, _: Location) -> Option<NonZeroUsize> {
-        Some(NonZeroUsize::MIN)
+        Some(self.1)
     }
     fn page(&self, _: Location) -> Option<NonZeroUsize> {
         Some(NonZeroUsize::MIN)

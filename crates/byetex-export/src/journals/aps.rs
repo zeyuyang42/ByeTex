@@ -159,6 +159,10 @@ fn front(w: &mut Writer) -> String {
         // Otherwise a shared address is printed again under every group.
         w.option("superscriptaddress");
     }
+    if paper.bib.is_empty() {
+        // The class would set the notes behind the references.
+        w.option("nobibnotes");
+    }
     let mut out = format!("\\title{{{}}}\n\n", parts::title(w));
     let mut funding = parts::funding_thanks(w);
     // The words of the journals themselves, where the paper has none.

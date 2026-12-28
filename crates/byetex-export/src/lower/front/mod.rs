@@ -1042,6 +1042,19 @@ fn fall_back(front: &mut ir::Front, info: &DocumentInfo, known: &Known) {
 
 /// What stands in the name or in a field of its own needs no note.
 fn once(front: &mut ir::Front) {
+    // `Funding: Supported by …` below the one author who has this note.
+    let notes = front.authors.iter().filter_map(|a| a.note.as_ref());
+    let notes: Vec<Vec<String>> = notes.map(|n| text::words(n)).collect();
+    front.thanks.retain(|line| {
+        let words = text::words(line);
+        let label = plain(line)
+            .split_once(':')
+            .map_or(0, |(l, _)| tokens(l).len());
+        let rest = words.get(label.min(3)..).unwrap_or_default();
+        !notes
+            .iter()
+            .any(|n| !n.is_empty() && (*n == words || n == rest))
+    });
     for author in &mut front.authors {
         let name = tokens(&author.name);
         let known = |n: &Inlines| text::words(n).iter().all(|w| name.contains(w));
@@ -1713,7 +1726,8 @@ fn leftovers(
                 continue;
             }
             What::Block(block) => {
-                let own = !by_template || item.from_body || {
+                // A picture beside the abstract; others may be a journal's sign.
+                let own = !by_template || item.from_body || tag == Tag::Abstract || {
                     let words = text::block_words(block);
                     let sure = coverage(&words, &printed);
                     let given = coverage(&words, told);
@@ -1822,6 +1836,14 @@ fn leftovers(
             continue;
         }
         printed.push(words.clone());
+        if let Some(note) = hidden_link(&body).filter(|_| tag != Tag::Codes) {
+            // Below the abstract it stands where the text begins.
+            match reading.tags[..from].contains(&Tag::Abstract) {
+                true => out.push(Block::Par(note)),
+                false => front.thanks.push(note),
+            }
+            continue;
+        }
         match tag {
             Tag::Codes | Tag::Keywords => front.unplaced.push(body),
             _ if old_text(front, &body) => {}
@@ -1846,6 +1868,42 @@ fn leftovers(
         }
     }
     out
+}
+
+/// `Code: https://…` for a line that only says `Code` and leads there: on paper,
+/// or in a comment, the address would be lost.
+fn hidden_link(body: &Inlines) -> Option<Inlines> {
+    let mut links = Vec::new();
+    text::visit_inlines(&mut body.clone(), &mut |line| {
+        links.extend(line.iter().filter_map(|i| match i {
+            Inline::Link { url, .. } if url.starts_with("http") => Some(url.clone()),
+            _ => None,
+        }));
+    });
+    let [url] = links.as_slice() else {
+        return None;
+    };
+    let line = squeeze(&plain(body));
+    let line = line.trim_matches(|c: char| !c.is_alphanumeric() && !"()".contains(c));
+    let bare = url.split("://").nth(1)?.trim_end_matches('/');
+    let host = bare.split('/').next()?;
+    // `arXiv: 2503.01234` says where to look.
+    let last = bare.rsplit('/').next()?;
+    let known = ["doi.org", "orcid.org", "creativecommons.org", "crossmark"];
+    if line.is_empty()
+        || tokens(line).len() > 8
+        || line.contains(host)
+        || line.contains(last)
+        || known.iter().any(|k| host.contains(k))
+        || words::is_licence(line)
+    {
+        return None;
+    }
+    let link = Inline::Link {
+        url: url.clone(),
+        body: vec![Inline::Text(url.clone())],
+    };
+    Some(vec![Inline::Text(format!("{line}: ")), link])
 }
 
 /// `v2 | 2025-10-19 | second year of data`: a small table of dates.
