@@ -1495,3 +1495,22 @@ fn equations_named_by_the_authors_number_are_linked() {
         ],
     );
 }
+
+#[test]
+fn no_space_before_the_mark_of_a_footnote() {
+    let tex = text(
+        "lncs",
+        "= One\nThere is time.\n#footnote[Hours.] It is *so* #footnote[Two.], and more.",
+    );
+    has(
+        &tex,
+        &["time.\\footnote{Hours.} It is \\textbf{so}\\footnote{Two.}, and"],
+    );
+}
+
+#[test]
+fn a_wide_gap_before_the_heading_of_a_statement() {
+    let env = "#let env(name) = body => figure(kind: \"thm\", supplement: name, caption: none, numbering: \"1\", align(left, { h(1.5em); smallcaps[#name 1.1]; [. ]; body }))\n#let remark = env(\"Remark\")\n";
+    let tex = text("ieee", &format!("{env}#align(center)[#text(17pt)[*A title*]\\ Ada Smith]\n= One\n#remark[The order matters.] <r>\nSee @r."));
+    assert!(!tex.contains("Remark 1.1"), "{tex}");
+}

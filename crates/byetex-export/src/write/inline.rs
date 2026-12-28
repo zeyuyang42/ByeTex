@@ -522,6 +522,10 @@ impl Writer<'_> {
                 }
             }
             Inline::Footnote { body, label } => {
+                // Typst swallows the space before a note.
+                if out.ends_with(' ') && !out.ends_with("\\ ") {
+                    out.truncate(out.trim_end_matches(' ').len());
+                }
                 let outer = std::mem::replace(&mut self.in_argument, true);
                 let held = std::mem::take(&mut self.held_notes);
                 let body = self.blocks(body);
