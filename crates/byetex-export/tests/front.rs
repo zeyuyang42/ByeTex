@@ -3934,6 +3934,53 @@ fn a_note_on_who_wrote_what_is_nobodys_own() {
     }
 }
 
+#[test]
+fn a_reference_tells_when_and_where_the_conference_is() {
+    let foot = |line: &str| {
+        format!("Permission to make digital or hard copies of part or all of this work for personal use is granted without fee. \\\n{line}© 2026 Copyright held by the owner/author(s).")
+    };
+    for (date, tail) in [
+        ("March 2--3", "March 2--3, Hove, Norway"),
+        ("June 30–July 2, 2026", "June 30–July 2, 2026, Hove, Norway"),
+        ("2–3 March", "2–3 March, Hove, Norway"),
+    ] {
+        for own in [String::new(), format!("_LAMP '26, {tail}_ \\\n")] {
+            let p = one(&format!("#align(center)[#text(17pt)[*Fog Lamps in Harbour Towns*]\n\nAnn Bee\\ North University \\ Oslo, Norway \\ ann\\@x.org]\n\n*Abstract.* {LONG}\n\n#text(8pt)[*ACM Reference Format:* \\\nAnn Bee. 2026. Fog Lamps in Harbour Towns. In _Proceedings of the 4th Workshop on Lamps (LAMP '26), {tail}._ #link(\"https://doi.org/10.0000/example.4417\")]\n\n#place(bottom, float: true, text(7pt)[{}])\n\n{TEXT}", foot(&own)));
+            let tex = tex_of(&p, "acm-sigconf");
+            let date = date.replace('–', "--").replace(", 2026", "");
+            let line = format!("\\acmConference[LAMP '26]{{the 4th Workshop on Lamps}}{{{date}, 2026}}{{Hove, Norway}}\n");
+            assert!(tex.contains(&line), "{line}{tex}");
+            assert!(
+                tex.contains("\\acmDOI{10.0000/example.4417}") && tex.contains("Year{2026}"),
+                "{tex}"
+            );
+            let ieee = tex_of(&p, "ieee");
+            for said in [
+                "Hove, Norway",
+                "Permission to make",
+                "10.0000/example.4417",
+                "4th Workshop",
+            ] {
+                assert!(ieee.contains(said), "{said}: {ieee}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_running_title_stays_one() {
+    let p = one(&format!("#align(center)[#text(17pt)[*Fog Lamps in Harbour Towns*]\n\nAnn Bee\n\nInstitute of Lamps, North University, Oslo, Norway]\n\nRunning title: Foggy lamps\n\n*Abstract.* {LONG}\n\n{TEXT}"));
+    for (name, command) in [
+        ("acm-sigconf", "\\title[Foggy lamps]{"),
+        ("lncs", "\\titlerunning{Foggy lamps}"),
+        ("ieee", "page: Running title: Foggy lamps"),
+    ] {
+        let tex = tex_of(&p, name);
+        assert!(tex.contains(command), "{name}: {tex}");
+        assert_eq!(tex.matches("Foggy lamps").count(), 1, "{name}: {tex}");
+    }
+}
+
 /// Dates, versions, numbers and what became of the paper: what a class has no
 /// command for stands in a note on its first page.
 #[test]

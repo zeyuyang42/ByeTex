@@ -241,9 +241,12 @@ fn note(event: &mut Event, text: &str) -> bool {
         // `… In Proceedings of the Example Conference (EX '25). ACM, …`
         if let Some((_, rest)) = rest.split_once(" In Proceedings of ") {
             if let Some((name, rest)) = rest.split_once(" (") {
-                if let Some((short, _)) = rest.split_once(')').filter(|(s, _)| is_short(s)) {
+                if let Some((short, rest)) = rest.split_once(')').filter(|(s, _)| is_short(s)) {
                     set(&mut event.name, name);
                     set(&mut event.short, short);
+                    // `, October 6–8, Trondheim, Norway. ACM, New York`
+                    let rest = rest.split(". ").next().unwrap_or(rest);
+                    when_and_where(event, short, rest);
                 }
             }
         }
@@ -256,19 +259,40 @@ fn note(event: &mut Event, text: &str) -> bool {
     let Some((short, rest)) = text.split_once(", ").filter(|(s, _)| is_short(s)) else {
         return false;
     };
-    let parts: Vec<&str> = rest.split(", ").collect();
-    let year = |p: &str| p.len() == 4 && p.starts_with("20") && p.parse::<u16>().is_ok();
-    let Some(at) = parts
-        .iter()
-        .position(|p| p.split(' ').next_back().is_some_and(year))
-    else {
+    if !when_and_where(event, short, rest) {
         return false;
-    };
+    }
     set(&mut event.short, short);
-    set(&mut event.date, &parts[..=at].join(", "));
-    set(&mut event.place, &parts[at + 1..].join(", "));
-    let last = parts[at].split(' ').next_back().unwrap_or_default();
-    set(&mut event.year, last);
+    true
+}
+
+/// `October 6–8, 2025, Trondheim, Norway`; the year may only be in `EX '25`.
+fn when_and_where(event: &mut Event, short: &str, line: &str) -> bool {
+    let line = line.trim_matches([',', ' ', '.']);
+    let parts: Vec<&str> = line.split(", ").collect();
+    let year = |p: &str| p.len() == 4 && p.starts_with("20") && p.parse::<u16>().is_ok();
+    let full = parts
+        .iter()
+        .position(|p| p.split(' ').next_back().is_some_and(year));
+    let day = |p: &&str| {
+        let digit = p.contains(|c: char| c.is_ascii_digit());
+        digit && p.split(' ').count() <= 6 && words::is_date_without_year(p)
+    };
+    let short_year = short.rsplit_once('\'').map(|(_, y)| format!("20{y}"));
+    let (at, told) = match (full, parts.iter().rposition(|p| day(&p))) {
+        (Some(at), _) => (at, parts[at].split(' ').next_back().map(str::to_string)),
+        (None, Some(at)) => (at, short_year),
+        _ => return false,
+    };
+    let mut set = |field: fn(&mut Event) -> &mut String, value: String| {
+        let field = field(event);
+        if field.is_empty() {
+            *field = value;
+        }
+    };
+    set(|e| &mut e.date, parts[..=at].join(", "));
+    set(|e| &mut e.place, parts[at + 1..].join(", "));
+    set(|e| &mut e.year, told.unwrap_or_default());
     true
 }
 

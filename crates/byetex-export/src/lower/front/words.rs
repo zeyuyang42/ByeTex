@@ -1689,6 +1689,26 @@ fn is_registration(line: &str) -> bool {
         && !is_place(line)
 }
 
+/// The words behind `Running title:`.
+pub fn running(line: &str) -> Option<&str> {
+    const LABELS: &[&str] = &[
+        "running title",
+        "running head",
+        "running heads",
+        "short title",
+        "kurztitel",
+        "titre courant",
+        "titre abrégé",
+        "título corto",
+        "título abreviado",
+        "titolo breve",
+    ];
+    let (label, rest) = line.split_once(':')?;
+    let label = tokens(label).join(" ");
+    let rest = rest.trim();
+    (LABELS.contains(&label.as_str()) && !rest.is_empty()).then_some(rest)
+}
+
 /// `Comments welcome`, `Please do not cite without permission`
 pub fn is_request(line: &str) -> bool {
     const ASKS: &[&str] = &[
@@ -4860,6 +4880,18 @@ pub fn is_version(text: &str) -> bool {
     year && words.len() <= 16
         && (words.iter().any(|w| ABOUT.contains(&w.as_str()))
             || date(text).is_some() && (text.contains(',') || more.count() <= 1))
+}
+
+/// `March 2–3`, `30 June to 2 July`
+pub fn is_date_without_year(text: &str) -> bool {
+    let words = tokens(text);
+    let number = |w: &String| {
+        w.trim_end_matches(char::is_alphabetic)
+            .parse::<u32>()
+            .is_ok()
+    };
+    let word = |w: &String| MONTHS.contains(&w.as_str()) || number(w) || w == "to" || w == "and";
+    words.iter().any(|w| MONTHS.contains(&w.as_str())) && words.iter().all(word)
 }
 
 /// Whether a short line gives a date; returns the year.

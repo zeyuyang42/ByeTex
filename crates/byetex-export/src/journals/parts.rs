@@ -138,6 +138,12 @@ fn with_links(text: String, links: &[(String, String)]) -> Inlines {
 
 /// A running title of at most `max` characters, `None` when the full one fits.
 pub fn short_title(w: &mut Writer, max: usize) -> Option<String> {
+    // The author's own
+    let own = w.paper.front.asides.iter().find_map(|l| words::running(l));
+    if let Some(own) = own.filter(|t| t.chars().count() <= max.max(60)) {
+        let own = w.text(own);
+        return Some(w.keep_case(own));
+    }
     let mut plain = String::new();
     words(&w.paper.front.title, &mut plain);
     let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -1272,6 +1278,29 @@ pub fn old_text(w: &mut Writer, printed: &str) -> String {
         if lines[at].chars().count() > 6 && lines.iter().enumerate().any(said) {
             lines.remove(at);
         }
+    }
+    lines.retain(|l| words::running(l).is_none_or(|t| !printed.contains(&w.text(t))));
+    // acmart prints both from the data it is given.
+    if w.journal.class == "acmart" {
+        lines.retain(|l| {
+            let bare = ["ACM Reference Format", "CCS Concepts"]
+                .iter()
+                .find_map(|label| l.strip_prefix(label));
+            let own = [
+                "in",
+                "proceedings",
+                "of",
+                "the",
+                "acm",
+                "https",
+                "doi",
+                "org",
+            ];
+            let words = text::tokens(&w.text(bare.unwrap_or_default()));
+            let has = |t: &String| own.contains(&t.as_str()) || there.contains(t);
+            bare.is_none() || !words.iter().all(has)
+        });
+        lines.retain(|l| !words::is_permission(l));
     }
     // `\received{3 de junio}` has the date, if not the word.
     let dated = |w: &mut Writer, line: &str| {

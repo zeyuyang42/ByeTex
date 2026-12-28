@@ -1018,9 +1018,18 @@ pub fn missing(paper: &Paper, tex: &str) -> Vec<Lost> {
     if paper.printed.pieces.is_empty() {
         return Vec::new();
     }
+    // The author's own running title is printed over the pages.
+    let told = |l: &&String| {
+        let own = crate::lower::front::words::running(l);
+        own.is_some_and(|t| tex.contains(&format!("{{{t}}}")))
+    };
+    let heads: Vec<&String> = paper.front.asides.iter().filter(told).collect();
     // What only the file's data say is not printed.
     let tex = tex::words(&repeats::without_heads(tex));
     let mut other = Text::default();
+    for head in heads {
+        other.push(head, 0, false);
+    }
     other.push(&tex.text, 0, false);
     other.push(&tex.aside, 0, false);
     // Numbers, statements' names and what is drawn: no words of the author's in
