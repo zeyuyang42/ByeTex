@@ -1111,3 +1111,11 @@ fn an_algorithm_inside_a_figure_is_no_float() {
     has(&out, &["\\begin{algorithmic}", "\\begin{figure}", "Sort"]);
     lacks(&out, &["\\begin{algorithm}"]);
 }
+
+#[test]
+fn physical_review_with_many_floats() {
+    let figure = "#figure(image(\"a.png\", width: 20pt), caption: [Dot.])\nText.\n\n";
+    let out = run_for(&figure.repeat(20), "prl");
+    has(&out, &["floatfix"]);
+    lacks(&run_for(&figure.repeat(3), "prl"), &["floatfix"]);
+}

@@ -303,6 +303,13 @@ impl Writer<'_> {
                     .into(),
             );
         }
+        let floats = ["figure", "table", "algorithm", "listing"].iter();
+        let floats = floats.map(|env| text.matches(&format!("\\begin{{{env}")).count());
+        if journal.class == "revtex4-2" && floats.sum::<usize>() > 12 {
+            // Otherwise it gives up where too many of them wait for a place.
+            self.option("floatfix");
+            self.setup.push("\\maxdeadcycles=1000 % for many floats".into());
+        }
         if journal.class == "revtex4-2" && journal.columns > 1 && has_float(text) {
             self.setup.push(
                 "\\makeatletter\\@booleanfalse\\balancelastpage@sw\\makeatother % with floats the last page would run off the paper"
