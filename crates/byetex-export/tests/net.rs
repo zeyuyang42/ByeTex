@@ -537,3 +537,37 @@ fn a_line_of_the_title_page_may_be_torn_apart() {
         assert_eq!(told, None, "{id}");
     }
 }
+
+#[test]
+fn a_lost_caption_of_well_known_words_is_missed() {
+    let paper = paper(
+        "= Gates\nThe parameters of the gates are given by the model, and the model of the harbour \
+         is adopted from the experiment with the old gates in winter.\n\n\
+         #figure(table(columns: 2, [Gate], [Width], [A], [4 m]), caption: [Adopted parameters of \
+         the harbour gates])\n\nThe gates close at night.",
+    );
+    let tex = "\\begin{document}\n\\section{Gates}\nThe parameters of the gates are given by the \
+        model, and the model of the harbour is adopted from the experiment with the old gates in \
+        winter.\n\n\\begin{table}\\begin{tabular}{ll}Gate & Width\\\\A & 4 m\\end{tabular}\\end{table}\
+        \n\nThe gates close at night.\n\\end{document}\n";
+    let lost = net::missing(&paper, tex);
+    assert!(
+        lost.iter()
+            .any(|l| l.text.contains("Adopted parameters of the harbour gates")),
+        "{lost:?}"
+    );
+}
+
+#[test]
+fn keywords_of_the_file_alone_are_not_printed() {
+    let source = "#align(center)[#text(17pt)[*Tidal gates in shallow harbours*]\n\nAnn Bee]\n\n\
+        *Abstract.* We watched forty gates over two winters and counted the failures by hand.\n\n\
+        *Keywords:* tidal gates, corrosion, seals, inspection, storm surge\n\n";
+    let paper = paper(&format!("{source}{BODY}"));
+    let tex = write::write(&paper, journals::find("lncs").unwrap()).tex;
+    assert!(net::missing(&paper, &tex).is_empty());
+    let head = "\\hypersetup{pdfkeywords={tidal gates, corrosion, seals, inspection, storm surge}}";
+    let body = tex.lines().filter(|l| !l.contains("corrosion"));
+    let tex = format!("{head}\n{}", body.collect::<Vec<_>>().join("\n"));
+    assert!(!net::missing(&paper, &tex).is_empty());
+}

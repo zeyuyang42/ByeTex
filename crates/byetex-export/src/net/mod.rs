@@ -601,7 +601,41 @@ impl Printed {
             if again {
                 continue;
             }
-            if gap || words - known.min(words) >= GAP.0 && alone(&range) {
+            let whole = |range: &Range<usize>| {
+                // `Figure 2:` and the number of the next heading are no words
+                // of the sentence.
+                let label = |i: &usize| {
+                    let word = &text.words[*i].shown;
+                    word.chars().all(|c| !c.is_alphabetic()) || states[*i] == State::Blank
+                };
+                let start = match (range.start..range.end).nth(1) {
+                    Some(second) if label(&second) && !label(&range.start) => second,
+                    _ => range.start,
+                };
+                let from = (start..range.end).find(|i| !label(i)).unwrap_or(range.end);
+                let to = (from..range.end)
+                    .rfind(|i| !label(i))
+                    .map_or(from, |i| i + 1);
+                let stops = |i: usize| text.words[i].shown.ends_with(['.', '?', '!', ':']);
+                let opens =
+                    from == 0 || from > start || self.apart(text, from - 1) || stops(from - 1);
+                let words = &text.words[from..to];
+                let new = (from..to).filter(|i| {
+                    !claimed[*i]
+                        && matches!(states[*i], State::Lost | State::Elsewhere | State::Again)
+                });
+                let shown: Vec<&str> = words.iter().map(|w| w.shown.as_str()).collect();
+                words.len() >= GAP.0
+                    && weight(&shown.join(" ")) >= GAP.1
+                    && new.count() * 2 >= words.len()
+                    && opens
+                    && (stops(to - 1) || self.apart(text, to - 1))
+                    && {
+                        let said = &text.letters[words[0].at.start..words[words.len() - 1].at.end];
+                        !other.windows(said.len().max(1)).any(|w| w == said)
+                    }
+            };
+            if gap || words - known.min(words) >= GAP.0 && alone(&range) || whole(&range) {
                 out.push(range);
             }
         }
@@ -858,7 +892,8 @@ pub fn missing(paper: &Paper, tex: &str) -> Vec<Lost> {
     if paper.printed.pieces.is_empty() {
         return Vec::new();
     }
-    let tex = tex::words(tex);
+    // What only the file's data say is not printed.
+    let tex = tex::words(&repeats::without_heads(tex));
     let mut other = Text::default();
     other.push(&tex.text, 0, false);
     other.push(&tex.aside, 0, false);
@@ -880,9 +915,36 @@ pub fn missing(paper: &Paper, tex: &str) -> Vec<Lost> {
         other.push("Both authors contributed equally.", 0, false);
     }
     let mut lost = paper.printed.lost(&paper.printed.compare(&other), false);
-    // Classes tear the lines of the title page apart; whether each word of them
-    // is there has been looked at while writing it.
-    let known = words_of(&paper.front.page.join(" "));
+    // Classes tear the lines about the authors apart; whether each word of them
+    // is there has been looked at while writing the title page.
+    let front = &paper.front;
+    let labels = front
+        .page
+        .iter()
+        .filter(|l| l.split_whitespace().count() <= 3);
+    let mut known: HashSet<String> = labels.flat_map(|l| words_of(l)).collect();
+    for author in &front.authors {
+        known.extend(words_of(&author.name));
+        known.extend(author.email.iter().flat_map(|m| words_of(m)));
+        known.extend(
+            author
+                .note
+                .iter()
+                .flat_map(|n| words_of(&crate::lower::front::text::plain(n))),
+        );
+    }
+    for a in &front.affiliations {
+        let rest = [
+            &a.department,
+            &a.address,
+            &a.city,
+            &a.region,
+            &a.postcode,
+            &a.country,
+        ];
+        known.extend(words_of(&a.institution));
+        known.extend(rest.into_iter().flatten().flat_map(|p| words_of(p)));
+    }
     let there = words_of(&format!("{} {}", tex.text, tex.aside));
     lost.retain(|l| {
         let words = words_of(&l.text);

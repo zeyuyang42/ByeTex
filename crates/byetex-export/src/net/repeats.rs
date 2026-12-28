@@ -120,7 +120,7 @@ pub fn doubled(paper: &Paper, tex: &str) -> Vec<String> {
 }
 
 /// The LaTeX without what only running heads and the file's data print.
-fn without_heads(tex: &str) -> String {
+pub fn without_heads(tex: &str) -> String {
     const HEADS: &[&str] = &[
         "\\hypersetup",
         "\\markboth",
