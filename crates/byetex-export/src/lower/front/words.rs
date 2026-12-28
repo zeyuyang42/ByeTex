@@ -2578,6 +2578,7 @@ pub fn without_title(name: &str) -> &str {
         "dring",
         "ing",
         "dipl",
+        "dipling",
         "diplphys",
         "diplmath",
         "diplinform",

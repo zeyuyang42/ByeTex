@@ -1595,7 +1595,13 @@ pub fn read_note(person: &mut Person, people_affiliations: &mut Vec<(Affiliation
     let rest = super::page::without_empty(&rest);
     mails.extend(found);
     if person.author.email.is_none() && !mails.is_empty() {
-        person.author.email = Some(mails.remove(0));
+        // `{a.bee, c.dee}@x.org` below each of the two
+        let own = |m: &String| {
+            let local = fold(m.split('@').next().unwrap_or_default());
+            name_score(&person.author.name, &local) > 0
+        };
+        let at = mails.iter().position(own).unwrap_or(0);
+        person.author.email = Some(mails.remove(at));
     } else if !mails.is_empty() {
         person.author.note = Some(note);
         return;

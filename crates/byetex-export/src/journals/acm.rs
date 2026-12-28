@@ -450,6 +450,18 @@ fn affiliation(w: &mut Writer, a: &crate::ir::Affiliation) -> String {
     if let Some((town, _)) = city.and_then(|c| c.split_once(", ")) {
         city = Some(town);
     }
+    // `Speech Group, Fernhill Audio, Leeds`: a house that is no street
+    let house = a
+        .address
+        .as_deref()
+        .filter(|p| !p.contains(|c: char| c.is_ascii_digit()));
+    let whole = house.map(|h| format!("{institution}, {h}"));
+    if let Some(whole) = whole
+        .as_deref()
+        .filter(|_| !words::is_street(a.address.as_deref().unwrap_or_default()))
+    {
+        institution = whole;
+    }
     // `0371 Oslo`, `Cambridge CB2 1TN`, `MA 02139`
     let mut postcode = a.postcode.clone();
     let mut region = a.region.as_deref();

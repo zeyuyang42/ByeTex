@@ -323,7 +323,8 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                     item.cell.is_none() || b.iter().any(|(_, p)| words::is_place(p))
                 }),
                 post: words::is_post(&text),
-                anonymous: super::shown::says_anonymous(&text) && count < 14,
+                // `— Anonymous, 1911` below a motto
+                anonymous: super::shown::says_anonymous(&text) && count < 14 && !epigraph,
                 street: !orcid && words::is_street(&rest),
                 dedication: words::is_dedication(&text),
                 dated: count < 40 && words::history(&text).is_some(),

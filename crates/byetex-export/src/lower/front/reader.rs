@@ -1227,6 +1227,18 @@ fn abstracts(
             && (super::coverage(&words, &printed) * 10 >= words.len() * 8
                 || printed.iter().all(|p| super::contains(&words, p)));
         if !told && !blocks.is_empty() {
+            // The title over a second abstract that has no word of its own
+            let title: Vec<usize> = (0..at)
+                .rev()
+                .skip_while(|&i| items[i].line().is_none())
+                .take_while(|i| above.contains(i))
+                .collect();
+            if word.is_empty() && !front.abstract_.is_empty() && !title.is_empty() {
+                let title: Vec<usize> = title.into_iter().rev().collect();
+                let line = text::trim(text::unstyled(joined(items, &title)), &[]);
+                front.abstract_.push(Block::Par(vec![Inline::Strong(line)]));
+                title.iter().for_each(|&i| items[i].used = true);
+            }
             if !front.abstract_.is_empty() && !word.is_empty() {
                 // The abstract in a second language keeps its word.
                 let head = vec![
@@ -1246,6 +1258,20 @@ fn abstracts(
             title_of_given(front, &items[from..end]);
         }
         items[at..end].iter_mut().for_each(|i| i.used = true);
+        if told {
+            // `Abstract / Lamps in the fog. We show …` came in with the rest.
+            let printed = super::front_texts(front);
+            let new = |i: &Item| {
+                let words = tokens(&i.text());
+                words.len() >= 8 && super::coverage(&words, &printed) * 2 < words.len()
+            };
+            let new: Vec<Item> = items[from..end]
+                .iter()
+                .filter(|i| new(i))
+                .cloned()
+                .collect();
+            front.abstract_.extend(gather(&new, 0, Vec::new()));
+        }
         if let Some(picture) = picture {
             items[end - 1].what = What::Block(picture);
             items[end - 1].used = false;
@@ -1348,7 +1374,29 @@ fn picture_of(blocks: &mut Vec<Block>) -> Option<Block> {
 /// Titles in further languages, each over its own abstract. They are no part
 /// of the abstract before.
 fn titles_above(items: &[Item], tags: &mut [Tag], start: usize) -> Vec<usize> {
-    let heads: Vec<usize> = (0..start).filter(|&i| opens(&items[i])).collect();
+    let mut heads: Vec<usize> = (0..start).filter(|&i| opens(&items[i])).collect();
+    // Only its language and its title set a second one apart.
+    if let Some(&first) = heads.first() {
+        let text = |i: usize| {
+            let rest = items[i].line().and_then(lead).map(|(_, rest)| plain(&rest));
+            rest.unwrap_or_else(|| items[i].text())
+        };
+        let long = |i: &usize| tokens(&text(*i)).len() >= 15;
+        let main = (first..start)
+            .find(long)
+            .and_then(|i| words::language(&text(i)));
+        let other = |i: &usize| {
+            let own = words::language(&text(*i));
+            tags[*i] == Tag::Abstract
+                && !opens(&items[*i])
+                && own.is_some()
+                && main.is_some()
+                && own != main
+        };
+        let bare = (first + 1..start).find(|i| long(i) && other(i));
+        heads.extend(bare.filter(|i| !opens(&items[i - 1])));
+        heads.sort_unstable();
+    }
     let mut out = Vec::new();
     for &at in heads.iter().skip(1) {
         if let Some(range) = page::title_above(items, at, tags) {

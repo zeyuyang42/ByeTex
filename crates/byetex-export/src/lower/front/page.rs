@@ -1167,9 +1167,6 @@ pub fn keyword_text(mut line: Inlines, items: &[Item]) -> Inlines {
 /// language.
 pub fn title_above(items: &[Item], at: usize, tags: &[Tag]) -> Option<Range<usize>> {
     let below = items.get(at)?.line()?;
-    if lead(below)?.0 != Lead::Abstract {
-        return None;
-    }
     let is_title = |item: &Item| {
         item.line().is_some_and(|line| {
             let count = tokens(&item.text()).len();
@@ -1187,7 +1184,26 @@ pub fn title_above(items: &[Item], at: usize, tags: &[Tag]) -> Option<Range<usiz
                 let text = i.text();
                 !is_title(i) || words::is_place(&text) || text.contains(',')
             }
-            Some(Tag::Names | Tag::Contact | Tag::Codes) => true,
+            // `Bread Without Salt` looks like a name, but below the abstract
+            // of those named above it is none.
+            Some(Tag::Names) => {
+                let words = tokens(&i.text());
+                let mut people = items[..n]
+                    .iter()
+                    .zip(tags)
+                    .filter(|(_, t)| **t == Tag::Names);
+                let new = |(i, _): (&Item, &Tag)| {
+                    let known = tokens(&i.text());
+                    !words.iter().any(|w| known.contains(w))
+                };
+                let between = matches!(
+                    n.checked_sub(1).and_then(|n| tags.get(n)),
+                    Some(Tag::Abstract | Tag::Keywords)
+                );
+                let named = tags.iter().take(n).any(|t| *t == Tag::Names);
+                !(is_title(i) && between && named && people.all(new))
+            }
+            Some(Tag::Contact | Tag::Codes) => true,
             Some(Tag::Label) => !is_title(i),
             _ => false,
         };

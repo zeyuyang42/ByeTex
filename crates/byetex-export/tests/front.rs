@@ -3637,3 +3637,68 @@ fn a_heading_title_with_a_note_behind_it() {
     assert_eq!(words(&p.front.title), "Fog Lamps in the Rain");
     assert_eq!(p.front.authors[0].email.as_deref(), Some("bee@x.org"));
 }
+
+#[test]
+fn a_second_abstract_beside_one_that_the_template_took() {
+    let template = "#let paper(title: none, authors: (), abstract: none, second: none, body) = {\n  align(center)[#text(17pt)[*#title*]\n\n#authors.join(\", \")]\n  [*Résumé.* #abstract]\n  parbreak()\n  second\n  body\n}";
+    for second in [
+        "*Abstract / Lamps in the fog.* ",
+        "#align(center)[*Lamps in the fog*]\n\n",
+        "*Lamps in the fog*\n\n*Abstract.* ",
+        "*Lamps in the fog*\n\n",
+    ] {
+        let p = with_template(template, &format!("#set text(lang: \"fr\")\n#import \"template.typ\": paper\n#show: paper.with(title: [Lampes et brouillard], authors: (\"Ann Bee\",), abstract: [Les lampes tombent en panne sous la pluie, et personne ne les a comptées dans les rues de la ville.], second: [{second}{LONG}])\n{TEXT}"));
+        for name in ["ieee", "lncs"] {
+            let tex = tex_of(&p, name);
+            assert_eq!(count(&tex, "nobody has counted"), 1, "{second}: {tex}");
+            assert_eq!(count(&tex, "Lamps in the fog"), 1, "{second}: {tex}");
+            assert_eq!(count(&tex, "personne ne les a"), 1, "{second}: {tex}");
+            let head = tex.split("\\end{abstract}").next().unwrap();
+            assert!(head.contains("nobody has counted"), "{second}: {tex}");
+        }
+    }
+}
+
+#[test]
+fn a_title_over_a_second_abstract_without_a_word() {
+    let p = one(&format!("#set text(lang: \"es\")\n#align(center)[#text(17pt)[*Lámparas y niebla*]\n\nAnn Bee \\ North College, Oslo, Norway]\n\n*Resumen.* Las lámparas fallan bajo la lluvia y nadie las ha contado en las calles de la ciudad.\n\nSupported by the Harbour Fund (award HF-77).\n\n#align(center)[*Lamps in the Fog*]\n\n_{LONG}_\n\n{TEXT}"));
+    let tex = tex_of(&p, "ieee");
+    assert_eq!(count(&tex, "Lamps in the Fog"), 1, "{tex}");
+    let at = |t: &str| tex.find(t).unwrap_or(0);
+    assert!(at("Lamps in the Fog") < at("nobody has counted"), "{tex}");
+    assert!(at("nadie las ha contado") < at("Lamps in the Fog"), "{tex}");
+}
+
+#[test]
+fn a_motto_by_nobody_known() {
+    for by in ["Anonymous, 1911", "A keeper"] {
+        let p = one(&format!("#align(center)[#text(17pt)[*Fog Lamps*]\n\nAnn Bee \\ North College, Oslo, Norway]\n\n#align(right)[_The lamp is there when the ship sees it._ \\ --- {by}]\n\n*Abstract.* {LONG}\n\n{TEXT}"));
+        assert!(!p.front.anonymous);
+        assert_eq!(names(&p.front), ["Ann Bee"]);
+        let tex = tex_of(&p, "ieee");
+        assert_eq!(count(&tex, "when the ship sees it"), 1, "{by}: {tex}");
+        assert_eq!(count(&tex, by), 1, "{by}: {tex}");
+    }
+}
+
+#[test]
+fn a_group_in_a_house_without_a_telling_name() {
+    let p = one(&format!("#align(center)[#text(17pt)[*Fog Lamps*]\n\nAnn Bee#super[1], Cid Dee#super[2]\n\n#super[1] Speech Group, Fernhill Audio, Leeds, UK \\\n#super[2] North College, Oslo, Norway]\n\n{TEXT}"));
+    let tex = tex_of(&p, "acm-sigconf");
+    assert_eq!(count(&tex, "Fernhill Audio"), 1, "{tex}");
+}
+
+#[test]
+fn a_second_title_that_looks_like_a_name() {
+    let p = one(&format!("#set text(lang: \"pt\")\n#align(center)[#text(17pt)[*Pão sem sal*]\n\nDipl.-Ing. Ann Bee#footnote[North College, Oslo, Norway (e-mail: {{a.bee, c.dee}}\\@x.org).], Cid Dee#footnote[North College, Oslo, Norway (e-mail: {{a.bee, c.dee}}\\@x.org).]]\n\n*Resumo.* O pão precisa de sal para crescer devagar, mas um vale dispensa-o há muitos anos.\n\n_Palavras-chave:_ pão, sal\n\n*Bread Baked Without Salt*\n\n*Abstract.* {LONG}\n\n_Keywords:_ bread, salt\n\n{TEXT}"));
+    assert_eq!(names(&p.front), ["Dipl.-Ing. Ann Bee", "Cid Dee"]);
+    let tex = tex_of(&p, "ieee");
+    let at = |t: &str| tex.find(t).unwrap_or(0);
+    assert_eq!(count(&tex, "Bread Baked Without Salt"), 1, "{tex}");
+    assert!(
+        at("precisa de sal") < at("Bread Baked") && at("Bread Baked") < at("nobody has counted"),
+        "{tex}"
+    );
+    assert!(!tex.contains("D.-I."), "{tex}");
+    assert_eq!(p.front.authors[1].email.as_deref(), Some("c.dee@x.org"));
+}
