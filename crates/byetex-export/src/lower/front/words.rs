@@ -138,6 +138,7 @@ const ROLES: &[(Role, &[&str])] = &[
             "summary",
             "zusammenfassung",
             "kurzfassung",
+            "kurzzusammenfassung",
             "abriss",
             "résumé",
             "resume",
@@ -1016,6 +1017,13 @@ fn one_lead(text: &str) -> Option<Lead> {
 /// `Abstract. We show`, `Keywords: a, b`, `Index Terms—x`.
 /// Returns the lead and the byte length of the word with its mark.
 pub fn lead_prefix(line: &str) -> Option<(Lead, usize)> {
+    // Alone on a line it would be a section.
+    if let Some(rest) = line.strip_prefix("Übersicht") {
+        let mark = rest.len() - rest.trim_start_matches([':', '.', ' ']).len();
+        if mark > 1 {
+            return Some((Lead::Abstract, line.len() - rest.len() + mark));
+        }
+    }
     let mark = |c: char| matches!(c, '.' | ':' | '：' | '—' | '–');
     let end = line
         .char_indices()
@@ -1032,6 +1040,82 @@ pub fn lead_prefix(line: &str) -> Option<(Lead, usize)> {
         }
     }
     Some((lead, len))
+}
+
+/// Labels that every class sets in its own words, without accents.
+pub const LABELS: &[&str] = &[
+    "keywords",
+    "phrases",
+    "from",
+    "to",
+    "the",
+    "at",
+    "in",
+    "is",
+    "are",
+    "with",
+    "for",
+    "of",
+    "der",
+    "die",
+    "im",
+    "am",
+    "de",
+    "du",
+    "la",
+    "le",
+    "abstract",
+    "keywords",
+    "keyword",
+    "and",
+    "und",
+    "et",
+    "y",
+    "e",
+    "by",
+    "von",
+    "par",
+    "por",
+    "di",
+    "da",
+    "av",
+    "af",
+    "door",
+    "email",
+    "emails",
+    "mail",
+    "mails",
+    "courriel",
+    "correo",
+    "electronico",
+    "eposta",
+    "epost",
+    "orcid",
+    "id",
+    "ids",
+    "address",
+    "date",
+    "dated",
+    "datum",
+    "fecha",
+    "data",
+    "https",
+    "http",
+    "org",
+    "www",
+    "doi",
+    "corresponding",
+    "author",
+    "correspondence",
+];
+
+/// A line without the mark in front of it: `1 North College`.
+pub fn unmarked(line: &str) -> String {
+    let (mark, rest) = super::page::leading_mark(line);
+    match mark {
+        Some(_) if !rest.is_empty() => rest,
+        _ => line.to_string(),
+    }
 }
 
 /// Words that a template prints around the data.
@@ -1178,6 +1262,7 @@ pub const STAGES: &[(&str, Stage)] = &[
     ("acceptation", Stage::Accepted),
     ("aceitação", Stage::Accepted),
     ("aprobado", Stage::Accepted),
+    ("aprovado", Stage::Accepted),
     ("aprobación", Stage::Accepted),
     ("publicación", Stage::Published),
     ("recebido", Stage::Received),
@@ -1340,12 +1425,26 @@ pub fn history(line: &str) -> Option<(String, Vec<HistoryDate>)> {
     }
     let marks = |c: char| c.is_whitespace() || ":;,.()[]/·|–—-".contains(c);
     for step in &mut found {
+        // `Received by the editors 3 May 2025 and, in revised form, 4 June`
+        for by in [
+            "by the editors ",
+            "by the editor ",
+            "by editors ",
+            "by the editorial office ",
+        ] {
+            if let Some(rest) = step.date.strip_prefix(by) {
+                step.word = format!("{} {}", step.word, by.trim_end());
+                step.date = rest.to_string();
+                break;
+            }
+        }
         let date = step.date.trim_matches(marks);
         let date = date
             .strip_suffix(" г")
             .or(date.strip_suffix(" de"))
             // `Submitted 16 October, in revised form 12 January`
             .or(date.strip_suffix(", in"))
+            .or(date.strip_suffix(" in"))
             .unwrap_or(date);
         step.date = date.trim_matches(marks).to_string();
     }
@@ -1365,6 +1464,35 @@ const ABOUT: &[&str] = &[
     "reviewer",
     "reviewers",
     "reviewed by",
+    "checked by",
+    "approved",
+    "checked",
+    "status",
+    "classification",
+    "jury",
+    "committee",
+    "examiner",
+    "prüfer",
+    "prüferin",
+    "erstprüfer",
+    "erstprüferin",
+    "zweitprüfer",
+    "zweitprüferin",
+    "abgabedatum",
+    "approved by",
+    "verified by",
+    "authorised by",
+    "authorized by",
+    "released by",
+    "geprüft von",
+    "freigegeben von",
+    "document",
+    "document no",
+    "document number",
+    "doc no",
+    "report no",
+    "report number",
+    "change record",
     "communicated by",
     "series",
     "citation",
@@ -1444,6 +1572,26 @@ const ABOUT: &[&str] = &[
     "zweitgutachterin",
     "betreuer",
     "betreuerin",
+    "betreuung",
+    "betreut von",
+    "begeleider",
+    "begeleiders",
+    "vejleder",
+    "veileder",
+    "handledare",
+    "ohjaaja",
+    "promotor",
+    "vedoucí práce",
+    "témavezető",
+    "danışman",
+    "director de tesis",
+    "orientador",
+    "orientadora",
+    "encadrant",
+    "encadrants",
+    "научный руководитель",
+    "指導教員",
+    "指导教师",
     "supervisor",
     "supervisors",
     "supervised by",
@@ -1465,6 +1613,77 @@ const ABOUT: &[&str] = &[
 
 fn words_start(text: &str, list: &[&str]) -> bool {
     list.iter().any(|w| text.starts_with(w))
+}
+
+/// `PSY 301 Research Methods`, `Lab Section 004, TA: Mr. Hill`
+fn is_course(line: &str) -> bool {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let digits = |w: &str| w.len() == 3 && w.bytes().all(|b| b.is_ascii_digit());
+    let code = match words.as_slice() {
+        [subject, number, _, ..] => {
+            let capitals = subject.chars().all(|c| c.is_ascii_uppercase());
+            (2..=5).contains(&subject.len())
+                && capitals
+                && digits(number.trim_end_matches([':', ',']))
+        }
+        _ => false,
+    };
+    // `Group B7, Tutor: Hal Ives`
+    let taught = line.match_indices(':').any(|(at, _)| {
+        let role = tokens(&line[..at]);
+        role.last().is_some_and(|r| {
+            matches!(
+                r.as_str(),
+                "ta" | "assistant" | "instructor" | "lecturer" | "tutor" | "tutorin" | "professor"
+            )
+        })
+    });
+    words.len() <= 14 && (code || taught) && !line.contains('@')
+}
+
+/// `PROSPERO registration CRD42023000417`
+fn is_registration(line: &str) -> bool {
+    const LISTS: &[&str] = &[
+        "NCT", "ISRCTN", "CRD", "DRKS", "ChiCTR", "ACTRN", "CTRI", "NTR", "jRCT", "RBR-",
+    ];
+    let number = |w: &str| {
+        let rest = LISTS.iter().find_map(|l| w.strip_prefix(l));
+        rest.is_some_and(|r| r.chars().filter(char::is_ascii_digit).count() >= 5)
+    };
+    let word = |w: &str| w.trim_matches(|c: char| !c.is_alphanumeric()).to_string();
+    line.split_whitespace().count() <= 14
+        && line.split_whitespace().any(|w| number(&word(w)))
+        && !is_place(line)
+}
+
+/// `CHAPTER THREE`, `Kapitel 4`
+fn is_chapter(line: &str) -> bool {
+    const CHAPTERS: &[&str] = &[
+        "chapter",
+        "kapitel",
+        "chapitre",
+        "capítulo",
+        "capitolo",
+        "hoofdstuk",
+        "rozdział",
+        "глава",
+        "kapitola",
+        "bölüm",
+        "part",
+        "teil",
+    ];
+    const NUMBERS: &[&str] = &[
+        "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eins",
+        "zwei", "drei", "vier", "fünf", "sechs", "un", "deux", "trois", "quatre", "cinq", "uno",
+        "dos", "tres", "cuatro", "cinco",
+    ];
+    let words = tokens(line);
+    let [word, number] = words.as_slice() else {
+        return false;
+    };
+    let roman = number.len() <= 5 && number.chars().all(|c| "ivxl".contains(c));
+    let digits = number.len() <= 2 && number.bytes().all(|b| b.is_ascii_digit());
+    CHAPTERS.contains(&word.as_str()) && (roman || digits || NUMBERS.contains(&number.as_str()))
 }
 
 /// `Annals of Toast, 14(2), 2025, 33-48`
@@ -1577,6 +1796,99 @@ pub fn is_stage(word: &str) -> bool {
 
 /// Whether a line only says what kind of text this is.
 pub fn is_kind_of_text(line: &str) -> bool {
+    let history = matches!(
+        tokens(line).join(" ").as_str(),
+        "change record"
+            | "change history"
+            | "revision history"
+            | "version history"
+            | "änderungsverzeichnis"
+    );
+    // `M. Jean Lefort, rapporteur`, `Mitglied der Jury: …`
+    const JURY: &[&str] = &[
+        "rapporteur",
+        "rapporteure",
+        "rapporteuse",
+        "président",
+        "présidente",
+        "président du jury",
+        "présidente du jury",
+        "examinateur",
+        "examinatrice",
+        "directeur de thèse",
+        "directrice de thèse",
+        "co directeur",
+        "co directrice",
+        "membre du jury",
+        "invité",
+        "invitée",
+        "examiner",
+        "external examiner",
+        "internal examiner",
+        "opponent",
+        "committee chair",
+        "committee member",
+        "thesis advisor",
+        "supervisor",
+        "co supervisor",
+        "advisor",
+        "betreuer",
+        "betreuerin",
+        "gutachter",
+        "gutachterin",
+        "vocal",
+        "presidente del tribunal",
+        "secretario",
+        "orientador",
+        "orientadora",
+        "relatore",
+        "correlatore",
+        "controrelatore",
+    ];
+    let words = tokens(line);
+    let last = line.rsplit([',', '(', '–', '—']).next().unwrap_or_default();
+    let jury = words.len() <= 14
+        && last.len() < line.len()
+        && JURY.contains(&tokens(last).join(" ").as_str());
+    // `Technical Report TR-2026-014`
+    let report = words.len() <= 8
+        && words.windows(2).any(|w| {
+            w[1] == "report"
+                && [
+                    "technical",
+                    "research",
+                    "internal",
+                    "annual",
+                    "lab",
+                    "progress",
+                    "final",
+                ]
+                .contains(&w[0].as_str())
+        });
+    let degree = [
+        "zur erlangung ",
+        "geboren am ",
+        "born on ",
+        "en vue de l’obtention ",
+        "né le ",
+        "née le ",
+        "in partial fulfil",
+        "submitted in partial fulfil",
+        "para optar al ",
+        "per il conseguimento ",
+    ];
+    let lower = line.trim().to_lowercase().replace('\'', "’");
+    let degree = words.len() <= 30 && degree.iter().any(|d| lower.starts_with(d));
+    if history
+        || jury
+        || report
+        || degree
+        || is_course(line)
+        || is_registration(line)
+        || is_chapter(line)
+    {
+        return true;
+    }
     const KINDS: &[&str] = &[
         "thesis",
         "dissertation",
@@ -1941,6 +2253,16 @@ const HEADS: &[(Head, &[&str])] = &[
             "submitted by",
             "presented by",
             "présenté par",
+            "présentée par",
+            "soutenue par",
+            "présentée et soutenue par",
+            "rédigé par",
+            "réalisé par",
+            "presentada por",
+            "elaborado por",
+            "apresentada por",
+            "erstellt von",
+            "verfasst von",
             "presentado por",
             "presentata da",
             "apresentado por",
@@ -2390,6 +2712,11 @@ pub fn is_dedication(text: &str) -> bool {
         "in memory of",
         "in memoriam",
         "dedicated to",
+        "this paper is dedicated",
+        "this article is dedicated",
+        "this work is dedicated",
+        "we dedicate this",
+        "the authors dedicate",
         "to my ",
         "to our ",
         "für meine",
@@ -2550,6 +2877,15 @@ pub fn is_name(text: &str) -> bool {
     }
     // `Dear Editor,` opens a letter.
     if words.len() > 1 && matches!(words[0], "Dear" | "Sehr" | "Liebe" | "Chère" | "Cher") {
+        return false;
+    }
+    // `Zur Rezeption von Kants Kritik`
+    const OPENERS: &[&str] = &[
+        "zur", "zum", "zu", "über", "vom", "beim", "eine", "ein", "wie", "warum", "the", "on",
+        "how", "why", "what", "when", "towards", "toward", "from", "sur", "sobre", "sulla", "sul",
+        "une", "una", "comment", "cómo", "hacia", "verso", "vers",
+    ];
+    if words.len() > 2 && OPENERS.contains(&words[0].to_lowercase().as_str()) && !is_group(text) {
         return false;
     }
     if text.chars().any(|c| {
@@ -2895,6 +3231,20 @@ pub fn is_status(text: &str) -> bool {
     ]
     .iter()
     .any(|w| lower.starts_with(w))
+}
+
+/// `Members of the X Study Group are listed in the Supplement`
+pub fn is_list_of_members(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let list = [" listed ", "list of ", " appear ", " appears ", " given "];
+    let who = [
+        "members",
+        "investigators",
+        "collaborators",
+        "authors",
+        "membership",
+    ];
+    list.iter().any(|w| lower.contains(w)) && who.iter().any(|w| lower.contains(w))
 }
 
 /// Whether a line of authors names a group instead of a person: `the X
@@ -3252,7 +3602,7 @@ pub fn is_unit_only(text: &str) -> bool {
     is_unit(text) && !text.contains(", ")
 }
 
-const COUNTRIES: &str = "|afghanistan|albania|algeria|andorra|angola|argentina|armenia|australia|austria|azerbaijan|bahrain|bangladesh|belarus|belgium|benin|bhutan|bolivia|bosnia and herzegovina|botswana|brazil|brunei|bulgaria|burkina faso|burundi|cambodia|cameroon|canada|chad|chile|china|p.r. china|pr china|colombia|congo|costa rica|croatia|cuba|cyprus|czechia|czech republic|the czech republic|denmark|dominican republic|ecuador|egypt|el salvador|england|estonia|ethiopia|fiji|finland|france|gabon|gambia|georgia|germany|ghana|greece|guatemala|guinea|haiti|honduras|hong kong|hungary|iceland|india|indonesia|iran|iraq|ireland|israel|italy|ivory coast|jamaica|japan|jordan|kazakhstan|kenya|korea|south korea|north korea|republic of korea|kosovo|kuwait|kyrgyzstan|laos|latvia|lebanon|lesotho|liberia|libya|liechtenstein|lithuania|luxembourg|macau|macedonia|north macedonia|madagascar|malawi|malaysia|mali|malta|mauritania|mauritius|mexico|moldova|monaco|mongolia|montenegro|morocco|mozambique|myanmar|namibia|nepal|netherlands|the netherlands|new zealand|nicaragua|niger|nigeria|norway|oman|pakistan|palestine|panama|paraguay|peru|philippines|the philippines|poland|portugal|qatar|romania|russia|russian federation|rwanda|saudi arabia|scotland|senegal|serbia|singapore|slovakia|slovenia|somalia|south africa|spain|sri lanka|sudan|sweden|switzerland|syria|taiwan|tajikistan|tanzania|thailand|togo|tunisia|turkey|türkiye|turkmenistan|uganda|ukraine|united arab emirates|uae|united kingdom|uk|u.k.|united states|united states of america|usa|u.s.a.|u.s.|us|uruguay|uzbekistan|venezuela|vietnam|viet nam|wales|yemen|zambia|zimbabwe|deutschland|österreich|schweiz|frankreich|italien|spanien|niederlande|belgien|polen|dänemark|schweden|norwegen|finnland|tschechien|ungarn|griechenland|suisse|allemagne|belgique|espagne|italie|royaume-uni|états-unis|pays-bas|autriche|pologne|maroc|algérie|tunisie|sénégal|méxico|españa|alemania|francia|italia|brasil|perú|estados unidos|reino unido|panamá|suiza|bélgica|";
+const COUNTRIES: &str = "|afghanistan|albania|algeria|andorra|angola|argentina|armenia|australia|austria|azerbaijan|bahrain|bangladesh|belarus|belgium|benin|bhutan|bolivia|bosnia and herzegovina|botswana|brazil|brunei|bulgaria|burkina faso|burundi|cambodia|cameroon|canada|chad|chile|china|p.r. china|pr china|colombia|congo|costa rica|croatia|cuba|cyprus|czechia|czech republic|the czech republic|denmark|dominican republic|ecuador|egypt|el salvador|england|estonia|ethiopia|fiji|finland|france|gabon|gambia|georgia|germany|ghana|greece|guatemala|guinea|haiti|honduras|hong kong|hungary|iceland|india|indonesia|iran|iraq|ireland|israel|italy|ivory coast|jamaica|japan|jordan|kazakhstan|kenya|korea|south korea|north korea|republic of korea|kosovo|kuwait|kyrgyzstan|laos|latvia|lebanon|lesotho|liberia|libya|liechtenstein|lithuania|luxembourg|macau|macedonia|north macedonia|madagascar|malawi|malaysia|mali|malta|mauritania|mauritius|mexico|moldova|monaco|mongolia|montenegro|morocco|mozambique|myanmar|namibia|nepal|netherlands|the netherlands|new zealand|nicaragua|niger|nigeria|norway|oman|pakistan|palestine|panama|paraguay|peru|philippines|the philippines|poland|portugal|qatar|romania|russia|russian federation|rwanda|saudi arabia|scotland|senegal|serbia|singapore|slovakia|slovenia|somalia|south africa|spain|sri lanka|sudan|sweden|switzerland|syria|taiwan|tajikistan|tanzania|thailand|togo|tunisia|turkey|türkiye|turkmenistan|uganda|ukraine|united arab emirates|uae|united kingdom|uk|u.k.|united states|united states of america|usa|u.s.a.|u.s.|us|uruguay|uzbekistan|venezuela|vietnam|viet nam|wales|yemen|zambia|zimbabwe|deutschland|österreich|schweiz|frankreich|italien|spanien|niederlande|belgien|polen|dänemark|schweden|norwegen|finnland|tschechien|ungarn|griechenland|suisse|allemagne|belgique|espagne|italie|royaume-uni|états-unis|pays-bas|autriche|pologne|maroc|algérie|tunisie|sénégal|méxico|españa|alemania|francia|italia|brasil|perú|estados unidos|reino unido|panamá|suiza|bélgica|norge|noreg|sverige|danmark|suomi|eesti|latvija|lietuva|rumänien|türkei|russland|großbritannien|vereinigtes königreich|kanada|brasilien|indien|danemark|suède|norvège|finlande|hongrie|roumanie|grèce|turquie|russie|brésil|japon|chine|inde|côte d’ivoire|côte d'ivoire|cameroun|irlande|suecia|noruega|dinamarca|finlandia|países bajos|canadá|japón|polonia|grecia|turquía|república dominicana|alemanha|frança|espanha|itália|suíça|moçambique|cabo verde|suécia|germania|svizzera|spagna|regno unito|stati uniti|paesi bassi|norvegia|svezia|polska|niemcy|francja|włochy|hiszpania|szwecja|norwegia|wielka brytania|česko|česká republika|slovensko|magyarország|românia|slovenija|hrvatska|srbija|crna gora|bosna i hercegovina|shqipëria|nederland|belgië|éire|ísland|россия|российская федерация|украина|україна|беларусь|республика беларусь|білорусь|казахстан|қазақстан|кыргызстан|узбекистан|таджикистан|туркменистан|армения|грузия|азербайджан|молдова|эстония|латвия|литва|польша|германия|франция|италия|испания|финляндия|швеция|норвегия|китай|япония|сша|великобритания|чехия|болгария|българия|србија|македонија|северна македонија|монголия|монгол улс|турция|израиль|індія|індонезія|польща|німеччина|ελλάδα|ελλάς|κύπρος|日本|中国|中國|中華民國|台灣|臺灣|台湾|대한민국|한국|ישראל|مصر|ایران|السعودية|المغرب|الجزائر|تونس|الأردن|لبنان|العراق|भारत|ไทย|ประเทศไทย|việt nam|";
 
 pub fn is_country(text: &str) -> bool {
     let text = squeeze(text).to_lowercase();
@@ -3263,7 +3613,9 @@ pub fn is_country(text: &str) -> bool {
 /// so that printing them one after the other gives back the line.
 pub fn affiliation(text: &str) -> Affiliation {
     let text = squeeze(text);
-    let text = text.trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '·' | '|'));
+    let text = text.trim_matches(|c: char| {
+        c.is_whitespace() || matches!(c, ',' | ';' | '·' | '|' | '—' | '–')
+    });
     let whole = Affiliation {
         institution: text.to_string(),
         ..Default::default()
@@ -3341,25 +3693,27 @@ pub fn post_at(text: &str) -> Option<(&str, &str)> {
         .or_else(comma)
 }
 
+/// What somebody does at a place.
+pub const WORKS: &[&str] = &[
+    "is",
+    "was",
+    "are",
+    "teaches",
+    "works",
+    "studies",
+    "leads",
+    "directs",
+    "holds",
+    "runs",
+    "researches",
+    "writes",
+];
+
 /// `is a botanist at the Wetland Trust and gardens badly`: the place in a
 /// sentence about somebody.
 pub fn works_at(text: &str) -> Option<String> {
     let verb = text.split_whitespace().next()?;
-    const VERBS: &[&str] = &[
-        "is",
-        "was",
-        "are",
-        "teaches",
-        "works",
-        "studies",
-        "leads",
-        "directs",
-        "holds",
-        "runs",
-        "researches",
-        "writes",
-    ];
-    if !VERBS.contains(&verb) {
+    if !WORKS.contains(&verb) {
         return None;
     }
     let (_, place) = [" at the ", " at ", " in the ", " of the "]

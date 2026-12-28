@@ -63,12 +63,16 @@ pub struct Look {
     pub inside: bool,
     pub street: bool,
     pub dedication: bool,
+    /// `Received by the editors 3 May 2025`.
+    pub dated: bool,
     /// Words of somebody else, or where they come from.
     pub epigraph: bool,
     /// The heading of the first section, typed by hand.
     pub section: bool,
     /// Where the paper stands in its journal.
     pub reference: bool,
+    /// Next to another paragraph of prose.
+    pub beside: bool,
     /// Where somebody is now, or what else is true of him.
     pub status: bool,
     pub orcid: bool,
@@ -303,6 +307,8 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 signed: false,
                 ordinary: ordinary(item),
                 reference: words::is_reference(&text),
+                beside: (at > 0 && ordinary(&items[at - 1]))
+                    || items.get(at + 1).is_some_and(&ordinary),
                 status: words::is_status(&super::page::leading_mark(&text).1),
                 orcid,
                 // `La Quebrada, Perú` below a name is no person.
@@ -313,9 +319,13 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 anonymous: super::shown::says_anonymous(&text) && count < 14,
                 street: !orcid && words::is_street(&rest),
                 dedication: words::is_dedication(&text),
+                dated: count < 40 && words::history(&text).is_some(),
                 epigraph,
                 // `Methods. We asked …` under `Abstract` is one of its parts.
-                plain: match ordinary(item) && !(opens_part(line) && under_word(&items[..at])) {
+                plain: match ordinary(item)
+                    && !(opens_part(line) && under_word(&items[..at]))
+                    && !under_word(&items[at.saturating_sub(1)..at])
+                {
                     true => plain_count,
                     false => 0,
                 },
@@ -997,7 +1007,7 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
             return if tag == Label { 0.0 } else { -6.0 };
         }
     }
-    if look.anonymous {
+    if look.anonymous && !look.old {
         return if tag == Names { 9.0 } else { -4.0 };
     }
     if look.section {
@@ -1017,7 +1027,7 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
     }
     let text = match tag {
         Body => 0.0,
-        Abstract if known.closed && look.plain == 2 => 0.0,
+        Abstract if known.closed && look.plain == 2 && (set_off(item) || !look.beside) => 0.0,
         _ if look.plain > 3 => 12.0,
         _ => flag(own, 7.0),
     };
@@ -1049,6 +1059,8 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 - flag(look.date && words < 8.0, 3.0)
                 - flag(look.old && size < 1.0, 3.0)
                 - flag(look.old && words < 4.0, 5.0)
+                // `Working Paper No. 77`, even in the largest type.
+                - flag(look.old && words < 8.0 && look.text.contains(|c: char| c.is_ascii_digit()), 9.0)
                 - flag(look.reference, 5.0)
                 - flag(look.licence, 5.0)
                 - flag(look.prose, 3.0)
@@ -1078,6 +1090,11 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 + flag(look.twin, 4.0)
                 // The template told who they are.
                 - flag(!look.known_names && !known.told.is_empty(), 5.0)
+                // `The X Team, North College` above the title of a report.
+                - flag(
+                    !look.known_names && known.authors.len() > 1 && look.place && size < 1.0,
+                    8.0,
+                )
                 + flag(look.byline && (words < 45.0 || !look.prose), 8.0)
                 - flag(look.talk, 9.0)
                 + flag(look.mail && !look.only_mail && look.names > 0.9, 4.0)
@@ -1191,12 +1208,14 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 - flag(look.licence, 4.0)
                 - flag(look.date && words < 12.0, 4.0)
                 - flag(look.thanks && words < 60.0, 1.0)
+                - flag(look.dated, 9.0)
                 - flag(heading, 6.0)
         }
         Keywords | Codes => {
             flag(tag == Codes && look.codes, 9.0)
                 - flag(tag == Codes && !look.codes, 6.0)
                 - flag(look.prose, 3.0)
+                - flag(look.thanks && words >= 5.0, 6.0)
                 - flag(size > 0.6, 4.0)
                 - flag(contact, 3.0)
                 - flag(look.known_names, 5.0)
@@ -1288,6 +1307,33 @@ fn second_language(title: &Item, below: &Item) -> bool {
     long && other
 }
 
+/// A line of several words, smaller than the title above it and larger than
+/// the text, or slanted: `Corn Measures and Local Authority, 1741–1768`.
+fn between(title: &Look, below: &Item, look: &Look) -> bool {
+    let smaller = look.ratio < title.ratio * 0.97;
+    let larger = look.ratio > 1.1 || look.ratio > 1.02 && line_italic(below);
+    let small = |w: &&str| w.starts_with(char::is_lowercase) && w.chars().count() > 1;
+    // `Department of Snails, North College`
+    let start = |n: usize| {
+        let first: Vec<&str> = look.text.split_whitespace().take(n).collect();
+        first.join(" ")
+    };
+    // `Department of Snails`: one such word is no sign.
+    let words = look.text.split_whitespace().filter(small).count();
+    let words = words + usize::from(look.text.contains(" and ")) * 2;
+    smaller
+        && larger
+        && look.count >= 4
+        && words >= 2
+        && !(2..4).any(|n| words::is_place(&start(n)))
+        && look.mark.is_none()
+        && !look.country
+        && !look.known_names
+        && !look.mail
+        && !look.signed
+        && look.names < 0.5
+}
+
 fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 {
     let ((a, la, before), (b, lb, after)) = (from, to);
     let near = a.par == b.par;
@@ -1341,8 +1387,12 @@ fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 
         (Title | Subtitle, Subtitle) => {
             if before == Subtitle && !same_look {
                 -6.0
+            } else if before == Subtitle && near && la.names < 0.5 && !la.place && !lb.place {
+                2.0
             } else if before == Title && lb.place && second_language(a, b) {
                 6.0
+            } else if before == Title && between(la, b, lb) {
+                3.5
             } else {
                 0.0
             }

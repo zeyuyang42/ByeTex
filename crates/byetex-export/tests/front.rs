@@ -1081,8 +1081,12 @@ fn grades_and_counts_are_told() {
         "North University, Oslo, Norway",
     );
     assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
-    let told = p.front.asides.join("\n");
-    assert!(told.contains("Senior Member, IEEE"), "{told}");
+    let grade = p.front.authors[0].membership.as_deref();
+    assert_eq!(grade, Some("Senior Member, IEEE"));
+    let told = "% From the original title page: Ann Bee, Senior Member, IEEE";
+    for journal in ["lncs", "elsevier", "acm-sigconf", "prl"] {
+        assert!(tex_of(&p, journal).contains(told), "{journal}");
+    }
     let p = one("#align(center)[#text(16pt)[*A Title*]\n\nAnn Bee]\n*Abstract.* We show something short here. (Words: 6)\n\n= One\nText.");
     assert_eq!(said(&p.front.abstract_), "We show something short here.\n");
     assert_eq!(p.front.asides, ["Words: 6"]);
@@ -2530,4 +2534,457 @@ fn small_words_stand_inside_the_name_of_a_place() {
         "{TOP}Ann Bee#footnote[Bre og Vann], Cid Dee#footnote[Tide & Timber Ltd., Cromarty]{BELOW}"
     ));
     assert_eq!(houses(&p.front, 0), ["Bre og Vann"], "{:?}", p.front);
+}
+
+fn tex_of(p: &Paper, journal: &str) -> String {
+    byetex_export::write::write(p, find(journal).unwrap()).tex
+}
+
+#[test]
+fn authors_in_groups_that_share_a_place() {
+    // Every template prints the names, then the place of the group.
+    let head = "#text(17pt)[*#title*] \\ #let show-all(d) = if type(d) == array { d.map(show-all).join([ \\ ]) } else if type(d) == dictionary { d.values().map(show-all).join([ \\ ]) } else [#d]; #show-all(authors)";
+    let template = template("title: none, authors: ()", head);
+    let north = "\"Centre for Snails, North College, Oslo\"";
+    let south = "\"South University, Lima\"";
+    for authors in [
+        format!("((\"Ann Bee\", \"Cid Dee\"), {north}), ((\"Eve Fay\",), {south})"),
+        format!("((\"Ann Bee\", \"Cid Dee\"), [{}]), ((\"Eve Fay\",), [{}])", "Centre for Snails, North College, Oslo", "South University, Lima"),
+        format!("((\"Ann Bee\", \"Cid Dee\"), ({north},)), ((\"Eve Fay\",), ({south},))"),
+        format!("(names: (\"Ann Bee\", \"Cid Dee\"), affiliation: {north}), (names: (\"Eve Fay\",), affiliation: {south})"),
+        format!("(name: (\"Ann Bee\", \"Cid Dee\"), institution: {north}), (name: \"Eve Fay\", institution: {south})"),
+        format!("(authors: (\"Ann Bee\", \"Cid Dee\"), affiliation: {north}), (authors: (\"Eve Fay\",), affiliation: {south})"),
+        format!("(members: (\"Ann Bee\", \"Cid Dee\"), affiliation: {north}), (members: (\"Eve Fay\",), affiliation: {south})"),
+        format!("(\"Ann Bee\", {north}), (\"Cid Dee\", {north}), (\"Eve Fay\", {south})"),
+    ] {
+        let p = with_template(
+            &template,
+            &format!("#import \"template.typ\": *\n#show: paper.with(title: [Slow Snails], authors: ({authors}))\n\n= One\nText."),
+        );
+        assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee", "Eve Fay"], "{authors}");
+        for (at, place) in [(0, "North"), (1, "North"), (2, "South")] {
+            let homes = homes(&p, at);
+            assert!(homes.len() == 1 && homes[0].contains(place), "{authors}: {homes:?}");
+        }
+    }
+}
+
+#[test]
+fn marks_in_tuples_are_no_authors() {
+    let template = "#let paper(title: none, authors: (), affiliations: (), body) = {\n  text(17pt, title)\n  parbreak()\n  authors.map(((n, m)) => [#n#super(if type(m) == array { m.map(str).join(\",\") } else { str(m) })]).join([, ])\n  parbreak()\n  affiliations.enumerate(start: 1).map(((i, a)) => [#super(str(i))#a]).join([ \\ ])\n  body\n}\n";
+    for marks in [
+        ["(1,)", "(1, 2)", "(3,)"],
+        ["1", "(1, 2)", "3"],
+        ["\"1\"", "(\"1\", \"2\")", "\"3\""],
+        ["\"1\"", "\"1,2\"", "\"3\""],
+    ] {
+        let [a, b, c] = marks;
+        let p = with_template(
+            template,
+            &format!("#import \"template.typ\": *\n#show: paper.with(title: [Slow Snails], authors: ((\"A. Bee\", {a}), (\"C. D. Dee\", {b}), (\"E. Fay\", {c})), affiliations: (\"Department of Snails, North College, Oslo\", \"Now at South College, Lima\", \"East University, Rome\"))\n\n= One\nText."),
+        );
+        assert_eq!(names(&p.front), ["A. Bee", "C. D. Dee", "E. Fay"]);
+        assert_eq!(p.front.affiliations.len(), 2, "{:?}", p.front.affiliations);
+        assert_eq!(homes(&p, 1), homes(&p, 0));
+        assert!(homes(&p, 2)[0].contains("East University"), "{a}");
+        let note = p.front.authors[1].note.as_ref().map(|n| words(n));
+        assert_eq!(note.as_deref(), Some("Now at South College, Lima"), "{a}");
+    }
+}
+
+#[test]
+fn every_printed_word_is_written_or_told() {
+    // Lines that no rule knows, in several places of the page.
+    for line in [
+        "vorgelegt von",
+        "Received by the editors January 22, 2025.",
+        "Zur Erlangung des Grades eines Bachelors",
+        "In memory of Fay Gill, who loved snails",
+        "Session B3 (Molluscs), chaired by Hal Ives",
+        "Word count: 4123",
+        "Handling editor: Hal Ives",
+        "Trial registration NCT-00000017",
+        "Preprint, not peer reviewed",
+        "Klasse 9b, Stadtgymnasium",
+    ] {
+        for page in [
+            format!("#text(9pt)[{line}]\n\n{TOP}Ann Bee \\\nNorth College, Oslo, Norway{BELOW}"),
+            format!("{TOP}{line}\n\nAnn Bee \\\nNorth College, Oslo, Norway{BELOW}"),
+            format!("{TOP}Ann Bee \\\nNorth College, Oslo, Norway\n\n{line}{BELOW}"),
+            format!("{TOP}Ann Bee#footnote[{line}] \\\nNorth College, Oslo, Norway{BELOW}"),
+        ] {
+            let p = one(&page);
+            for journal in ["ieee", "lncs", "prl", "acm-sigconf", "elsevier"] {
+                let tex = tex_of(&p, journal)
+                    .replace("~", " ")
+                    .replace("\\ ", " ")
+                    .to_lowercase();
+                for word in line
+                    .split(|c: char| !c.is_alphanumeric())
+                    .filter(|w| w.len() > 2)
+                {
+                    let word = word.to_lowercase();
+                    assert!(
+                        tex.contains(&word),
+                        "{word:?} of {line:?} ({journal}) in\n{page}\n{tex}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn degrees_and_contacts_are_said_once() {
+    let template = "#let paper(title: none, authors: (), places: (), body) = {\n  text(17pt, title)\n  parbreak()\n  authors.map(a => [#a.name #a.degrees#super(a.at)]).join([, ])\n  parbreak()\n  places.enumerate(start: 1).map(((i, a)) => [#super(str(i))#a]).join([ \\ ])\n  parbreak()\n  text(8pt)[Correspondence: #authors.at(1).mail]\n  body\n}\n";
+    let p = with_template(template, "#import \"template.typ\": *\n#show: paper.with(title: [Slow Snails], authors: ((name: \"Ann Bee\", degrees: \"MD\", at: \"1\", mail: none), (name: \"Cid Dee\", degrees: \"MD PhD\", at: \"2\", mail: \"cid@x.org\")), places: (\"North College, Oslo\", \"South University, Lima\"))\n\n= One\nText.");
+    for journal in [
+        "ieee",
+        "ieee-compsoc",
+        "ieee-conference",
+        "lncs",
+        "prl",
+        "acm-sigconf",
+        "elsevier",
+        "nature",
+    ] {
+        if find(journal).is_none() {
+            continue;
+        }
+        let tex = tex_of(&p, journal);
+        assert_eq!(tex.matches("PhD").count(), 1, "{journal}: {tex}");
+        assert_eq!(tex.matches("cid@x.org").count(), 1, "{journal}: {tex}");
+        assert!(
+            !tex.contains("Dee.}") || !tex.contains("Correspondence: C. Dee.}"),
+            "{journal}: {tex}"
+        );
+    }
+}
+
+#[test]
+fn the_title_page_before_a_chapter_wins() {
+    let template = "#let chapter(title: none, epigraph: none, body) = {\n  pagebreak(weak: true)\n  text(20pt)[*#title*]\n  parbreak()\n  align(right, emph(epigraph))\n  body\n}\n";
+    let p = with_template(template, "#import \"template.typ\": *\n#set document(title: \"Slow Snails and Their Houses\")\n#page[#text(22pt)[*Slow Snails and Their Houses*]\n\nAnn Bee\n\nDepartment of Snails, North College, Oslo\n\n*Abstract* \\\nSnails are slow, and we know why they are.\n\n_This chapter is based on a manuscript._]\n#show: chapter.with(title: [Slow Snails], epigraph: [Everything crawls, my son.])\n\n== One\nText.");
+    assert_eq!(words(&p.front.title), "Slow Snails and Their Houses");
+    assert_eq!(names(&p.front), ["Ann Bee"]);
+    let text = said(&p.body);
+    assert!(
+        text.contains("Slow Snails\n") && text.contains("Everything crawls"),
+        "{text}"
+    );
+    assert!(tex_of(&p, "ieee").contains("based on a manuscript"));
+}
+
+#[test]
+fn the_papers_word_above_the_abstract() {
+    let page = |word: &str| {
+        one(&format!("#set text(lang: \"de\")\n{TOP}Ann Bee \\\nInstitut für Schnecken, Hochschule Nord, Bonn\n\n*{word}* \\\nSchnecken sind langsam, und wir wissen nun auch warum.\n\n= Eins\nText."))
+    };
+    for word in ["Kurzfassung", "Kurzzusammenfassung"] {
+        let tex = tex_of(&page(word), "lncs");
+        assert!(
+            tex.contains(&format!("\\renewcommand{{\\abstractname}}{{{word}}}")),
+            "{tex}"
+        );
+    }
+    assert!(!tex_of(&page("Zusammenfassung"), "lncs").contains("abstractname"));
+}
+
+#[test]
+fn a_slanted_line_below_the_title_is_its_second_part() {
+    for (title, line) in [
+        (
+            "The Bushel",
+            "Corn Measures and Local Authority in Stoke, 1741--1768",
+        ),
+        ("The Bushel", "Measures, markets and the law of small towns"),
+        (
+            "Der dritte Weg",
+            "Zur Rezeption von Kants Kritik der Urteilskraft",
+        ),
+        (
+            "Le poids du pain",
+            "Mesures et marchés dans les villes de province",
+        ),
+        (
+            "El peso del pan",
+            "Mercados y medidas en la ciudad de provincia",
+        ),
+        ("Why We Wait", "On the slowness of snails in wet gardens"),
+    ] {
+        let p = one(&format!("#set text(size: 10.5pt)\n#align(center)[\n  #text(16pt)[{title}]\n\n  #text(12pt, style: \"italic\")[{line}]\n\n  Cordelia Ashgrove\n\n  #text(9pt)[Department of History, North College]\n]\n\nThe first paragraph of an essay goes on for a while, and it says what the essay is about. It is longer than the lines above it, and it has some sentences.\n\n= One\nText of the paper that is as long as a line and goes on.\n\nAnother paragraph of the paper that is as long as a line and goes on."));
+        assert_eq!(names(&p.front), ["Cordelia Ashgrove"], "{line}");
+        assert_eq!(words(&p.front.title), title);
+        assert!(
+            !words(&p.front.subtitle).is_empty(),
+            "{line}: {:?}",
+            p.front
+        );
+        assert_eq!(
+            homes(&p, 0),
+            ["Department of History, North College"],
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn lines_of_coursework_are_no_places() {
+    for line in [
+        "PSY 301 Research Methods -- Final Report",
+        "Lab Section 004, TA: Mr. Hensley",
+        "Group B7, Tutor: L. Okonjo",
+        "Instructor: Prof. Hal Ives",
+        "PROSPERO registration CRD42023000417",
+        "Trial registered as NCT01234567",
+        "Checked by: Hal Ives",
+        "Betreuung: Prof. Dr. Hal Ives",
+    ] {
+        let p = one(&format!(
+            "{TOP}Ann Bee (4471102), Cid Dee (4471388)\n\nNorth College, Oslo\n\n{line}{BELOW}"
+        ));
+        assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"], "{line}");
+        assert_eq!(
+            p.front.affiliations.len(),
+            1,
+            "{line}: {:?}",
+            p.front.affiliations
+        );
+        let tex = tex_of(&p, "ieee");
+        assert!(tex.contains("4471388"), "{line}: {tex}");
+        assert!(
+            tex.contains("Ives") == line.contains("Ives"),
+            "{line}: {tex}"
+        );
+    }
+}
+
+#[test]
+fn places_under_any_name() {
+    let template = "#let paper(title: none, authors: (), body, ..more) = {\n  let places = more.named().values().first()\n  text(17pt, title)\n  parbreak()\n  authors.map(a => [#a.name#super(a.at.join(\",\"))]).join([, ])\n  parbreak()\n  for (k, v) in places [#super(k)#v \\ ]\n  [#super[cor]Corresponding author]\n  body\n}\n";
+    for key in ["address", "labs", "homes", "wo", "where"] {
+        let p = with_template(template, &format!("#import \"template.typ\": *\n#show: paper.with(title: [Slow Snails], authors: ((name: \"Ann Bee\", at: (\"a\", \"b\")), (name: \"Cid Dee\", at: (\"b\", \"cor\"))), {key}: (a: \"North College, Oslo\", b: \"South University, Lima\"))\n\n= One\nText."));
+        assert_eq!(homes(&p, 0).len(), 2, "{key}: {:?}", p.front);
+        assert_eq!(homes(&p, 1), ["South University, Lima"], "{key}");
+        assert!(p.front.authors[1].corresponding, "{key}");
+    }
+}
+
+#[test]
+fn an_abstract_in_parts_without_its_word() {
+    let p = one(&format!("{TOP}Ann Bee \\\nNorth College, Oslo\n\n#block(stroke: 1pt, inset: 8pt)[\n=== Background\nSnails are slow.\n\n=== Methods\nWe looked at forty of them.\n\n=== Results\nThey were slow.\n]\n\n= Introduction\nText."));
+    let text = said(&p.front.abstract_);
+    assert!(
+        text.contains("forty") && text.contains("Background"),
+        "{:?}",
+        p.front
+    );
+    // A paper without sections has an abstract all the same.
+    let p = one(&format!("{TOP}Ann Bee \\\nNorth College, Oslo\n\n*Abstract*\n\nThis study looked at forty snails and at the way they cross a garden.\n\n*Introduction*\n\nSnails are slow, as everybody knows. But nobody knows why they are.\n\nI predicted that they would be late for dinner, too, as they are late for all.\n\n*Method*\n\nForty snails were put in a garden, and their way was measured every day.\n\n*Results*\n\nThey were slow, as we had thought. Dinner was cold when they came."));
+    assert!(
+        said(&p.front.abstract_).starts_with("This study"),
+        "{:?}",
+        p.front
+    );
+    assert!(said(&p.body).contains("Dinner was cold"));
+}
+
+#[test]
+fn a_draft_is_no_conference() {
+    for (event, meant) in [
+        ("Draft version, 2 May 2025", false),
+        ("Preprint", false),
+        ("SNAILS '25, May 2--4, 2025, Oslo, Norway", true),
+    ] {
+        let p = with_template(
+            "#let paper(title: none, event: none, body) = {\n  text(17pt, title)\n  parbreak()\n  [Ann Bee \\ North College, Oslo]\n  parbreak()\n  event\n  body\n}\n",
+            &format!("#import \"template.typ\": *\n#show: paper.with(title: [Slow Snails], event: [{event}])\n\n*Abstract.* Snails are slow.\n\n= One\nText."),
+        );
+        let tex = tex_of(&p, "acm-sigconf");
+        assert!(
+            !tex.contains("[Draft") && !tex.contains("[Preprint"),
+            "{tex}"
+        );
+        assert_eq!(
+            p.front.event.is_some(),
+            meant,
+            "{event}: {:?}",
+            p.front.event
+        );
+        assert!(tex.contains(event.split(' ').next().unwrap()), "{tex}");
+    }
+}
+
+#[test]
+fn covers_of_theses_and_reports() {
+    let body =
+        "\n\n= One\nSnails are slow, and this text says so at some length for a whole paragraph.";
+    let tex = |cover: &str| tex_of(&paper(&[("main.typ", &format!("{cover}{body}"))]), "ieee");
+    let german = tex("#align(center)[\n  #text(20pt)[*Schnecken im Winter*]\n  #v(1cm)\n  Masterarbeit \\ zur Erlangung des akademischen Grades \\ Master of Science\n  #v(1cm)\n  eingereicht von \\ *Jana Ohlsen* \\ geboren am 3. Mai 1998 in Husum\n  #v(1cm)\n  #grid(columns: 2, [Erstprüfer:], [Prof. Dr. Uwe Brandt], [Abgabedatum:], [12. März 2026])\n]\n#pagebreak()\n*Kurzfassung.* Schnecken ruhen im Winter, und wir haben sie dabei gezählt.");
+    assert!(german.contains("\\author{Jana Ohlsen}"), "{german}");
+    assert!(german.contains("Abgabedatum: 12. März 2026"), "{german}");
+    assert!(!german.contains("begin{enumerate}"), "{german}");
+    let french = tex("#align(center)[\n *THÈSE* \\ présentée par\n #text(14pt)[*Claire Dubreuil*]\n #v(1em)\n #text(18pt)[*Les marées lentes*]\n #v(1em)\n Soutenue le 4 juin 2025 devant le jury composé de : \\\n M. Jean Lefort, rapporteur \\ Mme Anne Roux, présidente\n]\n*Résumé* --- Les marées sont lentes dans les ports, et nous montrons pourquoi elles le sont.");
+    assert!(french.contains("\\author{Claire Dubreuil"), "{french}");
+    assert!(french.contains("Jean Lefort, rapporteur"), "{french}");
+    let report = tex("#align(center)[\n  #text(18pt, weight: \"bold\")[Slow Water in Fast Pipes]\n  #v(.5em)\n  Technical Report TR-2026-014\n  #v(.5em)\n  #table(columns: 2, [Author], [Mina Okafor], [Reviewer], [Jon Bakke], [Approved], [Dr. S. Lind])\n  Hydro Lab, Bergen College, Norway\n]\n*Summary.* Water in pipes is slow at the wall, and we measured how slow it is.");
+    assert!(report.contains("\\author{Mina Okafor%"), "{report}");
+    assert!(
+        report.contains("% From the original title page: Technical Report TR-2026-014"),
+        "{report}"
+    );
+    assert!(report.contains("Approved: Dr. S. Lind"), "{report}");
+}
+
+#[test]
+fn a_society_reads_its_own_note() {
+    let text = "#align(center)[#text(20pt)[Snail Radar in the Garden]\n\nAnn Bee, _Senior Member, IEEE_, Bo Ek, _Graduate Student Member, IEEE_, and Cy Fox, _Fellow, IEEE_]\n#footnote(numbering: _ => [])[Manuscript received 3 May 2025; revised 4 June 2025. This work was supported by the Garden Fund under Grant 12. _(Corresponding author: Bo Ek.)_ A. Bee and B. Ek are with North College, Oslo, Norway (e-mail: bee\\@north.example; ek\\@north.example). C. Fox is with the Garden Lab, Bath, UK.]\n\n*_Abstract_---Snails are seen by radar, and we show at which distance and in which rain.*\n\n= One\nSnails are slow, and this text says so at some length for a whole paragraph.";
+    let p = one(text);
+    let names: Vec<&str> = p.front.authors.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(names, ["Ann Bee", "Bo Ek", "Cy Fox"]);
+    assert_eq!(p.front.affiliations.len(), 2);
+    assert_eq!(
+        p.front.authors[1].email.as_deref(),
+        Some("ek@north.example")
+    );
+    let ieee = tex_of(&p, "ieee");
+    assert!(
+        ieee.contains("Bo Ek,~\\IEEEmembership{Graduate Student Member,~IEEE}"),
+        "{ieee}"
+    );
+    assert_eq!(ieee.matches("orresponding author").count(), 1, "{ieee}");
+    assert_eq!(ieee.matches("From the original").count(), 0, "{ieee}");
+    let lncs = tex_of(&p, "lncs");
+    assert_eq!(lncs.matches("Senior Member, IEEE").count(), 1, "{lncs}");
+}
+
+#[test]
+fn lines_below_the_abstract_are_none_of_it() {
+    let text = "#text(17pt)[*A Note on Slow Sums*]\n\nAnn Bee and Bo Ek\n\n#smallcaps[Abstract.] We add numbers slowly, and we prove that the sum does not change at all.\n#place(bottom, float: true)[Received by the editors 3 May 2025 and, in revised form, 4 June 2025. \\\n 2020 _Mathematics Subject Classification._ Primary 11A25; Secondary 11N37. \\\n _Key words and phrases._ Sums, patience. \\\n The first author was partially supported by Garden Fund grant 12. \\\n This paper is dedicated to our snail.]\n\n= One\nSnails are slow, and this text says so at some length for a whole paragraph.";
+    let p = one(text);
+    assert_eq!(p.front.keywords.len(), 2, "{:?}", p.front.keywords);
+    assert_eq!(p.front.history.len(), 2);
+    let ieee = tex_of(&p, "ieee");
+    let end = ieee.find("\\end{abstract}").unwrap();
+    assert!(!ieee[ieee.find("\\begin{abstract}").unwrap()..end].contains("Received"));
+    for said in ["Garden Fund grant 12", "dedicated to our snail"] {
+        assert_eq!(ieee.matches(said).count(), 1, "{ieee}");
+    }
+    let group = one("#text(17pt)[*Gardens and Hearts*]\n\nAnn Bee,#super[1] Bo Ek,#super[2] on behalf of the GARDEN Study Group#super[†]\n\n#super[1] North College, Oslo, Norway; #super[2] Heart Clinic, Bath, UK\n\n† Members of the GARDEN Study Group are listed in the Supplement\n\n*Abstract.* People with gardens have calmer hearts, and we followed them for nine years.\n\n= One\nSnails are slow, and this text says so at some length for a whole paragraph.");
+    assert_eq!(group.front.affiliations.len(), 2);
+    let ieee = tex_of(&group, "ieee");
+    assert!(ieee.contains("Bee and Bo Ek, on behalf of the"), "{ieee}");
+}
+
+#[test]
+fn a_series_in_large_type_is_no_title() {
+    let p = one("#text(20pt, weight: \"bold\")[Working Paper No. 77]\n#v(1em)\n#text(17pt)[The Price of a Quiet Street]\n#v(1em)\nAnn Bee and Bo Ek\n\nNorth College, Oslo, Norway\n\n*Abstract.* Quiet streets cost more, and we estimate how much more people pay for them.\n\n= One\nSnails are slow, and this text says so at some length for a whole paragraph.");
+    assert_eq!(words(&p.front.title), "The Price of a Quiet Street");
+    assert!(tex_of(&p, "ieee").contains("page: Working Paper No. 77"));
+    let p = one("#text(17pt)[*Os caracóis*]\n\nAna Lima\n\n*Resumo.* Os caracóis dormem muito, e contamos as horas do seu sono.\n\n#align(right)[Recebido em 3 maio 2025. Aprovado em 4 jun. 2025.]\n\n= Um\nOs caracóis são lentos, e este texto diz isso durante um parágrafo inteiro.");
+    let tex = tex_of(&p, "lncs");
+    assert_eq!(tex.matches("Recebido").count(), 1, "{tex}");
+}
+
+#[test]
+fn a_line_is_told_once() {
+    let body = "\n\n*Abstract.* Moss is green, and we measured how green it is in nine gardens.\n\n= One\nSnails are slow, and this text says so at some length for a whole paragraph.";
+    let page = "#align(center)[#text(17pt)[*Moss*]\n\nAnn Bee#super[1$star$], Bo Ek#super[2]\n\n*1* Moss Lab, North College, 12 Mill Lane, Oslo, Norway \\\n *2* Light Lab, Bath, UK\n\n$star$ #link(\"mailto:bee@north.example\")[bee\\@north.example]]";
+    let p = one(&format!("{page}{body}"));
+    for journal in ["acm-sigconf", "prl", "ieee", "lncs", "elsevier"] {
+        let tex = tex_of(&p, journal);
+        assert!(!tex.contains("page: \\star"), "{tex}");
+        assert!(tex.matches("12 Mill Lane").count() == 1, "{journal} {tex}");
+    }
+}
+
+#[test]
+fn the_licence_beside_the_abstract_is_told_alone() {
+    let p = one("#text(17pt)[*Slow Light*]\n\nAnn Bee\n\nNorth College, Oslo, Norway\n\n*Abstract.* We show that light is slow in our new glass and we say why. The glass was made by hand for this paper. #h(1em) © 2026 The Authors\n\n= One\nSnails are slow, and this text says so at some length for a whole paragraph.");
+    let tex = tex_of(&p, "ieee");
+    assert_eq!(
+        tex.matches("light is slow in our new glass").count(),
+        1,
+        "{tex}"
+    );
+    assert_eq!(tex.matches("The Authors").count(), 1, "{tex}");
+}
+
+#[test]
+fn countries_in_their_own_language() {
+    for (place, town, country) in [
+        (
+            "Кафедра общего языкознания, Университет Приморья, Батуми, Грузия",
+            "Батуми",
+            "Грузия",
+        ),
+        (
+            "Institutt for biologi, Universitetet i Nordvik, Bergen, Norge",
+            "Bergen",
+            "Norge",
+        ),
+        (
+            "Institut für Biologie, Universität Kleinstadt, Graz, Österreich",
+            "Graz",
+            "Österreich",
+        ),
+        (
+            "Laboratoire de Physique, Université du Littoral, Lausanne, Suisse",
+            "Lausanne",
+            "Suisse",
+        ),
+        (
+            "Wydział Fizyki, Uniwersytet Leśny, Lublin, Polska",
+            "Lublin",
+            "Polska",
+        ),
+    ] {
+        let p = one(&format!("#align(center)[#text(17pt)[*A Fine Title*]\n\nAnn Bee\n\n{place}]\n\n*Abstract.* Moss is green, and we measured how green it is in nine gardens.\n\n= One\nSnails are slow, and this text says so at some length for a whole paragraph."));
+        let a = &p.front.affiliations[0];
+        assert_eq!(a.country.as_deref(), Some(country), "{a:?}");
+        assert_eq!(a.city.as_deref(), Some(town), "{a:?}");
+    }
+}
+
+#[test]
+fn a_house_under_any_name() {
+    for key in ["uni", "house", "établissement"] {
+        let p = with_template(
+            &format!("#let paper(title: none, authors: (), body) = {{\n  align(center)[#text(17pt, title)\n\n #grid(columns: authors.len(), ..authors.map(a => [#a.name \\ #a.dept \\ #a.at(\"{key}\") \\ #a.email]))]\n  body\n}}\n"),
+            &format!("#import \"template.typ\": *\n#show: paper.with(title: [Pears in Autumn], authors: ((name: \"Ann Bee\", dept: \"Fruit Lab\", \"{key}\": \"North College\", email: \"bee@north.example\"), (name: \"Bo Ek\", dept: \"Dept. of Trees\", \"{key}\": \"Garden University\", email: \"ek@garden.example\")))\n\n*Abstract.* Pears fall in autumn, and we measured how fast.\n\n= One\nSnails are slow, and this text says so at some length for a whole paragraph."),
+        );
+        assert_eq!(names(&p.front), ["Ann Bee", "Bo Ek"]);
+        let places: Vec<&str> = p
+            .front
+            .affiliations
+            .iter()
+            .map(|a| a.institution.as_str())
+            .collect();
+        assert_eq!(places, ["North College", "Garden University"], "{key}");
+        assert_eq!(
+            p.front.affiliations[0].department.as_deref(),
+            Some("Fruit Lab")
+        );
+    }
+}
+
+#[test]
+fn highlights_on_a_page_of_their_own() {
+    let p = one("#text(14pt)[*Highlights*]\n\n*Gapped Ribs*\n\nAnn Bee, Bo Ek\n- Gaps remove the zone behind the rib.\n- Heat goes up by a half.\n#pagebreak()\n#align(center)[#text(15pt)[Gapped Ribs]\n\nAnn Bee, Bo Ek\n\nNorth College, Oslo, Norway]\n\n*Abstract*\n\nRibs help the heat, and we measured by how much they help in nine channels.\n\n= One\nSnails are slow, and this text says so at some length for a whole paragraph.");
+    assert_eq!(names(&p.front), ["Ann Bee", "Bo Ek"]);
+    for journal in ["ieee", "elsevier", "lncs"] {
+        let tex = tex_of(&p, journal);
+        let at = tex.rfind("ighlights}\n\\item").or(tex.find("Highlights"));
+        let at = at.unwrap_or_else(|| panic!("{tex}"));
+        let list = tex.find("Gaps remove").unwrap();
+        assert!(at < list && list - at < 60, "{journal} {tex}");
+        assert_eq!(tex.matches("Gaps remove").count(), 1);
+    }
+}
+
+#[test]
+fn the_title_of_the_contact_is_told() {
+    let p = one("#text(15pt)[*Gapped Ribs*]\n\nAnn Bee, Bo Ek\n\nNorth College, Oslo, Norway\n\nCorrespondence to Dr A. Bee, #link(\"mailto:bee@north.example\")[bee\\@north.example]\n\n*Abstract.* Ribs help the heat, and we measured by how much they help.\n\n= One\nSnails are slow, and this text says so at some length for a whole paragraph.");
+    let tex = tex_of(&p, "lncs");
+    assert!(tex.contains("page: Correspondence to Dr A. Bee"), "{tex}");
 }
