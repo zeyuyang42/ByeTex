@@ -9,6 +9,7 @@ mod guard;
 mod inline;
 mod math;
 mod measure;
+mod numbers;
 mod place;
 mod preamble;
 mod table;
@@ -79,6 +80,7 @@ pub struct Writer<'a> {
     deepest_section: usize,
     /// Section numbers as LaTeX will count them.
     counts: [u64; 3],
+    numbers: numbers::Numbers,
     /// Some text has a long part that cannot be broken.
     stiff: bool,
     /// Labels that running text points at.
@@ -404,6 +406,7 @@ impl<'a> Writer<'a> {
             refers_to_sections: false,
             deepest_section: 0,
             counts: [0; 3],
+            numbers: numbers::Numbers::new(&paper.body),
             stiff: false,
             targets: HashSet::new(),
             before: None,
@@ -512,7 +515,7 @@ fn order(body: &[ir::Block], journal: &Journal) -> Vec<ir::Block> {
     let Some(at) = body.iter().position(list) else {
         return body;
     };
-    let appendix = body[at..].iter().any(|b| matches!(b, Block::AppendixStart));
+    let appendix = body[at..].iter().any(|b| matches!(b, Block::AppendixStart | Block::Series(_)));
     // Lists by chapter stay in their chapters.
     let several = body.iter().filter(|b| list(b)).count() > 1;
     if !journal.references_last || !appendix || several {

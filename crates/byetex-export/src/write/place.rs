@@ -53,7 +53,7 @@ impl Writer<'_> {
         // Appendices count their figures anew.
         let appendix = blocks[..at]
             .iter()
-            .rposition(|b| matches!(b, Block::AppendixStart));
+            .rposition(|b| matches!(b, Block::AppendixStart | Block::Series(_)));
         let text = |b: &&Block| matches!(b, Block::Par(p) if !p.is_empty());
         let first = match appendix {
             Some(a) => a + 1,

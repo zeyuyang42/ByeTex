@@ -169,6 +169,8 @@ pub(super) struct Numbering {
     main: Option<usize>,
     /// The appendix alone does so; `true` if a dot stands between.
     appendix: Option<bool>,
+    /// They count on there: the number of the first.
+    on: Option<u64>,
 }
 
 impl Writer<'_> {
@@ -578,6 +580,17 @@ impl Writer<'_> {
         out
     }
 
+    /// These classes start equations anew by themselves; the paper counts on.
+    pub(super) fn equations_go_on(&self) -> String {
+        match self.equation_numbers.on {
+            Some(first) if matches!(self.journal.class, "elsarticle" | "revtex4-2") => format!(
+                "\\counterwithout{{equation}}{{section}}\\setcounter{{equation}}{{{}}}\n",
+                first - 1
+            ),
+            _ => String::new(),
+        }
+    }
+
     /// Looks at all equation numbers and picks the LaTeX way to get them.
     pub(super) fn number_equations(&mut self) {
         let mut seen = Seen::default();
@@ -600,7 +613,8 @@ impl Writer<'_> {
     }
 
     /// Goes right after `\appendix`.
-    pub(super) fn appendix_numbers(&self) -> &'static str {
+    pub(super) fn appendix_numbers(&mut self) -> &'static str {
+        self.refers_to_sections |= self.equation_numbers.appendix.is_some();
         // Their own `\appendix` numbers equations by appendix, in house style.
         if matches!(self.journal.class, "elsarticle" | "revtex4-2") {
             return "";
@@ -609,10 +623,12 @@ impl Writer<'_> {
             Numbering {
                 main: None,
                 appendix: Some(true),
+                ..
             } => "\\numberwithin{equation}{section}\n\n",
             Numbering {
                 main: None,
                 appendix: Some(false),
+                ..
             } => {
                 "\\numberwithin{equation}{section}\n\
                  \\renewcommand{\\theequation}{\\thesection\\arabic{equation}}\n\n"
@@ -1238,10 +1254,14 @@ struct Seen {
     section: usize,
     subsection: usize,
     in_appendix: bool,
+    /// Sections are numbered in a way of the author's own.
+    own: bool,
     /// Numbered like the section, like the subsection, some other way.
     main: [usize; 3],
     /// With a dot, without, some other way.
     appendix: [usize; 3],
+    /// See [`Numbering::on`].
+    on: Option<u64>,
     /// Labels of whole blocks whose rows all have labels of their own, and the
     /// first of those: LaTeX allows one label per number.
     /// Whether the rows have numbers as in [`dotted`].
@@ -1270,6 +1290,12 @@ impl Seen {
                 },
                 Block::AppendixStart => {
                     self.in_appendix = true;
+                    self.own = false;
+                    self.section = 0;
+                }
+                Block::Series(_) => {
+                    self.in_appendix = true;
+                    self.own = true;
                     self.section = 0;
                 }
                 Block::Equation(eq) if eq.numbered => {
@@ -1320,13 +1346,16 @@ impl Seen {
         if self.in_appendix {
             let letter = char::from(b'A' + (self.section.clamp(1, 26) - 1) as u8);
             let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
-            let slot = match bare.strip_prefix(letter) {
+            let slot = match bare.strip_prefix(letter).filter(|_| !self.own) {
                 Some(rest) if rest.strip_prefix(['.', '-', '–']).is_some_and(digits) => 0,
                 Some(rest) if digits(rest) => 1,
                 _ => 2,
             };
             if slot == 2 {
                 self.prefixed(bare);
+                if self.main[2] > 0 && !self.own && self.appendix[2] == 0 {
+                    self.on = bare.parse().ok().filter(|n| *n > 1);
+                }
             }
             self.appendix[slot] += 1;
             return;
@@ -1374,6 +1403,7 @@ impl Seen {
         Numbering {
             main: best(self.main).map(|i| i + 1),
             appendix: best(self.appendix).map(|i| i == 0),
+            on: self.on.filter(|_| self.appendix[..2] == [0, 0] && best(self.main).is_none()),
         }
     }
 }

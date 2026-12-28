@@ -109,7 +109,7 @@ fn same_word(a: &str, b: &str) -> bool {
 }
 
 /// The word before the numbers of figures or tables, if it is always the same.
-fn float_word(blocks: &[Block], kind: &str) -> Option<String> {
+pub(super) fn float_word(blocks: &[Block], kind: &str) -> Option<String> {
     let mut words: Vec<&str> = blocks
         .iter()
         .filter_map(|block| match block {

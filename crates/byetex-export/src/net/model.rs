@@ -257,7 +257,7 @@ impl Walk<'_> {
                     self.line(&item.body, false);
                 }
             }
-            Block::AppendixStart | Block::Rule | Block::PageBreak => {}
+            Block::AppendixStart | Block::Series(_) | Block::Rule | Block::PageBreak => {}
         }
     }
 

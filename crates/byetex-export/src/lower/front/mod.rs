@@ -774,7 +774,7 @@ fn front_end(blocks: &[Block]) -> usize {
                         Some(words::Lead::Abstract | words::Lead::Keywords | words::Lead::Other)
                     )
             }
-            Block::AppendixStart | Block::Bibliography { .. } => true,
+            Block::AppendixStart | Block::Series(_) | Block::Bibliography { .. } => true,
             Block::Align(_, inner) => inner.iter().any(is_section),
             Block::Par(line) => runs_in(line),
             _ => false,

@@ -60,6 +60,8 @@ impl Writer<'_> {
             .collect();
         let wide = self.spans_page(figure);
 
+        let count = self.count_float(&env, figure);
+        out.push_str(&count);
         self.in_float = true;
         let mut caption = self.caption(figure);
         if let ([table], [Block::Table(_)], [fit]) =

@@ -67,6 +67,8 @@ pub struct Ctx<'a, 'e> {
     pub chapter: Option<u64>,
     /// What the section counter showed before the first appendix.
     pub before_appendix: u64,
+    /// The way of counting sections that is the author's own, if one is on.
+    pub series: Option<ir::Series>,
     /// Hash of already drawn pictures → asset index.
     pub drawn: HashMap<u128, usize>,
     /// Shapes met so far, to tell a drawing from text.
@@ -199,6 +201,7 @@ pub fn document(
         section_sign: false,
         chapter: None,
         before_appendix: 0,
+        series: None,
         drawn: HashMap::new(),
         seen: figure::Seen::default(),
         figures: 0,
@@ -259,6 +262,7 @@ pub fn document(
         formulas: std::mem::take(&mut ctx.formulas),
     };
     floats::finish(&mut paper, &ctx.float_numbers);
+    theorem::finish(&mut paper);
     Ok((paper, ctx.nodes))
 }
 

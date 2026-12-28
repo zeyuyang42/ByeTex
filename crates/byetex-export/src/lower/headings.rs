@@ -493,6 +493,8 @@ fn link(paper: &mut ir::Paper, chapters: bool, above: &[u64]) {
                 twice |= places.insert(count, (at, *level)).is_some();
             }
             Block::AppendixStart => in_appendix = true,
+            // Their numbers are typed as they are printed.
+            Block::Series(_) => break,
             _ => {}
         }
     }

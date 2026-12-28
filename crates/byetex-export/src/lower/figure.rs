@@ -293,6 +293,7 @@ pub fn figure(
                 caption,
                 label,
                 numbered,
+                number: printed_number(ctx, elem, styles).filter(|_| numbered),
                 wide: false,
                 placement: ir::Placement::Here,
                 panels: Vec::new(),
@@ -369,6 +370,7 @@ pub fn figure(
                 caption,
                 label,
                 numbered,
+                number: printed_number(ctx, elem, styles).filter(|_| numbered),
                 wide: elem.scope.get(styles) == PlacementScope::Parent,
                 placement,
                 panels,
@@ -475,6 +477,7 @@ struct Mark {
     warnings: usize,
     seen: Seen,
     appendix: bool,
+    series: (Option<ir::Series>, u64),
 }
 
 impl Mark {
@@ -485,6 +488,7 @@ impl Mark {
             warnings: ctx.warnings.len(),
             seen: ctx.seen,
             appendix: ctx.in_appendix,
+            series: (ctx.series.clone(), ctx.before_appendix),
         }
     }
 
@@ -495,6 +499,7 @@ impl Mark {
         ctx.drawn.retain(|_, index| *index < self.assets);
         ctx.seen = self.seen;
         ctx.in_appendix = self.appendix;
+        (ctx.series, ctx.before_appendix) = self.series;
         ctx.open.clear();
     }
 }

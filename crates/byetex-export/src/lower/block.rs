@@ -371,7 +371,13 @@ pub fn block(
         if numbered {
             ctx.printed.clone_from(&count);
         }
-        if level == 1 && numbered && !ctx.in_appendix {
+        if level == 1 && numbering.is_some() {
+            if let Some(start) = new_series(ctx, elem, styles, &count) {
+                out.push(start);
+                lettered = false;
+            }
+        }
+        if level == 1 && numbered && !ctx.in_appendix && ctx.series.is_none() {
             if !lettered {
                 ctx.sections += 1;
             } else if ctx.sections > 0
@@ -385,7 +391,8 @@ pub fn block(
                 out.push(Block::AppendixStart);
             }
         }
-        if let (Some(first), true) = (count.first_mut(), ctx.in_appendix) {
+        let shifted = ctx.in_appendix || ctx.series.is_some();
+        if let (Some(first), true) = (count.first_mut(), shifted) {
             *first = first.saturating_sub(ctx.before_appendix);
         }
         ctx.watch.heading(&body);
@@ -1345,6 +1352,93 @@ pub fn is_lettered(
     words.next() == Some("A") && words.all(|w| w.chars().all(char::is_alphabetic))
 }
 
+/// `S1` after section 5: the block that starts another way of counting.
+fn new_series(
+    ctx: &mut Ctx,
+    elem: &typst::foundations::Packed<HeadingElem>,
+    styles: StyleChain,
+    count: &[u64],
+) -> Option<Block> {
+    let first = *count.first()?;
+    let (series, number) = series_of(&whole_number(ctx, elem, styles)?, first)?;
+    let plain = series.prefix.is_empty();
+    // Back to letters or to the numbers of the paper, or an appendix that is
+    // numbered like the sections before it.
+    let starts = if ctx.series.as_ref() == Some(&series) {
+        false
+    } else if !plain || ctx.series.is_some() {
+        true
+    } else if series.numerals == ir::Numerals::Letters {
+        false
+    } else if ctx.in_appendix {
+        true
+    } else {
+        ctx.sections > 0 && number == 1 && calls_itself_appendix(elem, styles)
+    };
+    if !starts {
+        return None;
+    }
+    ctx.before_appendix = first.saturating_sub(number);
+    if plain && series.numerals == ir::Numerals::Letters && !ctx.in_appendix {
+        ctx.series = None;
+        ctx.in_appendix = true;
+        return Some(Block::AppendixStart);
+    }
+    ctx.series = Some(series.clone());
+    Some(Block::Series(series))
+}
+
+/// The number of a top-level heading taken apart: `SI-2` is the second of
+/// those with `SI-`.
+fn series_of(printed: &str, count: u64) -> Option<(ir::Series, u64)> {
+    use ir::Numerals;
+    let word = |w: &str| w.chars().count() > 3 && w.chars().all(char::is_alphabetic);
+    let words: Vec<&str> = printed.split_whitespace().filter(|w| !word(w)).collect();
+    let [number] = words.as_slice() else {
+        return None;
+    };
+    let number = number
+        .trim_start_matches('§')
+        .trim_matches(['(', ')', '[', ']', '.', ':', '—', '–', '|']);
+    let at = number.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    let (prefix, digits) = number.split_at(at);
+    if let Ok(n) = digits.parse::<u64>() {
+        let letters = prefix.trim_end_matches(['-', '.']);
+        let own = letters.len() <= 3
+            && letters.chars().all(|c| c.is_ascii_uppercase())
+            && (prefix.is_empty() || !letters.is_empty());
+        let prefix = prefix.to_string();
+        let numerals = Numerals::Arabic;
+        return own.then_some((ir::Series { prefix, numerals }, n));
+    }
+    let numerals = match count_of(number).as_slice() {
+        [n] if *n == count && number.chars().all(|c| "IVXLC".contains(c)) => Numerals::Roman,
+        [_] if number.len() == 1 => {
+            let letter = number.bytes().next()?;
+            let n = u64::from(letter.wrapping_sub(b'A')) + 1;
+            let numerals = Numerals::Letters;
+            let prefix = String::new();
+            return (n <= 26).then_some((ir::Series { prefix, numerals }, n));
+        }
+        _ => return None,
+    };
+    let prefix = String::new();
+    Some((ir::Series { prefix, numerals }, count))
+}
+
+/// The number of a heading with everything that is printed around it.
+pub(super) fn whole_number(
+    ctx: &mut Ctx,
+    elem: &typst::foundations::Packed<HeadingElem>,
+    styles: StyleChain,
+) -> Option<String> {
+    let numbering = elem.numbering.get_ref(styles).as_ref()?;
+    let number =
+        elem.counter()
+            .display_at(ctx.engine, elem.location()?, styles, numbering, elem.span());
+    Some(number.ok()?.plain_text().to_string())
+}
+
 /// The number of a heading as a function of the author's prints it.
 fn printed_number(
     ctx: &mut Ctx,
@@ -1407,6 +1501,7 @@ fn shown_number(
     let (seen, open) = (ctx.seen, std::mem::take(&mut ctx.open));
     let (sections, in_appendix) = (ctx.sections, ctx.in_appendix);
     let (last, sign) = (ctx.printed.clone(), ctx.section_sign);
+    let series = (ctx.series.clone(), ctx.before_appendix);
     // The same places as in `resets`.
     let printed = match elem.location() {
         Some(at) => {
@@ -1437,6 +1532,7 @@ fn shown_number(
     (ctx.seen, ctx.open) = (seen, open);
     (ctx.sections, ctx.in_appendix) = (sections, in_appendix);
     (ctx.printed, ctx.section_sign) = (last, sign);
+    (ctx.series, ctx.before_appendix) = series;
     // The rule may also show the heading as it is, with something around it.
     fn is_heading(block: &Block) -> bool {
         match block {
@@ -1484,7 +1580,7 @@ fn shown_number(
 
 /// The numbers in `§2.1`, `IV.` or `Appendix B:`, or nothing if that is not
 /// all there is.
-pub(super) fn count_of(text: &str) -> Vec<u64> {
+pub(crate) fn count_of(text: &str) -> Vec<u64> {
     const BEFORE: &[&str] = &[
         "section",
         "chapter",

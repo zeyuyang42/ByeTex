@@ -47,6 +47,33 @@ pub struct Glyphs {
     pub asset: usize,
 }
 
+/// How a series of sections, figures or equations is numbered.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Series {
+    /// What stands before each number, `S` or `SI-`.
+    pub prefix: String,
+    pub numerals: Numerals,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Numerals {
+    #[default]
+    Arabic,
+    Roman,
+    Letters,
+}
+
+impl Numerals {
+    /// The LaTeX command that prints a counter so.
+    pub fn command(self) -> &'static str {
+        match self {
+            Self::Arabic => "arabic",
+            Self::Roman => "Roman",
+            Self::Letters => "Alph",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BibFile {
     /// File name without directory, e.g. `refs.bib`.
@@ -173,6 +200,8 @@ pub enum Block {
     },
     /// Everything after this is an appendix.
     AppendixStart,
+    /// Sections count from here in a way that no class has: `S1`, `S2`.
+    Series(Series),
     Par(Inlines),
     List(List),
     Terms(Vec<(Inlines, Vec<Block>)>),
@@ -325,6 +354,8 @@ pub struct Figure {
     pub caption: Option<Inlines>,
     pub label: Option<String>,
     pub numbered: bool,
+    /// The number that the author's PDF prints.
+    pub number: Option<String>,
     /// Spans both columns in a two-column class.
     pub wide: bool,
     pub placement: Placement,

@@ -66,6 +66,13 @@ pub fn reference(
         Some(custom) => custom,
         None => default_supplement(ctx, target, styles, locator)?,
     };
+    if let Some(words) = words_of_number(ctx, target) {
+        let said = super::front::text::plain(&supplement);
+        let said = said.trim();
+        if said.is_empty() || said.eq_ignore_ascii_case("section") {
+            supplement = vec![Inline::Text(words)];
+        }
+    }
     if let Some(shown) = shown {
         match words_before_number(&shown.text) {
             // The paper's own rule prints other words, or none.
@@ -101,6 +108,20 @@ pub fn reference(
         part: false,
     }));
     Ok(())
+}
+
+/// The word that the numbering of a heading brings along: `Appendix A`.
+fn words_of_number(ctx: &mut Ctx, target: &Content) -> Option<String> {
+    let heading = target.to_packed::<HeadingElem>()?;
+    let styles = StyleChain::default();
+    let numbering = heading.numbering.get_ref(styles).as_ref()?;
+    if !matches!(numbering, typst::model::Numbering::Func(_)) {
+        return None;
+    }
+    let number = super::block::whole_number(ctx, heading, styles)?;
+    let words = words_before_number(number.trim_end_matches([':', '.', ' ']))?;
+    let letters = words.chars().any(char::is_alphabetic);
+    letters.then_some(words)
 }
 
 /// The words in `Fig. 3a`, `Eq. (2.1)`, `(4)`; `None` when there is no number.

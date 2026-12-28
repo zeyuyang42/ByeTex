@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use super::numbers::Zone;
 use super::Writer;
 use crate::ir::{Block, Inline, Theorem};
 
@@ -67,7 +68,8 @@ enum Fix {
 enum Event {
     /// Level and, where known, the number.
     Section(usize, Option<u64>),
-    Appendix,
+    /// Sections count in another way from here.
+    Zone(Zone),
     Theorem {
         env: usize,
         number: Option<String>,
@@ -108,6 +110,7 @@ impl Plan {
             theirs,
             ..Self::default()
         };
+        let theirs_too = |name: &str| theirs.contains(&name);
         let mut events = Vec::new();
         plan.collect(body, &mut events);
         let italics = plan.envs.iter().any(|e| style(&e.kind) == 0 && e.italic);
@@ -148,6 +151,10 @@ impl Plan {
             if under.iter().any(Option::is_some) {
                 for (env, under) in plan.envs.iter_mut().zip(under) {
                     env.under = under.filter(|_| env.numbered);
+                    // The class's own has a counter of its own.
+                    if class == "llncs" && env.under.is_some() && theirs_too(&env.name) {
+                        env.name.push_str("env");
+                    }
                 }
                 (counted, best) = find(&plan, theirs);
             }
@@ -251,10 +258,8 @@ impl Plan {
                     *level,
                     level.checked_sub(1).and_then(|i| count.get(i)).copied(),
                 )),
-                Block::AppendixStart => {
-                    events.push(Event::Appendix);
-                    self.in_appendix = false;
-                }
+                Block::AppendixStart => events.push(Event::Zone(Zone::Letters)),
+                Block::Series(series) => events.push(Event::Zone(Zone::Own(series.clone()))),
                 Block::Theorem(t) if t.kind == "proof" => self.collect(&t.body, events),
                 Block::Theorem(t) => {
                     let env = self.env(t);
@@ -267,7 +272,7 @@ impl Plan {
                         shown: (t.word.clone(), t.number.clone()),
                         fix: Fix::None,
                     });
-                    if events.iter().any(|e| matches!(e, Event::Appendix)) {
+                    if events.iter().any(|e| matches!(e, Event::Zone(_))) {
                         self.in_appendix = true;
                     }
                     self.collect(&t.body, events);
@@ -449,7 +454,7 @@ fn cost(events: &[Event], fixes: &[Fix], groups: &[usize], counted: &[usize]) ->
 fn simulate(events: &[Event], groups: &[usize], counted: &[usize], within: usize) -> Vec<Fix> {
     let mut section = 0u64;
     let mut subsection = 0u64;
-    let mut appendix = false;
+    let mut zone = Zone::Main;
     let mut counters: BTreeMap<usize, u64> = BTreeMap::new();
     let mut fixes = Vec::new();
     for event in events {
@@ -468,8 +473,8 @@ fn simulate(events: &[Event], groups: &[usize], counted: &[usize], within: usize
                 }
             }
             Event::Section(..) => {}
-            Event::Appendix => {
-                appendix = true;
+            Event::Zone(next) => {
+                zone = next.clone();
                 section = 0;
                 if within > 0 {
                     counters.clear();
@@ -484,10 +489,7 @@ fn simulate(events: &[Event], groups: &[usize], counted: &[usize], within: usize
                 *counter += 1;
                 let mut prefix = String::new();
                 if within > 0 {
-                    prefix = match u8::try_from(section) {
-                        Ok(n @ 1..=26) if appendix => format!("{}.", (b'A' + n - 1) as char),
-                        _ => format!("{section}."),
-                    };
+                    prefix = zone.label(section) + ".";
                 }
                 if within > 1 {
                     prefix.push_str(&format!("{subsection}."));
@@ -574,7 +576,7 @@ impl Writer<'_> {
             } else if plan.within > 0 {
                 let unit = ["", "section", "subsection"][plan.within];
                 out.push_str(&format!("\\newtheorem{{{name}}}{{{word}}}[{unit}]\n"));
-                out.push_str(&number_format(name, plan.within, "arabic"));
+                out.push_str(&number_format(name, plan.within, "\\arabic{section}"));
             } else {
                 out.push_str(&format!("\\newtheorem{{{name}}}{{{word}}}\n"));
             }
@@ -591,12 +593,13 @@ impl Writer<'_> {
         out
     }
 
-    /// Theorem numbers by section count in letters from here on.
+    /// Theorem numbers by section follow the new numbers of sections.
     pub(super) fn theorems_in_appendix(&self) -> String {
         let plan = &self.theorem_plan;
         if plan.within == 0 || !plan.in_appendix {
             return String::new();
         }
+        let section = self.numbers.zone.code();
         plan.envs
             .iter()
             .enumerate()
@@ -607,7 +610,7 @@ impl Writer<'_> {
                     && e.base == *i
                     && !plan.theirs.contains(&e.name.as_str())
             })
-            .map(|(_, e)| number_format(&e.name, plan.within, "Alph"))
+            .map(|(_, e)| number_format(&e.name, plan.within, &section))
             .collect()
     }
 
@@ -814,5 +817,5 @@ fn number_format(env: &str, within: usize, section: &str) -> String {
     } else {
         ""
     };
-    format!("\\renewcommand{{\\the{env}}}{{\\{section}{{section}}.{sub}\\arabic{{{env}}}}}\n")
+    format!("\\renewcommand{{\\the{env}}}{{{section}.{sub}\\arabic{{{env}}}}}\n")
 }

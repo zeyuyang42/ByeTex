@@ -124,7 +124,9 @@ impl Writer<'_> {
                 count,
             } => {
                 if *numbered {
+                    let start = self.count_section(*level, count);
                     let jump = self.jump(*level, count);
+                    out.push_str(&start);
                     out.push_str(&jump);
                 }
                 let commands = self.headings();
@@ -149,14 +151,12 @@ impl Writer<'_> {
                 out.push_str("\n\n");
             }
             Block::AppendixStart => {
-                self.counts = [0; 3];
-                out.push_str(self.journal.appendix);
-                out.push('\n');
-                out.push_str(&self.theorems_in_appendix());
-                out.push_str(self.appendix_numbers().trim_end());
+                let start = self.start_appendix();
+                out.push_str(&start);
                 out.truncate(out.trim_end().len());
                 out.push_str("\n\n");
             }
+            Block::Series(series) => self.start_series_of_sections(series),
             Block::Par(body) if crate::lower::math::rules::are_rules(body) => {
                 let rules = self.rules(body);
                 out.push_str(&rules);
@@ -580,7 +580,7 @@ fn letter(n: u64, base: u8) -> String {
     }
 }
 
-fn roman(mut n: u64) -> String {
+pub(super) fn roman(mut n: u64) -> String {
     let mut out = String::new();
     if n > 400 {
         return out;

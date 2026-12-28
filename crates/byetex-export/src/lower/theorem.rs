@@ -299,6 +299,18 @@ pub fn take_head(blocks: &mut Vec<Block>, known: Option<&str>) -> Option<Head> {
             (fits && (styled || known.is_some())).then_some(word)
         }
     };
+    // "**@main** (restated)**.**": word and number come from the reference.
+    let whole = reference_at(first, at).filter(|_| word.is_none() && (styled || known.is_some()));
+    let whole = whole.and_then(|r| {
+        let word = super::front::text::plain(&r.supplement);
+        let word = word.trim().to_string();
+        let named = known.is_some_and(|k| k.eq_ignore_ascii_case(&word));
+        let fits = named || family(&word).is_some_and(|f| f != "proof");
+        fits.then(|| (word, number_of(r)))
+    });
+    if let Some((word, number)) = whole {
+        return finish_head(blocks, &chars, word, Some(number), at + 1, known);
+    }
     let Some(word) = word else {
         // The heading came from a show rule; only the name may be left.
         known?;
@@ -324,21 +336,42 @@ pub fn take_head(blocks: &mut Vec<Block>, known: Option<&str>) -> Option<Head> {
     at = skip(&chars, at, char::is_whitespace);
     let (number, end) = match in_front {
         Some((number, _)) => (Some(number), after_word),
-        None => number(&chars, at),
+        None => match (number(&chars, at), reference_at(first, at)) {
+            // The number of the statement that is said once more.
+            ((None, _), Some(r)) if r.supplement.is_empty() && !r.page => {
+                (Some(number_of(r)), at + 1)
+            }
+            (read, _) => read,
+        },
     };
     at = if number.is_some() { end } else { after_word };
+    finish_head(blocks, &chars, word, number, at, known)
+}
+
+/// What follows the number: a name in brackets and the full stop.
+fn finish_head(
+    blocks: &mut Vec<Block>,
+    chars: &[(char, bool)],
+    word: String,
+    number: Option<String>,
+    mut at: usize,
+    known: Option<&str>,
+) -> Option<Head> {
+    let first = first_par(blocks)?;
+    let start = skip(chars, 0, char::is_whitespace);
+    let styled = chars.get(start).is_some_and(|(_, styled)| *styled);
     let numbered = number.is_some();
     let mut separated = false;
-    let end = skip(&chars, at, |c| c == '.' || c == ':');
+    let end = skip(chars, at, |c| c == '.' || c == ':');
     if end > at {
         separated = true;
         at = end;
     }
     let mut name = None;
-    let start = skip(&chars, at, char::is_whitespace);
-    if let Some((range, end)) = bracketed(&chars, start) {
+    let start = skip(chars, at, char::is_whitespace);
+    if let Some((range, end)) = bracketed(chars, start) {
         // "Definition. (We write …)" is text, not a name.
-        let next = skip(&chars, end, char::is_whitespace);
+        let next = skip(chars, end, char::is_whitespace);
         let of = |i: usize| chars.get(i).copied().unwrap_or((' ', false));
         let title = of(start + 1).0.is_uppercase()
             && of(next).0.is_uppercase()
@@ -357,8 +390,8 @@ pub fn take_head(blocks: &mut Vec<Block>, known: Option<&str>) -> Option<Head> {
     }
     // ". —" takes two rounds.
     for _ in 0..2 {
-        let start = skip(&chars, at, char::is_whitespace);
-        let end = skip(&chars, start, is_separator);
+        let start = skip(chars, at, char::is_whitespace);
+        let end = skip(chars, start, is_separator);
         if end > start {
             separated = true;
             at = end;
@@ -373,7 +406,7 @@ pub fn take_head(blocks: &mut Vec<Block>, known: Option<&str>) -> Option<Head> {
         return None;
     }
     // "Theorem 1 says that …" begins the text of a remark.
-    let next = chars.get(skip(&chars, at, char::is_whitespace));
+    let next = chars.get(skip(chars, at, char::is_whitespace));
     let goes_on = next.is_some_and(|(c, own)| c.is_lowercase() && !own);
     if goes_on && !separated && name.is_none() && (!styled || known.is_none()) {
         return None;
@@ -382,6 +415,65 @@ pub fn take_head(blocks: &mut Vec<Block>, known: Option<&str>) -> Option<Head> {
     *first = body;
     drop_empty(blocks);
     Some(Head { word, number, name })
+}
+
+/// The reference that is the character at this place.
+fn reference_at(body: &[Inline], mut at: usize) -> Option<&crate::ir::Ref> {
+    for inline in body {
+        let size = len(inline);
+        if at >= size {
+            at -= size;
+            continue;
+        }
+        return match inline {
+            Inline::Ref(r) => Some(r),
+            Inline::Strong(b) | Inline::Emph(b) | Inline::SmallCaps(b) | Inline::Colored(_, b) => {
+                reference_at(b, at)
+            }
+            _ => None,
+        };
+    }
+    None
+}
+
+/// Stands for the number until all statements are known; see [`finish`].
+fn number_of(r: &crate::ir::Ref) -> String {
+    format!("@{}", r.label)
+}
+
+/// Gives statements that are said once more the numbers they had.
+pub fn finish(paper: &mut crate::ir::Paper) {
+    let mut numbers = std::collections::HashMap::new();
+    each(&mut paper.body, &mut |t| {
+        if let (Some(label), Some(number)) = (&t.label, &t.number) {
+            if !number.starts_with('@') {
+                numbers.insert(label.clone(), number.clone());
+            }
+        }
+    });
+    each(&mut paper.body, &mut |t| {
+        if let Some(label) = t.number.as_ref().and_then(|n| n.strip_prefix('@')) {
+            t.number = numbers.get(label).cloned();
+        }
+    });
+}
+
+fn each(blocks: &mut [Block], f: &mut dyn FnMut(&mut Theorem)) {
+    for block in blocks {
+        match block {
+            Block::Theorem(t) => {
+                f(t);
+                each(&mut t.body, f);
+            }
+            Block::Align(_, inner) | Block::Boxed(inner) | Block::Quote { body: inner, .. } => {
+                each(inner, f);
+            }
+            Block::Figure(figure) => each(&mut figure.body, f),
+            Block::List(list) => list.items.iter_mut().for_each(|i| each(&mut i.body, f)),
+            Block::Grid(grid) => grid.cells.iter_mut().for_each(|c| each(&mut c.body, f)),
+            _ => {}
+        }
+    }
 }
 
 /// Reads "Proof." or "Proof of Theorem 3." off the front of `blocks`. Returns

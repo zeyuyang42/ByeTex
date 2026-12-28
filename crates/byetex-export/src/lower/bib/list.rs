@@ -360,7 +360,7 @@ fn rows(table: &ir::Table) -> Option<Vec<(String, Inlines, bool)>> {
 fn typed(paper: &mut ir::Paper, at: usize, lists: &mut Option<(usize, usize)>) {
     let end = paper.body[at + 1..]
         .iter()
-        .position(|b| matches!(b, Block::Heading { .. } | Block::AppendixStart))
+        .position(|b| matches!(b, Block::Heading { .. } | Block::AppendixStart | Block::Series(_)))
         .map_or(paper.body.len(), |i| at + 1 + i);
     // Each entry with its label; `sure` when the labels stand in brackets.
     let mut entries: Vec<(String, Inlines)> = Vec::new();

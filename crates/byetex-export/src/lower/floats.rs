@@ -399,6 +399,7 @@ fn float(caption: &Inlines, mut thing: Block) -> Block {
             kind: t.sort.kind(),
             caption,
             numbered: true,
+            number: Some(t.number.to_string()),
             ..f
         });
     }
@@ -409,6 +410,7 @@ fn float(caption: &Inlines, mut thing: Block) -> Block {
         caption,
         label: None,
         numbered: true,
+        number: Some(t.number.to_string()),
         wide: false,
         placement: ir::Placement::Here,
         panels: Vec::new(),

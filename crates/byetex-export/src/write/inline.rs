@@ -175,8 +175,8 @@ impl Writer<'_> {
                     let at = out.len();
                     self.reference(r, &before, next, &mut out);
                     // The number brings its own parentheses.
-                    let inside = out[..at].ends_with('(') && next.starts_with(')');
-                    if inside && out[at..].starts_with("\\eqref") {
+                    let own = out.get(at..).is_some_and(|r| r.starts_with("\\eqref"));
+                    if own && out[..at].ends_with('(') && next.starts_with(')') {
                         out.remove(at - 1);
                         skip = true;
                     }
@@ -896,16 +896,26 @@ impl Writer<'_> {
         let typed = typed_word(&context, &supplement);
 
         let words = self.journal.words;
+        let own_series = matches!(self.numbers.place(&r.label), super::numbers::Zone::Own(_));
+        let in_letters = *self.numbers.place(&r.label) == super::numbers::Zone::Letters;
         let house = match &r.target {
             _ if self.lang() != "en" => None,
             // `Derivation of (3)` alone says little.
             RefTarget::Equation if self.in_heading => None,
+            // `Extended Data Fig. 1`, `Appendix S1`
+            RefTarget::Figure(_) if super::numbers::is_other_series(&supplement) => None,
+            RefTarget::Heading { .. } | RefTarget::Appendix { .. }
+                if own_series && !supplement.eq_ignore_ascii_case("section") =>
+            {
+                None
+            }
             RefTarget::Figure(FigureKind::Image) => words.figure,
             RefTarget::Figure(FigureKind::Table) => words.table,
             RefTarget::Heading { .. } => words.section,
             // Called a section by the paper.
             RefTarget::Appendix { .. }
-                if supplement.eq_ignore_ascii_case("section") && !self.journal.appendix_word =>
+                if supplement.eq_ignore_ascii_case("section")
+                    && !(self.journal.appendix_word && in_letters) =>
             {
                 words.section
             }
@@ -979,7 +989,8 @@ impl Writer<'_> {
             _ => format!("{word}~§"),
         };
         let by_class =
-            matches!(r.target, RefTarget::Appendix { .. }) && self.journal.appendix_word && !r.page;
+            matches!(r.target, RefTarget::Appendix { .. }) && self.journal.appendix_word;
+        let by_class = by_class && in_letters && !r.page;
         if by_class && word_is_appendix(&word) {
             // `\ref` prints it.
         } else if !word.is_empty() {
