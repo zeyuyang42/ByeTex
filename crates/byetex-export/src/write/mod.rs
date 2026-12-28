@@ -362,7 +362,10 @@ impl<'a> Writer<'a> {
         self.refers_to_sections |= self.theorem_plan.by_section();
         // Titles and abstracts are copied into forms: no fine tuning there.
         let clean = |text: String| text.replace("-\\hspace{0pt}", "-");
+        // Most of it goes into the arguments of commands.
+        self.one_paragraph = true;
         let mut front = clean((self.journal.front)(self));
+        self.one_paragraph = false;
         self.title_block = clean(std::mem::take(&mut self.title_block));
         let ordered = order(&paper.body, self.journal);
         let mut body = ordered.as_slice();

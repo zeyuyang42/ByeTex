@@ -498,9 +498,11 @@ pub fn count_foreign(text: &str) -> usize {
 
 /// Where the bracket closes that is open at the start.
 fn closing(text: &str) -> usize {
-    let mut depth = 0;
+    let (mut depth, mut escaped) = (0, false);
     for (i, c) in text.char_indices() {
         match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
             '{' => depth += 1,
             '}' if depth == 0 => return i,
             '}' => depth -= 1,
@@ -1196,6 +1198,21 @@ pub fn optional(text: &str) -> String {
         out = format!("{{{out}}}");
     }
     out
+}
+
+/// Keeps the notes in `text` out of what hyperref makes of it.
+pub fn notes_off_bookmarks(text: &str) -> String {
+    const NOTE: &str = "\\footnote{";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(NOTE) {
+        let end = at + NOTE.len() + closing(&rest[at + NOTE.len()..]);
+        let end = (end + 1).min(rest.len());
+        out.push_str(&rest[..at]);
+        out.push_str(&format!("\\texorpdfstring{{{}}}{{}}", &rest[at..end]));
+        rest = &rest[end..];
+    }
+    out + rest
 }
 
 /// Text for an argument that takes one paragraph only.
