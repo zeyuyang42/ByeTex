@@ -33,6 +33,8 @@ pub struct Item {
     pub spot: Option<Spot>,
     /// Set in another way than ordinary text: smaller, narrower, in a box.
     pub set_off: bool,
+    /// Set as the text of the paper is, from margin to margin.
+    pub flush: bool,
     /// It went into the front matter.
     pub used: bool,
 }
@@ -121,6 +123,7 @@ impl Lines {
             centered,
             spot: None,
             set_off: false,
+            flush: false,
             used: false,
         });
     }

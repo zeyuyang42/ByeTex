@@ -2988,3 +2988,188 @@ fn the_title_of_the_contact_is_told() {
     let tex = tex_of(&p, "lncs");
     assert!(tex.contains("page: Correspondence to Dr A. Bee"), "{tex}");
 }
+
+/// Sentences that open a text, none of which says who wrote it.
+const OPENINGS: &[(&str, &str)] = &[
+    ("This note is about gates.", "This note is about gates."),
+    ("Gates fail.", "Gates fail."),
+    ("Why do gates fail at all?", "Why do gates fail at all?"),
+    ("In 1998 Bern built a gate.", "Bern built a gate."),
+    ("As @first says, gates fail.", "gates fail."),
+    ("See $x$ and $y$.", "See "),
+    ("“A gate is a door,” wrote an old smith.", "wrote an old smith."),
+    ("London has more gates than any other town.", "London has more gates"),
+    ("The University of Bern was founded in 1834 and has four gates.", "was founded in 1834"),
+    ("Let $G$ be a finite group and let $H$ be a subgroup.", "be a finite group"),
+    ("On 3 May 2021 the gate fell.", "On 3 May 2021 the gate fell."),
+    ("The text goes on right here, with a sentence of a middling length that says little about the gate and more about the wall beside it.", "a middling length"),
+];
+
+#[test]
+fn a_sentence_below_the_names_opens_the_text() {
+    let head = "#text(17pt)[*Tags of Gates*]\n\nAnn Bee, North University";
+    for head in [
+        format!("#align(center)[{head}]"),
+        head.to_string(),
+        format!("#let top(body) = align(center, body)\n#top[{head}]"),
+        format!("{head}, Bern, Switzerland\n\nMay 2026"),
+    ] {
+        for (opening, there) in OPENINGS {
+            let p = one(&format!("#set heading(numbering: \"1.\")\n{head}\n\n{opening}\n\n= Intro <first>\nThe town lies on a river and has a market on every day but one."));
+            let f = &p.front;
+            assert_eq!(names(f), ["Ann Bee"], "{opening}");
+            assert_eq!(f.affiliations.len(), 1, "{opening} {:?}", f.affiliations);
+            assert_eq!(f.affiliations[0].institution, "North University");
+            assert!(f.abstract_.is_empty(), "{opening}");
+            assert_eq!(
+                said(&p.body).matches(there).count(),
+                1,
+                "{opening} in {}",
+                said(&p.body)
+            );
+            // The class prints no date.
+            let told = tex_of(&p, "ieee").matches("original title page").count();
+            assert_eq!(told, usize::from(!f.date.is_empty()), "{opening}");
+        }
+    }
+}
+
+#[test]
+fn a_page_with_a_title_alone_and_its_text() {
+    let p = one("#text(17pt)[*Doors*]\n\n$ a = c $\n\nSee (1), (2) and (P).");
+    assert_eq!(words(&p.front.title), "Doors");
+    assert!(said(&p.body).contains("See (1)"));
+    let tex = tex_of(&p, "prb");
+    assert!(!tex.contains("original title page"), "{tex}");
+}
+
+#[test]
+fn a_note_at_the_title_says_whom_to_write_to() {
+    for (note, who) in [
+        ("Corresponding author: zoe.lark\\@north.example.edu", 1),
+        ("Contact: #link(\"mailto:abee@north.example.edu\")", 0),
+        ("Correspondence: bo.ek\\@north.example.edu.", 2),
+        ("Correspondence: yli\\@north.example.edu", 3),
+        ("yli\\@north.example.edu", 3),
+    ] {
+        let p = one(&format!("#align(center)[#text(17pt)[*Tags of Gates*]#footnote[{note}]\n\nAnn Bee, Zoë Lark, Bo Ek, Ying Li\n\nNorth University, Bern]\n\n*Abstract.* Gates fail, and we measured how many of them fail.\n\n= Intro\nThe town lies on a river."));
+        let found: Vec<bool> = p.front.authors.iter().map(|a| a.email.is_some()).collect();
+        let want: Vec<bool> = (0..4).map(|i| i == who).collect();
+        assert_eq!(found, want, "{note}");
+        assert!(p.front.authors[who].corresponding, "{note}");
+        let tex = tex_of(&p, "elsevier");
+        assert_eq!(tex.matches("north.example.edu").count(), 1, "{tex}");
+    }
+    // Set behind a heading, and nobody's address
+    let p = one("#set heading(numbering: \"1.\")\n#align(center)[#heading(numbering: none)[Tags of Gates]#footnote[Contact: office\\@north.example.edu]\n\nAnn Bee, Zoë Lark\n\nNorth University, Bern]\n\n*Abstract.* Gates fail, and we measured how many of them fail.\n\n= Intro\nThe town lies on a river.");
+    assert!(p.front.authors.iter().all(|a| a.email.is_none()));
+    assert!(tex_of(&p, "elsevier").contains("office@north.example.edu"));
+}
+
+#[test]
+fn a_line_below_the_title_that_counts_is_a_subtitle() {
+    let p = one("#align(center)[#text(17pt)[*Tags of Gates*]\n\n#text(13pt)[Part II]\n\nAnn Bee\n\nNorth University, Bern]\n\n*Abstract.* Gates fail, and we measured how many of them fail.\n\n= Intro\nThe town lies on a river.");
+    assert_eq!(words(&p.front.title), "Tags of Gates");
+    assert_eq!(words(&p.front.subtitle), "Part II");
+}
+
+#[test]
+fn a_heading_apart_from_the_sections_is_the_title() {
+    for (above, title, below) in [
+        (
+            "",
+            "#heading(numbering: none)[Doors]",
+            "Suharto\n\nNorth University, Bern",
+        ),
+        (
+            "May 2026\n\n",
+            "#heading(numbering: none)[Tags of Gates]",
+            "Ann Bee and Bo Ek",
+        ),
+        (
+            "May 2026\n\n",
+            "= Tags of Gates",
+            "North University, Bern\n\nAnn Bee and Bo Ek",
+        ),
+    ] {
+        let p = one(&format!("#set heading(numbering: \"1.\")\n#align(center)[{above}{title}\n\n{below}]\n\nGates fail.\n\n= Methods\nThe town lies on a river.\n\n= Results\nThe river is long."));
+        let f = &p.front;
+        assert!(
+            ["Doors", "Tags of Gates"].contains(&words(&f.title).as_str()),
+            "{title} {:?}",
+            f.title
+        );
+        assert!(!f.authors.is_empty());
+        assert_eq!(f.date.is_empty(), above.is_empty());
+        assert!(
+            said(&p.body).starts_with("Gates fail."),
+            "{}",
+            said(&p.body)
+        );
+    }
+    // A chapter of its own above the text is no title.
+    let p = one("#set heading(numbering: \"1.\")\n#heading(numbering: none)[Preface]\nAnn Bee asked me for this text, and I wrote it.\n\n= Methods\nThe town lies on a river.");
+    assert!(p.front.authors.is_empty());
+    assert!(said(&p.body).contains("Preface"));
+}
+
+#[test]
+fn one_line_for_each_person_in_many_forms() {
+    let homes = ["North College, Bern", "Kepler Observatory, Graz"];
+    for (by, end) in [
+        ("\\; ", ""),
+        (": ", ""),
+        (" at ", ""),
+        (" (", ")"),
+        (" – ", ""),
+        (", ", ""),
+    ] {
+        for between in [" \\\n", "\n\n"] {
+            let rows = [("Ann Bee", homes[0]), ("Rosa del Mar", homes[1])];
+            let rows = rows.map(|(who, home)| format!("#text(12pt)[{who}]{by}{home}{end}"));
+            let p = one(&format!("#align(center)[#text(17pt)[*Tags of Gates*]\n\n{}]\n\nGates fail.\n\n= Intro\nThe town lies on a river.", rows.join(between)));
+            assert_eq!(
+                names(&p.front),
+                ["Ann Bee", "Rosa del Mar"],
+                "{by:?}{between:?}"
+            );
+            for (author, home) in p.front.authors.iter().zip(homes) {
+                let [one] = author.affiliations[..] else {
+                    panic!("{by:?} {:?}", p.front);
+                };
+                let a = &p.front.affiliations[one];
+                assert!(home.starts_with(&a.institution), "{by:?} {a:?}");
+            }
+            assert!(p.front.subtitle.is_empty(), "{by:?}");
+        }
+    }
+    // What a journal says about the paper is nobody.
+    let p = one("#text(17pt)[*Tags of Gates*]\n\nAnn Bee\n\nNorth College, Bern\n\nEditor: Eve Fox, South College\n\nFunding: Ann Bee: supported by the Bern Science Foundation\n\n*Abstract.* Gates fail, and we measured how many of them fail.\n\n= Intro\nThe town lies on a river.");
+    assert_eq!(names(&p.front), ["Ann Bee"]);
+    assert_eq!(p.front.affiliations.len(), 1);
+}
+
+#[test]
+fn a_person_with_one_name() {
+    for who in [
+        "Ann Bee, Suharto, and Cid Dee\n\nNorth College, Bern",
+        "#grid(columns: 3, [Ann Bee \\ North College], [Suharto \\ North College], [Cid Dee \\ North College])",
+        "Ann Bee#footnote[bee\\@x.example] · Suharto#footnote[suharto\\@x.example] · Cid Dee#footnote[dee\\@x.example] \\ North College, Bern",
+        "Ann Bee: North College, Bern\n\nSuharto: North College, Bern\n\nCid Dee: North College, Bern",
+    ] {
+        let p = one(&format!("#align(center)[#text(17pt)[*Tags of Gates*]\n\n{who}]\n\n*Abstract.* Gates fail, and we measured how many of them fail.\n\n= Intro\nThe town lies on a river."));
+        assert_eq!(names(&p.front), ["Ann Bee", "Suharto", "Cid Dee"], "{who}");
+        assert_eq!(p.front.affiliations.len(), 1, "{who} {:?}", p.front.affiliations);
+    }
+    let p = one("#align(center)[#text(17pt)[*Tags of Gates*]\n\nBy Suharto]\n\nGates fail.\n\n= Intro\nThe town lies on a river.");
+    assert_eq!(names(&p.front), ["Suharto"]);
+}
+
+#[test]
+fn text_near_the_edge_of_the_page_is_no_line_of_the_title_page() {
+    let p = one("#set page(margin: (x: 1cm, y: 1cm))\n#set text(9pt)\n#set heading(numbering: \"1.\")\n#set math.equation(numbering: \"(1)\")\n#text(12pt)[*Tags of Gates*]\n\nSee @first and @second for the towns that shut their gates, and @third for those that never did so in all of the years of which we know anything at all from their own books.\n\n= One <first>\n$ a = b $ <second>\n\n= Two <third>\nThe town lies on a river.");
+    assert_eq!(words(&p.front.title), "Tags of Gates");
+    assert!(p.front.asides.is_empty(), "{:?}", p.front.asides);
+    let tex = tex_of(&p, "prb");
+    assert!(!tex.contains("original title page"), "{tex}");
+}

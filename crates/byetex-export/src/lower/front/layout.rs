@@ -301,18 +301,25 @@ impl Layout {
     /// a header, a stamp in the margin or a footer.
     pub fn others(&self, known: &[String]) -> Vec<String> {
         let mut covered = vec![false; self.letters.len()];
-        for text in known {
-            let part = letters(text);
-            if part.len() < 2 {
-                continue;
-            }
+        let first = self.of.iter().take_while(|&&o| self.prints[o].page == 0);
+        let first = &self.letters[..first.count()];
+        let mut cover = |part: &[char]| {
             let mut from = 0;
-            while let Some(at) = self.letters[from..]
-                .windows(part.len())
-                .position(|w| w == part.as_slice())
-            {
+            while let Some(at) = first[from..].windows(part.len()).position(|w| w == part) {
                 covered[from + at..from + at + part.len()].fill(true);
                 from += at + part.len();
+            }
+            from > 0
+        };
+        for text in known {
+            let part = letters(text);
+            if part.len() < 2 || cover(&part) {
+                continue;
+            }
+            // The page has numbers between the words, such as `[3]`.
+            const LEN: usize = 16;
+            for part in part.windows(LEN).step_by(LEN / 4) {
+                cover(part);
             }
         }
         let mut rows: Vec<Row> = Vec::new();
@@ -328,10 +335,21 @@ impl Layout {
                     .iter()
                     .any(|p| p.page == 1 && (p.y - print.y).abs() < 0.5 && p.text == print.text)
         };
+        // The first word of a line that goes on in the text is no note beside it.
+        let goes_on = |print: &Print| {
+            let near = -0.5..print.size * 0.6;
+            self.prints.iter().any(|p| {
+                p.page == print.page
+                    && (p.y - print.y).abs() < 0.5
+                    && p.x.start > print.x.start
+                    && p.x.end >= left
+                    && near.contains(&(p.x.start - print.x.end))
+            })
+        };
         for (index, print) in self.prints.iter().enumerate() {
             let outside = print.y < edge.clamp(60.0, 72.0)
                 || print.y > self.height - edge * 0.97
-                || print.x.start < left - 10.0;
+                || print.x.start < left - 10.0 && !goes_on(print);
             if print.page > 0 || !outside && !repeats(print) {
                 continue;
             }

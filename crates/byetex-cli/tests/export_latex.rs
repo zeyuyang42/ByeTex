@@ -360,6 +360,8 @@ See \eqref{q}, \eqref{p} and \eqref{s}.
             r"e &= f \label{s}",
         ],
     );
+    // `See (` goes on in the text and is no line of the title page.
+    assert!(!tex.contains("original title page"), "{tex}");
 }
 
 #[test]

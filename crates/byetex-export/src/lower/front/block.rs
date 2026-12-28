@@ -116,8 +116,21 @@ pub struct Hints {
 }
 
 impl Hints {
-    pub fn new(items: &[Item], known: &Known) -> Self {
+    pub fn new(items: &[Item], looks: &[Look], known: &Known) -> Self {
         let names = known.authors.iter().chain(&known.told);
+        // `Suharto`, where the lines around it say that this is somebody
+        let single = items.iter().zip(looks).filter(|(_, l)| l.names > 0.95);
+        let single = single.filter_map(|(i, _)| i.line());
+        let single: Vec<String> = single
+            .flat_map(|l| {
+                let mut body = l.body.clone();
+                page::without_head(&mut body);
+                people::persons(&body)
+            })
+            .map(|p| p.author.name)
+            .filter(|n| !n.trim().contains(' '))
+            .collect();
+        let names = names.chain(&single);
         let mails = items
             .iter()
             .filter(|i| i.line().is_some())
@@ -471,7 +484,11 @@ fn pieces(items: &[Item], lines: &[usize], how: Cut, hints: &Hints) -> Option<Ve
     let mut any = false;
     let mut link_above = false;
     for &item in lines {
-        let line = items[item].line()?;
+        let mut line = items[item].line()?.clone();
+        if !words::is_place(&plain(&line.body)) {
+            // `By Ann Bee`
+            page::without_head(&mut line.body);
+        }
         let (mails, rest) = page::line_mails(&line.body);
         // `{ann, cid}@x.org` is not cut.
         let only = !mails.is_empty() && people::only_filler(&rest);
@@ -1051,7 +1068,7 @@ pub fn read(items: &[Item], looks: &[Look], tags: &[Tag], known: &Known) -> Opti
     if lines.is_empty() || lines.len() > 60 {
         return None;
     }
-    let hints = Hints::new(items, known);
+    let hints = Hints::new(items, looks, known);
     let mut out: Option<(f64, Vec<Piece>, Vec<bool>, Cut)> = None;
     for &how in CUTS {
         let Some(pieces) = pieces(items, &lines, how, &hints) else {

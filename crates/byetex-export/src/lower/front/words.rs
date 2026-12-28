@@ -1657,7 +1657,7 @@ fn is_registration(line: &str) -> bool {
 }
 
 /// `CHAPTER THREE`, `Kapitel 4`
-fn is_chapter(line: &str) -> bool {
+pub fn is_chapter(line: &str) -> bool {
     const CHAPTERS: &[&str] = &[
         "chapter",
         "kapitel",
@@ -2818,6 +2818,36 @@ pub fn is_talk(text: &str) -> bool {
     let ends = text.matches(['.', '?', '!']).count();
     let stop = text.trim_end().ends_with(['.', '?', '!']);
     small.len() > 2 * large.len() && ends > 1 && stop && is_with(text).is_none()
+}
+
+/// Whether a line is a sentence and no address or list of names: it ends like
+/// one, and a word in it is small that only joins nothing.
+pub fn is_sentence(text: &str) -> bool {
+    const JOIN: &[&str] = &[
+        "of", "and", "the", "for", "in", "at", "to", "on", "by", "with", "de", "del", "la", "le",
+        "les", "du", "des", "et", "en", "y", "di", "della", "dei", "e", "da", "do", "dos", "das",
+        "für", "und", "der", "die", "am", "zu", "van", "von", "den", "het", "voor", "och", "og",
+        "i", "w", "na", "a", "an", "dr", "prof",
+    ];
+    let end = text
+        .trim_end()
+        .trim_end_matches(['”', '"', '’', '»', ')', ']']);
+    if !end.ends_with(['.', '?', '!', '…', ':', '。', '？', '！']) {
+        return false;
+    }
+    let words = text.split_whitespace().filter_map(|w| {
+        let w = w.trim_matches(|c: char| !c.is_alphanumeric());
+        w.starts_with(char::is_alphabetic).then_some(w)
+    });
+    let (small, large): (Vec<&str>, Vec<&str>) =
+        words.partition(|w| w.chars().all(|c| !c.is_uppercase()));
+    let told = small.iter().filter(|w| !JOIN.contains(w)).count();
+    // `Laboratoire de chimie organique, Lyon.` has a comma and few such words.
+    let (small, large) = (small.len(), large.len());
+    match is_place(text) {
+        true => told > 1 && small > 2 * large,
+        false => told > 0 && (small > large || told > 1 || !text.contains(',')),
+    }
 }
 
 /// `Dear Editor,` begins the text of a letter.

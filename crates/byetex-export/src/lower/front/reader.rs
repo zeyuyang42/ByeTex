@@ -48,9 +48,14 @@ pub struct Reading {
 }
 
 /// Gives every line its place on paper.
-pub fn locate(items: &mut [Item], layout: &Layout) {
+/// `text` is a paragraph that is part of the paper's text for certain.
+pub fn locate(items: &mut [Item], layout: &Layout, text: Option<&str>) {
+    // Most of a short paper may be its title page.
+    let own = text.and_then(|t| layout.spot(t, &mut 0));
+    let own = own.map_or(layout.usual, |s| s.size);
     let mut cursor = 0;
     for item in items.iter_mut() {
+        item.flush = !item.centered && item.cell.is_none();
         let What::Line(line) = &mut item.what else {
             continue;
         };
@@ -65,17 +70,38 @@ pub fn locate(items: &mut [Item], layout: &Layout) {
                 || spot.italic
                 || line.bold
                 || layout.is_inset(&spot));
+        item.flush &=
+            (spot.size - own).abs() < 0.05 && !spot.italic && !line.bold && !layout.is_inset(&spot);
         item.spot = Some(spot);
     }
     let first = items.first().map(|i| i.boxes.clone()).unwrap_or_default();
     for item in items {
         item.set_off |= item.boxes.iter().any(|b| !first.contains(b));
+        item.flush &= !item.set_off;
     }
 }
 
 /// Puts a word and the text beside it on one line, and drops what the page
 /// says twice, such as the title over the text.
 pub fn tidy(items: &mut Vec<Item>) {
+    // `= The title #footnote[…]`: a note behind a heading is its own.
+    let mut at = 1;
+    while at < items.len() {
+        let note = |l: &page::Line| {
+            let notes = l.body.iter().any(|i| matches!(i, Inline::Footnote { .. }));
+            notes && plain(&l.body).trim().is_empty()
+        };
+        let heading = items[at - 1].line().is_some_and(|l| l.heading.is_some());
+        if heading && items[at].line().is_some_and(note) {
+            if let What::Line(note) = items.remove(at).what {
+                if let What::Line(line) = &mut items[at - 1].what {
+                    line.body.extend(note.body);
+                }
+            }
+            continue;
+        }
+        at += 1;
+    }
     let mut at = 0;
     while at + 1 < items.len() {
         let (a, b) = (&items[at], &items[at + 1]);
@@ -1340,7 +1366,7 @@ fn authors(
         notes_on_places(front, items, tags);
         return (people, false);
     };
-    let hints = block::Hints::new(items, known);
+    let hints = block::Hints::new(items, looks, known);
     let whole = &block;
     let read = |block: Option<&block::Block>| {
         let (mut front, mut items) = (front.clone(), items.to_vec());

@@ -766,6 +766,18 @@ fn name_score(name: &str, local: &str) -> usize {
     if score == 0 && initials.len() > 1 && pieces.first() == Some(&initials.as_str()) {
         score = 3;
     }
+    // `bo.ek` and `yli`: short names count when they stand there in full.
+    if score == 0 && words.len() > 1 {
+        let whole = pieces
+            .iter()
+            .filter(|p| p.len() == 2 && words.iter().any(|w| w == *p));
+        let last = words.last().map(String::as_str).unwrap_or_default();
+        let first: String = words[0].chars().take(1).collect();
+        let joined = [format!("{first}{last}"), format!("{last}{first}")];
+        if whole.count() > 0 || last.len() == 2 && joined.iter().any(|j| j == local) {
+            score = 12;
+        }
+    }
     // Telling apart people of one family.
     if score > 0 {
         if let (Some(w), Some(p)) = (words.first(), pieces.first()) {

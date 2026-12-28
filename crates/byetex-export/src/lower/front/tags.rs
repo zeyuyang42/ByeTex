@@ -84,6 +84,9 @@ pub struct Look {
     pub summary: bool,
     /// Set like the text of the paper.
     pub ordinary: bool,
+    /// The text of the paper has begun: sentences set like it, and nothing
+    /// else down to the first section.
+    pub running: bool,
     /// A name below the same one in another script.
     pub again: bool,
     /// One of several names below the word `Authors`.
@@ -223,6 +226,9 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
             // `ORCID iDs: Ann Bee 0000-…; Cid Dee 0000-…` tells more of them.
             let ids = tokens(&text).first().is_some_and(|w| w == "orcid");
             let names = if ids { 0.0 } else { name_share(&without) };
+            // `By Suharto`
+            let by = plain(&without) != all && words::is_name(plain(&without).trim());
+            let names = if by && names > 0.0 { 1.0 } else { names };
             let marked = names > 0.9 && {
                 let found = people::persons(&without);
                 found.iter().any(|p| !p.marks.is_empty())
@@ -306,6 +312,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 twin: false,
                 signed: false,
                 ordinary: ordinary(item),
+                running: false,
                 reference: words::is_reference(&text),
                 beside: (at > 0 && ordinary(&items[at - 1]))
                     || items.get(at + 1).is_some_and(&ordinary),
@@ -387,6 +394,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
             look.plain = 0;
         }
     }
+    openers(items, &mut looks);
     twins(items, &mut looks);
     beside(items, &mut looks);
     rows(items, &mut looks);
@@ -394,7 +402,68 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
     led_to(items, &mut looks);
     roads(items, &mut looks);
     initials(&mut looks);
+    running(items, known, &mut looks);
     looks
+}
+
+/// Where the text begins without a heading: below the last piece of the title
+/// page all is set like the rest of the text, and speaks in sentences.
+fn running(items: &[Item], known: &Known, looks: &mut [Look]) {
+    let speaks = |at: usize| {
+        let (item, look) = (&items[at], &looks[at]);
+        let Some(line) = item.line() else {
+            return !matches!(&item.what, What::Block(Block::Rule));
+        };
+        let about = look.known_names && look.count < 40
+            || look.mail
+            || look.mark.is_some()
+            || look.old
+            || look.dated
+            || look.licence
+            || look.reference
+            || look.status
+            || look.part
+            || look.byline
+            || words::says_equal(&look.text)
+            || words::says_thanks(&look.text)
+            || words::says_corresponding(&look.text);
+        item.flush
+            && line.heading.is_none()
+            && look.lead.is_none()
+            && look.head.is_none()
+            && !about
+            && words::is_sentence(&look.text)
+    };
+    let mut start = items.len();
+    while start > 0 && items[start - 1].from_body && speaks(start - 1) {
+        start -= 1;
+    }
+    // A paragraph is text as a whole or not at all, and a formula does not
+    // begin it.
+    while start > 0
+        && start < items.len()
+        && (items[start].par == items[start - 1].par || items[start].line().is_none())
+    {
+        start += 1;
+    }
+    if start == 0 || start >= items.len() {
+        return;
+    }
+    // Below its word an abstract may look like this, too, and without the
+    // word a single long paragraph above `Introduction`.
+    let above = &looks[start - 1];
+    let headed = matches!(above.lead, Some((what, bare)) if bare || what == Lead::Abstract)
+        || matches!(above.head, Some((_, true)));
+    let lines: Vec<usize> = (start..items.len())
+        .filter(|&i| items[i].line().is_some())
+        .collect();
+    let long = known.closed && matches!(lines.as_slice(), [one] if looks[*one].count > 45);
+    if headed || long {
+        return;
+    }
+    for look in &mut looks[start..] {
+        look.running = true;
+    }
 }
 
 /// `The DEEP Collaboration` signs a paper that names nobody else above its
@@ -711,6 +780,48 @@ fn twins(items: &[Item], looks: &mut [Look]) {
     }
 }
 
+/// `Suharto` over an address in a cell of its own, or on a line between
+/// `Ann Bee` and `Cid Dee`: one word that is somebody's name.
+fn openers(items: &[Item], looks: &mut [Look]) {
+    let single = |l: &Look| {
+        let free = !l.place && !l.country && !l.date && !l.old && !l.mail && l.mark.is_none();
+        l.count == 1 && l.names > 0.0 && free && words::is_name(&l.text)
+    };
+    let mut found = Vec::new();
+    for at in 0..items.len() {
+        let cell = items[at].cell;
+        let opens = cell.is_some() && (at == 0 || items[at - 1].cell != cell);
+        let below = items
+            .get(at + 1)
+            .filter(|i| i.cell == cell && i.line().is_some());
+        let home = |l: &Look| l.place || l.mail || l.country || words::is_firm(&l.text);
+        if opens && single(&looks[at]) && below.is_some() && home(&looks[at + 1]) {
+            found.push(at);
+        }
+    }
+    let mut at = 0;
+    while at < items.len() {
+        let first = at;
+        let named = |i: usize| {
+            let full = looks[i].names > 0.9 && looks[i].count > 1 && !looks[i].place;
+            items[i].line().is_some() && (full || single(&looks[i]))
+        };
+        while at < items.len() && named(at) && alike(&items[first], &items[at]) {
+            at += 1;
+        }
+        let few: Vec<usize> = (first..at).filter(|&i| single(&looks[i])).collect();
+        // Not `Ann Bee`, `Old Museum`, `Ghent`
+        let inner = few.iter().all(|&i| i + 1 < at || i + 1 - first > 3);
+        if few.len() * 3 < at - first && inner && items[first].cell.is_none() {
+            found.extend(few);
+        }
+        at = at.max(first + 1);
+    }
+    for at in found {
+        looks[at].names = 1.0;
+    }
+}
+
 /// Cells next to each other are built alike: where the others have their
 /// place of work, `INRAE Dijon` is one, too.
 fn beside(items: &[Item], looks: &mut [Look]) {
@@ -805,12 +916,23 @@ fn name_share(body: &[Inline]) -> f64 {
     if found.is_empty() {
         return 0.0;
     }
+    // `Suharto` beside `Ann Bee` is a person, too.
+    let full = |p: &people::Person| {
+        let name = &p.author.name;
+        name.contains(' ') && words::is_name(name)
+    };
+    // but `Old Mill House, Ghent` is a house in a town.
+    let town = found.len() == 2 && plain(body).contains(", ");
+    let led = leading_mark(body).is_some();
+    let others = found.len() > 1 && !town && !led && found.iter().any(full);
     let good = |p: &people::Person| {
         let name = &p.author.name;
         let count = name.split_whitespace().count();
         match words::is_name(name) {
             false if found.len() > 2 && words::is_group(name) => 1.0,
             true if count >= 2 || !p.marks.is_empty() => 1.0,
+            // Nobody hangs a note on a town.
+            true if others || p.author.note.is_some() || p.author.email.is_some() => 1.0,
             true if name.contains(['.', '-']) || found.len() > 2 => 0.7,
             true => 0.4,
             false => 0.0,
@@ -1011,6 +1133,9 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
         return if tag == Names { 9.0 } else { -4.0 };
     }
     if look.section {
+        return if tag == Body { 14.0 } else { -6.0 };
+    }
+    if look.running {
         return if tag == Body { 14.0 } else { -6.0 };
     }
     if look.epigraph {
@@ -1391,6 +1516,9 @@ fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 
                 2.0
             } else if before == Title && lb.place && second_language(a, b) {
                 6.0
+            } else if before == Title && words::is_chapter(&lb.text) {
+                // `Part II`, which over the title is a label.
+                12.0
             } else if before == Title && between(la, b, lb) {
                 3.5
             } else {
@@ -1563,7 +1691,7 @@ fn set_off(item: &Item) -> bool {
 /// The line that is clearly larger than all others.
 pub fn by_far(items: &[Item], looks: &[Look]) -> Option<usize> {
     let size = |i: usize| items[i].line().map_or(0.0, |l| l.size);
-    let fits = |&i: &usize| looks[i].count <= 45 && looks[i].count >= 2 && looks[i].lead.is_none();
+    let fits = |&i: &usize| looks[i].count <= 45 && looks[i].count >= 1 && looks[i].lead.is_none();
     let best = (0..items.len())
         .filter(fits)
         .max_by(|&a, &b| size(a).total_cmp(&size(b)))?;
@@ -1571,7 +1699,9 @@ pub fn by_far(items: &[Item], looks: &[Look]) -> Option<usize> {
         .filter(|&i| i != best)
         .map(size)
         .fold(0.0, f64::max);
-    let sure = size(best) > second * 1.15 && !looks[best].section && !looks[best].known_names;
+    // `Tags` alone could be anything.
+    let far = if looks[best].count < 2 { 1.4 } else { 1.15 };
+    let sure = size(best) > second * far && !looks[best].section && !looks[best].known_names;
     sure.then_some(best)
 }
 
