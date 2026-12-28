@@ -391,7 +391,11 @@ impl Writer<'_> {
             [row] => {
                 let room = if numbered { limit - NUMBER } else { limit };
                 match broken(row, room) {
-                    Some(lines) => (surround("split", &lines), "equation"),
+                    // One of the pieces has no place to break.
+                    Some((lines, true)) => {
+                        (shrunk(&surround("aligned", &lines), numbered), "equation")
+                    }
+                    Some((lines, false)) => (surround("split", &lines), "equation"),
                     None if row.width > room => (shrunk(&row.tex, numbered), "equation"),
                     None => (row.tex.clone(), "equation"),
                 }
@@ -807,8 +811,15 @@ fn hanging(rows: &[EquationRow], limit: u32) -> Option<Vec<String>> {
 fn stiff(rows: &[EquationRow], limit: u32) -> bool {
     let left = |r: &EquationRow| r.cells.first().map_or(0, |c| c.width);
     let widest = rows.iter().map(left).max().unwrap_or(0);
-    rows.iter()
-        .any(|r| r.breaks.is_empty() && r.width + widest.saturating_sub(left(r)) > limit * 21 / 20)
+    rows.iter().any(|r| {
+        let room = limit.saturating_sub(widest);
+        let rest = match top_level_points(&r.tex)[..] {
+            _ if r.breaks.is_empty() => r.width.saturating_sub(left(r)),
+            [point] => widest_line(&fold(r, point + 1, left(r), room), r),
+            _ => return false,
+        };
+        widest + rest > limit * 21 / 20
+    })
 }
 
 /// `a &= b, & c &= d` with too little room: one statement below the other.
@@ -863,8 +874,22 @@ fn broken_aligned(row: &EquationRow, limit: u32) -> Option<Vec<String>> {
     )
 }
 
-/// Breaks a long one-line formula, for `split`.
-fn broken(row: &EquationRow, limit: u32) -> Option<Vec<String>> {
+/// The widest of the lines of a broken row.
+fn widest_line(lines: &[Line], row: &EquationRow) -> u32 {
+    let ends = lines.iter().skip(1).map(|l| l.before).chain([row.width]);
+    let widths = lines.iter().zip(ends).map(|(line, end)| {
+        let indent = matches!(
+            line.kind,
+            BreakKind::Binary | BreakKind::Factor | BreakKind::Inner
+        );
+        end.saturating_sub(line.before) + u32::from(indent) * 1000
+    });
+    widths.max().unwrap_or(0)
+}
+
+/// Breaks a long one-line formula, for `split`, and says whether a line is
+/// still too wide.
+fn broken(row: &EquationRow, limit: u32) -> Option<(Vec<String>, bool)> {
     if row.width <= limit || row.breaks.is_empty() {
         return None;
     }
@@ -909,27 +934,28 @@ fn broken(row: &EquationRow, limit: u32) -> Option<Vec<String>> {
     if lines.len() < 2 {
         return None;
     }
-    Some(
-        lines
-            .iter()
-            .enumerate()
-            .map(|(i, line)| match (i, anchor) {
-                (0, Some(first)) => format!(
-                    "{} &{}",
-                    row.tex[..first.at].trim(),
-                    row.tex[first.at..line.to].trim()
-                ),
-                (0, None) => format!("& {}", row.tex[..line.to].trim()),
-                (_, Some(_)) => line.aligned(row, limit),
-                (_, None) => match line.kind {
-                    BreakKind::Clause | BreakKind::Comma => {
-                        format!("& {}", unspaced(&row.tex[line.from..line.to]))
-                    }
-                    _ => format!("&\\quad {}", row.tex[line.from..line.to].trim()),
-                },
-            })
-            .collect(),
-    )
+    let indent = anchor.map_or(0, |a| a.width);
+    let wide = indent + widest_line(&lines, row) > limit * 21 / 20;
+    let lines = lines
+        .iter()
+        .enumerate()
+        .map(|(i, line)| match (i, anchor) {
+            (0, Some(first)) => format!(
+                "{} &{}",
+                row.tex[..first.at].trim(),
+                row.tex[first.at..line.to].trim()
+            ),
+            (0, None) => format!("& {}", row.tex[..line.to].trim()),
+            (_, Some(_)) => line.aligned(row, limit),
+            (_, None) => match line.kind {
+                BreakKind::Clause | BreakKind::Comma => {
+                    format!("& {}", unspaced(&row.tex[line.from..line.to]))
+                }
+                _ => format!("&\\quad {}", row.tex[line.from..line.to].trim()),
+            },
+        })
+        .collect();
+    Some((lines, wide))
 }
 
 /// One line of a broken formula.
