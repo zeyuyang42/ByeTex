@@ -1246,3 +1246,17 @@ fn a_long_row_beside_a_long_left_side_goes_under_it() {
         "{tex}"
     );
 }
+
+#[test]
+fn a_unit_after_a_power_stands_apart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("paper.typ");
+    std::fs::write(&path, "A $h^(-1) \"Mpc\"$ and $h^(-1)\"Mpc\"$.").unwrap();
+    let tex = byetex_export::export(&path, &Default::default())
+        .unwrap()
+        .tex;
+    assert!(
+        tex.contains("$h^{-1} \\,\\mathrm{Mpc}$ and $h^{-1}\\mathrm{Mpc}$"),
+        "{tex}"
+    );
+}

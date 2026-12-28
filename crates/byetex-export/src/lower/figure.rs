@@ -169,32 +169,35 @@ fn is_text(
     Ok((plain && body.iter().all(text)).then(|| words(&body)))
 }
 
-/// The name that a show rule prints in the heading of a theorem. `shown` is
-/// what the rule made of the figure.
-pub fn shown_name(
+/// The name and number that a show rule prints in the heading of a theorem.
+/// `shown` is what the rule made of the figure.
+pub fn shown_head(
     ctx: &mut Ctx,
     elem: &Packed<FigureElem>,
     shown: &[Pair],
-) -> SourceResult<Option<Inlines>> {
+) -> SourceResult<(Option<Inlines>, Option<String>)> {
     let own = |c: &Content| c.is::<typst::introspection::TagElem>() || c.is::<FigureElem>();
     let Some(at) = elem
         .location()
         .filter(|_| !shown.iter().all(|(c, _)| own(c)))
     else {
-        return Ok(None);
+        return Ok((None, None));
     };
     let outer = std::mem::replace(&mut ctx.words_only, true);
+    // Counters in the heading have to see where it stands.
+    let link = typst::introspection::LocatorLink::measure(at, elem.span());
     let blocks = aside(ctx, |ctx| {
-        super::block::blocks(ctx, shown, &mut Locator::synthesize(at).split())
+        super::block::blocks(ctx, shown, &mut Locator::link(&link).split())
     });
     ctx.words_only = outer;
     let mut blocks = blocks?;
     blocks.retain(|b| !is_blank(b));
     if let Some(Block::Theorem(t)) = blocks.first() {
-        return Ok(t.name.clone());
+        return Ok((t.name.clone(), t.number.clone()));
     }
     let word = supplement_word(elem);
-    Ok(theorem::take_head(&mut blocks, Some(&word)).and_then(|h| h.name))
+    let head = theorem::take_head(&mut blocks, Some(&word)).unwrap_or_default();
+    Ok((head.name, head.number))
 }
 
 pub fn figure(

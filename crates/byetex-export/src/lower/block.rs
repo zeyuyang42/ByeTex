@@ -180,8 +180,21 @@ pub fn blocks(
                             if let (Some(elem), Some(Block::Theorem(t))) =
                                 (elem.to_packed::<FigureElem>(), out.last_mut())
                             {
-                                if t.name.as_ref().is_none_or(Vec::is_empty) && t.kind != "proof" {
-                                    t.name = figure::shown_name(ctx, elem, &pairs[i + 1..end])?;
+                                let nameless = t.name.as_ref().is_none_or(Vec::is_empty);
+                                // The rule may print `2.1` where the figure counts 1.
+                                let short = t.number.as_ref().is_some_and(|n| !n.contains('.'));
+                                if (nameless || short) && t.kind != "proof" {
+                                    let shown = &pairs[i + 1..end];
+                                    let (name, number) = figure::shown_head(ctx, elem, shown)?;
+                                    if nameless {
+                                        t.name = name;
+                                    }
+                                    let own = t.number.clone().unwrap_or_default();
+                                    if let Some(number) =
+                                        number.filter(|n| n.ends_with(&format!(".{own}")))
+                                    {
+                                        t.number = Some(number);
+                                    }
                                 }
                             }
                             if let (
