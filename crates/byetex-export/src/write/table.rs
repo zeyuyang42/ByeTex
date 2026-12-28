@@ -1,7 +1,7 @@
 //! Tables: the author's lines and alignment, fitted to the class's columns.
 
 use super::{measure, Writer};
-use crate::ir::{Align, Block, Cell, Inline, RowRule, Table};
+use crate::ir::{Align, Block, Cell, Inline, Inlines, RowRule, Table};
 
 /// How a table is made to fit.
 #[derive(Debug, Clone, Default)]
@@ -550,8 +550,8 @@ impl Writer<'_> {
 
     /// Text of a cell; line breaks need a box of their own.
     fn cell_lines(&mut self, body: &[Inline], align: Option<Align>, wraps: bool) -> String {
-        let lines: Vec<String> = body
-            .split(|i| matches!(i, Inline::Break))
+        let lines: Vec<String> = lines_of(body)
+            .iter()
             .map(|line| self.inlines(line).trim().to_string())
             .filter(|line| !line.is_empty())
             .collect();
@@ -565,6 +565,38 @@ impl Writer<'_> {
         let align = letter(align.unwrap_or(Align::Left));
         format!("\\makecell[{align}]{{{}}}", lines.join(" \\\\ "))
     }
+}
+
+/// The lines of a text, also where a break stands within bold words.
+pub(super) fn lines_of(body: &[Inline]) -> Vec<Inlines> {
+    let (mut lines, mut last) = (Vec::new(), Vec::new());
+    for inline in body {
+        let (inner, wrap): (&Inlines, &dyn Fn(Inlines) -> Inline) = match inline {
+            Inline::Break => {
+                lines.push(std::mem::take(&mut last));
+                continue;
+            }
+            Inline::Strong(b) => (b, &Inline::Strong),
+            Inline::Emph(b) => (b, &Inline::Emph),
+            Inline::SmallCaps(b) => (b, &Inline::SmallCaps),
+            Inline::Underline(b) => (b, &Inline::Underline),
+            Inline::Colored(color, b) => (b, &|b| Inline::Colored(*color, b)),
+            other => {
+                last.push(other.clone());
+                continue;
+            }
+        };
+        for (i, part) in lines_of(inner).into_iter().enumerate() {
+            if i > 0 {
+                lines.push(std::mem::take(&mut last));
+            }
+            if !part.is_empty() {
+                last.push(wrap(part));
+            }
+        }
+    }
+    lines.push(last);
+    lines
 }
 
 /// Whether the text of a cell needs a column with lines of a fixed length.

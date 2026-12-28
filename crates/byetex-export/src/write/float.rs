@@ -35,7 +35,10 @@ impl Writer<'_> {
             std::mem::take(&mut self.in_float),
         );
         let env = self.float_name(figure);
-        let count = self.count_float(&env, figure);
+        let mut count = self.count_float(&env, figure);
+        if is_algorithm(figure) {
+            count.push_str(&self.algorithm_named(&figure.word));
+        }
         let last = self.floats_last();
         let start = out.len();
         if !last {
@@ -296,7 +299,7 @@ impl Writer<'_> {
         if figures.contains(&word.to_lowercase().as_str()) {
             return "figure".into();
         }
-        if word.eq_ignore_ascii_case("algorithm") {
+        if is_algorithm(figure) {
             return self.algorithm_float().0.into();
         }
         let mut name = crate::lower::theorem::slug(word);
@@ -388,13 +391,12 @@ impl Writer<'_> {
 
     fn caption_text(&mut self, caption: &Inlines) -> String {
         // A line break in a caption breaks the caption.
-        let caption: Inlines = caption
-            .iter()
-            .map(|i| match i {
-                Inline::Break => Inline::Text(" ".into()),
-                other => other.clone(),
-            })
-            .collect();
+        let mut caption = caption.clone();
+        crate::lower::front::text::visit_inlines(&mut caption, &mut |line| {
+            for i in line.iter_mut().filter(|i| matches!(i, Inline::Break)) {
+                *i = Inline::Text(" ".into());
+            }
+        });
         let outer = std::mem::replace(&mut self.in_argument, true);
         // Many classes set captions in bold or without serifs.
         let around = std::mem::replace(&mut self.roman, false);
@@ -724,6 +726,11 @@ impl Writer<'_> {
 
     /// The environment for algorithms, and whether it comes without lines.
     fn algorithm_float(&mut self) -> (&'static str, bool) {
+        let word = main_algorithm_word(&self.paper.body);
+        if self.algorithm_word.is_empty() {
+            self.algorithm_word = word.clone();
+        }
+        let word = self.text(&word);
         let name = match self.journal.class {
             // The package breaks the floats of these classes.
             "revtex4-2" | "quantumarticle" => "algorithm",
@@ -731,15 +738,33 @@ impl Writer<'_> {
             "jmlr" => "pseudocode",
             _ => {
                 self.need("algorithm");
+                if word != "Algorithm" {
+                    self.define(&format!("\\floatname{{algorithm}}{{{word}}}"));
+                }
                 return ("algorithm", false);
             }
         };
         self.need("newfloat");
         self.free_captions();
         self.define(&format!(
-            "\\DeclareFloatingEnvironment[name=Algorithm,placement=htbp,within=none]{{{name}}}"
+            "\\DeclareFloatingEnvironment[name={word},placement=htbp,within=none]{{{name}}}"
         ));
         (name, true)
+    }
+
+    /// Changes the word before the number where this one has another.
+    fn algorithm_named(&mut self, word: &str) -> String {
+        let (env, own) = self.algorithm_float();
+        let word = algorithm_word(word);
+        if word == self.algorithm_word {
+            return String::new();
+        }
+        self.algorithm_word = word.clone();
+        let word = self.text(&word);
+        match own {
+            true => format!("\\SetupFloatingEnvironment{{{env}}}{{name={word}}}\n"),
+            false => format!("\\floatname{{{env}}}{{{word}}}\n"),
+        }
     }
 
     /// The author's words where the package has others, and no lines for the
@@ -850,6 +875,7 @@ impl Writer<'_> {
 
     pub(super) fn algorithm(&mut self, algorithm: &Algorithm, out: &mut String) {
         let (env, own) = self.algorithm_float();
+        out.push_str(&self.algorithm_named(&algorithm.word));
         // Not even `[H]` can stand in a cell or another float.
         let inside = self.in_table || self.in_float;
         let own = own || inside;
@@ -878,8 +904,9 @@ impl Writer<'_> {
             // The package wants its captions in its floats.
             let caption = algorithm.caption.as_deref().unwrap_or_default();
             let caption = self.inlines(caption);
+            let word = self.text(&algorithm_word(&algorithm.word));
             out.push_str(&format!(
-                "\\refstepcounter{{{env}}}\\textbf{{Algorithm \\the{env}}} {caption}\\par\n"
+                "\\refstepcounter{{{env}}}\\textbf{{{word} \\the{env}}} {caption}\\par\n"
             ));
         } else if let Some(caption) = &algorithm.caption {
             let caption = self.caption_text(caption);
@@ -971,6 +998,33 @@ fn algorithms<'a>(blocks: &'a [Block], out: &mut Vec<&'a Algorithm>) {
             _ => {}
         }
     }
+}
+
+fn is_algorithm(figure: &Figure) -> bool {
+    matches!(&figure.kind, FigureKind::Other(kind) if kind.eq_ignore_ascii_case("algorithm"))
+}
+
+/// The word to print for the author's: an abbreviation stands for the usual one.
+fn algorithm_word(word: &str) -> String {
+    let word = word.trim().trim_end_matches(':');
+    match word.to_lowercase().as_str() {
+        "" | "algorithm" | "alg." | "alg" | "algo." | "algo" => "Algorithm".into(),
+        _ => word.into(),
+    }
+}
+
+/// The word of the first algorithm in the paper.
+fn main_algorithm_word(blocks: &[Block]) -> String {
+    fn first(blocks: &[Block]) -> Option<&str> {
+        blocks.iter().find_map(|block| match block {
+            Block::Algorithm(a) => Some(a.word.as_str()),
+            Block::Figure(f) if is_algorithm(f) => Some(f.word.as_str()),
+            Block::Figure(f) => first(&f.body),
+            Block::Align(_, inner) | Block::Boxed(inner) => first(inner),
+            _ => None,
+        })
+    }
+    algorithm_word(first(blocks).unwrap_or_default())
 }
 
 /// Letters for the parts of a figure. They come before the caption, so the

@@ -399,7 +399,17 @@ impl Writer<'_> {
         let mut own_marks = false;
         if list.ordered {
             self.in_enum += 1;
-            let setup = self.enumeration(list);
+            let mut setup = self.enumeration(list);
+            // `\ref` is to print the mark, not the bare counter.
+            let labelled = list.items.iter().any(|i| i.label.is_some());
+            if let (Some(setup), true) = (&mut setup, labelled) {
+                let counter = counter(self.in_enum);
+                let label = format!("\\renewcommand{{\\label{counter}}}");
+                if setup.contains(&label) {
+                    *setup = setup.replace(&label, &format!("\\renewcommand{{\\the{counter}}}"));
+                    setup.push_str(&format!("\n{label}{{\\the{counter}}}"));
+                }
+            }
             own_marks = setup.is_none();
             out.push_str(&setup.unwrap_or_default());
         }

@@ -181,6 +181,17 @@ pub fn blocks(
                                         s.get_ref(EquationElem::numbering).is_none()
                                     });
                             }
+                            if let Some(figure) = elem.to_packed::<FigureElem>() {
+                                let inside = &pairs[i + 1..end];
+                                let example = figure::example(ctx, figure, inside, styles)?;
+                                if let Some(blocks) = example {
+                                    ctx.place = None;
+                                    ctx.uncounted = false;
+                                    out.extend(blocks);
+                                    i = end + 1;
+                                    continue;
+                                }
+                            }
                             // `show figure: set math.equation(numbering: none)`
                             let numbers = ctx.place.is_some().then(|| {
                                 let shown = pairs[i + 1..end].iter();
@@ -263,6 +274,16 @@ pub fn blocks(
     Ok(out)
 }
 
+/// Before what is set out to the left of the line that follows.
+const MARK: &str = "byetex-mark";
+
+/// `*`, `#` or `??` in front of a sentence: how good it is, not a drawing.
+fn is_mark(body: &Content) -> bool {
+    let text = body.plain_text();
+    let text = text.trim();
+    (1..=3).contains(&text.chars().count()) && text.chars().all(|c| "*#?%!†‡✓√".contains(c))
+}
+
 /// Puts the anchor of a paragraph into it.
 fn anchored(blocks: &mut Vec<Block>) {
     for at in (1..blocks.len()).rev() {
@@ -271,7 +292,15 @@ fn anchored(blocks: &mut Vec<Block>) {
             if matches!(anchor.as_slice(), [ir::Inline::Anchor(n)] if !n.starts_with("byetex-")) {
                 text.insert(0, anchor[0].clone());
                 blocks.remove(at - 1);
+            } else if matches!(anchor.first(), Some(ir::Inline::Anchor(n)) if n == MARK) {
+                text.splice(0..0, anchor[1..].to_vec());
+                blocks.remove(at - 1);
             }
+        }
+    }
+    for block in blocks {
+        if let Block::Par(line) = block {
+            line.retain(|i| !matches!(i, ir::Inline::Anchor(n) if n == MARK));
         }
     }
 }
@@ -606,7 +635,14 @@ pub fn block(
         if !elem.float.get(styles) {
             ctx.seen.places += 1;
         }
+        let mark = !elem.float.get(styles) && is_mark(&elem.body);
+        if mark {
+            ctx.seen.places -= 1;
+        }
         let mut body = ctx.blocks(&elem.body, locator, styles)?;
+        if let (true, [Block::Par(line)]) = (mark, body.as_mut_slice()) {
+            line.insert(0, ir::Inline::Anchor(MARK.into()));
+        }
         if elem.scope.get(styles) == PlacementScope::Parent {
             body.iter_mut().for_each(widen);
         }
