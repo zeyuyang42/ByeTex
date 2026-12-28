@@ -1100,7 +1100,15 @@ fn once(front: &mut ir::Front) {
     });
     for author in &mut front.authors {
         let name = tokens(&author.name);
-        let known = |n: &Inlines| text::words(n).iter().all(|w| name.contains(w));
+        // `Ann Bee in Graz`, who works at the University of Graz
+        let homes = author.affiliations.iter();
+        let homes = homes.filter_map(|&a| front.affiliations.get(a));
+        let homes = tokens(&homes.map(people::describe).collect::<Vec<_>>().join(" "));
+        let known = |n: &Inlines| {
+            let words = text::words(n);
+            words.iter().all(|w| name.contains(w))
+                || matches!(words.as_slice(), [word, town] if word == "in" && homes.contains(town))
+        };
         if author.note.as_ref().is_some_and(known) {
             author.note = None;
         }

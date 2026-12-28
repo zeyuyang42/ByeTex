@@ -769,7 +769,7 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
         let line = fold_words(&text::plain_no_marks(&printed));
         if !given.is_empty() && line.len() > given.len() && line.ends_with(&given) {
             front.title = printed;
-        } else if line.starts_with(&given) && !has_note(&front.title) {
+        } else if !given.is_empty() && line.starts_with(&given) && !has_note(&front.title) {
             // The template sets a note behind the title that it was given.
             let notes = printed
                 .into_iter()
@@ -1653,8 +1653,7 @@ fn crowd(
             continue;
         }
         let from = people.persons.len();
-        let towns = !tags.contains(&Tag::Place) && people::bracketed(&looks[at].text).is_some()
-            || people::in_town(&looks[at].text).is_some();
+        let towns = !tags.contains(&Tag::Place) && people::bracketed(&looks[at].text).is_some();
         if looks[at].names < 0.9 || towns {
             if let Some(found) = people::byline(&looks[at].text) {
                 bylines(&mut people, found);

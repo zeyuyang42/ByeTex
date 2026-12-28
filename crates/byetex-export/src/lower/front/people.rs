@@ -540,26 +540,22 @@ pub fn byline(line: &str) -> Option<Vec<(String, String)>> {
 }
 
 /// `Ann Bee in Graz`, as old journals have it.
-pub fn in_town(line: &str) -> Option<(String, String)> {
+fn in_town(line: &str) -> Option<(String, String)> {
     let line = squeeze(line);
-    let mut by = [" in ", " aus ", " à ", " di "].into_iter();
+    let mut by = [" in ", " aus "].into_iter();
     let (name, town) = by.find_map(|w| line.split_once(w))?;
     let word = |w: &str| w.starts_with(char::is_uppercase) && w.chars().all(char::is_alphabetic);
     let fits = words::is_name(name)
         && name.contains(' ')
         && !name.contains([',', '&'])
         && !words::is_place(name)
-        && (1..=2).contains(&town.split(' ').count())
-        && town.split(' ').all(word);
+        && word(town);
     fits.then(|| (name.to_string(), town.to_string()))
 }
 
 /// `Cid Dee, South University and Roof Institute`: one person.
 fn lodged(line: &str) -> Option<Vec<(String, String)>> {
     let line = squeeze(line);
-    if let Some(found) = in_town(&line) {
-        return Some(vec![found]);
-    }
     // `Ann Bee / North College`
     let by = [" / ", " - "];
     let by = by.into_iter().find(|w| line.matches(w).count() == 1);
@@ -1090,6 +1086,12 @@ pub fn persons(body: &[Inline]) -> Vec<Person> {
     let mut all = inverted(body).unwrap_or_else(|| listed(body));
     // `Ann Bee (corresponding author)`
     for author in all.iter_mut().map(|p| &mut p.author) {
+        if let Some((name, town)) = in_town(&author.name) {
+            author.name = name;
+            author
+                .note
+                .get_or_insert(vec![Inline::Text(format!("in {town}"))]);
+        }
         if let Some((name, said)) = author.name.split_once(" (") {
             // `Ann Bee (4471102)`: the number of a student.
             let id = said.trim_end_matches(')');

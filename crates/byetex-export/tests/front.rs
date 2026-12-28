@@ -3621,3 +3621,19 @@ fn an_abstract_in_parts_has_no_second_title() {
         assert_eq!(count(&tex, part), 1, "{part}: {tex}");
     }
 }
+
+#[test]
+fn a_title_with_a_town_is_nobody() {
+    for title in ["Fast Lookup in Cold", "Old Bridges in Lisbon"] {
+        let p = one(&format!("#align(center)[#text(17pt)[{title}]\n\nAnn Bee \\ North College, Oslo, Norway]\n\n{TEXT}"));
+        assert_eq!(words(&p.front.title), title);
+        assert_eq!(names(&p.front), ["Ann Bee"]);
+    }
+}
+
+#[test]
+fn a_heading_title_with_a_note_behind_it() {
+    let p = one(&format!("#align(center)[\n#heading(numbering: none, outlined: false)[Fog Lamps in the Rain]#footnote(numbering: \"*\")[Corresponding author: bee\\@x.org]\n\n3 May 2026\n\nAnn Bee, North College, Oslo, Norway\n]\n\n{TEXT}"));
+    assert_eq!(words(&p.front.title), "Fog Lamps in the Rain");
+    assert_eq!(p.front.authors[0].email.as_deref(), Some("bee@x.org"));
+}
