@@ -355,7 +355,7 @@ See \eqref{q}, \eqref{p} and \eqref{s}.
     has(
         &tex,
         &[
-            r"\tag{2.6'}",
+            r"\tag{$2.6'$}",
             r"c &= d \tag{P} \label{p}",
             r"e &= f \label{s}",
         ],
