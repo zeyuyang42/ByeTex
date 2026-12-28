@@ -101,6 +101,8 @@ struct Known {
 }
 
 pub fn write(paper: &Paper, journal: &Journal) -> Export {
+    let own = crate::journals::parts::notes_of_the_subtitle(paper, journal);
+    let paper = own.as_ref().unwrap_or(paper);
     let mut first = Writer::new(paper, journal, Known::default());
     let text = first.document();
     let known = Known {

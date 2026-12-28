@@ -356,7 +356,7 @@ pub fn visit_lines(blocks: &mut Vec<Block>, f: &mut dyn FnMut(&mut Inlines)) {
     blocks.retain(|b| !matches!(b, Block::Par(body) if body.is_empty()));
 }
 
-fn visit_block(block: &mut Block, f: &mut dyn FnMut(&mut Inlines)) {
+pub fn visit_block(block: &mut Block, f: &mut dyn FnMut(&mut Inlines)) {
     match block {
         Block::Heading { body, .. } | Block::Par(body) => f(body),
         Block::List(list) => {
@@ -449,6 +449,34 @@ pub fn visit_inlines(body: &mut Inlines, f: &mut dyn FnMut(&mut Inlines)) {
         }
     }
     f(body);
+}
+
+/// Moves notes at the end of a link or of emphasis behind it, where all that
+/// read a title page look for them.
+pub fn free_notes(body: &mut Inlines) {
+    let mut out = Inlines::new();
+    for mut inline in std::mem::take(body) {
+        let mut notes = Inlines::new();
+        if let Inline::Strong(b)
+        | Inline::Emph(b)
+        | Inline::SmallCaps(b)
+        | Inline::Underline(b)
+        | Inline::Colored(_, b)
+        | Inline::Highlight(_, b)
+        | Inline::Link { body: b, .. } = &mut inline
+        {
+            while matches!(b.last(), Some(Inline::Footnote { .. })) {
+                notes.extend(b.pop());
+            }
+            if b.is_empty() && !notes.is_empty() {
+                out.extend(notes.into_iter().rev());
+                continue;
+            }
+        }
+        out.push(inline);
+        out.extend(notes.into_iter().rev());
+    }
+    *body = out;
 }
 
 /// The words of a block, for finding out whether they are printed elsewhere.

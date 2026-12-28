@@ -39,7 +39,11 @@ impl Data {
             Value::Symbol(s) => Self::text(s.get()),
             Value::Label(l) => Self::text(l.resolve().as_str()),
             Value::Datetime(date) => Self::Date(long_date(date)),
-            Value::Content(content) => Self::Text(lower_inlines(ctx, content, locator, styles)?),
+            Value::Content(content) => {
+                let mut line = lower_inlines(ctx, content, locator, styles)?;
+                text::visit_inlines(&mut line, &mut text::free_notes);
+                Self::Text(line)
+            }
             Value::Array(array) => Self::List(
                 array
                     .iter()

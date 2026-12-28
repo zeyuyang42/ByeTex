@@ -383,12 +383,27 @@ fn concepts(lines: &[Inlines]) -> (Vec<(u16, String, String)>, Vec<Inlines>) {
 }
 
 /// The class stops at `\footnote` inside of a title.
-fn without_notes(line: Inlines) -> (Inlines, Vec<Vec<crate::ir::Block>>) {
+pub fn without_notes(line: Inlines) -> (Inlines, Vec<Vec<crate::ir::Block>>) {
     let mut notes = Vec::new();
     let mut out = Vec::new();
     for inline in line {
         match inline {
             Inline::Footnote { body: note, .. } => notes.push(note),
+            Inline::Link { url, body } => {
+                let (body, own) = without_notes(body);
+                out.push(Inline::Link { url, body });
+                notes.extend(own);
+            }
+            Inline::Emph(body) => {
+                let (body, own) = without_notes(body);
+                out.push(Inline::Emph(body));
+                notes.extend(own);
+            }
+            Inline::Strong(body) => {
+                let (body, own) = without_notes(body);
+                out.push(Inline::Strong(body));
+                notes.extend(own);
+            }
             other => out.push(other),
         }
     }

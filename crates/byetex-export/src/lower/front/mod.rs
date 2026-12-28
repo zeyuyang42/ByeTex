@@ -191,6 +191,9 @@ pub fn resolve(
     } = parts;
     let mut hidden = shown::Hidden::default();
     let mut unseen: Vec<Inlines> = Vec::new();
+    for blocks in [&mut before, &mut after] {
+        text::visit(blocks, &mut text::free_notes);
+    }
     // A template may set footnotes where Typst never prints them.
     for blocks in [&mut before, &mut after] {
         text::visit(blocks, &mut |line| {
@@ -280,6 +283,11 @@ pub fn resolve(
         closed: end < body.len(),
         usual: usual.or(usual_size(&runs)).unwrap_or(10.0),
     };
+    for block in &mut body[..end] {
+        text::visit_block(block, &mut |line| {
+            text::visit_inlines(line, &mut text::free_notes)
+        });
+    }
     // With a complete template call the author's text holds no title page,
     // unless the call stands in it: `#show: style`, then `#frontmatter(…)`.
     let titled = |name: &Inlines| {
@@ -1446,6 +1454,14 @@ fn settle(front: &mut ir::Front) {
         }
     }
     front.unplaced.extend(classes);
+    // Half of the classes lose a note among the keywords.
+    for keyword in &mut front.keywords {
+        let mut kept = Vec::new();
+        for inline in std::mem::take(keyword) {
+            take_notes(inline, &mut kept, &mut front.thanks);
+        }
+        *keyword = kept;
+    }
     front.keywords.retain(|k| !text::is_blank(k));
     let title = std::mem::take(&mut front.title);
     let mut kept = Vec::new();
@@ -1489,6 +1505,10 @@ fn take_notes(inline: Inline, kept: &mut Inlines, notes: &mut Vec<Inlines>) {
         Inline::Footnote { body, .. } => notes.push(text::footnote_text(&body)),
         Inline::Strong(b) => kept.push(Inline::Strong(inner(b))),
         Inline::Emph(b) => kept.push(Inline::Emph(inner(b))),
+        Inline::Link { url, body } => kept.push(Inline::Link {
+            url,
+            body: inner(body),
+        }),
         Inline::Super(b) => {
             // The mark of a hand-made note.
             let b = inner(b);

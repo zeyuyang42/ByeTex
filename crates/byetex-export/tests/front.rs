@@ -3744,3 +3744,63 @@ fn the_word_before_a_line_of_addresses_is_told() {
         assert!(tex.contains("E-mails"), "{name}: {tex}");
     }
 }
+
+/// Notes in links and emphasis, wherever they stand on the title page.
+#[test]
+fn a_note_inside_a_link_or_emphasis_is_a_note_of_the_title_page() {
+    let forms = [
+        "@#footnote[Zebra note here.]",
+        "#link(\"https://a.example.org/x\")[@#footnote[Zebra note here.]]",
+        "_@#footnote[Zebra note here.]_",
+        "_#link(\"https://a.example.org/x\")[@#footnote[Zebra note here.]]_",
+    ];
+    let plain = [
+        "Fog Lamps in Harbour Towns",
+        "A Survey of Nine Winters",
+        "Ann Bee",
+        "North College, Hove, Denmark",
+        "winter lamps",
+    ];
+    for form in forms {
+        for at in 0..plain.len() {
+            let mut own = plain.map(String::from);
+            own[at] = form.replace('@', plain[at]);
+            let [title, subtitle, author, place, keyword] = own;
+            let p = one(&format!("#align(center)[#text(17pt)[*{title}*]\n\n#text(13pt)[{subtitle}]\n\n{author}#super[1], Cid Dee#super[1]\n\n#super[1] {place}]\n\n*Abstract.* {LONG}\n\n*Keywords:* fog, {keyword}, harbour\n\n{TEXT}"));
+            for name in [
+                "ieee",
+                "acm-sigconf",
+                "acm-large",
+                "prl",
+                "elsevier",
+                "lncs",
+            ] {
+                let tex = tex_of(&p, name);
+                let printed: Vec<&str> = tex.lines().filter(|l| !l.starts_with('%')).collect();
+                let printed = printed.join("\n");
+                let why = format!("{form} at {at} in {name}: {tex}");
+                assert_eq!(count(&printed, "Zebra note here"), 1, "{why}");
+                for (start, end) in [
+                    ("\\title{", "\n"),
+                    ("\\subtitle{", "\n"),
+                    ("\\keywords{", "\n"),
+                ] {
+                    let line = printed.split(start).nth(1).unwrap_or_default();
+                    let line = line.split(end).next().unwrap_or_default();
+                    let own = start == "\\subtitle{" && name == "lncs";
+                    assert!(own || !line.contains("\\footnote{"), "{why}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_note_in_the_middle_of_a_linked_title() {
+    let p = one(&format!("#align(center)[#text(17pt)[*#link(\"https://a.example.org\")[Fog Lamps#footnote[Zebra note here.] in Harbour Towns]*]\n\nAnn Bee]\n\n*Abstract.* {LONG}\n\n{TEXT}"));
+    for name in ["ieee", "acm-sigconf", "prl", "elsevier", "lncs"] {
+        let tex = tex_of(&p, name);
+        assert_eq!(count(&tex, "Zebra note here"), 1, "{name}: {tex}");
+        assert!(!tex.contains("\\footnote{"), "{name}: {tex}");
+    }
+}

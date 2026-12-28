@@ -1,6 +1,7 @@
 //! Title-page pieces that many classes share.
 
-use crate::ir::{Affiliation, Author, Inline, Inlines};
+use crate::ir::{Affiliation, Author, Inline, Inlines, Paper};
+use crate::journals::Journal;
 use crate::lower::front::words as names;
 use crate::lower::front::{text, words};
 use crate::write::Writer;
@@ -57,6 +58,20 @@ pub fn title(w: &mut Writer) -> String {
         _ => format!("{title}: {subtitle}"),
     };
     w.keep_case(title)
+}
+
+/// Most classes have the subtitle in the title, and many lose a `\footnote`
+/// there or stop at it: its notes go with those of the title.
+pub fn notes_of_the_subtitle(paper: &Paper, journal: &Journal) -> Option<Paper> {
+    let (subtitle, notes) = super::acm::without_notes(paper.front.subtitle.clone());
+    if notes.is_empty() || matches!(journal.class, "acmart" | "llncs") {
+        return None;
+    }
+    let mut paper = paper.clone();
+    paper.front.subtitle = subtitle;
+    let notes = notes.into_iter().map(crate::lower::inline::flatten);
+    paper.front.thanks.extend(notes);
+    Some(paper)
 }
 
 /// A running title of at most `max` characters, `None` when the full one fits.
