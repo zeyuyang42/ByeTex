@@ -459,7 +459,14 @@ impl Printed {
             out.retain(|r| r.end <= unit.start || unit.end <= r.start);
             out.push(unit);
         }
-        for gap in self.gaps(compared) {
+        // Only the finished file has every passage in its last form.
+        let unsaid = match by_lines {
+            true => Vec::new(),
+            false => self.unsaid(compared),
+        };
+        for gap in self.gaps(compared).into_iter().chain(unsaid) {
+            // Of two views of one loss, the longer one is told.
+            out.retain(|r| r.start < gap.start || gap.end < r.end || *r == gap);
             if out.iter().any(|r| r.start <= gap.start && gap.end <= r.end) {
                 continue;
             }
@@ -637,6 +644,66 @@ impl Printed {
                     }
             };
             if gap || words - known.min(words) >= GAP.0 && alone(&range) || whole(&range) {
+                out.push(range);
+            }
+        }
+        out
+    }
+
+    /// Passages of which the other text has no stretch of letters, though it may
+    /// have all of their words.
+    fn unsaid(&self, compared: &Compared) -> Vec<Range<usize>> {
+        const STRETCH: usize = 12;
+        // Algorithm packages print them.
+        const STEPS: &[&str] = &["if", "then", "else", "for", "while", "do", "return", "end"];
+        let Compared { text, other, .. } = compared;
+        let said: HashSet<&[char]> = other.windows(STRETCH).collect();
+        let mut there = vec![false; text.letters.len()];
+        for (at, part) in text.letters.windows(STRETCH).enumerate() {
+            if said.contains(part) {
+                there[at..at + STRETCH].fill(true);
+            }
+        }
+        let is_new = |i: usize| {
+            let at = text.words[i].at.clone();
+            let new = there[at.clone()].iter().filter(|t| !**t).count();
+            at.is_empty() || new * 2 > at.len()
+        };
+        // Behind a formula, whose neighbours are often short.
+        let made = |i: usize| {
+            let (a, b) = (text.words[i - 1].piece, text.words[i].piece);
+            self.pieces[a..b].iter().any(|p| p.part == Part::Made)
+        };
+        let mut out = Vec::new();
+        let mut at = 0;
+        while at < text.words.len() {
+            let unit = self.unit(text, at);
+            let end = (at..text.words.len())
+                .find(|i| !is_new(*i) || self.unit(text, *i) != unit || *i > at && made(*i))
+                .unwrap_or(text.words.len());
+            let range = at..end;
+            at = end.max(at + 1);
+            let shown: Vec<&str> = text.words[range.clone()]
+                .iter()
+                .filter(|w| w.shown.chars().any(char::is_alphabetic))
+                .map(|w| w.shown.as_str())
+                .filter(|w| !STEPS.contains(&w.to_lowercase().as_str()))
+                .collect();
+            // Pages have these from the left to the right.
+            let hebrew = |c: char| matches!(c, '\u{590}'..='\u{8ff}');
+            let leftwards = shown.iter().any(|w| w.contains(hebrew));
+            // Classes and tables have their own order for names and heads, and
+            // their own `A. Bee is with the`.
+            let small = shown.iter().filter(|w| w.starts_with(char::is_lowercase));
+            let sentence = small.count() + 1 >= GAP.0 && !shown.join(" ").ends_with(" with the");
+            let part = |i: usize| self.pieces[text.words[i].piece].part;
+            let prose = range.clone().all(|i| part(i) != Part::Code);
+            if prose
+                && sentence
+                && !leftwards
+                && shown.len() >= GAP.0
+                && weight(&shown.join(" ")) >= GAP.1
+            {
                 out.push(range);
             }
         }

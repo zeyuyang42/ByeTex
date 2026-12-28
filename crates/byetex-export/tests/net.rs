@@ -615,3 +615,21 @@ fn addresses_below_the_text_may_be_torn_apart() {
     let told = export.warnings.iter().find(|w| w.contains("did not get"));
     assert_eq!(told, None);
 }
+
+#[test]
+fn a_sentence_whose_words_all_stand_elsewhere_is_missed() {
+    let source = "= Gates\nThe monks open the old gates at night, and the harbour is calm by day. \
+        Calm water is good for the eels that the monks keep behind the harbour wall.\n\n\
+        The eels keep the monks calm at night behind the old wall.\n\n\
+        We watched the harbour for a year.";
+    let paper = paper(source);
+    let tex = write::write(&paper, journals::find("lncs").unwrap()).tex;
+    assert!(net::missing(&paper, &tex).is_empty());
+    let tex = tex.replace("keep the monks calm at night behind the old", "");
+    let lost = net::missing(&paper, &tex);
+    assert!(
+        lost.iter()
+            .any(|l| l.text.contains("monks calm at night behind")),
+        "{lost:?}"
+    );
+}
