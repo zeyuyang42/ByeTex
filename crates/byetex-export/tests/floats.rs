@@ -1074,3 +1074,18 @@ fn a_note_typed_below_a_float_goes_with_it() {
     ));
     assert!(out.tex.find("Note that") > out.tex.find("\\end{table"));
 }
+
+#[test]
+fn letters_below_stacked_pictures_stand_in_the_middle() {
+    let out = run_for(
+        "#figure(stack(dir: ttb, image(\"a.png\", width: 88%), [(a)], image(\"b.png\", width: 88%), [(b)]), caption: [(a) One. (b) Two.])",
+        "lncs",
+    );
+    has(
+        &out,
+        &[
+            "\\centering\\footnotesize\n(a)\n",
+            "\\centering\\footnotesize\n(b)\n",
+        ],
+    );
+}

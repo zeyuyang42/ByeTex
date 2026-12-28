@@ -1514,3 +1514,16 @@ fn a_wide_gap_before_the_heading_of_a_statement() {
     let tex = text("ieee", &format!("{env}#align(center)[#text(17pt)[*A title*]\\ Ada Smith]\n= One\n#remark[The order matters.] <r>\nSee @r."));
     assert!(!tex.contains("Remark 1.1"), "{tex}");
 }
+
+#[test]
+fn a_typed_appendix_is_not_doubled_by_the_class() {
+    let body = "#set ref(supplement: none)\n#set heading(numbering: \"1.\")\n= One\nIt is in appendix @app and in section @one.\n= Two <one>\n#counter(heading).update(0)\n#set heading(numbering: \"A.\")\n= Conventions <app>\nText.";
+    has(
+        &text("elsevier", body),
+        &["It is in \\ref{app} and in section~\\ref{one}"],
+    );
+    has(
+        &text("ieee", body),
+        &["It is in appendix~\\ref{app} and in section~\\ref{one}"],
+    );
+}

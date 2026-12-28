@@ -949,6 +949,14 @@ impl Writer<'_> {
         } else if typed {
             tie(out);
         }
+        if by_class {
+            // `appendix Appendix A`
+            let before = out.trim_end_matches([' ', '~']);
+            let at = before.rfind([' ', '~', '(', '\n']).map_or(0, |i| i + 1);
+            if at > 0 && word_is_appendix(&before[at..]) {
+                out.truncate(at);
+            }
+        }
         let command = match r.target {
             _ if r.page => "pageref",
             _ if r.part => {
