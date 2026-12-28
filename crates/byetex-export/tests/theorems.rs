@@ -770,9 +770,11 @@ fn a_note_below_a_table_is_no_statement() {
 
 #[test]
 fn statements_in_floats_and_grids_are_defined() {
-    let out = run("#align(center)[#text(17pt)[*A title*]\\ Ada Smith]\n= One\nText.\n\
+    let out = run(
+        "#align(center)[#text(17pt)[*A title*]\\ Ada Smith]\n= One\nText.\n\
          #figure(block[*Definition 4.* A tree is a graph.], caption: [What we need.])\n\
-         #grid(columns: 2, block[*Lemma 2.* Left.], block[*Remark.* Right.])\n");
+         #grid(columns: 2, block[*Lemma 2.* Left.], block[*Remark.* Right.])\n",
+    );
     for kind in ["definition", "lemma", "remark"] {
         assert_eq!(
             out.tex.contains(&format!("\\begin{{{kind}}}")),
@@ -786,11 +788,13 @@ fn statements_in_floats_and_grids_are_defined() {
 
 #[test]
 fn statements_in_cells_and_notes_are_text() {
-    let out = run("#align(center)[#text(17pt)[*A title*]\\ Ada Smith]\n= One\n\
+    let out = run(
+        "#align(center)[#text(17pt)[*A title*]\\ Ada Smith]\n= One\n\
          *Lemma 1.* In the text.\n\n\
          #figure(table(columns: 2)[#block[*Lemma 2 (Small).* In a cell.]][b], caption: [T.])\n\
          Words#footnote[#block[*Lemma 3.* In a note.]] and more.\n\n\
-         *Lemma 4.* Again.");
+         *Lemma 4.* Again.",
+    );
     has(
         &out,
         &[

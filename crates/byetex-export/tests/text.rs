@@ -1559,3 +1559,102 @@ fn accents_stay_inside_the_words_of_another_script() {
         ],
     );
 }
+
+/// Where the author's text brings a command, its package comes along.
+#[test]
+fn marks_across_a_letter_load_their_package() {
+    let out = run("ieee", "A b̸ and = 1̸ too.").tex;
+    has(&out, &["$\\slashed{\\mathrm{b}}$", "\\usepackage{slashed}"]);
+}
+
+#[test]
+fn titles_of_bookmarks_are_plain_letters() {
+    let out = text(
+        "ieee",
+        "= One\n== On $sum_(i=1)^n a_i$ and $chevron.l x chevron.r ∂ alpha$ of $\"100%\" {y}$\n@x\n= Two <x>",
+    );
+    has(&out, &["{∑i=1n ai}", "{⟨x ⟩∂α}", "{100\\%  \\{y\\}}"]);
+    assert!(!out.contains("alphabeta"), "{out}");
+}
+
+#[test]
+fn notes_deep_inside_a_heading_stay_out_of_the_running_head() {
+    let out = text(
+        "ieee",
+        "#set heading(numbering: \"1.1\")\n= Zero\n= One\n== A #link(\"https://x.org\")[place#footnote[Here.]] and\n\
+         == B#footnote[First.\n\n Second.]\n== C #super[_b_#footnote[Q.]]",
+    );
+    has(
+        &out,
+        &[
+            "\\subsection[{A \\href{https://x.org}{place} and}]{A",
+            "\\subsection[{B}]{B\\footnote{First.",
+            "\\endgraf",
+            "\\subsection[{C \\textsuperscript{\\emph{b}}}]{C",
+        ],
+    );
+    assert!(!out.contains("First.\n\n"), "{out}");
+}
+
+#[test]
+fn full_references_in_headings_and_captions() {
+    let dir = tempfile::tempdir().unwrap();
+    let paper = dir.path().join("paper.typ");
+    std::fs::write(
+        dir.path().join("r.bib"),
+        "@article{a, title={One}, author={Smith, Ada}, journal={J}, year={2001}}",
+    )
+    .unwrap();
+    std::fs::write(
+        &paper,
+        "= One\n== After #cite(<a>, form: \"full\")\nAs in @a[see [2] in it].\n#bibliography(\"r.bib\")",
+    )
+    .unwrap();
+    let out = export(&paper, &Options::default()).unwrap().tex;
+    has(
+        &out,
+        &[
+            "}\n\\nocite{a}\n",
+            "\\cite[see \\lbrack{}2\\rbrack{} in it]{a}",
+        ],
+    );
+}
+
+#[test]
+fn letters_that_the_usual_maths_fonts_lack() {
+    let out = run(
+        "ieee",
+        "The 𝕒 and 𝓫 but 𝔸 and 𝓑, `𝕓`, and words with ϕ: λϕγ and ϰλ.",
+    )
+    .tex;
+    has(
+        &out,
+        &[
+            "$\\mathbb{A}$",
+            "$\\mathcal{B}$",
+            "$\\mathbbm{a}$",
+            "\\providecommand{\\mathbbm}",
+            "\\DeclareMathAlphabet{\\mathpzc}",
+        ],
+    );
+    assert!(
+        !out.contains("\\mathbb{a}") && !out.contains("\\mathcal{b}") && !out.contains("λϕ"),
+        "{out}"
+    );
+}
+
+#[test]
+fn lists_deeper_than_latex_allows() {
+    let out = text(
+        "ieee",
+        "- a\n  - b\n    - c\n      - d\n        - e\n          - f\n            - g\n",
+    );
+    assert_eq!(out.matches("\\begin{itemize}").count(), 4, "{out}");
+    has(&out, &["e", "f", "g"]);
+    let out = text(
+        "ieee",
+        "+ a\n  - b\n    + c\n      - d\n        + e\n          - f\n            + g\n              - h\n",
+    );
+    let lists = out.matches("\\begin{itemize}").count() + out.matches("\\begin{enumerate}").count();
+    assert_eq!(lists, 6, "{out}");
+}

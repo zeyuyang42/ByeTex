@@ -211,24 +211,33 @@ impl Writer<'_> {
     /// A section title: no line breaks, and maths with a plain twin for the
     /// PDF bookmarks. Footnotes are kept out of the running head.
     pub fn heading(&mut self, body: &[Inline]) -> (String, String) {
-        let body = &crate::journals::parts::uncolored(body);
+        let body = crate::journals::parts::uncolored(body);
+        let mut bare = body.to_vec();
+        let mut notes = false;
+        crate::lower::front::text::visit_inlines(&mut bare, &mut |line| {
+            let all = line.len();
+            line.retain(|i| !matches!(i, Inline::Footnote { .. } | Inline::FootnoteRef(_)));
+            notes |= line.len() < all;
+        });
+        let option = if notes {
+            format!("[{{{}}}]", self.heading_text(&bare))
+        } else {
+            String::new()
+        };
+        (option, self.heading_text(&body))
+    }
+
+    fn heading_text(&mut self, body: &[Inline]) -> String {
         let around = std::mem::replace(&mut self.roman, false);
         self.in_heading = true;
+        let one = std::mem::replace(&mut self.one_paragraph, true);
         let mut text = String::new();
-        let mut short = String::new();
-        let mut notes = false;
         for inline in body {
             let part = match inline {
                 Inline::Break => " ".to_string(),
                 Inline::Math(math) if self.known.hyperref => {
                     let math = self.math(math);
                     format!("\\texorpdfstring{{${math}$}}{{{}}}", tex::plain_math(&math))
-                }
-                Inline::Footnote { .. } => {
-                    notes = true;
-                    let note = self.inlines(std::slice::from_ref(inline));
-                    text.push_str(&note);
-                    continue;
                 }
                 _ => {
                     let mut part = String::new();
@@ -237,18 +246,11 @@ impl Writer<'_> {
                 }
             };
             text.push_str(&part);
-            short.push_str(&part);
         }
         self.roman = around;
         self.in_heading = false;
-        text = self.keep_case(text);
-        short = self.keep_case(short);
-        let option = if notes {
-            format!("[{{{}}}]", short.trim())
-        } else {
-            String::new()
-        };
-        (option, text.trim().to_string())
+        self.one_paragraph = one;
+        self.keep_case(text).trim().to_string()
     }
 
     fn wrap(&mut self, command: &str, body: &[Inline], before: &str, out: &mut String) {
@@ -417,7 +419,7 @@ impl Writer<'_> {
             Inline::Strike(b) => {
                 // `ulem` is not in every TeX installation.
                 self.define(
-                    "\\newcommand{\\sout}[1]{\\leavevmode\\rlap{\\rule[0.5ex]{\\widthof{#1}}{0.4pt}}#1}",
+                    "\\DeclareRobustCommand{\\sout}[1]{\\leavevmode\\rlap{\\rule[0.5ex]{\\widthof{#1}}{0.4pt}}#1}",
                 );
                 self.need("calc");
                 self.wrap("sout", b, before, out)
@@ -462,7 +464,7 @@ impl Writer<'_> {
                     return;
                 }
                 self.define(
-                    "\\newcommand{\\highlight}[2]{{\\setlength{\\fboxsep}{1pt}\\colorbox[HTML]{#1}{#2}}}",
+                    "\\DeclareRobustCommand{\\highlight}[2]{{\\setlength{\\fboxsep}{1pt}\\colorbox[HTML]{#1}{#2}}}",
                 );
                 out.push_str(&format!(
                     "\\highlight{{{:02X}{:02X}{:02X}}}{{{body}}}",
@@ -531,14 +533,10 @@ impl Writer<'_> {
                 let body = self.blocks(body);
                 self.held_notes = held;
                 self.in_argument = outer;
-                let body = if self.notes_take_paragraphs() {
+                let body = if self.notes_take_paragraphs() && !self.one_paragraph {
                     body.trim().to_string()
                 } else {
-                    // `\par` would end the command's argument.
-                    body.trim()
-                        .replace("\n\n", "\n\\endgraf\n")
-                        .replace("\\par\n", "\\endgraf\n")
-                        .replace("\\par\\", "\\endgraf\\")
+                    tex::one_paragraph(&body)
                 };
                 if self.in_float || self.in_table {
                     // LaTeX loses the text of notes in floats and tables.
@@ -613,7 +611,13 @@ impl Writer<'_> {
             out.push_str(&body);
             return;
         }
-        let target = tex::url(url);
+        // In the argument of `\multicolumn` it would end the cell.
+        let table = self.in_table;
+        let address = |url: &str| match tex::url(url) {
+            url if table => url.replace('&', "\\&"),
+            url => url,
+        };
+        let target = address(url);
         match plain {
             // The address itself, or a part of it that must be able to break.
             Some(text)
@@ -626,7 +630,7 @@ impl Writer<'_> {
                 if text == url {
                     out.push_str(&format!("\\url{{{target}}}"));
                 } else {
-                    let shown = tex::url(text);
+                    let shown = address(text);
                     out.push_str(&format!("\\href{{{target}}}{{\\nolinkurl{{{shown}}}}}"));
                 }
             }
@@ -830,11 +834,7 @@ impl Writer<'_> {
                     Some(rest) => format!("{}~{rest}", p.trim_end()),
                     None => note,
                 });
-                if note.contains(']') {
-                    format!("[{{{note}}}]")
-                } else {
-                    format!("[{note}]")
-                }
+                format!("[{}]", tex::optional(&note))
             }
             None => String::new(),
         }

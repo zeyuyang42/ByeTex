@@ -388,7 +388,7 @@ fn is_greek(c: char) -> bool {
     // The rest of the block (archaic letters, Coptic) has no place in LGR.
     let lacking = matches!(c, '\u{370}'..='\u{373}' | '\u{376}' | '\u{377}'
         | '\u{37b}'..='\u{37d}' | '\u{37f}' | '\u{3cf}' | '\u{3d0}' | '\u{3d2}' | '\u{3d3}' | '\u{3d4}'
-        | '\u{3d7}' | '\u{3e2}'..='\u{3ef}' | '\u{3f2}'..='\u{3f4}' | '\u{3f6}'..='\u{3ff}');
+        | '\u{3d5}' | '\u{3d7}' | '\u{3e2}'..='\u{3f0}' | '\u{3f2}'..='\u{3f4}' | '\u{3f6}'..='\u{3ff}');
     matches!(c, '\u{370}'..='\u{3ff}' | '\u{1f00}'..='\u{1fff}') && !lacking
 }
 
@@ -712,6 +712,13 @@ fn math_letter(c: char) -> Option<String> {
         0x1d538..=0x1d56b | 0x1d7d8..=0x1d7e1 => "\\mathbb",
         0x1d5a0..=0x1d66f | 0x1d7e2..=0x1d7f5 => "\\mathsf",
         _ => "\\mathtt",
+    };
+    // These fonts have capitals only; a small letter prints some sign.
+    let capital = base.starts_with(|c: char| c.is_ascii_uppercase());
+    let font = match font {
+        "\\mathcal" if !capital => "\\mathpzc",
+        "\\mathbb" if !capital && base != "k" => "\\mathbbm",
+        font => font,
     };
     Some(if font.is_empty() {
         base
@@ -1080,6 +1087,8 @@ pub fn plain_math(math: &str) -> String {
                 let symbol = GREEK.iter().chain(SYMBOLS).find(|(_, v)| *v == name);
                 match (symbol, name.as_str()) {
                     (Some((c, _)), _) => out.push(*c),
+                    (_, "\\langle") => out.push('⟨'),
+                    (_, "\\rangle") => out.push('⟩'),
                     (_, "\\le") => out.push('≤'),
                     (_, "\\ge") => out.push('≥'),
                     (_, "\\to") => out.push('→'),
@@ -1104,7 +1113,83 @@ pub fn plain_math(math: &str) -> String {
             c => out.push(c),
         }
     }
-    escape(out.trim()).replace('$', "")
+    // hyperref takes any letter here, but no command.
+    out.trim().chars().fold(String::new(), |mut out, c| {
+        match c {
+            '\\' | '{' | '}' | '$' | '&' | '#' | '%' | '_' | '~' | '^' => {
+                out.push_str(&escape(&c.to_string()));
+            }
+            c => out.push(c),
+        }
+        out
+    })
+}
+
+/// `tex` without the plain twins of formulas, which are never set.
+pub fn without_twins(tex: &str) -> String {
+    let mut parts = tex.split("\\texorpdfstring{");
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        let (set, rest) = part.split_at(closing(part));
+        out.push_str(set);
+        let twin = rest.strip_prefix("}{").unwrap_or(rest);
+        out.push_str(&twin[closing(twin)..]);
+    }
+    out
+}
+
+/// The text of an optional argument, whose brackets end no argument.
+pub fn optional(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut depth = 0usize;
+    // Options of commands inside keep theirs.
+    let mut options = 0usize;
+    let mut command = false;
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        let after = std::mem::replace(&mut command, false);
+        match c {
+            '\\' => {
+                out.push(c);
+                match chars.next() {
+                    Some(n) => {
+                        command = n.is_ascii_alphabetic();
+                        out.push(n);
+                    }
+                    None => break,
+                }
+                continue;
+            }
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            '[' if after => options += 1,
+            ']' if options > 0 => options -= 1,
+            '[' | ']' if depth == 0 => {
+                out.push_str(if c == '[' { "\\lbrack{}" } else { "\\rbrack{}" });
+                continue;
+            }
+            c => command = after && (c.is_ascii_alphabetic() || c == '*'),
+        }
+        out.push(c);
+    }
+    if out.contains(']') {
+        out = format!("{{{out}}}");
+    }
+    out
+}
+
+/// Text for an argument that takes one paragraph only.
+pub fn one_paragraph(text: &str) -> String {
+    let text = text.trim().replace("\n\n", "\n\\endgraf\n");
+    let mut out = String::with_capacity(text.len());
+    for (i, part) in text.split("\\par").enumerate() {
+        if i > 0 {
+            let word = part.starts_with(|c: char| c.is_ascii_alphabetic());
+            out.push_str(if word { "\\par" } else { "\\endgraf" });
+        }
+        out.push_str(part);
+    }
+    out
 }
 
 /// Vietnamese letters with a horn or a hook, which T1 cannot build, and their

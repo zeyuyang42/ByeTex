@@ -131,8 +131,10 @@ impl Writer<'_> {
                 let command = commands[level.saturating_sub(1).min(commands.len() - 1)];
                 let star = if *numbered { "" } else { "*" };
                 let (short, body) = self.heading(body);
+                let (body, cited) = without_nocite(&body);
+                let short = without_nocite(&short).0;
                 let short = if *numbered { short } else { String::new() };
-                out.push_str(&format!("\\{command}{star}{short}{{{body}}}"));
+                out.push_str(&format!("\\{command}{star}{short}{{{body}}}{cited}"));
                 if let Some(label) = label {
                     out.push_str(&format!("\n\\label{{{}}}", self.label(label)));
                 }
@@ -155,14 +157,23 @@ impl Writer<'_> {
                 out.push_str("\n\n");
             }
             Block::List(list) => self.list(list, out),
+            Block::Terms(items) if self.in_list >= 6 => {
+                for (term, body) in items {
+                    let term = self.inlines(term);
+                    let body = self.blocks(body);
+                    out.push_str(&format!("\\textbf{{{term}}} {}\n\n", body.trim()));
+                }
+            }
             Block::Terms(items) => {
                 let (begin, end) = self.description(items);
                 out.push_str(&format!("{begin}\n"));
                 self.in_list += 1;
                 for (term, body) in items {
                     let around = std::mem::replace(&mut self.roman, false);
+                    let one = std::mem::replace(&mut self.one_paragraph, true);
                     let term = self.inlines(term);
                     self.roman = around;
+                    self.one_paragraph = one;
                     let body = self.blocks(body);
                     let term = if term.contains(']') {
                         format!("{{{term}}}")
@@ -346,6 +357,25 @@ impl Writer<'_> {
     }
 
     fn list(&mut self, list: &List, out: &mut String) {
+        // LaTeX has four levels of each kind and six of both.
+        let deep = match list.ordered {
+            true => self.in_enum,
+            false => self.in_list.saturating_sub(self.in_enum),
+        };
+        if deep >= 4 || self.in_list >= 6 {
+            for item in &list.items {
+                let mark = match (&item.mark, item.number) {
+                    (Some(mark), _) => self.text(mark),
+                    (_, Some(number)) => format!("{number}."),
+                    _ => "--".into(),
+                };
+                let label = item.label.as_ref().map(|l| self.label(l));
+                let label = label.map_or(String::new(), |l| format!("\\label{{{l}}}"));
+                let body = self.blocks(&item.body);
+                out.push_str(&format!("{mark}~{label}{}\n\n", body.trim()));
+            }
+            return;
+        }
         let env = if list.ordered { "enumerate" } else { "itemize" };
         out.push_str(&format!("\\begin{{{env}}}"));
         self.in_list += 1;
@@ -550,4 +580,18 @@ fn roman(mut n: u64) -> String {
         }
     }
     out
+}
+
+/// A heading without the works that it only adds to the list, and the commands
+/// that add them.
+fn without_nocite(text: &str) -> (String, String) {
+    let mut parts = text.split("\\nocite{");
+    let mut out = parts.next().unwrap_or_default().to_string();
+    let mut cited = String::new();
+    for part in parts {
+        let (keys, rest) = part.split_once('}').unwrap_or((part, ""));
+        out.push_str(rest);
+        cited.push_str(&format!("\n\\nocite{{{keys}}}"));
+    }
+    (out, cited)
 }

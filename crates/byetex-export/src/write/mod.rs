@@ -66,6 +66,8 @@ pub struct Writer<'a> {
     /// same digits in formulas.
     roman: bool,
     in_heading: bool,
+    /// Inside an argument that ends with its paragraph.
+    one_paragraph: bool,
     /// Some reference prints a section number.
     refers_to_sections: bool,
     /// The lowest level of heading among them.
@@ -335,6 +337,7 @@ impl<'a> Writer<'a> {
             italic: false,
             roman: false,
             in_heading: false,
+            one_paragraph: false,
             refers_to_sections: false,
             deepest_section: 0,
             counts: [0; 3],

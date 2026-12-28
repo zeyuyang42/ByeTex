@@ -638,7 +638,9 @@ impl Writer<'_> {
         let plan = &self.theorem_plan;
         let same = |u: &&Use| u.shown == shown;
         let ahead = plan.uses.iter().skip(plan.next).position(|u| same(&u));
-        let planned = ahead.map(|i| i + plan.next).or_else(|| plan.uses.iter().position(|u| same(&u)));
+        let planned = ahead
+            .map(|i| i + plan.next)
+            .or_else(|| plan.uses.iter().position(|u| same(&u)));
         if theorem.kind != "proof" && planned.is_none() {
             return self.typed_theorem(theorem, out);
         }
@@ -648,7 +650,9 @@ impl Writer<'_> {
         }
         let name = match &theorem.name {
             Some(name) => {
+                let one = std::mem::replace(&mut self.one_paragraph, true);
                 let name = self.inlines(name);
+                self.one_paragraph = one;
                 if name.contains(']') {
                     format!("[{{{name}}}]")
                 } else {

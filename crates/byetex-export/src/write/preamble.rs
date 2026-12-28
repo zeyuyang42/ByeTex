@@ -340,7 +340,10 @@ impl Writer<'_> {
             .collect();
         texts.extend(bibs.iter().map(String::as_str));
         let has_words = texts.iter().any(|t| t.contains("\\rtlword{"));
-        let texts: Vec<String> = texts.iter().map(|t| crate::rtl::without_words(t)).collect();
+        let texts: Vec<String> = texts
+            .iter()
+            .map(|t| crate::tex::without_twins(&crate::rtl::without_words(t)))
+            .collect();
         let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
         let glyphs = self.paper.glyphs.as_ref();
         let chars = glyphs.map_or(&[][..], |g| &g.chars);
@@ -350,6 +353,9 @@ impl Writer<'_> {
         let script = self.script();
         let extras = crate::tex::extras(&texts, script, self.paper.cjk, chars, path);
         self.languages_and_encodings(&extras.encodings);
+        // Formulas for single letters, in text and in definitions.
+        self.load_for(&text.replace('\n', " "));
+        self.load_for(&extras.lines.join(" "));
         for package in &extras.packages {
             self.need(package);
         }

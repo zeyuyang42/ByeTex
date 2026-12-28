@@ -302,14 +302,16 @@ impl Writer<'_> {
         }
     }
 
-    fn load_for(&mut self, tex: &str) {
+    pub(super) fn load_for(&mut self, tex: &str) {
         for name in commands(tex) {
             for (package, options, names) in PACKAGES {
                 if names.contains(&name) {
                     self.need_with(package, options);
                 }
             }
-            if name.starts_with("up") && !matches!(name, "uparrow" | "uplus" | "upsilon") {
+            if name.starts_with("up")
+                && !matches!(name, "uparrow" | "uplus" | "upsilon" | "upshape")
+            {
                 let known = !name.starts_with("upharpoon") && name != "upuparrows";
                 if known {
                     self.need("upgreek");

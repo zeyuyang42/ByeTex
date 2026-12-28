@@ -823,6 +823,8 @@ impl Writer<'_> {
 
     pub(super) fn algorithm(&mut self, algorithm: &Algorithm, out: &mut String) {
         let (env, own) = self.algorithm_float();
+        // Not even `[H]` can stand in a cell.
+        let own = own || self.in_table;
         let line = if own { "\\hrule\\smallskip\n" } else { "" };
         let boxed = self.in_box || self.in_float || self.in_table || self.in_argument;
         let (begin, end) = match (boxed, own) {

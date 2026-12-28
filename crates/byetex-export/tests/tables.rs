@@ -391,3 +391,33 @@ fn a_number_before_the_words_of_a_cell_is_no_list() {
     );
     lacks(&out, &["enumerate"]);
 }
+
+#[test]
+fn lists_and_centred_things_in_cells_have_a_box() {
+    let out = run(
+        "#figure(table(columns: 3, table.cell(colspan: 2)[- one\n- two], [z], table.cell(rowspan: 2)[+ a\n+ b], [b], [c], [d], [e]), caption: [T.])\n\
+         #table(columns: 2, [x], table(columns: 2)[- l][b])\n",
+    );
+    for list in ["\\item one", "\\item a", "\\item l"] {
+        let at = out
+            .tex
+            .find(list)
+            .unwrap_or_else(|| panic!("{list}\n{}", out.tex));
+        let before = &out.tex[..at];
+        let open =
+            before.matches("\\begin{minipage}").count() - before.matches("\\end{minipage}").count();
+        let column = before
+            .rfind("\\multirow{2}{=}")
+            .is_some_and(|m| !before[m..].contains("\\\\"));
+        assert!(open == 1 || column, "{list}\n{}", out.tex);
+    }
+}
+
+#[test]
+fn an_address_in_a_merged_cell_keeps_its_ampersand() {
+    let out = run(
+        "#figure(table(columns: 2, table.cell(colspan: 2)[#link(\"https://x.org/?a=b&c=d\")[here]], [a], [b]), caption: [T.])\n\
+         #link(\"https://x.org/?a=b&c=d\")[there]",
+    );
+    has(&out, &["\\href{https://x.org/?a=b\\&c=d}{here}"]);
+}
