@@ -424,6 +424,7 @@ impl Layout {
             last = (print.page, print.y);
         }
         out.extend(self.links.iter().cloned());
+        out.extend(self.print.swallowed.iter().cloned());
         out
     }
 }

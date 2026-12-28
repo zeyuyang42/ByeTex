@@ -5,18 +5,21 @@
 //! [`missing`] looks at the finished LaTeX and lists what still is not there.
 
 mod compare;
+mod copies;
 mod model;
 mod page;
 mod place;
+mod repeats;
 mod tex;
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-pub use page::{Part, Piece, Printed};
+pub use page::{Part, Piece, Printed, Translated};
 pub use place::mend;
+pub use repeats::doubled;
 
-use crate::ir::Paper;
+use crate::ir::{Inline, Paper};
 use compare::{Match, Text};
 
 /// Words of the page that the export lacks.
@@ -448,12 +451,29 @@ impl Printed {
         };
         out.into_iter()
             .map(|range| Lost {
-                text: shown(range.clone()),
+                text: self.told(text, range.clone()),
                 after: shown(range.start.saturating_sub(4)..range.start),
                 page: self.pieces[text.words[range.start].piece].page + 1,
                 words: range,
             })
             .collect()
+    }
+
+    /// A passage with its formulas, for the author.
+    fn told(&self, text: &Text, range: Range<usize>) -> String {
+        fn plain(inlines: &[Inline], out: &mut String) {
+            for inline in inlines {
+                match inline {
+                    Inline::Text(t) => out.push_str(t),
+                    Inline::Strong(b) | Inline::Emph(b) => plain(b, out),
+                    Inline::Math(t) => out.push_str(&format!("${t}$")),
+                    _ => {}
+                }
+            }
+        }
+        let mut out = String::new();
+        plain(&place::styled(self, text, range), &mut out);
+        out.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
     /// Paragraphs and headings that are lost as a whole although most of their
@@ -498,10 +518,8 @@ impl Printed {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Extra {
     text: String,
-    /// The line of the model.
-    line: usize,
-    /// It is all of its line.
-    whole: bool,
+    /// Letters of the model.
+    letters: Range<usize>,
     repeated: bool,
 }
 
@@ -555,16 +573,16 @@ fn extras(
         };
         if weight(&text) >= EXTRA && !lines.iter().enumerate().any(told) {
             let has = |all: &[char]| all.windows(part.len()).any(|w| w == part);
-            let repeated = part.len() <= page.letters.len() && has(&page.letters);
+            // With the formulas, or without them.
+            let has = |all: &[char]| part.len() <= all.len() && has(all);
+            let repeated = has(&page.letters) || has(&compared.text.letters);
             let new = |w: &&compare::Word| !known.contains(&other.letters[w.at.clone()]);
             let new = other.words[at..end].iter().filter(new).count();
             // In between, it is on the page in another form.
-            if repeated && has(&compared.text.letters) || new * 2 > end - at {
+            if repeated || new * 2 > end - at {
                 out.push(Extra {
                     text,
-                    line,
-                    whole: (at == 0 || other.words[at - 1].piece != line)
-                        && other.words.get(end).is_none_or(|w| w.piece != line),
+                    letters: other.words[at].at.start..other.words[end - 1].at.end,
                     repeated,
                 });
             }

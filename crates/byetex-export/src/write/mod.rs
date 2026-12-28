@@ -116,6 +116,7 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
     };
     let mut w = Writer::new(paper, journal, known);
     let mut tex = w.document();
+    tell_doubled(&mut w, &tex);
     tell_missing(&mut w, &mut tex);
     tell_links(&mut w, &mut tex);
 
@@ -176,6 +177,20 @@ fn tell_links(w: &mut Writer, tex: &mut String) {
         lost.join("; ")
     ));
     tex.insert_str(0, &lines);
+}
+
+/// Says which passages stand in the LaTeX again.
+fn tell_doubled(w: &mut Writer, tex: &str) {
+    for text in crate::net::doubled(w.paper, tex) {
+        let words: Vec<&str> = text.split_whitespace().collect();
+        let start = words[..words.len().min(12)].join(" ");
+        let more = if words.len() > 12 { " …" } else { "" };
+        w.warn(format!(
+            "This passage of {} words stands twice in the LaTeX, but once on the paper's pages; \
+             please delete one of them: “{start}{more}”.",
+            words.len()
+        ));
+    }
 }
 
 /// Says which words of the paper's pages did not get into the LaTeX.

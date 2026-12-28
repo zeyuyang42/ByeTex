@@ -99,6 +99,8 @@ pub struct Ctx<'a, 'e> {
     pub appendix: Option<std::collections::HashSet<Location>>,
     /// Labels that links and references point at; filled on first use.
     pub jumps: Option<std::collections::HashSet<String>>,
+    /// Formulas in the text, by their place in the source.
+    pub formulas: crate::net::Translated,
 }
 
 /// The visible text properties we turn into markup.
@@ -211,6 +213,7 @@ pub fn document(
         float_numbers: HashMap::new(),
         appendix: None,
         jumps: None,
+        formulas: Default::default(),
     };
     let mut info = DocumentInfo::default();
     info.populate(styles);
@@ -250,6 +253,7 @@ pub fn document(
         chapter: ctx.chapter.filter(|n| *n > 0),
         own: None,
         printed: Default::default(),
+        formulas: std::mem::take(&mut ctx.formulas),
     };
     floats::finish(&mut paper, &ctx.float_numbers);
     Ok((paper, ctx.nodes))
