@@ -758,6 +758,28 @@ fn extras(
     out
 }
 
+/// Notes that Typst has not printed and the LaTeX has not either.
+pub fn lost_notes(paper: &Paper, tex: &str) -> Vec<String> {
+    if paper.printed.swallowed.is_empty() {
+        return Vec::new();
+    }
+    let tex = tex::words(tex);
+    let mut there = Text::default();
+    there.push(&tex.text, 0, false);
+    let is_there = |note: &&String| {
+        let mut own = Text::default();
+        own.push(note, 0, false);
+        let own = &own.letters;
+        own.is_empty()
+            || there
+                .letters
+                .windows(own.len())
+                .any(|w| w == own.as_slice())
+    };
+    let notes = paper.printed.swallowed.iter();
+    notes.filter(|n| !is_there(n)).cloned().collect()
+}
+
 /// E-mail addresses of the pages that are at most in a comment of the LaTeX.
 pub fn lost_mails(paper: &Paper, tex: &str) -> Vec<String> {
     if paper.front.anonymous {

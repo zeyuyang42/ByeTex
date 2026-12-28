@@ -119,6 +119,7 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
     tell_doubled(&mut w, &tex);
     tell_missing(&mut w, &mut tex);
     tell_mails(&mut w, &tex);
+    tell_notes(&mut w, &mut tex);
     tell_links(&mut w, &mut tex);
 
     let mut assets: Vec<Asset> = w
@@ -178,6 +179,24 @@ fn tell_links(w: &mut Writer, tex: &mut String) {
         lost.join("; ")
     ));
     tex.insert_str(0, &lines);
+}
+
+/// Says which footnotes the pages have lost themselves.
+fn tell_notes(w: &mut Writer, tex: &mut String) {
+    let lost = crate::net::lost_notes(w.paper, tex);
+    if lost.is_empty() {
+        return;
+    }
+    let one = |n: &String| n.split_whitespace().collect::<Vec<_>>().join(" ");
+    let lost: Vec<String> = lost.iter().map(one).collect();
+    w.warn(format!(
+        "Typst prints the marks of these footnotes, but not their text, so they are only in a \
+         comment at the top of the .tex; please add what you want printed: “{}”.",
+        lost.join("”; “")
+    ));
+    let lines = lost.iter();
+    let lines = lines.map(|n| format!("% A footnote that Typst does not print: {n}\n"));
+    tex.insert_str(0, &lines.collect::<String>());
 }
 
 /// Says which e-mail addresses are at most in a comment.

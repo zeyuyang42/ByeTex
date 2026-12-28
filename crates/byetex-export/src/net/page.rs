@@ -112,7 +112,7 @@ struct Reader {
     unit: usize,
     flows: usize,
     /// Notes whose marks have been met, and those that have been printed.
-    notes: Vec<(Location, usize, String)>,
+    notes: Vec<(Location, String)>,
     entries: Vec<Location>,
 }
 
@@ -174,7 +174,7 @@ impl Reader {
                     if elem.elem().name() == "equation" && is_block(elem) {
                         self.out.displays.push(self.out.pieces.len());
                     }
-                    self.note(elem, page);
+                    self.note(elem);
                     if let (Some((part, stands)), Some(location)) = (part, elem.location()) {
                         let formula = (elem.elem().name() == "equation" && !is_block(elem))
                             .then(|| self.formula(elem));
@@ -227,36 +227,22 @@ impl Reader {
         self.out.formulas.len() - 1
     }
 
-    fn note(&mut self, elem: &Content, page: usize) {
+    fn note(&mut self, elem: &Content) {
         if let Some(entry) = elem.to_packed::<FootnoteEntry>() {
             self.entries.extend(entry.note.location());
         } else if let (Some(note), Some(at)) = (elem.to_packed::<FootnoteElem>(), elem.location()) {
             if let FootnoteBody::Content(body) = &note.body {
-                self.notes.push((at, page, body.plain_text().to_string()));
+                self.notes.push((at, body.plain_text().to_string()));
             }
         }
     }
 
-    /// Adds the notes that should have been printed.
+    /// The notes that should have been printed.
     fn swallowed(&mut self) {
-        for (at, page, text) in std::mem::take(&mut self.notes) {
+        for (at, text) in std::mem::take(&mut self.notes) {
             if self.entries.contains(&at) || self.out.swallowed.contains(&text) {
                 continue;
             }
-            self.unit += 1;
-            self.flows += 1;
-            self.out.pieces.push(Piece {
-                page,
-                x: 0.0..0.0,
-                y: 0.0,
-                size: 8.0,
-                bold: false,
-                italic: false,
-                part: Part::Note,
-                unit: self.unit,
-                flow: self.flows,
-                text: text.clone(),
-            });
             self.out.swallowed.push(text);
         }
     }

@@ -69,6 +69,8 @@ pub fn math(tex: &str) -> f64 {
                         | "tilde" | "overline" => 0.0,
                         "times" | "pm" | "leq" | "geq" | "approx" | "le" | "ge" | "to"
                         | "rightarrow" | "in" | "cdot" => 1.2,
+                        "mid" => 0.85,
+                        "vdash" | "rightsquigarrow" => 1.3,
                         "log" | "exp" | "max" | "min" | "sin" | "cos" | "lim" => 1.4,
                         _ => 0.6,
                     };

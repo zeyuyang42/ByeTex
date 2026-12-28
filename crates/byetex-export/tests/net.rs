@@ -460,23 +460,23 @@ fn a_second_abstract_returns_to_the_first() {
 }
 
 #[test]
-fn a_note_that_typst_swallows_is_kept() {
+fn a_note_that_typst_swallows_is_told() {
     let source = format!(
         "#set page(columns: 2)\n#place(top, float: true, scope: \"parent\")[#align(center)[\n\
          #text(17pt)[*Tidal gates in shallow harbours*]#footnote(numbering: \"*\")[This work was \
          paid for by the Harbour Trust of the North, project LAI-77.]\n\nAnn Bee, North University]\n\n\
          *Abstract.* We watched forty gates over two winters.]\n\n{BODY}"
     );
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("paper.typ");
-    std::fs::write(&path, source).unwrap();
-    let export = export(&path, &Options::default()).unwrap();
-    assert!(
-        export.tex.contains("Harbour Trust of the North"),
-        "{}\n{:?}",
-        export.tex,
-        export.warnings
-    );
+    let paper = paper(&source);
+    let tex = write::write(&paper, journals::find("ieee").unwrap()).tex;
+    assert_eq!(tex.matches("Harbour Trust").count(), 1, "{tex}");
+    assert!(net::lost_notes(&paper, &tex).is_empty());
+    let tex = "\\begin{document}\nText.\n% the Harbour Trust\n\\end{document}\n";
+    let lost = net::lost_notes(&paper, tex);
+    assert!(lost[0].starts_with("This work was paid for"), "{lost:?}");
+    // The pages have no such words.
+    let missing = net::missing(&paper, tex);
+    assert!(!missing.iter().any(|l| l.text.contains("Trust")));
 }
 
 #[test]

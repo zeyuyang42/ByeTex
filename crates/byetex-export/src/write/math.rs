@@ -350,7 +350,8 @@ impl Writer<'_> {
             match inline {
                 Inline::Math(tex) => {
                     let mut rule = format!("${}$", self.math(tex));
-                    if rule_width(tex) > room * 0.9 {
+                    // Names of rules and gaps are wider than estimated.
+                    if rule_width(tex) > room * 0.7 {
                         self.need("adjustbox");
                         rule = format!("\\adjustbox{{max width=\\linewidth}}{{{rule}}}");
                     }
