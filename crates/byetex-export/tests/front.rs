@@ -2967,3 +2967,24 @@ fn a_house_under_any_name() {
         );
     }
 }
+
+#[test]
+fn highlights_on_a_page_of_their_own() {
+    let p = one("#text(14pt)[*Highlights*]\n\n*Gapped Ribs*\n\nAnn Bee, Bo Ek\n- Gaps remove the zone behind the rib.\n- Heat goes up by a half.\n#pagebreak()\n#align(center)[#text(15pt)[Gapped Ribs]\n\nAnn Bee, Bo Ek\n\nNorth College, Oslo, Norway]\n\n*Abstract*\n\nRibs help the heat, and we measured by how much they help in nine channels.\n\n= One\nSnails are slow, and this text says so at some length for a whole paragraph.");
+    assert_eq!(names(&p.front), ["Ann Bee", "Bo Ek"]);
+    for journal in ["ieee", "elsevier", "lncs"] {
+        let tex = tex_of(&p, journal);
+        let at = tex.rfind("ighlights}\n\\item").or(tex.find("Highlights"));
+        let at = at.unwrap_or_else(|| panic!("{tex}"));
+        let list = tex.find("Gaps remove").unwrap();
+        assert!(at < list && list - at < 60, "{journal} {tex}");
+        assert_eq!(tex.matches("Gaps remove").count(), 1);
+    }
+}
+
+#[test]
+fn the_title_of_the_contact_is_told() {
+    let p = one("#text(15pt)[*Gapped Ribs*]\n\nAnn Bee, Bo Ek\n\nNorth College, Oslo, Norway\n\nCorrespondence to Dr A. Bee, #link(\"mailto:bee@north.example\")[bee\\@north.example]\n\n*Abstract.* Ribs help the heat, and we measured by how much they help.\n\n= One\nSnails are slow, and this text says so at some length for a whole paragraph.");
+    let tex = tex_of(&p, "lncs");
+    assert!(tex.contains("page: Correspondence to Dr A. Bee"), "{tex}");
+}

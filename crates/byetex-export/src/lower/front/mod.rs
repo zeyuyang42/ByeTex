@@ -192,6 +192,8 @@ pub fn resolve(
         });
     }
     parts_of_abstract(&mut body);
+    highlights_page(&mut before);
+    highlights_page(&mut body);
     dates_as_lists(&mut before);
     dates_as_lists(&mut body);
     let end = front_end(&body);
@@ -629,6 +631,34 @@ fn parts_of_abstract(blocks: &mut [Block]) {
     in_bold(&mut blocks[first..end]);
 }
 
+/// Elsevier's page of highlights repeats the title and the names between the
+/// word and its list: the list goes back below the word.
+fn highlights_page(blocks: &mut Vec<Block>) {
+    let line = |b: &Block| match b {
+        Block::Par(line) | Block::Heading { body: line, .. } => Some(squeeze(&plain(line))),
+        _ => None,
+    };
+    let Some(at) = blocks
+        .iter()
+        .position(|b| line(b).is_some_and(|l| tokens(&l) == ["highlights"]))
+    else {
+        return;
+    };
+    let near = blocks.iter().skip(at + 1).take(8);
+    let near = near.take_while(|b| match line(b) {
+        Some(l) => tokens(&l).len() <= 60 && words::lead(&l).is_none(),
+        None => !matches!(b, Block::Table(_) | Block::Figure(_)),
+    });
+    let list = near
+        .enumerate()
+        .find(|(_, b)| matches!(b, Block::List(_)))
+        .map(|(n, _)| at + 1 + n);
+    if let Some(list) = list.filter(|n| *n > at + 1) {
+        let list = blocks.remove(list);
+        blocks.insert(at + 1, list);
+    }
+}
+
 /// `[12. März 2026]` is the twelfth item of a list to Typst.
 fn dates_as_lists(blocks: &mut [Block]) {
     for block in blocks {
@@ -1021,7 +1051,15 @@ fn page_lines(
                         let mut all = front.authors.iter().filter_map(|a| a.email.as_ref());
                         all.any(|e| e == m)
                     };
-                    tokens(&rest).len() <= 8 && !rest.contains(':') && mails.iter().all(own)
+                    let rest = tokens(&rest);
+                    // `Correspondence to Dr A. Bee`: no class prints the title.
+                    let title = |w: &String| {
+                        ["dr", "prof", "professor", "mr", "ms", "mrs"].contains(&w.as_str())
+                    };
+                    rest.len() <= 8
+                        && !rest.iter().any(title)
+                        && !line.contains(": ")
+                        && mails.iter().all(own)
                 };
             let known = summary || writes || words::lead(&line).is_some() || there.contains(&words);
             if !words.is_empty() && !label && !known && !out.contains(&line) {
@@ -1592,7 +1630,7 @@ fn leftovers(
                 aside(front, &squeeze(&line));
                 continue;
             }
-            extra(&mut out, &run, &printed);
+            extra(front, &mut out, &run, &printed);
             continue;
         }
         let mut body = Inlines::new();
@@ -1935,7 +1973,7 @@ fn aside(front: &mut ir::Front, line: &str) {
 
 /// Highlights, a statement of significance, a summary in plain words: a
 /// headed text of its own before the introduction.
-fn extra(out: &mut Vec<Block>, run: &[Item], printed: &[Vec<String>]) {
+fn extra(front: &mut ir::Front, out: &mut Vec<Block>, run: &[Item], printed: &[Vec<String>]) {
     let Some(line) = run.first().and_then(Item::line) else {
         return;
     };
@@ -1954,6 +1992,25 @@ fn extra(out: &mut Vec<Block>, run: &[Item], printed: &[Vec<String>]) {
     }
     if head.ends_with('.') {
         head.pop();
+    }
+    // Elsevier's classes have a command for them.
+    if let ("highlights", [Block::List(list)]) =
+        (head.to_lowercase().trim_end_matches(':'), &blocks[..])
+    {
+        let item = |i: &ir::ListItem| match i.body.as_slice() {
+            [Block::Par(line)] => Some(line.clone()),
+            _ => None,
+        };
+        let items: Option<Vec<Inlines>> = list.items.iter().map(item).collect();
+        if let Some(items) = items.filter(|i| i.len() > 1) {
+            let mut line = vec![Inline::Strong(vec![Inline::Text(head)])];
+            for item in items {
+                line.push(Inline::Break);
+                line.extend(item);
+            }
+            front.unplaced.push(line);
+            return;
+        }
     }
     if !head.is_empty() {
         out.push(Block::Heading {
