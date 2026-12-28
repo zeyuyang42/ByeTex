@@ -118,6 +118,7 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
     let mut tex = w.document();
     tell_doubled(&mut w, &tex);
     tell_missing(&mut w, &mut tex);
+    tell_mails(&mut w, &tex);
     tell_links(&mut w, &mut tex);
 
     let mut assets: Vec<Asset> = w
@@ -177,6 +178,18 @@ fn tell_links(w: &mut Writer, tex: &mut String) {
         lost.join("; ")
     ));
     tex.insert_str(0, &lines);
+}
+
+/// Says which e-mail addresses are at most in a comment.
+fn tell_mails(w: &mut Writer, tex: &str) {
+    let lost = crate::net::lost_mails(w.paper, tex);
+    if !lost.is_empty() {
+        w.warn(format!(
+            "These e-mail addresses of the paper are not in the LaTeX, unless in a comment; \
+             please add them to their authors: {}.",
+            lost.join(", ")
+        ));
+    }
 }
 
 /// Says which passages stand in the LaTeX again.

@@ -150,13 +150,16 @@ pub(super) fn drop_title(paper: &mut Paper) {
         .position(|b| matches!(b, Block::Heading { .. }))
         .unwrap_or(0);
     let said = |block: &Block| -> bool {
-        crate::lower::front::text::block_words(block)
-            .iter()
-            .flat_map(|w| words(w))
-            .all(|w| {
-                let word: String = w.iter().collect();
-                known.contains(&w) || weight(&word) == 0
-            })
+        let all = crate::lower::front::text::block_words(block);
+        let all: Vec<Vec<char>> = all.iter().flat_map(|w| words(w)).collect();
+        let new = all.iter().filter(|w| {
+            // With the mark of an address before it.
+            let marks = w.iter().take_while(|c| c.is_numeric()).count();
+            let word: String = w.iter().collect();
+            !known.contains(*w) && !known.contains(&w[marks..]) && weight(&word) > 0
+        });
+        // `Contact:` is a word of the layout.
+        new.count() * 8 <= all.len()
     };
     let prose = |block: &Block| {
         matches!(

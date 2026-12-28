@@ -478,3 +478,62 @@ fn a_note_that_typst_swallows_is_kept() {
         export.warnings
     );
 }
+
+#[test]
+fn five_common_words_are_missed_in_the_model_and_in_the_file() {
+    let paper = whole();
+    let tex = tex(&paper);
+    let words = "because the harbour master closed every gate";
+    let short = tex.replace(words, "");
+    assert_ne!(tex, short);
+    let missing = net::missing(&paper, &short);
+    assert!(
+        missing
+            .iter()
+            .any(|l| l.text.contains("master closed every")),
+        "{missing:?}"
+    );
+}
+
+#[test]
+fn an_address_that_the_class_prints_for_every_author_is_no_repeat() {
+    let source = "#align(center)[#text(17pt)[*Tidal gates in shallow harbours*]\n\n\
+        Ann Bee#super[1], Cleo Dee#super[1], and Eve Fox#super[1]\n\n\
+        #super[1]Institute for the Study of Coastal Engineering and Tides, North University, Port Lister, United Kingdom]\n\n\
+        *Abstract.* We watched forty gates over two winters and counted the failures by hand.\n\n";
+    let paper = paper(&format!("{source}{BODY}"));
+    let export = write::write(&paper, journals::find("ieee").unwrap());
+    assert!(
+        !export.warnings.iter().any(|w| w.contains("twice")),
+        "{:?}",
+        export.warnings
+    );
+}
+
+#[test]
+fn a_mail_that_is_only_in_a_comment_is_told() {
+    let source = format!(
+        "#align(center)[#text(17pt)[*Tidal gates in shallow harbours*]\n\n\
+         Ann Bee (ann\\@north.example.org)]\n\n{BODY}"
+    );
+    let paper = paper(&source);
+    let tex = "\\begin{document}\n% ann@north.example.org\nText.\n\\end{document}\n";
+    assert_eq!(net::lost_mails(&paper, tex), ["ann@north.example.org"]);
+    let tex = "\\email{ann@north.example.org}";
+    assert!(net::lost_mails(&paper, tex).is_empty());
+}
+
+#[test]
+fn a_line_of_the_title_page_may_be_torn_apart() {
+    let source = format!(
+        "#align(center)[#text(17pt)[*Tidal gates in shallow harbours*]\n\n\
+         Ann Bee and Cleo Dee\n\nUniversity of the North Shore, UK\n\n\
+         {{ann, cleo}}\\@example.org]\n\n{BODY}"
+    );
+    let paper = paper(&source);
+    for id in ["lncs", "ieee", "acm-sigconf"] {
+        let export = write::write(&paper, journals::find(id).unwrap());
+        let told = export.warnings.iter().find(|w| w.contains("did not get"));
+        assert_eq!(told, None, "{id}");
+    }
+}
