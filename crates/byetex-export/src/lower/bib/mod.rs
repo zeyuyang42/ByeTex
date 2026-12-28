@@ -204,6 +204,7 @@ fn pages(text: &str) -> String {
 /// them, and recognises reference lists that were typed by hand.
 pub fn finish(paper: &mut ir::Paper) {
     list::references(paper);
+    everywhere(paper, &mut list::join_cites);
 
     let mut names: HashMap<String, String> = HashMap::new();
     let mut keys: HashSet<String> = HashSet::new();

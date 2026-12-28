@@ -1422,3 +1422,108 @@ fn titles_and_abstracts_have_no_break_commands() {
         );
     }
 }
+
+#[test]
+fn a_chapter_number_before_the_sections() {
+    // The numbering has it.
+    let tex = text("ieee", "#set heading(numbering: (..n) => \"3.\" + n.pos().map(str).join(\".\"))\n= One\nSee §3.2 and Section 3.2.1.\n= Two\n== Sub\nText.");
+    has(&tex, &["§\\ref{sec-3-2}", "Section~\\ref{sec-3-2-1}"]);
+    // Only the text has it.
+    let own = "#set heading(numbering: \"1.1\")\n= One\nSee §3.2, the data in Section 3.3, and all else in §3.1.\n= Two\n= Three\nText.";
+    has(
+        &text("ieee", own),
+        &[
+            "§\\ref{sec-3-2}",
+            "Section~\\ref{sec-3-3}",
+            "§\\ref{sec-3-1}",
+        ],
+    );
+    // The text counts in another way.
+    let out = run("ieee", "#align(center)[#text(17pt)[*A title*]\\ Ada Smith]\n#set heading(numbering: (..n) => \"3.\" + n.pos().map(str).join(\".\"))\n= One\nSee §3.1 and §3.2--3.3.\n== Sub\n== Sub\nText.");
+    has(&out.tex, &["§3.1 and §3.2--3.3"]);
+    assert!(
+        out.warnings.iter().any(|w| w.contains("(3.1, 3.2)")),
+        "{:?}",
+        out.warnings
+    );
+}
+
+#[test]
+fn long_words_of_code_may_break() {
+    let hash = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+    let tex = text(
+        "acm-sigconf",
+        &format!(
+            "= One\nThe sum is `{hash}`, as `lstsq(query,key,value)` and `experimentalis` say."
+        ),
+    );
+    has(
+        &tex,
+        &[
+            "\\texttt{9f86d081\\allowbreak{}884c\\allowbreak{}",
+            "lstsq(\\allowbreak{}query",
+            "\\texttt{experimentalis}",
+        ],
+    );
+    assert!(run("acm-sigconf", &format!("= One\n`{hash}`"))
+        .tex
+        .contains("\\emergencystretch"));
+}
+
+#[test]
+fn sums_typed_as_text_may_break_at_their_dots() {
+    let tex = text(
+        "elsevier",
+        "= One\nIt is 0.41·√(25.1/(1·230000·0.167)) = 0.0105.",
+    );
+    has(
+        &tex,
+        &["0.41·\\allowbreak $\\surd$(25.1/(1·\\allowbreak 230000·\\allowbreak 0.167))"],
+    );
+}
+
+#[test]
+fn equations_named_by_the_authors_number_are_linked() {
+    let head = "#set heading(numbering: \"1.1\")\n#set math.equation(numbering: n => numbering(\"(1.1)\", counter(heading).get().first(), n))\n#align(center)[#text(17pt)[*A title*]\\ Ada Smith]\n";
+    let body = "= One\n$ a = b $ <eq:a>\n$ c = d $\nEquation 1.2 is as (1.1), by Eqs. (1.1) and (1.2), not Equation 1.3 nor Eq. (1.1) of the book, nor version 1.2.\n";
+    let tex = text("ieee", &format!("{head}{body}"));
+    has(
+        &tex,
+        &[
+            "Equation~\\eqref{eq-1-2} is as (1.1), by Eqs.~\\eqref{eq:a} and \\eqref{eq-1-2}, not Equation 1.3 nor Eq. (1.1) of the book, nor version 1.2.",
+            "\\label{eq-1-2}",
+        ],
+    );
+}
+
+#[test]
+fn no_space_before_the_mark_of_a_footnote() {
+    let tex = text(
+        "lncs",
+        "= One\nThere is time.\n#footnote[Hours.] It is *so* #footnote[Two.], and more.",
+    );
+    has(
+        &tex,
+        &["time.\\footnote{Hours.} It is \\textbf{so}\\footnote{Two.}, and"],
+    );
+}
+
+#[test]
+fn a_wide_gap_before_the_heading_of_a_statement() {
+    let env = "#let env(name) = body => figure(kind: \"thm\", supplement: name, caption: none, numbering: \"1\", align(left, { h(1.5em); smallcaps[#name 1.1]; [. ]; body }))\n#let remark = env(\"Remark\")\n";
+    let tex = text("ieee", &format!("{env}#align(center)[#text(17pt)[*A title*]\\ Ada Smith]\n= One\n#remark[The order matters.] <r>\nSee @r."));
+    assert!(!tex.contains("Remark 1.1"), "{tex}");
+}
+
+#[test]
+fn a_typed_appendix_is_not_doubled_by_the_class() {
+    let body = "#set ref(supplement: none)\n#set heading(numbering: \"1.\")\n= One\nIt is in appendix @app and in section @one.\n= Two <one>\n#counter(heading).update(0)\n#set heading(numbering: \"A.\")\n= Conventions <app>\nText.";
+    has(
+        &text("elsevier", body),
+        &["It is in \\ref{app} and in section~\\ref{one}"],
+    );
+    has(
+        &text("ieee", body),
+        &["It is in appendix~\\ref{app} and in section~\\ref{one}"],
+    );
+}

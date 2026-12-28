@@ -1228,3 +1228,35 @@ fn a_frame_around_a_large_formula_in_the_line() {
     );
     assert!(tex.contains("\\boxed{\\sum_k x_k = 1}"), "{tex}");
 }
+
+#[test]
+fn a_long_row_beside_a_long_left_side_goes_under_it() {
+    let source = "$ integral_0^infinity t^(alpha-2) v^2 dif t &= 2/(1-alpha) integral_0^infinity t^(alpha-1) v v' dif t \\\n &<= 2/(1-alpha) (integral_0^infinity t^(alpha-2) v^2 dif t)^(1/2) (integral_0^infinity t^alpha |v'|^2 dif t)^(1/2), $ <eq>\n@eq";
+    let source = format!("#set math.equation(numbering: \"(1)\")\n= One\n{source}");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("paper.typ");
+    std::fs::write(&path, source).unwrap();
+    let options = byetex_export::Options {
+        journal: "prl".into(),
+        ..Default::default()
+    };
+    let tex = byetex_export::export(&path, &options).unwrap().tex;
+    assert!(
+        tex.contains("v^2 \\,\\mathrm{d}t \\\\\n&\\quad = "),
+        "{tex}"
+    );
+}
+
+#[test]
+fn a_unit_after_a_power_stands_apart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("paper.typ");
+    std::fs::write(&path, "A $h^(-1) \"Mpc\"$ and $h^(-1)\"Mpc\"$.").unwrap();
+    let tex = byetex_export::export(&path, &Default::default())
+        .unwrap()
+        .tex;
+    assert!(
+        tex.contains("$h^{-1} \\,\\mathrm{Mpc}$ and $h^{-1}\\mathrm{Mpc}$"),
+        "{tex}"
+    );
+}

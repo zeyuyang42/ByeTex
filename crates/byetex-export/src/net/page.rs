@@ -8,6 +8,7 @@ use typst::foundations::{Content, Value};
 use typst::introspection::{Location, Tag};
 use typst::layout::{Frame, FrameItem, Point};
 use typst::model::FootnoteEntry;
+use typst::model::{Destination, LinkElem, LinkTarget};
 use typst::text::FontStyle;
 use typst_layout::PagedDocument;
 
@@ -59,6 +60,8 @@ pub struct Printed {
     pub pieces: Vec<Piece>,
     /// How many pieces stand before each display equation.
     pub displays: Vec<usize>,
+    /// The words of links to other places, and their addresses.
+    pub links: Vec<(String, String)>,
 }
 
 /// An element that has begun and not ended.
@@ -126,6 +129,7 @@ impl Reader {
                     self.piece(piece);
                 }
                 FrameItem::Tag(Tag::Start(elem, _)) => {
+                    self.link(elem);
                     let part = part_of(elem);
                     if elem.elem().name() == "equation" && is_block(elem) {
                         self.out.displays.push(self.out.pieces.len());
@@ -161,6 +165,25 @@ impl Reader {
                 }
                 _ => {}
             }
+        }
+    }
+
+    fn link(&mut self, elem: &Content) {
+        let Some(link) = elem.to_packed::<LinkElem>() else {
+            return;
+        };
+        let LinkTarget::Dest(Destination::Url(url)) = &link.dest else {
+            return;
+        };
+        // Headers come on every page, and lists have their own fields.
+        if matches!(self.part(), Part::Edge | Part::List) {
+            return;
+        }
+        let words = link.body.plain_text();
+        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        let found = (words, url.as_str().to_string());
+        if !self.out.links.contains(&found) {
+            self.out.links.push(found);
         }
     }
 

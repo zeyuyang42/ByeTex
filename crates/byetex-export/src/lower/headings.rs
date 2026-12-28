@@ -15,8 +15,75 @@ pub fn finish(paper: &mut ir::Paper) {
             && text::plain(body).split_whitespace().next().is_some_and(is_chapter))
     });
     typed_numbers(paper);
-    let above = raise(paper);
+    let mut above = raise(paper);
+    if above.is_empty() {
+        above.extend(paper.chapter);
+    }
+    if let (true, Some(chapter)) = (above.is_empty(), chapter_of(paper, chapters)) {
+        above.push(chapter);
+    }
     link(paper, chapters, &above);
+    if !above.is_empty() {
+        tell_unknown(paper, chapters, &above);
+    }
+}
+
+/// The numbers of sections that the text names and that are left as typed.
+fn typed_places(paper: &mut ir::Paper, chapters: bool) -> Vec<Vec<u64>> {
+    let mut found: Vec<Vec<u64>> = Vec::new();
+    visit_named(paper, true, chapters, &mut |count| {
+        if !found.iter().any(|f| f == count) {
+            found.push(count.to_vec());
+        }
+        None
+    });
+    found
+}
+
+/// `Section 3.2` in a paper whose sections are 1, 2 and 3 only: this was
+/// chapter 3 of something.
+fn chapter_of(paper: &mut ir::Paper, chapters: bool) -> Option<u64> {
+    let typed = typed_places(paper, chapters);
+    let chapter = *typed.first()?.first()?;
+    let own: Vec<&Vec<u64>> = paper
+        .body
+        .iter()
+        .filter_map(|b| match b {
+            Block::Heading {
+                numbered: true,
+                count,
+                ..
+            } => Some(count),
+            _ => None,
+        })
+        .collect();
+    let says_so = paper.front.page.iter().any(|line| {
+        let first = line.split_whitespace().next().unwrap_or_default();
+        is_chapter(first)
+    });
+    let fits = typed.len() >= if says_so { 1 } else { 3 }
+        && chapter > 0
+        && typed.iter().all(|t| {
+            t.len() > 1 && t[0] == chapter && !own.contains(&t) && own.iter().any(|o| **o == t[1..])
+        });
+    fits.then_some(chapter)
+}
+
+fn tell_unknown(paper: &mut ir::Paper, chapters: bool, above: &[u64]) {
+    let mut left = typed_places(paper, chapters);
+    left.retain(|t| t.len() > above.len() && t.starts_with(above));
+    if left.is_empty() {
+        return;
+    }
+    let names: Vec<String> = left
+        .iter()
+        .map(|t| t.iter().map(u64::to_string).collect::<Vec<_>>().join("."))
+        .collect();
+    paper.warnings.push(format!(
+        "The text names sections by numbers that not all belong to a heading of the paper ({}). They \
+         stay as they were typed, while the class counts the sections anew; please check them.",
+        names.join(", ")
+    ));
 }
 
 /// Words over the parts of nearly every paper.
@@ -473,6 +540,23 @@ fn link(paper: &mut ir::Paper, chapters: bool, above: &[u64]) {
             part: false,
         }))
     };
+    visit_named(paper, signs, chapters, &mut named);
+    for (at, label) in used {
+        if let (Block::Heading { label: own, .. }, false) =
+            (&mut paper.body[at], labels.contains_key(&at))
+        {
+            *own = Some(label);
+        }
+    }
+}
+
+/// Puts what `named` gives for them in the place of typed section numbers.
+fn visit_named(
+    paper: &mut ir::Paper,
+    signs: bool,
+    chapters: bool,
+    named: &mut dyn FnMut(&[u64]) -> Option<Inline>,
+) {
     everywhere(paper, &mut |line| {
         let mut out: Inlines = Vec::with_capacity(line.len());
         for i in 0..line.len() {
@@ -488,18 +572,11 @@ fn link(paper: &mut ir::Paper, chapters: bool, above: &[u64]) {
                 [after_cite, before_cite],
                 signs,
                 chapters,
-                &mut named,
+                named,
             ));
         }
         *line = out;
     });
-    for (at, label) in used {
-        if let (Block::Heading { label: own, .. }, false) =
-            (&mut paper.body[at], labels.contains_key(&at))
-        {
-            *own = Some(label);
-        }
-    }
 }
 
 /// What a word like `Section` leads to.
@@ -668,6 +745,13 @@ fn own_signs(text: &str, named: &dyn Fn(&[u64]) -> bool) -> bool {
         match number(rest, Kind::Sign) {
             Some((len, count)) => {
                 let word = rest[len..].trim_start().chars().next();
+                let mut after = &rest[len..];
+                while let Some((gap, len, count)) = another(after, Kind::Sign) {
+                    if !named(&count) {
+                        return false;
+                    }
+                    after = &after[gap + len..];
+                }
                 named(&count) && !word.is_some_and(char::is_uppercase)
             }
             None => rest.is_empty(),

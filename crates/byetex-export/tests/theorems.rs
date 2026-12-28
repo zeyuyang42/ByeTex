@@ -730,3 +730,30 @@ Some text.
         ],
     );
 }
+
+#[test]
+fn the_number_that_a_show_rule_prints_counts() {
+    let source = r##"#set heading(numbering: "1.1")
+#show heading.where(level: 1): it => { counter(figure.where(kind: "satz")).update(0); it }
+#show figure.where(kind: "satz"): it => block({
+  set align(left)
+  strong[#it.supplement #context counter(heading).get().first().#context it.counter.display()]
+  if it.caption != none [ (#it.caption.body)]
+  [.]
+  parbreak()
+  it.body
+})
+#let satz(word, title, body) = figure(kind: "satz", supplement: word, caption: title, numbering: "1", { set align(left); body })
+#align(center)[#text(17pt)[*A title*]\ Ada Smith]
+= One
+#satz("Definition", none)[A word means this.]
+#satz("Lemma", [Birkhoff])[It holds.] <l>
+= Two
+#satz("Definition", none)[Another word means that.]
+#satz("Lemma", none)[It holds too.] <m>
+See @l and @m.
+"##;
+    let out = run_for(source, "ieee").tex;
+    assert!(out.contains("[section]"), "{out}");
+    assert!(!out.contains("\\setcounter"), "{out}");
+}

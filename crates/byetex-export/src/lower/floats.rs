@@ -80,7 +80,77 @@ impl Sort {
 /// `printed`: the numbers of the figures in the author's PDF by their captions.
 pub fn finish(paper: &mut ir::Paper, printed: &HashMap<String, String>) {
     let failed = captions(&mut paper.body);
+    notes(&mut paper.body);
     link(paper, printed, &failed);
+}
+
+/// Words that begin the note below a table or a picture.
+const NOTES: &[&str] = &[
+    "note",
+    "notes",
+    "source",
+    "sources",
+    "data source",
+    "abbreviations",
+    "quelle",
+    "quellen",
+    "anmerkung",
+    "anmerkungen",
+    "legende",
+    "abkürzungen",
+    "nota",
+    "notas",
+    "note de lecture",
+    "fuente",
+    "fuentes",
+    "fonte",
+    "fonti",
+    "remarque",
+    "lecture",
+    "abréviations",
+    "abreviaturas",
+    "примечание",
+    "примечания",
+    "источник",
+];
+
+/// Whether a line below `figure` explains it: `Notes. Standard errors in …`,
+/// `Source: …`, `* p < 0.05`.
+fn is_note(line: &Inlines, figure: &Figure) -> bool {
+    let words = text::plain(line);
+    let words = words.trim_start();
+    let has_footnote = line.iter().any(|i| matches!(i, Inline::Footnote { .. }));
+    if has_footnote || words.chars().count() > 900 {
+        return false;
+    }
+    if words.starts_with(['*', '∗', '†', '‡']) {
+        return figure.kind == FigureKind::Table;
+    }
+    let Some(end) = words.find(['.', ':']) else {
+        return false;
+    };
+    let first = words[..end].to_lowercase();
+    // `Notes. The authors declare no competing interest.` ends a paper.
+    NOTES.contains(&first.as_str()) && !words.to_lowercase().contains("author")
+}
+
+/// A note typed below a float goes with it: the float will move.
+fn notes(body: &mut Vec<Block>) {
+    let mut out: Vec<Block> = Vec::with_capacity(body.len());
+    for block in std::mem::take(body) {
+        if let (Some(Block::Figure(f)), Some(note)) = (out.last_mut(), line(&block)) {
+            let has_note = f.body.len() > 1;
+            let more = has_note && f.kind == FigureKind::Table;
+            if f.caption.is_some() && f.panels.is_empty() && (!has_note || more) && is_note(note, f)
+            {
+                let note = note.clone();
+                f.body.push(Block::Par(note));
+                continue;
+            }
+        }
+        out.push(block);
+    }
+    *body = out;
 }
 
 /// `Table 2. Results` at the front of a line: what it names, the number and

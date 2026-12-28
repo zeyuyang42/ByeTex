@@ -307,3 +307,27 @@ We watched forty gates over two winters and count the failures.
 ";
     assert_eq!(alarms(&format!("{head}{BODY}")), Vec::<String>::new());
 }
+
+#[test]
+fn addresses_of_links_are_kept_or_told() {
+    let p = paper(
+        "#align(center)[#text(17pt)[*Tidal gates in shallow harbours*]\\ Ada Smith\\ #link(\"https://example.org/tidal_gates\")[Code] #h(1em) #link(\"https://orcid.org/0000-0001-2345-6789\")[ORCID 0000-0001-2345-6789]]\n\n= One\nSee #link(\"https://example.net/a~b_c/?x=1&y=2\")[the data] and #link(\"https://example.com/100%25\").",
+    );
+    let out = write::write(&p, journals::find("ieee").unwrap());
+    assert!(
+        out.tex
+            .contains("% A link of the original: Code: https://example.org/tidal_gates\n"),
+        "{}",
+        out.tex
+    );
+    assert_eq!(
+        out.tex.matches("% A link of the original").count(),
+        1,
+        "{}",
+        out.tex
+    );
+    assert!(out
+        .warnings
+        .iter()
+        .any(|w| w.contains("Code: https://example.org/tidal_gates")));
+}

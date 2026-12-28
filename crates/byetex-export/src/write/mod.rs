@@ -117,6 +117,7 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
     let mut w = Writer::new(paper, journal, known);
     let mut tex = w.document();
     tell_missing(&mut w, &mut tex);
+    tell_links(&mut w, &mut tex);
 
     let mut assets: Vec<Asset> = w
         .used_assets
@@ -152,6 +153,29 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
         assets,
         warnings: w.warnings,
     }
+}
+
+/// Says which addresses went with a link that has no place in the class.
+fn tell_links(w: &mut Writer, tex: &mut String) {
+    let lost = crate::net::lost_links(w.paper, tex);
+    if lost.is_empty() {
+        return;
+    }
+    let one = |(words, url): &(String, String)| match words.as_str() {
+        words if words.is_empty() || words == url => url.clone(),
+        words => format!("{words}: {url}"),
+    };
+    let lost: Vec<String> = lost.iter().map(one).collect();
+    let lines: String = lost
+        .iter()
+        .map(|l| format!("% A link of the original: {l}\n"))
+        .collect();
+    w.warn(format!(
+        "These links have no place in the LaTeX; their addresses are in a comment at the top of \
+         the .tex: {}.",
+        lost.join("; ")
+    ));
+    tex.insert_str(0, &lines);
 }
 
 /// Says which words of the paper's pages did not get into the LaTeX.
@@ -719,6 +743,7 @@ fn with_breaks(text: &str) -> String {
     }
     let mut out = String::with_capacity(text.len());
     for word in text.split_inclusive([' ', '~', '\n']) {
+        let start = out.len();
         let long = word.trim_end().chars().count() >= 14;
         let strokes = word.matches('/').count();
         // Full stops are for numbers here: `Ru(0.8)/CoFeB(1.0)/MgO(1.1)`.
@@ -736,9 +761,17 @@ fn with_breaks(text: &str) -> String {
         } else if long && word.contains(HYPHEN) {
             // The words on both sides can be hyphenated, but not cut here.
             out.push_str(&word.replace(HYPHEN, "\u{2011}\\nobreak\\hspace{0pt}"));
-        } else if long && word.contains('·') && !word.contains(['\\', '{']) {
-            // `25.1/(1·230000·0.167)`, typed as text.
-            out.push_str(&word.replace('·', "·\\allowbreak "));
+        } else if long && word.contains('·') && !word.contains('{') {
+            // `25.1/(1·230000·0.167)` and `0.41·√(25.1/…)`, typed as text.
+            for (i, part) in word.split('·').enumerate() {
+                let inside = !out[start..].matches('$').count().is_multiple_of(2);
+                out.push_str(match (i, inside) {
+                    (0, _) => "",
+                    (_, true) => "·",
+                    (_, false) => "·\\allowbreak ",
+                });
+                out.push_str(part);
+            }
         } else if long && plain && word.contains('-') {
             let mut parts = word.split('-');
             out.push_str(parts.next().unwrap_or_default());

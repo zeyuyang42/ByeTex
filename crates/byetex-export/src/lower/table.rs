@@ -164,6 +164,7 @@ fn cells(
                     text.insert(0, Inline::Text(gap));
                 }
             }
+            let body = numbered_line(body);
             row.cells.push(ir::Cell {
                 x,
                 colspan: cell.colspan.get(),
@@ -610,6 +611,30 @@ pub fn side_by_side(table: ir::Table) -> ir::Grid {
         })
         .collect();
     ir::Grid { widths, cells }
+}
+
+/// `[1. Donation]` in a cell is a list with one item for Typst: only a number
+/// and a word for the reader.
+fn numbered_line(mut body: Vec<Block>) -> Vec<Block> {
+    match body.as_mut_slice() {
+        [Block::Align(align, inner)] => {
+            let inner = numbered_line(std::mem::take(inner));
+            return vec![Block::Align(*align, inner)];
+        }
+        [Block::List(list)] if list.ordered => {
+            if let [item] = list.items.as_mut_slice() {
+                if let (Some(mark), None, [Block::Par(text)]) =
+                    (&item.mark, &item.label, item.body.as_mut_slice())
+                {
+                    let mut line = vec![Inline::Text(format!("{mark} "))];
+                    line.append(text);
+                    return vec![Block::Par(super::inline::tidy(line))];
+                }
+            }
+        }
+        _ => {}
+    }
+    body
 }
 
 /// A table that only lines things up: no lines between its columns or rows.

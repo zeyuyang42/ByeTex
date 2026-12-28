@@ -522,6 +522,10 @@ impl Writer<'_> {
                 }
             }
             Inline::Footnote { body, label } => {
+                // Typst swallows the space before a note.
+                if out.ends_with(' ') && !out.ends_with("\\ ") {
+                    out.truncate(out.trim_end_matches(' ').len());
+                }
                 let outer = std::mem::replace(&mut self.in_argument, true);
                 let held = std::mem::take(&mut self.held_notes);
                 let body = self.blocks(body);
@@ -944,6 +948,14 @@ impl Writer<'_> {
             }
         } else if typed {
             tie(out);
+        }
+        if by_class {
+            // `appendix Appendix A`
+            let before = out.trim_end_matches([' ', '~']);
+            let at = before.rfind([' ', '~', '(', '\n']).map_or(0, |i| i + 1);
+            if at > 0 && word_is_appendix(&before[at..]) {
+                out.truncate(at);
+            }
         }
         let command = match r.target {
             _ if r.page => "pageref",

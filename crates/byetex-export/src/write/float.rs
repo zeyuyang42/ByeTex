@@ -115,6 +115,12 @@ impl Writer<'_> {
                 Block::Grid(grid) => self.side_by_side(grid),
                 // Words under a table or a picture are notes on it.
                 Block::Par(text) if !has_picture(text) => {
+                    let under_picture = matches!(after, Some(Block::Graphic(_)));
+                    let look = if under_picture && is_panel_mark(text) {
+                        "\\centering"
+                    } else {
+                        ""
+                    };
                     let text = self.inlines(text);
                     let before = if body.is_empty() {
                         ""
@@ -122,7 +128,7 @@ impl Writer<'_> {
                         "\\par\\smallskip\n"
                     };
                     format!(
-                        "{before}\\begin{{minipage}}{{\\linewidth}}\\footnotesize\n{}\n\\end{{minipage}}\n",
+                        "{before}\\begin{{minipage}}{{\\linewidth}}{look}\\footnotesize\n{}\n\\end{{minipage}}\n",
                         text.trim()
                     )
                 }
@@ -970,4 +976,12 @@ fn alt_text(figure: &Figure) -> Option<String> {
     }
     found.retain(|a| !a.is_empty());
     (!found.is_empty()).then(|| found.join(" "))
+}
+
+/// `(a)` or `b) as welded` below a picture, which is no note on it.
+fn is_panel_mark(text: &[Inline]) -> bool {
+    let text = crate::lower::front::text::plain(text);
+    let mut chars = text.trim().trim_start_matches('(').chars();
+    let letter = chars.next().is_some_and(|c| c.is_ascii_alphabetic());
+    letter && chars.next() == Some(')') && chars.count() < 40
 }

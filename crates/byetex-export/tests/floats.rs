@@ -1054,3 +1054,38 @@ fn a_number_typed_in_a_numbered_caption_is_not_doubled() {
         ],
     );
 }
+
+#[test]
+fn a_note_typed_below_a_float_goes_with_it() {
+    let table = "#figure(caption: [Results], table(columns: 2, [a], [0.1#super[\\*]]))\n";
+    for note in [
+        "#text(8pt)[_Notes._ Errors in brackets.]",
+        "Source: Errors in brackets.",
+        "#align(center)[*Note:* Errors in brackets.]",
+        "#super[\\*] Errors in brackets.",
+    ] {
+        let out = run(&format!("= One\n{table}{note}\n\nThe text goes on."));
+        let tex = &out.tex;
+        let (at, end) = (tex.find("Errors in"), tex.find("\\end{table"));
+        assert!(at < end && at.is_some(), "{note}: {tex}");
+    }
+    let out = run(&format!(
+        "= One\n{table}\nNote that errors are in brackets.\n"
+    ));
+    assert!(out.tex.find("Note that") > out.tex.find("\\end{table"));
+}
+
+#[test]
+fn letters_below_stacked_pictures_stand_in_the_middle() {
+    let out = run_for(
+        "#figure(stack(dir: ttb, image(\"a.png\", width: 88%), [(a)], image(\"b.png\", width: 88%), [(b)]), caption: [(a) One. (b) Two.])",
+        "lncs",
+    );
+    has(
+        &out,
+        &[
+            "\\centering\\footnotesize\n(a)\n",
+            "\\centering\\footnotesize\n(b)\n",
+        ],
+    );
+}

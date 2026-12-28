@@ -726,7 +726,13 @@ fn spread(rows: &[EquationRow], limit: u32) -> (Vec<String>, usize) {
     // Everything starts where the widest left side ends.
     let shift = |r: &EquationRow| widest.saturating_sub(left(r));
     let wide = rows.iter().any(|r| r.width + shift(r) > limit);
-    if columns == 1 && wide && widest > limit / 3 {
+    // Widths are estimates: a row that nothing breaks needs some room to spare.
+    let whole = |r: &EquationRow| {
+        r.width + shift(r) > limit * 24 / 25
+            && broken_aligned(r, limit.saturating_sub(shift(r))).is_none()
+    };
+    if columns == 1 && (wide && widest > limit / 3 || widest > limit / 6 && rows.iter().any(whole))
+    {
         if let Some(lines) = hanging(rows, limit) {
             return (lines, columns);
         }

@@ -736,14 +736,15 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                 wide = wide && space && gap == 0.0 && !close;
                 if wide {
                     let mut done = false;
-                    // `5 "GHz"`, `"mol" "K"`
-                    // `"kg" "m"^(-3)`
+                    // `5 "GHz"`, `"mol" "K"`, `"kg" "m"^(-3)`
                     let raised = matches!(&item.body, Body::Tex(t) if t.starts_with("\\mathrm{"))
                         && prev.is_some_and(is_unit);
                     let thin = raised
                         || is_unit(&item)
                             && prev.is_some_and(|p| {
                                 is_unit(p)
+                                    // `h^(-1) "Mpc"`
+                                    || p.scripts != (false, false)
                                     || matches!(&p.body, Body::Tex(t)
                                     if t.ends_with(|c: char| c.is_ascii_digit()))
                             });

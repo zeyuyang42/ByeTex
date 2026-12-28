@@ -271,7 +271,11 @@ pub struct Head {
 pub fn take_head(blocks: &mut Vec<Block>, known: Option<&str>) -> Option<Head> {
     let first = first_par(blocks)?;
     let chars = plain(first, false);
-    let sign = |c: char| c.is_whitespace() || "▶▷►▸▪■●◆•§\u{fe0e}\u{fe0f}".contains(c);
+    let sign = |c: char| {
+        c.is_whitespace()
+            || c == super::front::text::GAP
+            || "▶▷►▸▪■●◆•§\u{fe0e}\u{fe0f}".contains(c)
+    };
     let mut at = skip(&chars, 0, sign);
     if chars.get(at).is_some_and(|(c, _)| *c == ATOM) && starts_with_sign(first) {
         at = skip(&chars, at + 1, sign);

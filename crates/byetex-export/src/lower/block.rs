@@ -180,8 +180,21 @@ pub fn blocks(
                             if let (Some(elem), Some(Block::Theorem(t))) =
                                 (elem.to_packed::<FigureElem>(), out.last_mut())
                             {
-                                if t.name.as_ref().is_none_or(Vec::is_empty) && t.kind != "proof" {
-                                    t.name = figure::shown_name(ctx, elem, &pairs[i + 1..end])?;
+                                let nameless = t.name.as_ref().is_none_or(Vec::is_empty);
+                                // The rule may print `2.1` where the figure counts 1.
+                                let short = t.number.as_ref().is_some_and(|n| !n.contains('.'));
+                                if (nameless || short) && t.kind != "proof" {
+                                    let shown = &pairs[i + 1..end];
+                                    let (name, number) = figure::shown_head(ctx, elem, shown)?;
+                                    if nameless {
+                                        t.name = name;
+                                    }
+                                    let own = t.number.clone().unwrap_or_default();
+                                    if let Some(number) =
+                                        number.filter(|n| n.ends_with(&format!(".{own}")))
+                                    {
+                                        t.number = Some(number);
+                                    }
                                 }
                             }
                             if let (
@@ -292,6 +305,16 @@ pub fn block(
                 .pieces
                 .first()
                 .is_some_and(|(before, _)| before.contains('§'));
+        }
+        if let (true, Some(printed)) = (level == 1, printed_number(ctx, elem, styles)) {
+            let before = match count_of(&printed).as_slice() {
+                [first, rest @ ..] if *rest == *count => *first,
+                _ => 0,
+            };
+            let first = *ctx.chapter.get_or_insert(before);
+            if first != before && !ctx.in_appendix {
+                ctx.chapter = Some(0);
+            }
         }
         let mut lettered = numbering.is_some() && level == 1 && is_lettered(ctx, elem, styles);
         if let Shown::Extra {
@@ -1266,29 +1289,38 @@ pub fn is_lettered(
     elem: &typst::foundations::Packed<HeadingElem>,
     styles: StyleChain,
 ) -> bool {
-    use typst::model::{Numbering, Refable};
-    match elem.numbering.get_ref(styles) {
-        Some(Numbering::Pattern(p)) => p
+    use typst::model::Numbering;
+    if let Some(Numbering::Pattern(p)) = elem.numbering.get_ref(styles) {
+        return p
             .pieces
             .first()
-            .is_some_and(|(_, kind)| kind.shorthand() == Some("A")),
-        Some(numbering @ Numbering::Func(_)) => {
-            let Some(location) = elem.location() else {
-                return false;
-            };
-            let number =
-                elem.counter()
-                    .display_at(ctx.engine, location, styles, numbering, elem.span());
-            let text = number.map(|n| n.plain_text()).unwrap_or_default();
-            // `A.`, `Appendix A`, `ANHANG A:`
-            let mut words = text
-                .split(|c: char| !c.is_alphanumeric())
-                .filter(|w| !w.is_empty())
-                .rev();
-            words.next() == Some("A") && words.all(|w| w.chars().all(char::is_alphabetic))
-        }
-        None => false,
+            .is_some_and(|(_, kind)| kind.shorthand() == Some("A"));
     }
+    let Some(text) = printed_number(ctx, elem, styles) else {
+        return false;
+    };
+    // `A.`, `Appendix A`, `ANHANG A:`
+    let mut words = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .rev();
+    words.next() == Some("A") && words.all(|w| w.chars().all(char::is_alphabetic))
+}
+
+/// The number of a heading as a function of the author's prints it.
+fn printed_number(
+    ctx: &mut Ctx,
+    elem: &typst::foundations::Packed<HeadingElem>,
+    styles: StyleChain,
+) -> Option<String> {
+    use typst::model::{Numbering, Refable};
+    let numbering @ Numbering::Func(_) = elem.numbering.get_ref(styles).as_ref()? else {
+        return None;
+    };
+    let number =
+        elem.counter()
+            .display_at(ctx.engine, elem.location()?, styles, numbering, elem.span());
+    Some(number.ok()?.plain_text().to_string())
 }
 
 /// What a show rule does to the number of a heading.

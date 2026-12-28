@@ -859,7 +859,7 @@ fn bare_number(number: &str) -> &str {
     tag_of(Some(number)).unwrap_or(number.trim_matches(|c| "()[]".contains(c)))
 }
 
-fn each_equation(blocks: &mut [Block], f: &mut dyn FnMut(&mut Equation)) {
+pub fn each_equation(blocks: &mut [Block], f: &mut dyn FnMut(&mut Equation)) {
     for block in blocks {
         if let Block::Equation(eq) = block {
             f(eq);
