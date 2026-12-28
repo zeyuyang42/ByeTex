@@ -3481,20 +3481,27 @@ fn an_abstract_headed_with_the_title_in_another_language() {
 #[test]
 fn a_second_title_that_only_the_page_shows_over_its_abstract() {
     let template = "#let paper(title: none, title-en: none, authors: (), abstract: none, abstract-en: none, body) = {\n  align(center)[#text(17pt)[*#title*]\n\n#authors.join(\", \")]\n  [*Zusammenfassung* \\ #abstract]\n  v(1em)\n  [*#title-en*]\n  v(0.5em)\n  text(style: \"italic\", abstract-en)\n  v(1em)\n  body\n}";
-    let p = with_template(template, &format!("#set text(lang: \"de\")\n#import \"template.typ\": paper\n#show: paper.with(title: [Lampen im Regen], title-en: [Lamps in the rain of a harbour town], authors: (\"Ann Bee\",), abstract: [Lampen fallen im Regen aus, und niemand hat bisher gezählt, wie viele es in einem Jahr sind.], abstract-en: [{LONG}])\n{TEXT}"));
-    for name in ["ieee", "acm-sigconf", "prl", "elsevier", "lncs"] {
-        let tex = tex_of(&p, name);
-        assert_eq!(
-            count(&tex, "Lamps in the rain of a harbour town"),
-            1,
-            "{name}: {tex}"
-        );
-        assert_eq!(count(&tex, "nobody has counted"), 1, "{name}: {tex}");
-        let at = |t: &str| tex.find(t).unwrap();
-        assert!(
-            at("Lamps in the rain of") < at("nobody has counted"),
-            "{tex}"
-        );
+    let close = template.replace(
+        "  [*#title-en*]\n  v(0.5em)\n  text(style: \"italic\", abstract-en)",
+        "  text(style: \"italic\")[*#title-en* \\ #abstract-en]",
+    );
+    assert_ne!(close, template);
+    for template in [template, close.as_str()] {
+        let p = with_template(template, &format!("#set text(lang: \"de\")\n#import \"template.typ\": paper\n#show: paper.with(title: [Lampen im Regen], title-en: [Lamps in the rain of a harbour town], authors: (\"Ann Bee\",), abstract: [Lampen fallen im Regen aus, und niemand hat bisher gezählt, wie viele es in einem Jahr sind.], abstract-en: [{LONG}])\n{TEXT}"));
+        for name in ["ieee", "acm-sigconf", "prl", "elsevier", "lncs"] {
+            let tex = tex_of(&p, name);
+            assert_eq!(
+                count(&tex, "Lamps in the rain of a harbour town"),
+                1,
+                "{name}: {tex}"
+            );
+            assert_eq!(count(&tex, "nobody has counted"), 1, "{name}: {tex}");
+            let at = |t: &str| tex.find(t).unwrap();
+            assert!(
+                at("Lamps in the rain of") < at("nobody has counted"),
+                "{tex}"
+            );
+        }
     }
 }
 
@@ -3716,4 +3723,12 @@ fn support_in_other_words() {
         assert_eq!(count(&tex, line.trim_end_matches('.')), 1, "{tex}");
         assert_eq!(p.front.affiliations.len(), 1, "{:?}", p.front.affiliations);
     }
+}
+
+#[test]
+fn a_country_with_a_dot_of_its_own() {
+    let p = one(&format!("#align(center)[#text(17pt)[*Fog Lamps*]\n\nAnn Bee#super[1], Cid Dee#super[2]\n\n#super[1] North College, Hove, U.K. (ann\\@x.org) \\\n#super[2] South College, Lima, Peru. (cid\\@x.org)]\n\n{TEXT}"));
+    let tex = tex_of(&p, "ieee");
+    assert!(tex.contains("Hove, U.K. (e-mail"), "{tex}");
+    assert!(tex.contains("Peru (e-mail"), "{tex}");
 }

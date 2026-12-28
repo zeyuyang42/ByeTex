@@ -1226,15 +1226,16 @@ fn abstracts(
         let told = given
             && (super::coverage(&words, &printed) * 10 >= words.len() * 8
                 || printed.iter().all(|p| super::contains(&words, p)));
+        // The title over a second abstract
+        let title: Vec<usize> = (0..at)
+            .rev()
+            .skip_while(|&i| items[i].line().is_none())
+            .take_while(|i| above.contains(i))
+            .collect();
         if !told && !blocks.is_empty() {
-            // The title over a second abstract that has no word of its own
-            let title: Vec<usize> = (0..at)
-                .rev()
-                .skip_while(|&i| items[i].line().is_none())
-                .take_while(|i| above.contains(i))
-                .collect();
+            // that has no word of its own
             if word.is_empty() && !front.abstract_.is_empty() && !title.is_empty() {
-                let title: Vec<usize> = title.into_iter().rev().collect();
+                let title: Vec<usize> = title.iter().rev().copied().collect();
                 let line = text::trim(text::unstyled(joined(items, &title)), &[]);
                 front.abstract_.push(Block::Par(vec![Inline::Strong(line)]));
                 title.iter().for_each(|&i| items[i].used = true);
@@ -1255,7 +1256,10 @@ fn abstracts(
             front.abstract_.append(&mut blocks);
         }
         if told {
-            title_of_given(front, &items[from..end]);
+            let first = title.last().map_or(from, |&i| i);
+            if title_of_given(front, &items[first..end]) {
+                title.iter().for_each(|&i| items[i].used = true);
+            }
         }
         items[at..end].iter_mut().for_each(|i| i.used = true);
         if told {
@@ -1282,7 +1286,7 @@ fn abstracts(
 
 /// The title that the page prints over an abstract in a second language, which
 /// itself came from the template.
-fn title_of_given(front: &mut ir::Front, items: &[Item]) {
+fn title_of_given(front: &mut ir::Front, items: &[Item]) -> bool {
     for at in 1..front.abstract_.len() {
         let Block::Par(body) = &front.abstract_[at] else {
             continue;
@@ -1323,8 +1327,9 @@ fn title_of_given(front: &mut ir::Front, items: &[Item]) {
         }
         let line = vec![Inline::Strong(text::trim(line, &[]))];
         front.abstract_.insert(at, Block::Par(line));
-        return;
+        return true;
     }
+    false
 }
 
 /// The picture that sums the paper up, with the few words below it. It stands

@@ -55,6 +55,17 @@ pub static JOURNALS: &[Journal] = &[
     },
 ];
 
+/// The sentence brings its own full stop, but `Hove, U.K. (e-mail: …)` keeps
+/// its dot.
+fn without_stop<'a>(places: &'a str, mails: &str) -> &'a str {
+    let bare = places.trim_end_matches('.');
+    let last = bare.rsplit(' ').next().unwrap_or_default();
+    match last.contains('.') && !mails.is_empty() {
+        true => places,
+        false => bare,
+    }
+}
+
 /// `A and B are with X (e-mail: …)`, once per group of authors.
 fn whereabouts(w: &mut Writer, authors: &[Author]) -> Vec<String> {
     let mut out = Vec::new();
@@ -109,11 +120,11 @@ fn whereabouts(w: &mut Writer, authors: &[Author]) -> Vec<String> {
             out.push(if w.lang() == "en" && !alone {
                 let is = if group.len() > 1 { "are" } else { "is" };
                 let places = places.join(", and also with ");
-                let places = places.trim_end_matches('.');
+                let places = without_stop(&places, &mails);
                 format!("{names} {is} with {places}{mails}.")
             } else {
                 let places = places.join("; ");
-                let places = places.trim_end_matches('.');
+                let places = without_stop(&places, &mails);
                 match all && group.len() > 1 {
                     // Everybody works there.
                     true => format!("{places}{mails}."),

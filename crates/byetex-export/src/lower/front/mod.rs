@@ -2547,7 +2547,8 @@ fn clean(front: &mut ir::Front, body: &mut Vec<Block>) {
     for at in 0..front.abstract_.len() {
         // Except for the title over an abstract in a second language.
         let title = matches!(front.abstract_.get(at + 1),
-            Some(Block::Par(next)) if next.len() > 1 && matches!(next[0], Inline::Strong(_)));
+            Some(Block::Par(next)) if next.len() > 1 && matches!(next[0], Inline::Strong(_))
+                || at > 0 && !text::is_bold(next));
         let short = text::block_words(&front.abstract_[at]).len() <= 40;
         if let (Block::Par(body), false) = (&mut front.abstract_[at], title && short) {
             *body = text::unbold(std::mem::take(body));

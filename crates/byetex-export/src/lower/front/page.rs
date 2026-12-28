@@ -1790,9 +1790,14 @@ pub fn marked(
     }
     let (found, rest) = line_mails(&part);
     let rest = squeeze(&rest);
-    let bare = rest
+    let mut bare = rest
         .trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ':' | '.'))
         .to_string();
+    // `Hove, U.K.` keeps its last dot.
+    let short = bare.rsplit(' ').next().is_some_and(|w| w.contains('.'));
+    if short && rest.contains(&format!("{bare}.")) && !bare.contains('@') {
+        bare.push('.');
+    }
     let Some(mark) = mark else {
         return false;
     };
