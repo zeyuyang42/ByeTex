@@ -309,17 +309,15 @@ impl Writer<'_> {
                 "\\setlength{\\emergencystretch}{6em} % keeps long formulas in the text out of the margin"
                     .into(),
             );
-        } else if has_long_compound(text)
+        } else if (has_long_compound(text) || text.contains("\\allowbreak{}"))
             && !self
                 .preamble
                 .iter()
                 .any(|d| d.contains("\\emergencystretch"))
         {
             // TeX divides such words nowhere but at the hyphen.
-            self.setup.push(
-                "\\setlength{\\emergencystretch}{3em} % for lines with long-hyphenated words"
-                    .into(),
-            );
+            self.setup
+                .push("\\setlength{\\emergencystretch}{3em} % for lines with long words".into());
         }
 
         // Characters that need a definition, wherever they ended up.

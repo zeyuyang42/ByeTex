@@ -1449,6 +1449,28 @@ fn a_chapter_number_before_the_sections() {
 }
 
 #[test]
+fn long_words_of_code_may_break() {
+    let hash = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+    let tex = text(
+        "acm-sigconf",
+        &format!(
+            "= One\nThe sum is `{hash}`, as `lstsq(query,key,value)` and `experimentalis` say."
+        ),
+    );
+    has(
+        &tex,
+        &[
+            "\\texttt{9f86d081\\allowbreak{}884c\\allowbreak{}",
+            "lstsq(\\allowbreak{}query",
+            "\\texttt{experimentalis}",
+        ],
+    );
+    assert!(run("acm-sigconf", &format!("= One\n`{hash}`"))
+        .tex
+        .contains("\\emergencystretch"));
+}
+
+#[test]
 fn sums_typed_as_text_may_break_at_their_dots() {
     let tex = text(
         "elsevier",

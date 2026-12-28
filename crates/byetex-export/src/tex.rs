@@ -908,12 +908,46 @@ fn scripts(chars: &[char], from: usize, t: &mut Text) -> usize {
     end
 }
 
+/// Before which characters a line may end in the long words of some code.
+fn code_breaks(chars: &[char]) -> Vec<bool> {
+    let mut out = vec![false; chars.len()];
+    let mut start = 0;
+    while start < chars.len() {
+        let word = chars[start..]
+            .iter()
+            .take_while(|c| !c.is_whitespace())
+            .count();
+        let end = start + word;
+        let mut last = start;
+        for i in start + 1..=end {
+            let natural = i < end && word > 12 && i - last > 2 && end - i > 2 && {
+                let (before, c) = (chars[i - 1], chars[i]);
+                let camel = word > 16 && c.is_ascii_uppercase() && before.is_ascii_lowercase();
+                let after = "_/.:-=,;&?@+|)(<".contains(before) && c.is_alphanumeric();
+                after || camel
+            };
+            if !natural && i < end {
+                continue;
+            }
+            // Checksums and the like have no better place.
+            if i - last > 24 && chars[last..i].iter().all(char::is_ascii) {
+                (last + 8..i - 4).step_by(4).for_each(|at| out[at] = true);
+            }
+            if natural {
+                out[i] = true;
+                last = i;
+            }
+        }
+        start = end + 1;
+    }
+    out
+}
+
 /// Escapes code for `\texttt`. Long names may break after punctuation.
 pub fn code(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 8);
     let chars: Vec<char> = text.trim_matches('\n').chars().collect();
-    let mut start = 0;
-    let mut since = 0;
+    let breaks = code_breaks(&chars);
     for (i, &c) in chars.iter().enumerate() {
         let before = i.checked_sub(1).map(|j| chars[j]);
         if c.is_whitespace() {
@@ -922,23 +956,11 @@ pub fn code(text: &str) -> String {
             } else {
                 out.push(' ');
             }
-            start = i + 1;
-            since = 0;
             continue;
         }
-        let word = chars[start..]
-            .iter()
-            .take_while(|c| !c.is_whitespace())
-            .count();
-        let left = word + start - i;
-        let camel =
-            word > 16 && c.is_ascii_uppercase() && before.is_some_and(|b| b.is_ascii_lowercase());
-        let after = before.is_some_and(|b| "_/.:-=,;&?@+|)".contains(b)) && c.is_alphanumeric();
-        if word > 12 && since > 2 && left > 2 && (after || camel) {
+        if breaks[i] {
             out.push_str("\\allowbreak{}");
-            since = 0;
         }
-        since += 1;
         match c {
             '\'' => out.push_str("\\textquotesingle{}"),
             '`' => out.push_str("\\textasciigrave{}"),
