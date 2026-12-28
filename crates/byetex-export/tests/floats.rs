@@ -1089,3 +1089,25 @@ fn letters_below_stacked_pictures_stand_in_the_middle() {
         ],
     );
 }
+
+#[test]
+fn code_in_a_lettered_panel_is_no_verbatim_text() {
+    let out = run(
+        "#figure(grid(columns: 2,\n\
+         figure(```\na_b%\n```, caption: [Code], numbering: \"(a)\", kind: \"sub\", supplement: none),\n\
+         figure(image(\"a.png\", width: 20pt), caption: [Dot], numbering: \"(a)\", kind: \"sub\", supplement: none)),\n\
+         caption: [Both.])",
+    );
+    has(&out, &["\\subfloat[Code]", "\\texttt{a\\_b\\%}"]);
+    lacks(&out, &["Verbatim}"]);
+}
+
+#[test]
+fn an_algorithm_inside_a_figure_is_no_float() {
+    let out = run(
+        "#figure([Words.\n#figure(kind: \"algorithm\", supplement: [Algorithm], caption: [Sort], \
+         [+ *while* $x$ *do*\n  + step\n+ *end*])], kind: image, supplement: [Figure], caption: [F.])",
+    );
+    has(&out, &["\\begin{algorithmic}", "\\begin{figure}", "Sort"]);
+    lacks(&out, &["\\begin{algorithm}"]);
+}

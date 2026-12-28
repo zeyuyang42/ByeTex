@@ -421,3 +421,20 @@ fn an_address_in_a_merged_cell_keeps_its_ampersand() {
     );
     has(&out, &["\\href{https://x.org/?a=b\\&c=d}{here}"]);
 }
+
+#[test]
+fn an_algorithm_in_a_cell_is_no_float() {
+    let out = run(
+        "#figure(table(columns: 2)[#figure(kind: \"algorithm\", supplement: [Algorithm], caption: [Sort _x_], \
+         [+ *while* $x$ *do*\n  + step\n+ *end*])][b], caption: [T.])\n",
+    );
+    has(
+        &out,
+        &[
+            "\\refstepcounter{algorithm}",
+            "Sort \\emph{x}",
+            "\\begin{algorithmic}",
+        ],
+    );
+    lacks(&out, &["\\captionof", "\\begin{algorithm}"]);
+}

@@ -147,7 +147,7 @@ const SYMBOLS: &[(char, &str)] = &[
     ('⇌', "\\rightleftharpoons"),
     ('⇄', "\\rightleftarrows"),
     ('⇝', "\\rightsquigarrow"),
-    ('↝', "\\leadsto"),
+    ('↝', "\\rightsquigarrow"),
     ('↻', "\\circlearrowright"),
     ('↺', "\\circlearrowleft"),
     ('⋯', "\\cdots"),
@@ -270,10 +270,9 @@ const COMMANDS: &[(char, &str)] = &[
     ('☎', "\\ding{37}"),
     ('●', "\\ding{108}"),
     ('⚫', "\\ding{108}"),
-    ('ʼ', "'"),
-    ('ʻ', "`"),
+    ('ʼ', "\\textquoteright{}"),
+    ('ʻ', "\\textquoteleft{}"),
     ('ʹ', "$'$"),
-    ('ˈ', "\\textquotesingle{}"),
 ];
 
 const SUPERSCRIPTS: &str = "⁰0¹1²2³3⁴4⁵5⁶6⁷7⁸8⁹9⁺+⁻-⁼=⁽(⁾)ⁿnⁱiᵃaᵇbᶜcᵈdᵉeᶠfᵍgʰhʲjᵏkˡlᵐmᵒoᵖpʳrˢsᵗtᵘuᵛvʷwˣxʸyᶻzᵀTᴺNᴴHᴬAᴮBᴰDᴱEᴳGᴵIᴶJᴷKᴸLᴹMᴼOᴾPᴿRᵁUᵂW";
@@ -388,7 +387,7 @@ fn is_greek(c: char) -> bool {
     // The rest of the block (archaic letters, Coptic) has no place in LGR.
     let lacking = matches!(c, '\u{370}'..='\u{373}' | '\u{376}' | '\u{377}'
         | '\u{37b}'..='\u{37d}' | '\u{37f}' | '\u{3cf}' | '\u{3d0}' | '\u{3d2}' | '\u{3d3}' | '\u{3d4}'
-        | '\u{3d5}' | '\u{3d7}' | '\u{3e2}'..='\u{3f0}' | '\u{3f2}'..='\u{3f4}' | '\u{3f6}'..='\u{3ff}');
+        | '\u{3d5}'..='\u{3d7}' | '\u{3e2}'..='\u{3f4}' | '\u{3f6}'..='\u{3ff}');
     matches!(c, '\u{370}'..='\u{3ff}' | '\u{1f00}'..='\u{1fff}') && !lacking
 }
 
@@ -702,7 +701,11 @@ fn math_letter(c: char) -> Option<String> {
         return None;
     }
     let base = c.to_string().nfkc().next()?;
-    let base = lookup(GREEK, base).map_or_else(|| base.to_string(), str::to_string);
+    let base = match lookup(GREEK, base) {
+        Some(command) => command.to_string(),
+        None if base.is_ascii() => base.to_string(),
+        None => return None,
+    };
     let font = match code {
         0x1d400..=0x1d433 | 0x1d7ce..=0x1d7d7 => "\\mathbf",
         0x1d434..=0x1d467 | 0x1d6e2..=0x1d71b => "",
@@ -717,6 +720,8 @@ fn math_letter(c: char) -> Option<String> {
     let capital = base.starts_with(|c: char| c.is_ascii_uppercase());
     let font = match font {
         "\\mathcal" if !capital => "\\mathpzc",
+        // Of the figures, it has the one alone.
+        "\\mathbb" if base != "1" && base.starts_with(|c: char| c.is_ascii_digit()) => return None,
         "\\mathbb" if !capital && base != "k" => "\\mathbbm",
         font => font,
     };
@@ -736,6 +741,21 @@ fn accented(c: char) -> Option<String> {
         return None;
     }
     accents(base.to_string(), marks)
+}
+
+/// Whether an accent stands on an accent, which no bookmark can show.
+pub fn has_stacked_accents(tex: &str) -> bool {
+    let accent = |text: &str| {
+        ACCENTS
+            .iter()
+            .find_map(|(_, a)| text.strip_prefix(a)?.strip_prefix('{'))
+            .is_some()
+    };
+    ACCENTS.iter().any(|(_, a)| {
+        tex.split(&format!("{a}{{"))
+            .skip(1)
+            .any(|inside| accent(inside))
+    })
 }
 
 /// Puts combining marks on a letter; the ones below go outermost.

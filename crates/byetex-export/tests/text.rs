@@ -1658,3 +1658,58 @@ fn lists_deeper_than_latex_allows() {
     let lists = out.matches("\\begin{itemize}").count() + out.matches("\\begin{enumerate}").count();
     assert_eq!(lists, 6, "{out}");
 }
+
+#[test]
+fn addresses_in_headings_are_plain_code() {
+    let out = text(
+        "ieee",
+        "= One\n== At #link(\"https://x.org/a_b%20#c\") and #link(\"mailto:a_b@x.org\")\nWords ę̈́.\n== On ё̄́ and = 𝟘𝟙\n",
+    );
+    has(
+        &out,
+        &[
+            "\\href{https://x.org/a_b\\%20\\#c}{\\texttt{https:",
+            "\\href{mailto:a_b@x.org}{\\texttt{a\\_b@x.org}}",
+            "\\texorpdfstring{On ",
+        ],
+    );
+    assert!(
+        !out.contains("\\url{") && !out.contains("\\mathbbm{0}"),
+        "{out}"
+    );
+}
+
+#[test]
+fn rare_signs_in_code_and_bibliography() {
+    let dir = tempfile::tempdir().unwrap();
+    let paper = dir.path().join("paper.typ");
+    fs::write(
+        dir.path().join("r.bib"),
+        "@article{a, title={On ⩽ and ↝ and ϖ}, author={Smith, Ada}, journal={J}, year={2001}}",
+    )
+    .unwrap();
+    fs::write(
+        &paper,
+        "= One\nIn @a.\n```\nfoʼo\n```\n[ˈtata]\n#bibliography(\"r.bib\")",
+    )
+    .unwrap();
+    let out = export(&paper, &Options::default()).unwrap().tex;
+    has(
+        &out,
+        &[
+            "\\usepackage{amssymb}",
+            "{2A7D}{\\ensuremath{\\leqslant}}",
+            "{219D}{\\ensuremath{\\rightsquigarrow}}",
+            "{03D6}{\\ensuremath{\\varpi}}",
+            "{02BC}{\\textquoteright{}}",
+            "{02C8}{\\glyphpicture",
+        ],
+    );
+}
+
+#[test]
+fn notes_of_several_paragraphs_inside_markup() {
+    let out = text("ieee", "= One\n*So _it_#footnote[First.\n\n Second.]* is.");
+    has(&out, &["\\endgraf"]);
+    assert!(!out.contains("First.\n\n"), "{out}");
+}

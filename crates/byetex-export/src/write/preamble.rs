@@ -171,6 +171,14 @@ fn has_ams_symbol(text: &str) -> bool {
 }
 
 impl Writer<'_> {
+    fn load_symbols(&mut self, text: &str) {
+        let line = "\\ifdefined\\lesssim\\else\\usepackage{amssymb}\\fi";
+        if has_ams_symbol(text) && !self.need("amssymb") && !self.setup.iter().any(|l| l == line) {
+            // The class's own fonts have these symbols, where installed.
+            self.setup.push(line.into());
+        }
+    }
+
     /// Prints the preamble. `text` is everything after `\begin{document}`.
     pub(super) fn finish_preamble(&mut self, text: &str) -> String {
         let journal = self.journal;
@@ -182,11 +190,8 @@ impl Writer<'_> {
         {
             self.need("amsmath");
         }
-        if (has_ams_symbol(text) || has_ams_symbol(&block)) && !self.need("amssymb") {
-            // The class's own fonts have these symbols, where installed.
-            self.setup
-                .push("\\ifdefined\\lesssim\\else\\usepackage{amssymb}\\fi".into());
-        }
+        self.load_symbols(text);
+        self.load_symbols(&block);
         self.complete_times(text);
         self.complete_times(&block);
         if uses("\\includegraphics") {
@@ -355,7 +360,12 @@ impl Writer<'_> {
         self.languages_and_encodings(&extras.encodings);
         // Formulas for single letters, in text and in definitions.
         self.load_for(&text.replace('\n', " "));
-        self.load_for(&extras.lines.join(" "));
+        let lines = extras.lines.join(" ");
+        self.load_for(&lines);
+        if lines.contains("\\ensuremath") {
+            self.need("amsmath");
+            self.load_symbols(&lines);
+        }
         for package in &extras.packages {
             self.need(package);
         }

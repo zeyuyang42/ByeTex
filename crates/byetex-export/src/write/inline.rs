@@ -205,7 +205,10 @@ impl Writer<'_> {
         } else {
             context
         });
-        self.inlines(body)
+        let one = std::mem::replace(&mut self.one_paragraph, true);
+        let text = self.inlines(body);
+        self.one_paragraph = one;
+        text
     }
 
     /// A section title: no line breaks, and maths with a plain twin for the
@@ -250,7 +253,13 @@ impl Writer<'_> {
         self.roman = around;
         self.in_heading = false;
         self.one_paragraph = one;
-        self.keep_case(text).trim().to_string()
+        let text = self.keep_case(text).trim().to_string();
+        if self.known.hyperref && tex::has_stacked_accents(&text) {
+            let words = crate::journals::parts::text_of(&body.to_vec());
+            let plain = words.replace(['\\', '{', '}', '%', '#', '&', '$', '_', '^', '~'], " ");
+            return format!("\\texorpdfstring{{{text}}}{{{plain}}}");
+        }
+        text
     }
 
     fn wrap(&mut self, command: &str, body: &[Inline], before: &str, out: &mut String) {
@@ -619,6 +628,15 @@ impl Writer<'_> {
         };
         let target = address(url);
         match plain {
+            // Addresses fall apart on their way to the bookmarks.
+            Some(text) if self.in_heading && (text == url || bare(text) == bare(url)) => {
+                let shown = tex::code(bare(text).as_str());
+                let shown = match text == url && !url.starts_with("mailto:") {
+                    true => tex::code(text),
+                    false => shown,
+                };
+                out.push_str(&format!("\\href{{{target}}}{{\\texttt{{{shown}}}}}"));
+            }
             // The address itself, or a part of it that must be able to break.
             Some(text)
                 if bare(text) == bare(url)
@@ -704,7 +722,8 @@ impl Writer<'_> {
         };
         match cite.form {
             CiteForm::Hidden => {
-                out.push_str(&format!("\\nocite{{{}}}", keys(&cite.items)));
+                let safe = if self.in_float { "\\protect" } else { "" };
+                out.push_str(&format!("{safe}\\nocite{{{}}}", keys(&cite.items)));
                 return;
             }
             CiteForm::Full => {
@@ -713,7 +732,8 @@ impl Writer<'_> {
                     texts.push(shown(self, item));
                 }
                 out.push_str(&texts.join("; "));
-                out.push_str(&format!("\\nocite{{{}}}", keys(&cite.items)));
+                let safe = if self.in_float { "\\protect" } else { "" };
+                out.push_str(&format!("{safe}\\nocite{{{}}}", keys(&cite.items)));
                 return;
             }
             CiteForm::Author | CiteForm::Year if named => {
@@ -737,7 +757,14 @@ impl Writer<'_> {
                 // The number leads to the entry. `Knuth (1984)` in two halves
                 // needs it once.
                 let (gap, command) = if self.cited_later {
-                    ("", "nocite")
+                    (
+                        "",
+                        if self.in_float {
+                            "protect\\nocite"
+                        } else {
+                            "nocite"
+                        },
+                    )
                 } else {
                     ("~", "cite")
                 };
