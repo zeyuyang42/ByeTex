@@ -50,6 +50,11 @@ pub fn math(tex: &str) -> f64 {
                 while chars.peek().is_some_and(char::is_ascii_alphabetic) {
                     name.extend(chars.next());
                 }
+                // `\textcolor[HTML]{FFFFFF}{…}`: the colour takes no room.
+                if matches!(name.as_str(), "color" | "textcolor") {
+                    chars.by_ref().find(|c| *c == '}');
+                    continue;
+                }
                 width += scale
                     * match name.as_str() {
                         "" => {

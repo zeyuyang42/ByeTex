@@ -1481,3 +1481,17 @@ fn sums_typed_as_text_may_break_at_their_dots() {
         &["0.41·\\allowbreak $\\surd$(25.1/(1·\\allowbreak 230000·\\allowbreak 0.167))"],
     );
 }
+
+#[test]
+fn equations_named_by_the_authors_number_are_linked() {
+    let head = "#set heading(numbering: \"1.1\")\n#set math.equation(numbering: n => numbering(\"(1.1)\", counter(heading).get().first(), n))\n#align(center)[#text(17pt)[*A title*]\\ Ada Smith]\n";
+    let body = "= One\n$ a = b $ <eq:a>\n$ c = d $\nEquation 1.2 is as (1.1), by Eqs. (1.1) and (1.2), not Equation 1.3 nor Eq. (1.1) of the book, nor version 1.2.\n";
+    let tex = text("ieee", &format!("{head}{body}"));
+    has(
+        &tex,
+        &[
+            "Equation~\\eqref{eq-1-2} is as (1.1), by Eqs.~\\eqref{eq:a} and \\eqref{eq-1-2}, not Equation 1.3 nor Eq. (1.1) of the book, nor version 1.2.",
+            "\\label{eq-1-2}",
+        ],
+    );
+}

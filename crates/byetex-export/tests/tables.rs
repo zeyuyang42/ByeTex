@@ -370,3 +370,9 @@ fn tall_formulas_in_rows_keep_their_distance() {
     );
     assert_eq!(out.tex.matches("\\roomy{$").count(), 2, "{}", out.tex);
 }
+
+#[test]
+fn colours_in_a_formula_take_no_room() {
+    let tex = run_for("#figure(caption: [C], table(columns: 4, table.header(..([Specimen], [$Delta sigma$ (MPa)], [Cycles to failure], [implied FAT]).map(c => text(fill: white, strong(c)))), fill: (_, y) => if y == 0 { red }, [A], [220], [98 000], [80.5]))", "ieee").tex;
+    assert!(!tex.contains("table*"), "{tex}");
+}

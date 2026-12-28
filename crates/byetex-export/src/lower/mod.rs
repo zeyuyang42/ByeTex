@@ -13,6 +13,7 @@
 pub mod algorithm;
 pub mod bib;
 pub mod block;
+pub mod equations;
 pub mod figure;
 pub mod floats;
 pub mod front;
