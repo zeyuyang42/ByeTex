@@ -1447,3 +1447,15 @@ fn a_chapter_number_before_the_sections() {
         out.warnings
     );
 }
+
+#[test]
+fn sums_typed_as_text_may_break_at_their_dots() {
+    let tex = text(
+        "elsevier",
+        "= One\nIt is 0.41·√(25.1/(1·230000·0.167)) = 0.0105.",
+    );
+    has(
+        &tex,
+        &["0.41·\\allowbreak $\\surd$(25.1/(1·\\allowbreak 230000·\\allowbreak 0.167))"],
+    );
+}

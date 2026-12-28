@@ -119,7 +119,8 @@ const NOTES: &[&str] = &[
 fn is_note(line: &Inlines, figure: &Figure) -> bool {
     let words = text::plain(line);
     let words = words.trim_start();
-    if words.chars().count() > 900 {
+    let has_footnote = line.iter().any(|i| matches!(i, Inline::Footnote { .. }));
+    if has_footnote || words.chars().count() > 900 {
         return false;
     }
     if words.starts_with(['*', '∗', '†', '‡']) {

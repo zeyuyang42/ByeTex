@@ -743,6 +743,7 @@ fn with_breaks(text: &str) -> String {
     }
     let mut out = String::with_capacity(text.len());
     for word in text.split_inclusive([' ', '~', '\n']) {
+        let start = out.len();
         let long = word.trim_end().chars().count() >= 14;
         let strokes = word.matches('/').count();
         // Full stops are for numbers here: `Ru(0.8)/CoFeB(1.0)/MgO(1.1)`.
@@ -760,9 +761,17 @@ fn with_breaks(text: &str) -> String {
         } else if long && word.contains(HYPHEN) {
             // The words on both sides can be hyphenated, but not cut here.
             out.push_str(&word.replace(HYPHEN, "\u{2011}\\nobreak\\hspace{0pt}"));
-        } else if long && word.contains('·') && !word.contains(['\\', '{']) {
-            // `25.1/(1·230000·0.167)`, typed as text.
-            out.push_str(&word.replace('·', "·\\allowbreak "));
+        } else if long && word.contains('·') && !word.contains('{') {
+            // `25.1/(1·230000·0.167)` and `0.41·√(25.1/…)`, typed as text.
+            for (i, part) in word.split('·').enumerate() {
+                let inside = out[start..].matches('$').count() % 2 > 0;
+                out.push_str(match (i, inside) {
+                    (0, _) => "",
+                    (_, true) => "·",
+                    (_, false) => "·\\allowbreak ",
+                });
+                out.push_str(part);
+            }
         } else if long && plain && word.contains('-') {
             let mut parts = word.split('-');
             out.push_str(parts.next().unwrap_or_default());
