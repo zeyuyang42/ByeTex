@@ -395,6 +395,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
         }
     }
     openers(items, &mut looks);
+    units(items, &mut looks);
     twins(items, &mut looks);
     beside(items, &mut looks);
     rows(items, &mut looks);
@@ -835,6 +836,39 @@ fn openers(items: &[Item], looks: &mut [Look]) {
     }
     for at in found {
         looks[at].names = 1.0;
+    }
+}
+
+/// `Vision Team` over `Red Kite Ltd.` is a part of the house, while `The KITE
+/// Team` over `North College` may have written the paper.
+fn units(items: &[Item], looks: &mut [Look]) {
+    for at in 0..items.len().saturating_sub(1) {
+        let (look, next) = (&looks[at], &looks[at + 1]);
+        let house = next.place || words::is_firm(&next.text);
+        let near = items[at].par == items[at + 1].par && items[at].cell == items[at + 1].cell;
+        let alone = look.count <= 4 && !look.text.contains(',') && !look.text.starts_with("The ");
+        // Somebody is named beside it.
+        let from = at.saturating_sub(1);
+        let named = |o: usize| {
+            o != at
+                && looks[o].names > 0.9
+                && looks[o].count > 1
+                && !words::is_group(&looks[o].text)
+        };
+        let named = (from..items.len()).any(named);
+        // `Co-investigators` are people.
+        let people = look.text.ends_with("ors");
+        if house
+            && near
+            && alone
+            && named
+            && !people
+            && words::is_group(&look.text)
+            && !look.known_names
+        {
+            looks[at].names = 0.0;
+            looks[at].place = true;
+        }
     }
 }
 
@@ -1515,6 +1549,27 @@ fn between(title: &Look, below: &Item, look: &Look) -> bool {
         && look.names < 0.5
 }
 
+/// The last line of the authors, and not `Research Article`.
+fn is_author_line(look: &Look) -> bool {
+    let said = look.place || look.country || look.mail || look.names > 0.9;
+    said && !look.old && !look.text.contains('/') && !words::is_kind_of_text(&look.text)
+}
+
+/// `and Other Problems`, `A First Look`: what stands below a title and begins
+/// like this is nobody, and no address.
+fn goes_on(text: &str) -> bool {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let first = words.first().copied().unwrap_or_default();
+    // `with Ann Bee` is somebody.
+    let next = words
+        .get(1)
+        .is_some_and(|w| w.starts_with(char::is_lowercase));
+    let joins =
+        ["and", "or", "on", "for", "from", "und", "et"].contains(&first) || first == "with" && next;
+    let small = !text.contains([',', '@']) && words.len() > 2 && words.len() < 15;
+    small && (joins || first == "A") && !words::is_firm(text)
+}
+
 fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 {
     let ((a, la, before), (b, lb, after)) = (from, to);
     let near = a.par == b.par;
@@ -1561,6 +1616,14 @@ fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 
             // A name like the one above it is no title.
             3 if before == Names && same_look && la.count <= 5 && lb.names > 0.9 => -12.0,
             3 if before == Names && above => -1.0,
+            // The authors with their houses over a title that stands out.
+            3 if lb.largest
+                && lb.ratio > la.ratio * 1.25
+                && b.par != a.par
+                && is_author_line(la) =>
+            {
+                -1.0
+            }
             3 => -5.0,
             _ if before == Codes => -0.5,
             _ => -12.0,
@@ -1575,6 +1638,8 @@ fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 
             } else if before == Title && words::is_chapter(&lb.text) {
                 // `Part II`, which over the title is a label.
                 12.0
+            } else if before == Title && !same_look && goes_on(&lb.text) {
+                8.0
             } else if before == Title && between(la, b, lb) {
                 3.5
             } else {

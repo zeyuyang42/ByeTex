@@ -208,7 +208,7 @@ pub fn resolve(
     highlights_page(&mut body);
     dates_as_lists(&mut before);
     dates_as_lists(&mut body);
-    title_in_box(&mut body);
+    title_in_box(&mut body, &runs);
     let end = front_end(&body);
     let first = !by_template
         && match (&info.title, body.get(end)) {
@@ -219,7 +219,7 @@ pub fn resolve(
         };
     let lone = first && lone_heading(&body, end);
     // `= My paper` above the names; the sections have the same level.
-    let titled_by_heading = first && !lone && heads_paper(&body, end);
+    let titled_by_heading = first && !lone && heads_paper(&body, end, &runs);
     let lone_level = lone;
     let lone = lone || titled_by_heading;
     let end = if lone {
@@ -756,7 +756,7 @@ fn front_end(blocks: &[Block]) -> usize {
 
 /// A box over the text that holds the title as a heading, with the names below
 /// it, is the head of the page and no section in a box.
-fn title_in_box(body: &mut Vec<Block>) {
+fn title_in_box(body: &mut Vec<Block>, runs: &[Run]) {
     let Some(at) = body.iter().position(|b| !tokens(&all_text(b)).is_empty()) else {
         return;
     };
@@ -769,7 +769,7 @@ fn title_in_box(body: &mut Vec<Block>) {
     let mut open = body.clone();
     open.splice(at..=at, inner.iter().cloned());
     let end = front_end(&open);
-    if heads_paper(&open, end) || lone_heading(&open, end) {
+    if heads_paper(&open, end, runs) || lone_heading(&open, end) {
         *body = open;
     }
 }
@@ -799,7 +799,7 @@ fn lone_heading(body: &[Block], at: usize) -> bool {
 
 /// Whether the first heading is the title although the sections have its
 /// level: it stands first, and names or an abstract follow it.
-fn heads_paper(body: &[Block], at: usize) -> bool {
+fn heads_paper(body: &[Block], at: usize, runs: &[Run]) -> bool {
     let nothing = |b: &Block| {
         matches!(b, Block::Par(p) if matches!(p.as_slice(), [Inline::Anchor(_)]))
             || tokens(&text::block_text(b)).is_empty()
@@ -813,13 +813,20 @@ fn heads_paper(body: &[Block], at: usize) -> bool {
             || text.starts_with('(') && text.ends_with(')') && tokens(text).len() < 8
     };
     let above = |b: &Block| nothing(b) || aside(&squeeze(&text::block_text(b)));
-    if !body[..at].iter().all(above) {
-        return false;
-    }
+    // The authors over their title, but no sentence
+    let people = |b: &Block| {
+        let text = squeeze(&text::block_text(b));
+        above(b)
+            || !matches!(b, Block::Heading { .. })
+                && !words::is_sentence(&text)
+                && tokens(&text).len() < 80
+    };
+    let mut over: Vec<Block> = body[..at].to_vec();
     // The heading may stand in the middle of the page with the names.
     let (heading, mut rest, centered) = match body.get(at) {
         Some(Block::Align(align, inner)) => {
-            let first = inner.iter().position(|b| !above(b)).unwrap_or(0);
+            let first = inner.iter().position(|b| !people(b)).unwrap_or(0);
+            over.extend_from_slice(&inner[..first]);
             let rest = inner.get(first + 1..).unwrap_or_default().to_vec();
             (inner.get(first), rest, *align != ir::Align::Left)
         }
@@ -839,6 +846,10 @@ fn heads_paper(body: &[Block], at: usize) -> bool {
         matches!(b, Block::Heading { level: l, numbered: n, .. }
             if l == level && (centered || *n && !numbered))
     });
+    let over: Vec<Block> = over.into_iter().filter(|b| !above(b)).collect();
+    if !over.iter().all(|b| apart && people(b)) {
+        return false;
+    }
     let word = plain(line);
     let known = words::is_section(&word) || words::lead(&word).is_some();
     if known || tokens(&word).len() < if apart { 1 } else { 3 } {
@@ -872,8 +883,17 @@ fn heads_paper(body: &[Block], at: usize) -> bool {
     };
     let lines = &lines[skip..];
     if apart {
-        // What stands below is no text, and somebody is named in it.
         let talk = |i: &Item| words::is_sentence(&i.text());
+        if !over.is_empty() {
+            let mut all = Lines::default();
+            all.add(&over, true, runs);
+            // A title of its own stands out among them.
+            let usual = usual_size(runs).unwrap_or(10.0);
+            let large = |i: &Item| i.line().is_some_and(|l| l.size > usual * 1.25);
+            let named = all.items.iter().take(3).any(named);
+            return named && !all.items.iter().any(|i| talk(i) || large(i));
+        }
+        // What stands below is no text, and somebody is named in it.
         return lines.first().is_some_and(|i| !talk(i))
             && lines
                 .iter()

@@ -209,10 +209,12 @@ pub fn tidy(items: &mut Vec<Item>) {
             let text = i.text();
             words::is_name(&text) && text.trim().contains(' ') || text.contains('@')
         };
+        // `Suharto`, larger than what stands below
+        let over = |i: usize| size(&items[i]) > size(&items[at]) + 0.5;
         for up in 1..=at.min(o).min(6) {
             let (a, b) = (&items[at - up], &items[o - up]);
             if texts[at - up] != texts[o - up] {
-                return named(a) && named(b);
+                return (named(a) || over(at - up)) && (named(b) || over(o - up));
             }
         }
         false

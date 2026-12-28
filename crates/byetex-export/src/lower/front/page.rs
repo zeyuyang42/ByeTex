@@ -245,6 +245,16 @@ impl Lines {
                 }
                 self.cell = None;
             }
+            // The authors side by side below a title that is a heading
+            Block::Grid(grid) if people_cells(&as_table(grid)).is_some() => {
+                self.block(
+                    &Block::Table(as_table(grid)),
+                    top,
+                    from_body,
+                    centered,
+                    runs,
+                );
+            }
             // `/ Keywords: bells, wages`
             Block::Terms(items) if items.iter().all(|(w, _)| words::lead(&plain(w)).is_some()) => {
                 for (word, body) in items {
@@ -490,6 +500,26 @@ fn abstract_rows(table: &ir::Table) -> Option<Vec<Vec<Inlines>>> {
         }
     }
     (parts > 1).then_some(out)
+}
+
+fn as_table(grid: &ir::Grid) -> ir::Table {
+    let mut rows: Vec<ir::Row> = Vec::new();
+    for cell in &grid.cells {
+        if rows.len() <= cell.y {
+            rows.resize_with(cell.y + 1, ir::Row::default);
+        }
+        rows[cell.y].cells.push(ir::Cell {
+            x: cell.x,
+            colspan: cell.colspan,
+            rowspan: 1,
+            body: cell.body.clone(),
+            ..ir::Cell::default()
+        });
+    }
+    ir::Table {
+        rows,
+        ..ir::Table::default()
+    }
 }
 
 /// A table of the authors, one by one: each in a cell, a row or a column of

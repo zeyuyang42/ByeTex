@@ -2854,7 +2854,9 @@ pub fn is_sentence(text: &str) -> bool {
     // `Laboratoire de chimie organique, Lyon.` has a comma and few such words.
     let (small, large) = (small.len(), large.len());
     match is_place(text) {
-        true => told > 1 && small > 2 * large,
+        true if text.contains(',') => told > 1 && small > 2 * large,
+        // `The Harbour Trust kept a lamp on its roof.`
+        true => told > 1 && small > large,
         false => told > 0 && (small > large || told > 1 || !text.contains(',')),
     }
 }

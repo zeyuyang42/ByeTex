@@ -3205,3 +3205,50 @@ fn a_title_in_a_box_and_as_a_heading() {
     assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
     assert_eq!(words(&p.front.date), "3 May 2026");
 }
+
+#[test]
+fn a_sentence_with_the_name_of_a_house_is_text() {
+    for text in [
+        "The Royal Observatory kept a lamp on its roof.",
+        "The Hospital of Saint Anne gave its lamps away in 1901.",
+    ] {
+        let p = one(&format!("#align(center)[#text(17pt)[*Tags of Gates*]\n\nAnn Bee\\\nNorth College, Bern]\n\n{text}\n\n= Intro\nThe town lies on a river and has a market on every day but one."));
+        assert_eq!(p.front.affiliations.len(), 1, "{:?}", p.front.affiliations);
+        assert!(p.front.abstract_.is_empty());
+        assert!(p.front.asides.is_empty(), "{:?}", p.front.asides);
+    }
+}
+
+#[test]
+fn the_authors_over_a_title_that_is_a_heading() {
+    let p = one("#set heading(numbering: \"1.\")\n#align(center)[#smallcaps[Ann Bee] \\\n_Vision Team_ \\\n_Red Kite GmbH_ \\\n_Graz_ \\\n_Austria_\n\n#heading(numbering: none, outlined: false)[Fog: An Inventory]]\n\nOslo was dark until the first lamps came.\n\n= Intro\nThe town lies on a river and has a market on every day but one.");
+    assert_eq!(words(&p.front.title), "Fog: An Inventory");
+    assert_eq!(names(&p.front), ["Ann Bee"]);
+    let home = &p.front.affiliations[0];
+    assert_eq!(home.country.as_deref(), Some("Austria"), "{home:?}");
+    // A preface below a title of its own is no title.
+    let p = one("#set heading(numbering: \"1.\")\n#align(center)[#text(17pt)[*Fog Lamps*]\n\nAnn Bee]\n\n#heading(numbering: none)[Preface]\nOslo was dark until the first lamps came.\n\n= Intro\nThe town lies on a river and has a market on every day but one.");
+    assert_eq!(words(&p.front.title), "Fog Lamps");
+}
+
+#[test]
+fn a_subtitle_that_goes_on_from_the_title() {
+    for line in [
+        "and Other Problems",
+        "with an Appendix on Hinges",
+        "A Pilot Study",
+    ] {
+        let p = one(&format!("#align(center)[#text(17pt)[*Tags of Gates*] \\\n#text(12pt)[{line}]\n\nAnn Bee \\\nNorth College, Bern]\n\n*Abstract.* Gates fail, and we measured how many of them fail in a year.\n\n= Intro\nThe town lies on a river."));
+        assert_eq!(words(&p.front.subtitle), line);
+        assert_eq!(names(&p.front), ["Ann Bee"], "{line}");
+        assert_eq!(p.front.affiliations.len(), 1, "{line}");
+    }
+}
+
+#[test]
+fn authors_side_by_side_below_a_heading() {
+    let p = one("#set heading(numbering: \"1.\")\n#heading(numbering: none, outlined: false)[Salt Without Taste]\n\n#stack(dir: ltr, spacing: 2em, [Ann Bee \\ #text(9pt)[North College, Bern]], [Cid Dee \\ #text(9pt)[Red Kite GmbH, Graz]])\n\n#pad(x: 1.5cm)[Fog hides more than it covers. We counted boats in a harbour on foggy and on clear days for two years.]\n\n= Intro\nThe town lies on a river and has a market on every day but one.");
+    assert_eq!(words(&p.front.title), "Salt Without Taste");
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+    assert_eq!(p.front.affiliations.len(), 2);
+}
