@@ -494,6 +494,10 @@ pub fn grid(
         out.push(Block::Grid(side_by_side(table)));
         return Ok(());
     }
+    if let Some(blocks) = marked_rows(&table).filter(|_| !ctx.watch.before_headings()) {
+        out.extend(blocks);
+        return Ok(());
+    }
     if let Some(blocks) = wrapped(&table) {
         out.extend(blocks);
         return Ok(());
@@ -823,6 +827,36 @@ fn numbered_rows(table: &ir::Table) -> Option<ir::List> {
         tight: false,
         items,
     })
+}
+
+/// Sentences with a name of their own beside them, like `(P1)` or `Q2.`
+fn marked_rows(table: &ir::Table) -> Option<Vec<Block>> {
+    if table.columns.len() != 2 {
+        return None;
+    }
+    let mut out = Vec::new();
+    for row in &table.rows {
+        let [mark, body] = row.cells.as_slice() else {
+            return None;
+        };
+        let ([Block::Par(mark)], [Block::Par(first), rest @ ..]) =
+            (mark.body.as_slice(), body.body.as_slice())
+        else {
+            return None;
+        };
+        let text = super::front::text::plain(mark);
+        let text = text.trim();
+        let closed = text.starts_with('(') && text.ends_with(')') || text.ends_with(['.', ':']);
+        if !closed || text.chars().count() > 12 || figure::words_inline(first) < 4 {
+            return None;
+        }
+        let mut line = mark.clone();
+        line.push(Inline::Text(" ".into()));
+        line.extend(first.iter().cloned());
+        out.push(Block::Par(line));
+        out.extend(rest.iter().cloned());
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 /// Whether a grid holds data: it has lines, or rows of short entries.

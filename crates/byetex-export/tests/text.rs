@@ -1527,3 +1527,455 @@ fn a_typed_appendix_is_not_doubled_by_the_class() {
         &["It is in appendix~\\ref{app} and in section~\\ref{one}"],
     );
 }
+
+#[test]
+fn accents_stay_inside_the_words_of_another_script() {
+    let few = text("arxiv", "The word ня́ня, а́ and го́ра, with d́ after it.");
+    has(
+        &few,
+        &[
+            "{\\fontencoding{T2A}\\selectfont н\\'{я}ня, \\'{а}}",
+            "{\\fontencoding{T2A}\\selectfont г\\'{о}ра}",
+        ],
+    );
+    let cell = text(
+        "ieee",
+        "#figure(table(columns: 2)[я́][ӣ́], caption: [Го́ра.])\n",
+    );
+    has(
+        &cell,
+        &[
+            "{\\fontencoding{T2A}\\selectfont \\'{я}}",
+            "{\\fontencoding{T2A}\\selectfont Г\\'{о}ра}",
+        ],
+    );
+    assert!(!cell.contains("\\'{{"), "{cell}");
+    let german = text("arxiv", "#set text(lang: \"de\")\nDas Wort ня́ня (і́).");
+    has(
+        &german,
+        &[
+            "\\foreignlanguage{russian}{н\\'{я}ня}",
+            "\\foreignlanguage{ukrainian}{\\'{і}}",
+        ],
+    );
+}
+
+/// Where the author's text brings a command, its package comes along.
+#[test]
+fn marks_across_a_letter_load_their_package() {
+    let out = run("ieee", "A b̸ and = 1̸ too.").tex;
+    has(&out, &["$\\slashed{\\mathrm{b}}$", "\\usepackage{slashed}"]);
+}
+
+#[test]
+fn titles_of_bookmarks_are_plain_letters() {
+    let out = text(
+        "ieee",
+        "= One\n== On $sum_(i=1)^n a_i$ and $chevron.l x chevron.r ∂ alpha$ of $\"100%\" {y}$\n@x\n= Two <x>",
+    );
+    has(&out, &["{∑i=1n ai}", "{⟨x ⟩∂α}", "{100\\%  \\{y\\}}"]);
+    assert!(!out.contains("alphabeta"), "{out}");
+}
+
+#[test]
+fn notes_deep_inside_a_heading_stay_out_of_the_running_head() {
+    let out = text(
+        "ieee",
+        "#set heading(numbering: \"1.1\")\n= Zero\n= One\n== A #link(\"https://x.org\")[place#footnote[Here.]] and\n\
+         == B#footnote[First.\n\n Second.]\n== C #super[_b_#footnote[Q.]]",
+    );
+    has(
+        &out,
+        &[
+            "\\subsection[{A \\href{https://x.org}{place} and}]{A",
+            "\\subsection[{B}]{B\\protect\\footnote{First.",
+            "\\endgraf",
+            "\\subsection[{C \\textsuperscript{\\emph{b}}}]{C",
+        ],
+    );
+    assert!(!out.contains("First.\n\n"), "{out}");
+}
+
+#[test]
+fn full_references_in_headings_and_captions() {
+    let dir = tempfile::tempdir().unwrap();
+    let paper = dir.path().join("paper.typ");
+    std::fs::write(
+        dir.path().join("r.bib"),
+        "@article{a, title={One}, author={Smith, Ada}, journal={J}, year={2001}}",
+    )
+    .unwrap();
+    std::fs::write(
+        &paper,
+        "= One\n== After #cite(<a>, form: \"full\")\nAs in @a[see [2] in it].\n#bibliography(\"r.bib\")",
+    )
+    .unwrap();
+    let out = export(&paper, &Options::default()).unwrap().tex;
+    has(
+        &out,
+        &[
+            "}\n\\nocite{a}\n",
+            "\\cite[see \\lbrack{}2\\rbrack{} in it]{a}",
+        ],
+    );
+}
+
+#[test]
+fn letters_that_the_usual_maths_fonts_lack() {
+    let out = run(
+        "ieee",
+        "The 𝕒 and 𝓫 but 𝔸 and 𝓑, `𝕓`, and words with ϕ: λϕγ and ϰλ.",
+    )
+    .tex;
+    has(
+        &out,
+        &[
+            "$\\mathbb{A}$",
+            "$\\mathcal{B}$",
+            "$\\mathbbm{a}$",
+            "\\providecommand{\\mathbbm}",
+            "\\DeclareMathAlphabet{\\mathpzc}",
+        ],
+    );
+    assert!(
+        !out.contains("\\mathbb{a}") && !out.contains("\\mathcal{b}") && !out.contains("λϕ"),
+        "{out}"
+    );
+}
+
+#[test]
+fn lists_deeper_than_latex_allows() {
+    let out = text(
+        "ieee",
+        "- a\n  - b\n    - c\n      - d\n        - e\n          - f\n            - g\n",
+    );
+    assert_eq!(out.matches("\\begin{itemize}").count(), 4, "{out}");
+    has(&out, &["e", "f", "g"]);
+    let out = text(
+        "ieee",
+        "+ a\n  - b\n    + c\n      - d\n        + e\n          - f\n            + g\n              - h\n",
+    );
+    let lists = out.matches("\\begin{itemize}").count() + out.matches("\\begin{enumerate}").count();
+    assert_eq!(lists, 6, "{out}");
+}
+
+#[test]
+fn addresses_in_headings_are_plain_code() {
+    let out = text(
+        "ieee",
+        "= One\n== At #link(\"https://x.org/a_b%20#c\") and #link(\"mailto:a_b@x.org\")\nWords ę̈́.\n== On ё̄́ and = 𝟘𝟙\n",
+    );
+    has(
+        &out,
+        &[
+            "\\href{https://x.org/a_b\\%20\\#c}{\\texttt{https:",
+            "\\href{mailto:a_b@x.org}{\\texttt{a\\_b@x.org}}",
+            "\\texorpdfstring{On ",
+        ],
+    );
+    assert!(
+        !out.contains("\\url{") && !out.contains("\\mathbbm{0}"),
+        "{out}"
+    );
+}
+
+#[test]
+fn rare_signs_in_code_and_bibliography() {
+    let dir = tempfile::tempdir().unwrap();
+    let paper = dir.path().join("paper.typ");
+    fs::write(
+        dir.path().join("r.bib"),
+        "@article{a, title={On ⩽ and ↝ and ϖ}, author={Smith, Ada}, journal={J}, year={2001}}",
+    )
+    .unwrap();
+    fs::write(
+        &paper,
+        "= One\nIn @a.\n```\nfoʼo\n```\n[ˈtata]\n#bibliography(\"r.bib\")",
+    )
+    .unwrap();
+    let out = export(&paper, &Options::default()).unwrap().tex;
+    has(
+        &out,
+        &[
+            "\\usepackage{amssymb}",
+            "{2A7D}{\\ensuremath{\\leqslant}}",
+            "{219D}{\\ensuremath{\\rightsquigarrow}}",
+            "{03D6}{\\ensuremath{\\varpi}}",
+            "{02BC}{\\textquoteright{}}",
+            "{02C8}{\\glyphpicture",
+        ],
+    );
+}
+
+#[test]
+fn notes_of_several_paragraphs_inside_markup() {
+    let out = text("ieee", "= One\n*So _it_#footnote[First.\n\n Second.]* is.");
+    has(&out, &["\\endgraf"]);
+    assert!(!out.contains("First.\n\n"), "{out}");
+}
+
+#[test]
+fn signs_that_packages_or_verbatim_text_redefine() {
+    let out = run("ieee", "= One\nIn `ϖ λ` and\n```\nʹ ′ ″ ϖ λ\n```\n").tex;
+    has(
+        &out,
+        &[
+            "{02B9}{$^{\\prime}$}",
+            "{2032}{\\ensuremath{^{\\prime}}}",
+            "{2033}{\\ensuremath{^{\\prime\\prime}}}",
+            "\\AtBeginDocument{\\DeclareUnicodeCharacter{03D6}",
+        ],
+    );
+    let russian = run("ieee", "#set text(lang: \"ru\")\n= Один\nЗвук ŋ и đ.").tex;
+    has(
+        &russian,
+        &[
+            "\\DeclareTextSymbolDefault{\\ng}{T1}",
+            "\\DeclareTextSymbolDefault{\\dj}{T1}",
+        ],
+    );
+}
+
+#[test]
+fn signs_in_code_are_declared_once() {
+    let out = run("lncs", "= One\n```\n➀ ′ ϑ\n```\n").tex;
+    has(
+        &out,
+        &["\\usepackage{pifont}", "{2032}{\\ensuremath{^{\\prime}}}"],
+    );
+    assert_eq!(
+        out.matches("\\DeclareUnicodeCharacter{2032}").count(),
+        1,
+        "{out}"
+    );
+}
+
+#[test]
+fn a_run_in_heading_printed_without_its_number_has_none() {
+    let paper = |rule: &str, label: &str| {
+        text(
+            "ieee",
+            &format!(
+                "#set heading(numbering: \"1.1\")\n#show heading.where(level: 3): it => {rule}\n\
+                 = Zero\n= One\nText.\n=== Why it stalls {label}\nBecause it does.\n\n=== Then what\nNothing. {}",
+                if label.is_empty() { "" } else { "See @why." }
+            ),
+        )
+    };
+    let bare = paper("text(style: \"italic\", it.body + [.] + h(.5em))", "");
+    has(&bare, &["section*{Why it stalls", "section*{Then what"]);
+    let numbered = paper(
+        "text(style: \"italic\", counter(heading).display() + [ ] + it.body + [.] + h(.5em))",
+        "",
+    );
+    has(&numbered, &["section{Why it stalls", "section{Then what"]);
+    // A reference to it needs the number.
+    let named = paper("text(style: \"italic\", it.body + [.] + h(.5em))", "<why>");
+    has(&named, &["section{Why it stalls"]);
+}
+
+#[test]
+fn the_authors_title_of_the_references_stays() {
+    let paper = |title: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let paper = dir.path().join("paper.typ");
+        fs::write(dir.path().join("refs.bib"), BIB).unwrap();
+        fs::write(
+            &paper,
+            format!("= One\nSee @knuth.\n#bibliography(\"refs.bib\", title: [{title}])"),
+        )
+        .unwrap();
+        export(&paper, &Options::default()).unwrap().tex
+    };
+    has(&paper("Literature"), &["\\def\\refname{Literature}"]);
+    has(&paper("Works Cited"), &["\\def\\refname{Works Cited}"]);
+    for plain in ["References", "Bibliography", "REFERENCES"] {
+        assert!(!paper(plain).contains("refname"), "{plain}");
+    }
+}
+
+#[test]
+fn a_heading_ends_with_one_sign() {
+    let paper = "#set heading(numbering: \"1.1\")\n= Zero\n= One.\n== Two.\n=== Three.\nText.\n\
+                 #heading(level: 4, numbering: none)[Four.] More.\n#heading(level: 4, numbering: none)[Why?] More.";
+    let ieee = text("ieee", paper);
+    has(
+        &ieee,
+        &[
+            "section{Two.}",
+            "\\subsubsection{Three}",
+            "\\paragraph*{Four}",
+            "\\paragraph*{Why?}",
+        ],
+    );
+    let elsevier = text("elsevier", paper);
+    has(
+        &elsevier,
+        &["\\subsubsection{Three.}", "\\paragraph*{Four}"],
+    );
+    has(&text("lncs", paper), &["\\paragraph*{Four.}"]);
+}
+
+#[test]
+fn a_note_with_a_list_leaves_only_its_mark_in_the_heading() {
+    let out = text(
+        "ams",
+        "#set heading(numbering: \"1.1\")\n= Zero\n= One\n== A#footnote[- one\n - two] b#footnote[Two.]\nText.\n\n\
+         == B#footnote[Three.]\nText.",
+    );
+    has(
+        &out,
+        &[
+            "{A\\protect\\footnotemark{} b\\protect\\footnotemark{}}",
+            "\\addtocounter{footnote}{-1}\n\\footnotetext{\\begin{itemize}",
+            "\\stepcounter{footnote}\\footnotetext{Two.}",
+            "{B\\protect\\footnote{Three.}}",
+        ],
+    );
+}
+
+#[test]
+fn formulas_deep_inside_a_heading_have_a_plain_twin() {
+    let out = text(
+        "jmlr",
+        "#set heading(numbering: \"1.1\")\n= Zero\n= One\n== A _big $x_1$_ jump\nText.\n\n== About ⅔ of it\nText.",
+    );
+    has(
+        &out,
+        &[
+            "\\emph{big \\texorpdfstring{$x_1$}{x1}}",
+            "\\subsection{\\texorpdfstring{About $\\tfrac{2}{3}$ of it}{About ⅔ of it}}",
+        ],
+    );
+}
+
+#[test]
+fn what_no_capital_letter_can_stand_for_stays_out_of_their_way() {
+    let body = "#set heading(numbering: \"1.1\")\n= Zero\n= Films of 5 µm and #box(image(\"a.svg\", width: 9pt))\nOf 5 µm.";
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("paper.typ");
+    fs::write(&file, body).unwrap();
+    fs::write(
+        dir.path().join("a.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"9\" height=\"9\"><rect width=\"9\" height=\"9\"/></svg>",
+    )
+    .unwrap();
+    for (journal, shouts) in [
+        ("prl", true),
+        ("aas", true),
+        ("mnras", true),
+        ("ieee", false),
+    ] {
+        let options = Options {
+            journal: journal.into(),
+            ..Options::default()
+        };
+        let tex = export(&file, &options).unwrap().tex;
+        let heading = tex.lines().find(|l| l.contains("Films of")).unwrap();
+        assert_eq!(
+            heading.contains("5 \\caselessa{} and \\caselessb{}}"),
+            shouts,
+            "{journal}: {heading}"
+        );
+        assert_eq!(
+            heading.contains("includegraphics"),
+            !shouts,
+            "{journal}: {heading}"
+        );
+        assert_eq!(
+            tex.contains("\\DeclareRobustCommand{\\caselessa}{µm}"),
+            shouts,
+            "{journal}"
+        );
+        has(&tex, &["Of 5 µm."]);
+    }
+}
+
+#[test]
+fn rare_letters_stay_small_in_headings_in_capitals() {
+    let out = text(
+        "prl",
+        "#set heading(numbering: \"1.1\")\n= Zero\n= The vowel ɛ of Muḥammad and ⓐ in Straße\nText.",
+    );
+    has(
+        &out,
+        &["{The vowel \\caselessa{} of Muḥammad and \\caselessb{} in Straße}"],
+    );
+    let out = run("prl", "= Zero\n= The vowel ɛ of Muḥammad\nText.").tex;
+    has(
+        &out,
+        &[
+            "\\DeclareRobustCommand{\\caselessa}{ɛ}",
+            "\\DeclareUnicodeCharacter{1E24}{\\d{H}}",
+        ],
+    );
+}
+
+#[test]
+fn more_notes_than_the_class_has_signs_for() {
+    let notes = |n: usize| {
+        (0..n)
+            .map(|i| format!("Word {i}.#footnote[Note {i}.]\n"))
+            .collect::<String>()
+    };
+    let line = "\\renewcommand{\\thefootnote}{\\arabic{footnote}}";
+    let tex = |n| run("spie", &format!("= Zero\n= One\n{}", notes(n))).tex;
+    assert!(!tex(9).contains(line) && tex(10).contains(line));
+}
+
+#[test]
+fn a_matrix_in_a_heading_in_capitals() {
+    let out = text("aas", "= Zero\n= On $mat(1, 0; 0, 1)$ and $x$\nText.");
+    has(&out, &["{\\caselessa{}}", "$x$"]);
+    assert!(!out.contains("\\begin{pmatrix}"), "{out}");
+}
+
+#[test]
+fn a_lunate_epsilon_in_code_is_declared() {
+    let tex = run("ieee", "= Zero\n= One\n```\nα = ϵ\n```\nIn the text ϵ.").tex;
+    has(
+        &tex,
+        &["\\AtBeginDocument{\\DeclareUnicodeCharacter{03F5}{\\ensuremath{\\epsilon}}}"],
+    );
+}
+
+#[test]
+fn greek_capitals_in_a_paper_with_chinese_words() {
+    for journal in ["mnras", "spie", "aas", "asce"] {
+        let tex = run(journal, "= Zero\nText 中文.\n= Über Ἀῃ 中文\nText.").tex;
+        has(&tex, &["{\\let\\uppercase\\headcaps}", "\\NoCaseChange{"]);
+    }
+}
+
+#[test]
+fn links_in_headings_in_capitals_keep_their_names() {
+    let paper = "#set heading(numbering: \"1\")\n= Zero <a>\nText.\n= On @a and #link(\"https://a.b/cd\")[a site]\nText.";
+    for journal in ["mnras", "spie", "aas", "asce"] {
+        let tex = run(journal, paper).tex;
+        let heading = tex.lines().find(|l| l.starts_with("\\section{On")).unwrap();
+        assert!(
+            !heading.contains("\\ref{") && !heading.contains("https"),
+            "{heading}"
+        );
+        has(&tex, &["{\\ref{a}}", "\\href{https://a.b/cd}{"]);
+    }
+}
+
+#[test]
+fn references_to_sections_at_the_asce() {
+    let on = "\\setboolean{SectionNumbers}{true}\\setcounter{secnumdepth}{2}";
+    let body = "#set heading(numbering: \"1\")\n= Zero\nText.\n= One <a>\n";
+    let plain = run("asce", body).tex;
+    assert!(!plain.contains(on), "{plain}");
+    let linked = run("asce", &format!("{body}See @a.")).tex;
+    // The class counts the abstract as a section.
+    assert!(
+        linked.contains(on) && linked.contains("\\setcounter{section}{0}"),
+        "{linked}"
+    );
+    let linked = run("asce", &format!("*Abstract.* We do.\n{body}See @a.")).tex;
+    assert!(
+        linked.contains(on) && !linked.contains("\\setcounter{section}{0}"),
+        "{linked}"
+    );
+}

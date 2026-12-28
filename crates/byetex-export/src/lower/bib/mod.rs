@@ -130,6 +130,9 @@ fn initials(names: &str) -> String {
         let first = c.is_alphabetic() && !before.is_alphanumeric() && !crate::rtl::is_rtl(c);
         if depth == 0 && !c.is_ascii() && first {
             out.push_str(&format!("{{\\relax {c}}}"));
+        } else if depth == 0 && matches!(c, '[' | ']') {
+            // Labels with names stand in brackets.
+            out.push_str(&format!("{{{c}}}"));
         } else {
             out.push(c);
         }
@@ -366,4 +369,15 @@ fn rename(paper: &mut ir::Paper, names: &HashMap<String, String>) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn brackets_in_names() {
+        assert_eq!(
+            super::initials("Data Group [EU] and {A [b]}"),
+            "Data Group {[}EU{]} and {A [b]}"
+        );
+    }
 }

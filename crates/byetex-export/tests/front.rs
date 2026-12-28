@@ -3419,3 +3419,24 @@ fn authors_who_all_work_at_one_place() {
         "{tex}"
     );
 }
+
+#[test]
+fn notes_with_lists_in_keywords_of_acm_stay_out_of_the_bookmarks() {
+    let paper = "#align(center)[#text(17pt)[*A Fine Title*]\\ Ann Ferrante]\n\n\
+        *Abstract.* We say what we did, and why it matters to all readers of it.\n\n\
+        *Keywords:* birds, trees#footnote[- one\n - two\n\n More of it.]\n\n= One\nText.";
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("paper.typ");
+    std::fs::write(&file, paper).unwrap();
+    let options = byetex_export::Options {
+        journal: "acm".into(),
+        ..Default::default()
+    };
+    let tex = byetex_export::export(&file, &options).unwrap().tex;
+    let at = tex
+        .find("\\keywords{")
+        .unwrap_or_else(|| panic!("no keywords\n{tex}"));
+    let words = &tex[at..tex[at..].find("\\maketitle").unwrap() + at];
+    assert!(words.contains("\\texorpdfstring{\\footnote{"), "{words}");
+    assert!(!words.trim_end().contains("\n\n"), "{words}");
+}

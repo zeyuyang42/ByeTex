@@ -6,6 +6,7 @@ use typst::engine::Engine;
 use typst::foundations::{Content, NativeElement, Packed, Smart, StyleChain, Value};
 use typst::introspection::{Locator, SplitLocator};
 use typst::layout::{AlignElem, Alignment, PlacementScope};
+use typst::math::EquationElem;
 use typst::model::{FigureElem, FigureKind, Refable, TableElem};
 use typst::routines::Pair;
 use typst::text::RawElem;
@@ -208,6 +209,7 @@ pub fn figure(
     out: &mut Vec<Block>,
 ) -> SourceResult<()> {
     let place = ctx.place.take();
+    let uncounted = std::mem::take(&mut ctx.uncounted);
     if super::refs::numbers_a_row(elem) && elem.body.plain_text().is_empty() {
         return Ok(());
     }
@@ -306,7 +308,10 @@ pub fn figure(
                 .or_else(|| Some(styles.get(AlignElem::alignment)))
                 .filter(|a| *a != Alignment::default())
                 .unwrap_or(Alignment::CENTER);
-            let content = elem.body.clone().set(AlignElem::alignment, place);
+            let mut content = elem.body.clone().set(AlignElem::alignment, place);
+            if uncounted {
+                content = content.set(EquationElem::numbering, None);
+            }
             let body = if image {
                 body_or_drawing(ctx, &content, styles, locator)
             } else {

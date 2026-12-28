@@ -75,6 +75,8 @@ pub struct Ctx<'a, 'e> {
     pub figures: usize,
     /// Where the figure that comes next puts its content.
     pub place: Option<typst::layout::Alignment>,
+    /// A show rule took the numbers off the formulas in the next figure.
+    pub uncounted: bool,
     /// Lowering a paragraph, which can be split at a block inside it.
     pub hold: bool,
     /// Inside pseudocode, where indents carry meaning.
@@ -206,6 +208,7 @@ pub fn document(
         sections: 0,
         share: 1.0,
         place: None,
+        uncounted: false,
         math_parts: Vec::new(),
         watch: front::Watch::default(),
         shown: block::Shown::Usual,

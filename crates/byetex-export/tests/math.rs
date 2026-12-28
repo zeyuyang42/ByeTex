@@ -1436,3 +1436,19 @@ fn several_bars_with_room_around_them_separate() {
         ],
     );
 }
+
+#[test]
+fn a_line_that_stays_too_wide_after_breaking_is_made_smaller() {
+    let set = "lr({(italic(\"sk\"), italic(\"ct\")_0, italic(\"ct\")_1, K) : (italic(\"ct\")_0, sigma) limits(<-)^(\"RR\") sans(\"Encaps\")_0, (italic(\"ct\")_1, K) <- sans(\"Encaps\")_1 (sigma, italic(\"pk\"))})";
+    let out = tex(
+        "too-wide",
+        &format!("= One\n$ {set} quad \"and\" quad {{sans(\"Sim\")(italic(\"sk\"))}} $"),
+    );
+    assert!(out.contains("\\adjustbox{max width"), "{out}");
+    let rows = "$ r U &= b \\ &quad + max_(macron(x)) {lambda mu integral_0^(macron(x)) integral_(w_R (x))^infinity [W(w, x) - U] dif F(w) dif x - c(macron(x)) + c(x)} $";
+    let out = tex("too-wide", &format!("= One\n{rows}"));
+    assert!(out.contains("\\adjustbox{max width"), "{out}");
+    // With a place to break, the size stays.
+    let out = tex("too-wide", "= One\n$ a_1 + a_2 + a_3 + a_4 + a_5 + a_6 + a_7 + a_8 + a_9 + a_10 + a_11 + a_12 + a_13 + a_14 = b_1 + b_2 $");
+    assert!(!out.contains("adjustbox") && out.contains("\\\\"), "{out}");
+}

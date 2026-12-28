@@ -5,6 +5,7 @@ pub(crate) use block::has_graphic;
 mod class;
 mod code;
 mod float;
+mod guard;
 mod inline;
 mod math;
 mod measure;
@@ -66,6 +67,12 @@ pub struct Writer<'a> {
     /// same digits in formulas.
     roman: bool,
     in_heading: bool,
+    /// Inside an argument that ends with its paragraph.
+    one_paragraph: bool,
+    /// Notes here only leave their mark; their text follows.
+    marks_only: bool,
+    /// Parts of headings that no change of case may touch.
+    caseless: Vec<String>,
     /// Some reference prints a section number.
     refers_to_sections: bool,
     /// The lowest level of heading among them.
@@ -389,6 +396,9 @@ impl<'a> Writer<'a> {
             italic: false,
             roman: false,
             in_heading: false,
+            one_paragraph: false,
+            marks_only: false,
+            caseless: Vec::new(),
             refers_to_sections: false,
             deepest_section: 0,
             counts: [0; 3],
@@ -413,7 +423,10 @@ impl<'a> Writer<'a> {
         self.refers_to_sections |= self.theorem_plan.by_section();
         // Titles and abstracts are copied into forms: no fine tuning there.
         let clean = |text: String| text.replace("-\\hspace{0pt}", "-");
+        // Most of it goes into the arguments of commands.
+        self.one_paragraph = true;
         let mut front = clean((self.journal.front)(self));
+        self.one_paragraph = false;
         self.title_block = clean(std::mem::take(&mut self.title_block));
         let ordered = order(&paper.body, self.journal);
         let mut body = ordered.as_slice();
@@ -469,7 +482,16 @@ impl<'a> Writer<'a> {
         // figures and tables into the class.
         let foreign = tex::count_foreign(&text) + tex::count_foreign(&self.title_block);
         self.few_foreign = self.lang() == "en" && (1..=30).contains(&foreign);
-        let preamble = self.finish_preamble(&text);
+        let mut preamble = self.finish_preamble(&text);
+        let mut theirs = self.theorem_plan.theirs.to_vec();
+        if self.journal.class == "achemso" {
+            theirs.extend(["scheme", "chart", "graph"]);
+        }
+        let missing = guard::missing(&preamble, &text, &theirs);
+        if !missing.is_empty() {
+            preamble.truncate(preamble.trim_end().len());
+            preamble.push_str(&format!("\n{missing}"));
+        }
         let whole = format!("{preamble}\n\\begin{{document}}\n\n{text}\\end{{document}}\n");
         if self.few_foreign {
             tex::foreign_by_encoding(&whole)
@@ -626,7 +648,11 @@ impl Writer<'_> {
     pub(crate) fn shouts(&self) -> bool {
         matches!(
             self.journal.class,
-            "acmart"
+            "aastex631"
+                | "acmart"
+                | "ascelike"
+                | "mnras"
+                | "spie"
                 | "amsart"
                 | "amsproc"
                 | "aomart"
@@ -647,10 +673,33 @@ impl Writer<'_> {
     }
 
     /// Text that the class may turn into capitals.
-    pub(crate) fn keep_case(&self, text: String) -> String {
-        match self.paper.cjk.filter(|_| self.shouts()) {
+    pub(crate) fn keep_case(&mut self, text: String) -> String {
+        if !self.shouts() {
+            return text;
+        }
+        let text = match self.paper.cjk {
             Some(family) => tex::keep_case(&text, family),
             None => text,
+        };
+        // A command by its name keeps whatever it stands for.
+        let raw = matches!(
+            self.journal.class,
+            "aastex631" | "ascelike" | "mnras" | "spie"
+        );
+        tex::caseless(&text, raw, &mut self.caseless)
+    }
+
+    /// Defines what [`Self::keep_case`] took out.
+    fn caseless_parts(&mut self) {
+        for (i, part) in self.caseless.iter().enumerate() {
+            let why = match i {
+                0 => " % kept as it is in headings that the class sets in capitals",
+                _ => "",
+            };
+            self.setup.push(format!(
+                "\\DeclareRobustCommand{{{}}}{{{part}}}{why}",
+                tex::caseless_name(i)
+            ));
         }
     }
 

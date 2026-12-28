@@ -15,10 +15,6 @@ impl Writer<'_> {
         if text.contains(['\'', '`']) {
             self.need("upquote");
         }
-        for c in text.chars().filter(|c| !c.is_ascii()) {
-            self.printable(c);
-        }
-
         let longest = text
             .lines()
             .map(|l| {
@@ -89,7 +85,7 @@ impl Writer<'_> {
                 let line = line.replace('\t', "    ");
                 let code = line.trim_start();
                 let indent = "~".repeat(line.len() - code.len());
-                let code = self.text(code).replace("  ", " ~");
+                let code = crate::tex::code(code);
                 format!("\\texttt{{{indent}{code}}}")
             })
             .collect();
@@ -98,22 +94,5 @@ impl Writer<'_> {
             return format!("\\makecell[l]{{{}}}", lines.join(" \\\\ "));
         }
         format!("\\par\\noindent {}\\par", lines.join("\\\\\n"))
-    }
-
-    /// Makes sure pdfLaTeX can print `c` when it stands in code.
-    fn printable(&mut self, c: char) {
-        let command = self.text(&c.to_string());
-        if command.contains(c) || command.is_empty() {
-            return;
-        }
-        let command = if command.starts_with('$') {
-            format!("\\ensuremath{{{}}}", command.trim_matches('$'))
-        } else {
-            command
-        };
-        self.define(&format!(
-            "\\DeclareUnicodeCharacter{{{:04X}}}{{{command}}}",
-            c as u32
-        ));
     }
 }

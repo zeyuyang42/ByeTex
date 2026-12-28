@@ -171,6 +171,14 @@ fn has_ams_symbol(text: &str) -> bool {
 }
 
 impl Writer<'_> {
+    fn load_symbols(&mut self, text: &str) {
+        let line = "\\ifdefined\\lesssim\\else\\usepackage{amssymb}\\fi";
+        if has_ams_symbol(text) && !self.need("amssymb") && !self.setup.iter().any(|l| l == line) {
+            // The class's own fonts have these symbols, where installed.
+            self.setup.push(line.into());
+        }
+    }
+
     /// Prints the preamble. `text` is everything after `\begin{document}`.
     pub(super) fn finish_preamble(&mut self, text: &str) -> String {
         let journal = self.journal;
@@ -182,11 +190,8 @@ impl Writer<'_> {
         {
             self.need("amsmath");
         }
-        if (has_ams_symbol(text) || has_ams_symbol(&block)) && !self.need("amssymb") {
-            // The class's own fonts have these symbols, where installed.
-            self.setup
-                .push("\\ifdefined\\lesssim\\else\\usepackage{amssymb}\\fi".into());
-        }
+        self.load_symbols(text);
+        self.load_symbols(&block);
         self.complete_times(text);
         self.complete_times(&block);
         if uses("\\includegraphics") {
@@ -210,13 +215,16 @@ impl Writer<'_> {
             journal.class,
             "mnras" | "ascelike" | "aastex631" | "spie" | "oup-authoring-template"
         ) && self.has_accented_capitals()
-            && self.paper.cjk.is_none()
         {
             // TeX's own way to capitals leaves letters outside ASCII as they
             // are, or breaks them.
             self.need("textcase");
             self.setup.push(
-                "\\AtBeginDocument{\\let\\uppercase\\MakeTextUppercase} % capitals with accents"
+                "% Capitals with accents, for the headings only: other packages need the old way.\n\
+                 \\makeatletter\\let\\plainuppercase\\uppercase\n\
+                 \\protected\\def\\headcaps{\\@ifnextchar\\bgroup\\headcapsof\\plainuppercase}\n\
+                 \\def\\headcapsof#1{{\\let\\uppercase\\plainuppercase\\MakeTextUppercase{#1}}}\n\
+                 \\AddToHook{begindocument/end}{\\let\\uppercase\\headcaps}\\makeatother"
                     .into(),
             );
         }
@@ -252,6 +260,11 @@ impl Writer<'_> {
         if let (Some(line), true) = (journal.section_numbers, self.refers_to_sections) {
             self.setup
                 .push(format!("{line} % the text refers to sections by number"));
+            if journal.class == "ascelike" && !uses("\\begin{abstract}") {
+                self.setup.push(
+                    "\\setcounter{section}{0} % the class counts the abstract as a section".into(),
+                );
+            }
         }
         // Without a number of its own, a heading would show its parent's.
         let numbered = match journal.class {
@@ -278,6 +291,14 @@ impl Writer<'_> {
             );
         }
         self.reference_heading();
+        self.caseless_parts();
+        let notes = text.matches("\\footnote{").count() + text.matches("\\footnotemark").count();
+        if journal.class == "spie" && notes > 9 {
+            self.setup.push(
+                "\\AddToHook{cmd/maketitle/after}{\\renewcommand{\\thefootnote}{\\arabic{footnote}}} % the class has signs for nine notes only"
+                    .into(),
+            );
+        }
         if journal.class == "llncs"
             && ["{tabular}", "{longtable}"]
                 .iter()
@@ -297,6 +318,14 @@ impl Writer<'_> {
                  \\def\\balance{\\ifx\\@deferlist\\@empty\\plainbalance\\fi}}\\makeatother % it loses waiting floats"
                     .into(),
             );
+        }
+        let floats = ["figure", "table", "algorithm", "listing"].iter();
+        let floats = floats.map(|env| text.matches(&format!("\\begin{{{env}")).count());
+        if journal.class == "revtex4-2" && floats.sum::<usize>() > 12 {
+            // Otherwise it gives up where too many of them wait for a place.
+            self.option("floatfix");
+            self.setup
+                .push("\\maxdeadcycles=1000 % for many floats".into());
         }
         if journal.class == "revtex4-2" && journal.columns > 1 && has_float(text) {
             self.setup.push(
@@ -340,7 +369,10 @@ impl Writer<'_> {
             .collect();
         texts.extend(bibs.iter().map(String::as_str));
         let has_words = texts.iter().any(|t| t.contains("\\rtlword{"));
-        let texts: Vec<String> = texts.iter().map(|t| crate::rtl::without_words(t)).collect();
+        let texts: Vec<String> = texts
+            .iter()
+            .map(|t| crate::tex::without_twins(&crate::rtl::without_words(t)))
+            .collect();
         let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
         let glyphs = self.paper.glyphs.as_ref();
         let chars = glyphs.map_or(&[][..], |g| &g.chars);
@@ -348,8 +380,16 @@ impl Writer<'_> {
             .and_then(|g| self.paper.assets.get(g.asset))
             .map_or("", |a| a.path.as_str());
         let script = self.script();
-        let extras = crate::tex::extras(&texts, script, self.paper.cjk, chars, path);
+        let extras = crate::tex::extras(&texts, script, self.paper.cjk, chars, path, self.shouts());
         self.languages_and_encodings(&extras.encodings);
+        // Formulas for single letters, in text and in definitions.
+        self.load_for(&text.replace('\n', " "));
+        let lines = extras.lines.join(" ");
+        self.load_for(&lines);
+        if lines.contains("\\ensuremath") {
+            self.need("amsmath");
+            self.load_symbols(&lines);
+        }
         for package in &extras.packages {
             self.need(package);
         }
@@ -556,7 +596,8 @@ impl Writer<'_> {
             _ => "",
         };
         let own = own.to_lowercase() == words.to_lowercase();
-        let plain = crate::lower::bib::is_reference_word(words);
+        let plain = ["reference", "references", "bibliography"];
+        let plain = plain.contains(&words.to_lowercase().as_str());
         if words.is_empty() || own || lang == "en" && plain {
             return;
         }
