@@ -3392,6 +3392,10 @@ fn a_link_that_shows_no_address() {
         head.contains("Code: \\url{https://example.org/lamps}"),
         "{tex}"
     );
+    // The number says where to look.
+    let template = template.replace("[Code]", "[ePrint: 2503.01234]");
+    let p = with_template(&template, &format!("#import \"template.typ\": paper\n#show: paper.with(title: [Fog Lamps], authors: (\"Ann Bee\", \"Cid Dee\"), repo: \"https://example.org/abs/2503.01234\")\n{TEXT}"));
+    assert!(p.front.thanks.is_empty(), "{:?}", p.front.thanks);
 }
 
 #[test]
