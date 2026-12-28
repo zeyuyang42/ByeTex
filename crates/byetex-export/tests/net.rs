@@ -436,7 +436,7 @@ fn a_lost_passage_returns_with_its_formulas() {
 fn a_second_abstract_returns_to_the_first() {
     let mut paper = with_formula();
     let lost = paper.front.abstract_.clone();
-    paper.front.abstract_.truncate(0);
+    paper.front.abstract_.clear();
     // The page has both: one in English, one in another language.
     let source = format!(
         "#align(center)[#text(17pt)[*Tidal gates in shallow harbours*]\n\nAnn Bee, North University]\n\n\
