@@ -3907,6 +3907,30 @@ fn electronic_mail_is_nobody() {
             Some("annbeehill@x.org"),
             "{label}"
         );
+        assert_eq!(homes(&p, 0).len(), 1, "{label}: {:?}", homes(&p, 0));
+        assert_eq!(homes(&p, 2).len(), 1, "{label}: {:?}", homes(&p, 2));
+    }
+}
+
+#[test]
+fn a_number_in_a_note_keeps_its_link() {
+    let p = one(&format!("#align(center)[#text(17pt)[*Fog Lamps in Harbour Towns*]\n\nAnn Bee\n\nInstitute of Lamps, North University, Oslo, Norway\n\nArXiv ePrint: #link(\"https://example.org/abs/2311.99999\")[2311.99999]]\n\n*Abstract.* {LONG}\n\n{TEXT}"));
+    for name in FIVE {
+        let tex = tex_of(&p, name);
+        let link = "\\href{https://example.org/abs/2311.99999}{2311.99999}";
+        assert!(printed(&tex).contains(link), "{name}: {tex}");
+    }
+}
+
+#[test]
+fn a_note_on_who_wrote_what_is_nobodys_own() {
+    let p = one(&format!("#align(right)[_Ada Malaguzzi Bee_#footnote[Università degli Studi di Montelupo. Il contributo è frutto di una riflessione comune; i paragrafi 1 e 2 si devono a A. Malaguzzi Bee, i paragrafi 3 e 4 e l’appendice a D. Scogna-Betti.] \\ _Dario Scogna-Betti_#footnote[Biblioteca Capitolare di Montelupo.]]\n\n#text(19pt)[Libri a credito]\n\n*Abstract.* {LONG}\n\n{TEXT}"));
+    assert_eq!(names(&p.front), ["Ada Malaguzzi Bee", "Dario Scogna-Betti"]);
+    assert!(p.front.authors.iter().all(|a| a.note.is_none()));
+    for name in FIVE {
+        let tex = printed(&tex_of(&p, name));
+        assert_eq!(count(&tex, "riflessione comune"), 1, "{name}: {tex}");
+        assert!(!tex.contains("Bee: Il contributo"), "{name}: {tex}");
     }
 }
 

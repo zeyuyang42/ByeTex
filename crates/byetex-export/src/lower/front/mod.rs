@@ -1395,6 +1395,7 @@ fn asides_of_abstract(front: &mut ir::Front) {
 fn settle(front: &mut ir::Front) {
     bare_date(front);
     mails_in_places(front);
+    notes_on_several(front);
     one_long_note(front);
     // `(Received 3 June; accepted 14 August)` is no date of the paper.
     if old_text(front, &front.date.clone()) {
@@ -2485,6 +2486,20 @@ fn names_all(front: &ir::Front, names: &str) -> bool {
     let mut list = list.split(',').map(str::trim).filter(|n| !n.is_empty());
     let all = tokens(names).len() <= 4 && names.to_lowercase().contains("authors");
     all || list.all(|n| front.authors.iter().any(|a| words::mentions(n, &a.name)))
+}
+
+/// `Sections 1 and 2 are by A. Bee, the others by C. Dee.` behind one name
+/// tells of both.
+fn notes_on_several(front: &mut ir::Front) {
+    for at in 0..front.authors.len() {
+        let said = front.authors[at].note.as_ref();
+        let said = said.map(|n| squeeze(&plain(n))).unwrap_or_default();
+        let named = |a: &ir::Author| words::mentions(&said, &a.name);
+        let several = front.authors.iter().filter(|a| named(a)).count() > 1;
+        if text::count(&said) > 12 && several && named(&front.authors[at]) {
+            front.thanks.extend(front.authors[at].note.take());
+        }
+    }
 }
 
 /// `house: [North College \\ ann@x.org]`: the e-mail is no part of the place.

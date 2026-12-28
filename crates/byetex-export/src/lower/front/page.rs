@@ -1733,6 +1733,7 @@ pub fn line_mails(body: &[Inline]) -> (Vec<String>, String) {
             "e-mail",
             "emails",
             "email",
+            "electronic mail",
             "courriel",
             "correo electrónico",
         ];
@@ -1885,8 +1886,17 @@ pub fn marked(
         }
         return !who.is_empty();
     }
-    if bare.is_empty() {
-        mails.push(Mails::anybody(found));
+    // `ᵃ⁾ Electronic mail: ann@x.org`
+    if bare.is_empty() || only {
+        match (who.as_slice(), found.as_slice()) {
+            (&[one], [mail]) => people.persons[one].author.email = Some(mail.clone()),
+            _ => mails.push(Mails::anybody(found)),
+        }
+        if only {
+            for person in &mut people.persons {
+                person.marks.retain(|m| *m != mark);
+            }
+        }
         return true;
     }
     // `J. Doe is with X University`, as IEEE authors write it.

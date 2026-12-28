@@ -112,8 +112,28 @@ pub fn with_told(paper: &Paper, told: &[String]) -> Option<(Paper, Vec<String>)>
         .collect::<Vec<_>>()
         .join(" ");
     let mut paper = paper.clone();
-    paper.front.thanks.push(vec![crate::ir::Inline::Text(note)]);
+    let note = with_links(note, &paper.printed.links);
+    paper.front.thanks.push(note);
     Some((paper, lines))
+}
+
+/// A text with the links that the pages have on its words.
+fn with_links(text: String, links: &[(String, String)]) -> Inlines {
+    let found = links.iter().find_map(|(words, url)| {
+        let at = text.find(words.as_str()).filter(|_| words.len() > 3)?;
+        Some((at, words, url))
+    });
+    let Some((at, words, url)) = found else {
+        return vec![Inline::Text(text)];
+    };
+    vec![
+        Inline::Text(text[..at].to_string()),
+        Inline::Link {
+            url: url.clone(),
+            body: vec![Inline::Text(words.clone())],
+        },
+        Inline::Text(text[at + words.len()..].to_string()),
+    ]
 }
 
 /// A running title of at most `max` characters, `None` when the full one fits.
