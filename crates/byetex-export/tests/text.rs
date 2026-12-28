@@ -1943,10 +1943,7 @@ fn a_lunate_epsilon_in_code_is_declared() {
 fn greek_capitals_in_a_paper_with_chinese_words() {
     for journal in ["mnras", "spie", "aas", "asce"] {
         let tex = run(journal, "= Zero\nText 中文.\n= Über Ἀῃ 中文\nText.").tex;
-        has(
-            &tex,
-            &["\\let\\uppercase\\MakeTextUppercase", "\\NoCaseChange{"],
-        );
+        has(&tex, &["{\\let\\uppercase\\headcaps}", "\\NoCaseChange{"]);
     }
 }
 

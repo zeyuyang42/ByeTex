@@ -628,7 +628,11 @@ impl Writer<'_> {
             None => text,
         };
         // A command by its name keeps whatever it stands for.
-        tex::caseless(&text, &mut self.caseless)
+        let raw = matches!(
+            self.journal.class,
+            "aastex631" | "ascelike" | "mnras" | "spie"
+        );
+        tex::caseless(&text, raw, &mut self.caseless)
     }
 
     /// Defines what [`Self::keep_case`] took out.

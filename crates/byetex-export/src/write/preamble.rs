@@ -220,7 +220,11 @@ impl Writer<'_> {
             // are, or breaks them.
             self.need("textcase");
             self.setup.push(
-                "\\AtBeginDocument{\\let\\uppercase\\MakeTextUppercase} % capitals with accents"
+                "% Capitals with accents, for the headings only: other packages need the old way.\n\
+                 \\makeatletter\\let\\plainuppercase\\uppercase\n\
+                 \\protected\\def\\headcaps{\\@ifnextchar\\bgroup\\headcapsof\\plainuppercase}\n\
+                 \\def\\headcapsof#1{{\\let\\uppercase\\plainuppercase\\MakeTextUppercase{#1}}}\n\
+                 \\AddToHook{begindocument/end}{\\let\\uppercase\\headcaps}\\makeatother"
                     .into(),
             );
         }
@@ -291,7 +295,7 @@ impl Writer<'_> {
         let notes = text.matches("\\footnote{").count() + text.matches("\\footnotemark").count();
         if journal.class == "spie" && notes > 9 {
             self.setup.push(
-                "\\AtBeginDocument{\\renewcommand{\\thefootnote}{\\arabic{footnote}}} % the class has signs for nine notes only"
+                "\\AddToHook{cmd/maketitle/after}{\\renewcommand{\\thefootnote}{\\arabic{footnote}}} % the class has signs for nine notes only"
                     .into(),
             );
         }
