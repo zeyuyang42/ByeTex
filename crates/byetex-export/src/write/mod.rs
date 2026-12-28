@@ -5,6 +5,7 @@ pub(crate) use block::has_graphic;
 mod class;
 mod code;
 mod float;
+mod guard;
 mod inline;
 mod math;
 mod measure;
@@ -427,7 +428,16 @@ impl<'a> Writer<'a> {
         // figures and tables into the class.
         let foreign = tex::count_foreign(&text) + tex::count_foreign(&self.title_block);
         self.few_foreign = self.lang() == "en" && (1..=30).contains(&foreign);
-        let preamble = self.finish_preamble(&text);
+        let mut preamble = self.finish_preamble(&text);
+        let mut theirs = self.theorem_plan.theirs.to_vec();
+        if self.journal.class == "achemso" {
+            theirs.extend(["scheme", "chart", "graph"]);
+        }
+        let missing = guard::missing(&preamble, &text, &theirs);
+        if !missing.is_empty() {
+            preamble.truncate(preamble.trim_end().len());
+            preamble.push_str(&format!("\n{missing}"));
+        }
         let whole = format!("{preamble}\n\\begin{{document}}\n\n{text}\\end{{document}}\n");
         if self.few_foreign {
             tex::foreign_by_encoding(&whole)

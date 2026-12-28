@@ -247,6 +247,8 @@ impl Writer<'_> {
             Block::References(items) => {
                 // Typed entries tell natbib neither author nor year.
                 if let Citations::Natbib { author_year: true } = self.journal.citations {
+                    // No citation may have asked for it.
+                    self.need("natbib");
                     self.define("\\setcitestyle{numbers,square,comma}");
                     if self.journal.class == "oup-authoring-template" {
                         self.define("\\makeatletter\\global\\@numbibtrue\\makeatother");

@@ -16,7 +16,7 @@ pub struct Plan {
     /// Class options that set the scheme.
     pub options: Vec<&'static str>,
     /// Environments that the class defines, where their words are the author's.
-    theirs: &'static [&'static str],
+    pub(super) theirs: &'static [&'static str],
     /// Environments in order of appearance.
     envs: Vec<Env>,
     /// The class's environment whose counter all use.
