@@ -1,7 +1,7 @@
 //! Text-level lowering.
 
 use typst::diag::SourceResult;
-use typst::foundations::{Content, Resolve, Smart, StyleChain, SymbolElem};
+use typst::foundations::{Content, Resolve, Smart, StyleChain, StyledElem, SymbolElem};
 use typst::introspection::{SplitLocator, TagElem};
 use typst::layout::{BoxElem, HElem, InlineElem, Sizing, Spacing};
 use typst::math::EquationElem;
@@ -15,11 +15,73 @@ use typst::text::{
     SmartQuoter, SmartQuotes, SpaceElem, StrikeElem, SubElem, SuperElem, TextElem, UnderlineElem,
     WeightDelta,
 };
-use typst::visualize::{Color, ImageElem, Paint};
+use typst::visualize::{CircleElem, Color, EllipseElem, ImageElem, Paint};
 use typst_html::HtmlElem;
 
 use super::{end_of, label_name, refs, started, Ctx, Look};
 use crate::ir::{Inline, Inlines};
+
+/// `box(circle[3])`, or a box with round ends: the character `③`.
+pub fn in_circle(child: &Content, styles: StyleChain) -> Option<char> {
+    if let Some(styled) = child.to_packed::<StyledElem>() {
+        return in_circle(&styled.child, styles.chain(&styled.styles));
+    }
+    let (body, fill) = if let Some(elem) = child.to_packed::<CircleElem>() {
+        (
+            elem.body.get_ref(styles).as_ref()?,
+            elem.fill.get_ref(styles),
+        )
+    } else if let Some(elem) = child.to_packed::<EllipseElem>() {
+        (
+            elem.body.get_ref(styles).as_ref()?,
+            elem.fill.get_ref(styles),
+        )
+    } else {
+        let elem = child.to_packed::<BoxElem>()?;
+        let body = elem.body.get_ref(styles).as_ref()?;
+        let round = elem.radius.get_cloned(styles).iter().all(|corner| {
+            corner.is_some_and(|r| r.rel.get() >= 0.4 || r.abs.resolve(styles).to_pt() >= 5.0)
+        });
+        let sides = elem.stroke.get_cloned(styles);
+        let drawn = sides.iter().all(|s| matches!(s, Some(Some(_))));
+        if !round || !(drawn || elem.fill.get_ref(styles).is_some()) {
+            return in_circle(body, styles);
+        }
+        (body, elem.fill.get_ref(styles))
+    };
+    let dark = match fill {
+        Some(Paint::Solid(color)) => {
+            let c = super::rgb(color);
+            u32::from(c.r) + u32::from(c.g) + u32::from(c.b) < 450
+        }
+        _ => false,
+    };
+    let text = body.plain_text();
+    let text = text.trim();
+    let from = |first: char, n: u32| char::from_u32(first as u32 + n);
+    if let Ok(n @ 1..=20) = text.parse::<u32>() {
+        return match n {
+            1..=10 if dark => from('❶', n - 1),
+            _ => from('①', n - 1),
+        };
+    }
+    let mut chars = text.chars();
+    match (chars.next()?, chars.next()) {
+        (c @ 'A'..='Z', None) => from('Ⓐ', c as u32 - 'A' as u32),
+        (c @ 'a'..='z', None) => from('ⓐ', c as u32 - 'a' as u32),
+        _ => None,
+    }
+}
+
+/// The words of a shape that holds nothing else.
+pub fn lone_words(blocks: &[crate::ir::Block]) -> Option<&Inlines> {
+    use crate::ir::Block;
+    match blocks {
+        [Block::Par(words)] => Some(words),
+        [Block::Boxed(inner) | Block::Align(_, inner)] => lone_words(inner),
+        _ => None,
+    }
+}
 
 /// Inline elements that we read from their tag, whatever a show rule made of
 /// them.
@@ -143,7 +205,7 @@ pub fn inlines(ctx: &mut Ctx, pairs: &[Pair], locator: &mut SplitLocator) -> Sou
 
 /// Lowers an element that we read from its tag. `inside` is what a show rule
 /// may have made of it.
-fn semantic(
+pub fn semantic(
     ctx: &mut Ctx,
     elem: &Content,
     inside: &[Pair],
@@ -293,6 +355,8 @@ pub fn element(
                 out.extend(ctx.inlines(body, locator, styles)?);
             }
         }
+    } else if let Some(c) = in_circle(child, styles) {
+        out.push(Inline::Text(c.into()));
     } else if let Some(elem) = child.to_packed::<BoxElem>() {
         let framed = elem.fill.get_ref(styles).is_some()
             || elem
@@ -339,6 +403,21 @@ pub fn element(
                     let mut inner =
                         ctx.inlines(filled.as_ref().unwrap_or(body), locator, styles)?;
                     ctx.share = share;
+                    if let (true, [Inline::Held(blocks)]) = (framed, inner.as_mut_slice()) {
+                        if let [crate::ir::Block::Equation(eq)] = blocks.as_mut_slice() {
+                            *eq = super::math::typed::framed(eq);
+                        }
+                    }
+                    if let (true, [Inline::Math(tex)]) = (framed, inner.as_mut_slice()) {
+                        if let Some(large) = tex.strip_prefix("\\displaystyle ") {
+                            *tex = format!("\\boxed{{{large}}}");
+                        }
+                    }
+                    if let [Inline::Held(blocks)] = inner.as_slice() {
+                        if let Some(words) = lone_words(blocks) {
+                            inner = words.clone();
+                        }
+                    }
                     super::graphic::shrink_inline(&mut inner, part);
                     Ok(inner)
                 },

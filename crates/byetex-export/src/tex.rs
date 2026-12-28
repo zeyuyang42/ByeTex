@@ -871,7 +871,7 @@ pub fn escape(text: &str) -> String {
                     Some(symbol) => t.math(symbol),
                     None if KNOWN.contains(c) => t.push(c),
                     None if is_invisible(c) => {}
-                    None => match (accented(c), math_letter(c)) {
+                    None => match (accented(c).or_else(|| circled(c)), math_letter(c)) {
                         (Some(done), _) => t.push_str(&done),
                         (_, Some(letter)) => t.math(&letter),
                         // Printed by a definition from `extras`.
@@ -1057,6 +1057,20 @@ const VIETNAMESE: &[(char, u8)] = &[
     ('ử', 251), ('ự', 252),
 ];
 
+/// A number or letter in a circle, plain or filled.
+fn circled(c: char) -> Option<String> {
+    let at = |first: char| c as u32 - first as u32;
+    let letter = |base: u8, n: u32| char::from(base + n as u8);
+    Some(match c {
+        '①'..='⑩' => format!("\\ding{{{}}}", 172 + at('①')),
+        '❶'..='➓' => format!("\\ding{{{}}}", 182 + at('❶')),
+        '⑪'..='⑳' => format!("\\textcircled{{\\tiny {}}}", 11 + at('⑪')),
+        'Ⓐ'..='Ⓩ' => format!("\\textcircled{{\\tiny {}}}", letter(b'A', at('Ⓐ'))),
+        'ⓐ'..='ⓩ' => format!("\\textcircled{{\\scriptsize {}}}", letter(b'a', at('ⓐ'))),
+        _ => return None,
+    })
+}
+
 fn vietnamese(c: char) -> Option<u8> {
     VIETNAMESE.iter().find(|(l, _)| *l == c).map(|(_, at)| *at)
 }
@@ -1075,6 +1089,7 @@ pub fn needs_picture(c: char) -> bool {
         && script(SUPERSCRIPTS, c).is_none()
         && script(SUBSCRIPTS, c).is_none()
         && accented(c).is_none()
+        && circled(c).is_none()
         && vietnamese(c).is_none()
         && math_letter(c).is_none()
         // Private use: no font can be expected to have it.

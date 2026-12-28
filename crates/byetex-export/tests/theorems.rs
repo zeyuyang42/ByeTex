@@ -707,3 +707,26 @@ fn proofs_of_a_live_reference() {
         &["\\begin{proof}[Proof of Theorem~\\ref{t}]\nLook.\n\\end{proof}"],
     );
 }
+
+#[test]
+fn a_name_that_only_the_show_rule_prints() {
+    let out = run(r##"#show figure.where(kind: "thm-group"): fig => {
+  let (style, name) = fig.caption.body.value
+  block(width: 100%)[*#fig.supplement #fig.counter.display(fig.numbering)#if name != none [ (#name)].* #emph(fig.body)]
+}
+#let lemma(name: none, body) = figure(
+  body, kind: "thm-group", supplement: "Lemma", numbering: "1", caption: metadata(("plain", name)),
+)
+= Introduction
+Some text.
+#lemma(name: "Gessel–Viennot")[$ a = b, $ where all is well.]
+#lemma[It has no name (Smith).]
+"##);
+    has(
+        &out,
+        &[
+            "\\begin{lemma}[Gessel--Viennot]",
+            "\\begin{lemma}\nIt has no name",
+        ],
+    );
+}

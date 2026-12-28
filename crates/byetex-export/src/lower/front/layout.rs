@@ -11,6 +11,7 @@ use typst::World;
 use typst_layout::PagedDocument;
 
 use super::text::fold;
+use crate::net::Printed;
 
 /// A title page seldom runs further.
 const PAGES: usize = 3;
@@ -70,6 +71,7 @@ pub struct Layout {
     beside: f64,
     /// Where lines of ordinary text begin, by page side or column.
     margins: Vec<f64>,
+    print: Printed,
 }
 
 /// Prints on one line at the edge of the page.
@@ -90,6 +92,7 @@ impl Layout {
         let Ok(document) = typst::compile::<PagedDocument>(world).output else {
             return out;
         };
+        out.print = Printed::read(&document);
         for (page, sheet) in document.pages().iter().take(PAGES).enumerate() {
             out.walk(&sheet.frame, Point::zero(), page);
             if page == 0 {
@@ -428,6 +431,12 @@ impl<'a> Pages<'a> {
             || text.contains(['\\', '{', '^'])
             || layout.letters.is_empty()
             || layout.letters.windows(part.len()).any(|w| w == part.as_slice())
+    }
+
+    /// All pages, for looking whether anything is missing.
+    pub fn print(self) -> Printed {
+        self.layout();
+        self.layout.into_inner().unwrap_or_default().print
     }
 
     pub fn lines(&self) -> &[String] {

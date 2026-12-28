@@ -25,6 +25,8 @@ pub struct Paper {
     pub math_parts: Vec<Inlines>,
     /// The class this paper had in LaTeX.
     pub own: Option<crate::Own>,
+    /// What the author's own pages say, to find out what is missing.
+    pub printed: crate::net::Printed,
 }
 
 /// See [`Paper::math_parts`].
@@ -246,6 +248,8 @@ pub struct Equation {
     pub per_row: bool,
     /// What follows starts a new paragraph.
     pub ends_par: bool,
+    /// Another label, which a show rule put on it.
+    pub alias: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -458,6 +462,8 @@ pub struct Asset {
     pub width_pt: Option<f64>,
     /// Height over width, when known.
     pub ratio: Option<f64>,
+    /// The text in a drawn one.
+    pub words: String,
 }
 
 #[derive(Debug, Clone)]

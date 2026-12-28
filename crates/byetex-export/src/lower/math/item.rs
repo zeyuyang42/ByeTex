@@ -233,7 +233,11 @@ fn words(
     let letters = !plain.is_empty() && plain.chars().all(|c| c.is_ascii_alphabetic());
     if letters && look.sans && !look.mono {
         let space = |on: bool| if on { "\\ " } else { "" };
-        return format!("{}\\mathsf{{{tex}}}{}", space(before), space(after));
+        let name = match look.bold {
+            true => format!("\\boldsymbol{{\\mathsf{{{tex}}}}}"),
+            false => format!("\\mathsf{{{tex}}}"),
+        };
+        return format!("{}{name}{}", space(before), space(after));
     }
     format!("{command}{{{}{tex}{}}}", space(before), space(after))
 }
@@ -733,12 +737,16 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                 if wide {
                     let mut done = false;
                     // `5 "GHz"`, `"mol" "K"`
-                    let thin = is_unit(&item)
-                        && prev.is_some_and(|p| {
-                            is_unit(p)
-                                || matches!(&p.body, Body::Tex(t)
+                    // `"kg" "m"^(-3)`
+                    let raised = matches!(&item.body, Body::Tex(t) if t.starts_with("\\mathrm{"))
+                        && prev.is_some_and(is_unit);
+                    let thin = raised
+                        || is_unit(&item)
+                            && prev.is_some_and(|p| {
+                                is_unit(p)
+                                    || matches!(&p.body, Body::Tex(t)
                                     if t.ends_with(|c: char| c.is_ascii_digit()))
-                        });
+                            });
                     space &= !thin;
                     if thin {
                         // As a space of its own, below.
@@ -779,6 +787,10 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                 if degree(&mut out, &item) {
                     space = false;
                     continue;
+                }
+                if item.primes > 0 && !script {
+                    // On the line TeX has only a big low one.
+                    item.body = Body::Tex(format!("{{}}{}", "'".repeat(item.primes)));
                 }
                 let prev = last.and_then(|i| out.get(i)).and_then(|t| t.raw.item());
                 let pretty = match prev {
@@ -1063,6 +1075,18 @@ fn degree(out: &mut [Token], item: &Item) -> bool {
     else {
         return false;
     };
+    // `y^(prime prime)`
+    if prev.primes > 0 && item.primes > 0 && matches!(&prev.body, Body::Tex(t) if t == "\\prime") {
+        prev.primes += item.primes;
+        return true;
+    }
+    // `z prime.double prime`
+    if let (Body::Tex(tex), 1..) = (&mut prev.body, item.primes) {
+        if tex.ends_with('\'') {
+            tex.push_str(&"'".repeat(item.primes));
+            return true;
+        }
+    }
     if (if low { prev.scripts.1 } else { prev.scripts.0 })
         || matches!(
             prev.rclass,
@@ -1265,7 +1289,7 @@ fn write(out: &mut Group, token: &Token, compact: bool, depth: &mut usize) {
                 && !compact
                 && token.infix.is_none()
                 && (out.after_tall && matches!(item.class, MathClass::Large | MathClass::Opening)
-                    || closed && tex.starts_with("\\frac"));
+                    || closed && (tex.starts_with("\\frac") || item.class == MathClass::Opening));
             if factor {
                 out.breaks.push(Break {
                     at: out.tex.len(),

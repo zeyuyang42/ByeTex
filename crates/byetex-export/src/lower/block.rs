@@ -180,7 +180,7 @@ pub fn blocks(
                             if let (Some(elem), Some(Block::Theorem(t))) =
                                 (elem.to_packed::<FigureElem>(), out.last_mut())
                             {
-                                if t.name.is_none() && t.kind != "proof" {
+                                if t.name.as_ref().is_none_or(Vec::is_empty) && t.kind != "proof" {
                                     t.name = figure::shown_name(ctx, elem, &pairs[i + 1..end])?;
                                 }
                             }
@@ -438,17 +438,14 @@ pub fn block(
             Some(BlockBody::Content(body))
                 if body.is::<QuoteElem>() || body.is::<RawElem>() || body.is::<EquationElem>() =>
             {
+                let from = out.len();
                 block(ctx, body, styles, locator, out)?;
+                if let (true, [Block::Equation(eq)]) = (has_frame(elem, styles), &mut out[from..]) {
+                    *eq = super::math::typed::framed(eq);
+                }
             }
             Some(BlockBody::Content(body)) => {
-                let framed = is_framed(
-                    elem.fill.get_ref(styles).as_ref(),
-                    elem.stroke
-                        .get_cloned(styles)
-                        .iter()
-                        .filter(|s| matches!(s, Some(Some(_))))
-                        .count(),
-                );
+                let framed = has_frame(elem, styles);
                 let spare = elem.inset.get_cloned(styles).left;
                 let boxed = elem.inset.get_cloned(styles).unwrap_or_default() != Default::default()
                     || !elem.width.get(styles).is_auto();
@@ -787,6 +784,12 @@ pub(super) fn is_framed_box(child: &Content, styles: StyleChain) -> bool {
     })
 }
 
+fn has_frame(elem: &BlockElem, styles: StyleChain) -> bool {
+    let sides = elem.stroke.get_cloned(styles);
+    let sides = sides.iter().filter(|s| matches!(s, Some(Some(_))));
+    is_framed(elem.fill.get_ref(styles).as_ref(), sides.count())
+}
+
 /// Lines above and below, or a bar at the side, do not make a box.
 fn is_framed(fill: Option<&typst::visualize::Paint>, sides: usize) -> bool {
     use typst::visualize::Paint;
@@ -812,6 +815,10 @@ fn shape(
     let Some(body) = body else {
         return draw(ctx, child, styles, locator, out);
     };
+    if let Some(c) = super::inline::in_circle(child, styles) {
+        out.push(Block::Par(vec![ir::Inline::Text(c.into())]));
+        return Ok(());
+    }
     ctx.seen.frames += 1;
     let inner = ctx.blocks(body, locator, styles)?;
     container(ctx, inner, true, out);

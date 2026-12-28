@@ -9,6 +9,7 @@ use typst::model::Numbering;
 use typst::routines::Pair;
 use typst_html::HtmlElem;
 
+use super::typed::in_brackets;
 use super::walk::Row;
 use crate::ir::{self, Block, Inline};
 use crate::lower::Ctx;
@@ -32,6 +33,8 @@ pub fn shown(
         elem.span(),
     )?;
     let text = text_of(&ctx.inlines(&content, locator, styles)?);
+    // `（1）`
+    let text = text.replace('（', "(").replace('）', ")");
     Ok(Some(text.trim().to_string()).filter(|t| !t.is_empty()))
 }
 
@@ -111,8 +114,33 @@ pub fn lower(
     let mut inner = Vec::new();
     let mut words = Vec::new();
     collect(blocks, &mut inner, &mut words);
-    let numbers: Vec<String> = words.into_iter().filter(|w| is_number(w)).collect();
+    words.retain(|(w, _)| is_number(w));
+    let (numbers, labels): (Vec<String>, Vec<Option<String>>) = words.into_iter().unzip();
+    if let [one] = inner.as_mut_slice() {
+        eq.alias = one.label.take().filter(|l| eq.label.as_ref() != Some(l));
+        // The rule set the same equation again and gave it a number.
+        if !eq.numbered && one.numbered && numbers.is_empty() && one.rows.len() == eq.rows.len() {
+            one.ends_par = eq.ends_par;
+            one.label = eq.label.take().or_else(|| eq.alias.take());
+            one.alias = eq.alias.take();
+            return Ok(std::mem::take(one));
+        }
+    }
+    // The rule sets the formula without numbers and those beside it.
+    if !eq.numbered
+        && numbers.len() > 1
+        && (numbers.len() == eq.rows.len() || numbers.len() == labelled(&eq))
+        && elem.numbering.get_ref(styles).is_some()
+    {
+        eq.numbered = true;
+        eq.rows.iter_mut().for_each(|r| r.numbered = true);
+    }
     if !eq.numbered {
+        // The rule counts by itself.
+        let typed: Vec<&str> = numbers.iter().filter_map(|n| in_brackets(n)).collect();
+        if let [number] = typed.as_slice() {
+            super::typed::give(&mut eq, number);
+        }
         return Ok(eq);
     }
     if numbers.is_empty() {
@@ -121,6 +149,15 @@ pub fn lower(
         if let [one] = inner.as_slice() {
             eq.numbered = one.numbered;
             eq.number = one.number.clone();
+        } else if inner.len() == eq.rows.len() {
+            // Row by row.
+            eq.numbered = inner.iter().any(|one| one.numbered);
+            eq.per_row = eq.numbered;
+            for (row, one) in eq.rows.iter_mut().zip(inner) {
+                row.numbered = one.numbered;
+                row.number = one.number;
+                row.label = row.label.take().or(one.label);
+            }
         }
         return Ok(eq);
     }
@@ -139,9 +176,12 @@ pub fn lower(
         eq.number = numbers.into_iter().next();
         return Ok(eq);
     }
-    let mut numbers = numbers.into_iter();
+    let mut numbers = numbers.into_iter().zip(labels);
     for row in eq.rows.iter_mut().filter(|r| r.numbered) {
-        row.number = numbers.next();
+        if let Some((number, label)) = numbers.next() {
+            row.number = Some(number);
+            row.label = row.label.take().or(label);
+        }
     }
     Ok(eq)
 }
@@ -163,12 +203,32 @@ fn is_number(text: &str) -> bool {
         && (bare.chars().any(|c| c.is_ascii_digit()) || bare.len() < 4)
 }
 
-fn collect(blocks: Vec<Block>, equations: &mut Vec<ir::Equation>, words: &mut Vec<String>) {
+/// A number, and the label of the figure that the paper sets it with.
+type Word = (String, Option<String>);
+
+fn collect(blocks: Vec<Block>, equations: &mut Vec<ir::Equation>, words: &mut Vec<Word>) {
     for block in blocks {
         match block {
-            Block::Equation(eq) => equations.push(eq),
-            Block::Par(body) => words.push(text_of(&body)),
+            Block::Equation(eq) => {
+                let typed = super::typed::typed_numbers(&eq);
+                words.extend(typed.into_iter().map(|n| (n, None)));
+                equations.push(eq);
+            }
+            Block::Par(body) => words.push((text_of(&body), None)),
             Block::Align(_, body) | Block::Boxed(body) => collect(body, equations, words),
+            Block::Figure(ir::Figure { label, body, .. })
+            | Block::Theorem(ir::Theorem { label, body, .. }) => {
+                let first = words.len();
+                collect(body, equations, words);
+                if let Some((_, name @ None)) = words.get_mut(first) {
+                    *name = label;
+                }
+            }
+            Block::Grid(grid) => {
+                for cell in grid.cells {
+                    collect(cell.body, equations, words);
+                }
+            }
             Block::Table(table) => {
                 for cell in table.rows.into_iter().flat_map(|r| r.cells) {
                     collect(cell.body, equations, words);

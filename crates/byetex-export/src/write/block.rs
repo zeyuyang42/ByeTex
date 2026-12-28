@@ -43,6 +43,7 @@ impl Writer<'_> {
             if out.ends_with('\n') && !out.ends_with("\n\n") && !matches!(block, Block::Par(_)) {
                 out.push('\n');
             }
+            self.series.lettered = runs.iter().any(|r| (r.0..=r.1).contains(&i));
             self.block(block, &mut out);
             if runs.iter().any(|r| r.1 == i) {
                 let gap = out.ends_with("\n\n");
