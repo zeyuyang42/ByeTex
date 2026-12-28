@@ -520,11 +520,8 @@ pub fn in_other_work(text: &str) -> bool {
     let digits = before
         .trim_end_matches([',', ')', ']'])
         .trim_end_matches(|c: char| c.is_ascii_lowercase());
-    let year = before.ends_with(',')
-        && digits.len() >= 4
-        && digits[digits.len() - 4..]
-            .bytes()
-            .all(|c| c.is_ascii_digit());
+    let year =
+        before.ends_with(',') && digits.bytes().rev().take_while(u8::is_ascii_digit).count() >= 4;
     let whose = ["their", "his", "her", "ihrem", "ihrer", "leur"];
     year || before.ends_with("'s")
         || before.ends_with("’s")
