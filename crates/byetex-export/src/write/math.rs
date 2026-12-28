@@ -310,7 +310,10 @@ impl Writer<'_> {
                 }
             }
             if name.starts_with("up")
-                && !matches!(name, "uparrow" | "uplus" | "upsilon" | "upshape")
+                && !matches!(
+                    name,
+                    "uparrow" | "updownarrow" | "uplus" | "upsilon" | "upshape"
+                )
             {
                 let known = !name.starts_with("upharpoon") && name != "upuparrows";
                 if known {

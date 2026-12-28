@@ -272,7 +272,7 @@ const COMMANDS: &[(char, &str)] = &[
     ('⚫', "\\ding{108}"),
     ('ʼ', "\\textquoteright{}"),
     ('ʻ', "\\textquoteleft{}"),
-    ('ʹ', "$'$"),
+    ('ʹ', "$^{\\prime}$"),
 ];
 
 const SUPERSCRIPTS: &str = "⁰0¹1²2³3⁴4⁵5⁶6⁷7⁸8⁹9⁺+⁻-⁼=⁽(⁾)ⁿnⁱiᵃaᵇbᶜcᵈdᵉeᶠfᵍgʰhʲjᵏkˡlᵐmᵒoᵖpʳrˢsᵗtᵘuᵛvʷwˣxʸyᶻzᵀTᴺNᴴHᴬAᴮBᴰDᴱEᴳGᴵIᴶJᴷKᴸLᴹMᴼOᴾPᴿRᵁUᵂW";
@@ -1291,6 +1291,18 @@ pub fn composed(debug: &str) -> String {
     out.nfc().collect()
 }
 
+/// Letters that LaTeX knows in the encoding T1 alone.
+const LATE_LATIN: &[(char, &str)] = &[
+    ('ŋ', "ng"),
+    ('Ŋ', "NG"),
+    ('đ', "dj"),
+    ('Đ', "DJ"),
+    ('ð', "dh"),
+    ('Ð', "DH"),
+    ('þ', "th"),
+    ('Þ', "TH"),
+];
+
 /// What the preamble must hold for the characters in the finished files.
 #[derive(Debug, Default)]
 pub struct Extras {
@@ -1359,6 +1371,16 @@ pub fn extras(
             ));
         }
     }
+    if main.is_some() {
+        // Latin letters that the paper's own encoding cannot name.
+        for (letter, name) in LATE_LATIN {
+            if texts.iter().any(|t| t.contains(*letter)) {
+                extras
+                    .lines
+                    .push(format!("\\DeclareTextSymbolDefault{{\\{name}}}{{T1}}"));
+            }
+        }
+    }
     let mut drawn = false;
     let mut beyond = false;
     let mut lines = Vec::new();
@@ -1374,6 +1396,12 @@ pub fn extras(
         } else if let Some(command) = lookup(COMMANDS, c) {
             command.to_string()
         } else if let Some(symbol) = lookup(SYMBOLS, c) {
+            // The apostrophe is another command in verbatim text.
+            let primes = !symbol.is_empty() && symbol.chars().all(|c| c == '\'');
+            let symbol = match primes {
+                true => format!("^{{{}}}", "\\prime".repeat(symbol.len())),
+                false => symbol.to_string(),
+            };
             format!("\\ensuremath{{{symbol}}}")
         } else if let Some(s) = script(SUPERSCRIPTS, c) {
             format!("\\ensuremath{{^{s}}}")
@@ -1398,10 +1426,13 @@ pub fn extras(
             }
             String::new()
         };
-        lines.push(format!(
-            "\\DeclareUnicodeCharacter{{{:04X}}}{{{what}}}",
-            c as u32
-        ));
+        let line = format!("\\DeclareUnicodeCharacter{{{:04X}}}{{{what}}}", c as u32);
+        // The package for Greek letters brings signs of its own that late.
+        let late = extras.packages.contains(&"alphabeta") && ('\u{370}'..='\u{3ff}').contains(&c);
+        lines.push(match late {
+            true => format!("\\AtBeginDocument{{{line}}}"),
+            false => line,
+        });
     }
     if drawn {
         extras.packages.push("graphicx");

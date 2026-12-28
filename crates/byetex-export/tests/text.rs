@@ -1713,3 +1713,25 @@ fn notes_of_several_paragraphs_inside_markup() {
     has(&out, &["\\endgraf"]);
     assert!(!out.contains("First.\n\n"), "{out}");
 }
+
+#[test]
+fn signs_that_packages_or_verbatim_text_redefine() {
+    let out = run("ieee", "= One\nIn `ϖ λ` and\n```\nʹ ′ ″ ϖ λ\n```\n").tex;
+    has(
+        &out,
+        &[
+            "{02B9}{$^{\\prime}$}",
+            "{2032}{\\ensuremath{^{\\prime}}}",
+            "{2033}{\\ensuremath{^{\\prime\\prime}}}",
+            "\\AtBeginDocument{\\DeclareUnicodeCharacter{03D6}",
+        ],
+    );
+    let russian = run("ieee", "#set text(lang: \"ru\")\n= Один\nЗвук ŋ и đ.").tex;
+    has(
+        &russian,
+        &[
+            "\\DeclareTextSymbolDefault{\\ng}{T1}",
+            "\\DeclareTextSymbolDefault{\\dj}{T1}",
+        ],
+    );
+}
