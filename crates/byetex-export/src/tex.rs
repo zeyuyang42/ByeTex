@@ -734,7 +734,12 @@ pub fn caseless(text: &str, parts: &mut Vec<String>) -> String {
             let marks = |c: char| lacks_capital(c) || ('\u{300}'..='\u{36f}').contains(&c);
             rest.find(|c: char| !marks(c)).unwrap_or(rest.len())
         });
-        let Some(end) = drawn.or(unit).or(letters) else {
+        // The name of an environment would be another one in capitals.
+        let maths = rest.strip_prefix('$').and_then(|inside| {
+            let end = inside.find('$')?;
+            inside[..end].contains("\\begin{").then_some(end + 2)
+        });
+        let Some(end) = drawn.or(unit).or(letters).or(maths) else {
             out.push(c);
             at += c.len_utf8();
             continue;
@@ -836,7 +841,7 @@ pub fn has_stacked_accents(tex: &str) -> bool {
             _ => part.get(closing(part)..).unwrap_or_default(),
         })
         .collect();
-    if ["\\tfrac{", "\\underset{", "\\overset{"]
+    if ["\\tfrac{", "\\underset{", "\\overset{", "\\boldsymbol{"]
         .iter()
         .any(|c| plain.contains(c))
     {

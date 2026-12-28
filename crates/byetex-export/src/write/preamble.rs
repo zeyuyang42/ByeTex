@@ -284,6 +284,13 @@ impl Writer<'_> {
         }
         self.reference_heading();
         self.caseless_parts();
+        let notes = text.matches("\\footnote{").count() + text.matches("\\footnotemark").count();
+        if journal.class == "spie" && notes > 9 {
+            self.setup.push(
+                "\\AtBeginDocument{\\renewcommand{\\thefootnote}{\\arabic{footnote}}} % the class has signs for nine notes only"
+                    .into(),
+            );
+        }
         if journal.class == "llncs"
             && ["{tabular}", "{longtable}"]
                 .iter()

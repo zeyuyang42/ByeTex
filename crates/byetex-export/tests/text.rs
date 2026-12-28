@@ -1910,3 +1910,22 @@ fn rare_letters_stay_small_in_headings_in_capitals() {
         ],
     );
 }
+
+#[test]
+fn more_notes_than_the_class_has_signs_for() {
+    let notes = |n: usize| {
+        (0..n)
+            .map(|i| format!("Word {i}.#footnote[Note {i}.]\n"))
+            .collect::<String>()
+    };
+    let line = "\\renewcommand{\\thefootnote}{\\arabic{footnote}}";
+    let tex = |n| run("spie", &format!("= Zero\n= One\n{}", notes(n))).tex;
+    assert!(!tex(9).contains(line) && tex(10).contains(line));
+}
+
+#[test]
+fn a_matrix_in_a_heading_in_capitals() {
+    let out = text("aas", "= Zero\n= On $mat(1, 0; 0, 1)$ and $x$\nText.");
+    has(&out, &["{\\caselessa{}}", "$x$"]);
+    assert!(!out.contains("\\begin{pmatrix}"), "{out}");
+}
