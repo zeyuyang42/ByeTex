@@ -360,6 +360,9 @@ fn compile(world: &dyn World) -> SourceResult<ir::Paper> {
     let untraced = Traced::default();
     let mut previous: Option<PaperIntrospector> = None;
     let pages = NonZeroUsize::new(captured.pages.layout().pages).unwrap_or(NonZeroUsize::MIN);
+    // What Typst remembers of the pages is of little use below, and a paper that
+    // measures nested boxes fills gigabytes with it.
+    comemo::evict(0);
     let mut last = None;
     for _ in 0..MAX_ITERS {
         let constraint = Constraint::new();
