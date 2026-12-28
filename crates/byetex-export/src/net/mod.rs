@@ -179,6 +179,7 @@ const MADE: &[&str] = &[
     "courriel",
     "orcid",
     "doi",
+    "highlights",
     "correspondence",
     "corresponding",
     "author",
@@ -975,12 +976,15 @@ pub fn missing(paper: &Paper, tex: &str) -> Vec<Lost> {
     let there = words_of(&format!("{} {}", tex.text, tex.aside));
     lost.retain(|l| {
         let words = words_of(&l.text);
+        let first = l.text.split(|c: char| !c.is_alphanumeric()).next();
         // Numbers of notes, and an `of the` that has nothing to join any more.
         let small = |w: &str| w.chars().count() <= 2;
         let torn = |w: &String| {
             // `2University`
             let w = w.trim_start_matches(|c: char| c.is_ascii_digit());
-            MADE.contains(&w) || small(w) || known.contains(w) && there.contains(w)
+            // `Engineer-ing`
+            let half = first == Some(w) && known.iter().any(|k| k.ends_with(w));
+            MADE.contains(&w) || small(w) || half || known.contains(w) && there.contains(w)
         };
         l.page > 1 || words.len() > TORN || !words.iter().all(torn)
     });
