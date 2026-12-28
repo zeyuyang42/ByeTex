@@ -28,6 +28,7 @@ fn alarms(source: &str) -> Vec<String> {
             "came out twice",
             "stand twice",
             "does not print",
+            "stands twice",
         ]
         .iter()
         .any(|part| w.contains(part))
@@ -330,4 +331,305 @@ fn addresses_of_links_are_kept_or_told() {
         .warnings
         .iter()
         .any(|w| w.contains("Code: https://example.org/tidal_gates")));
+}
+
+const LONG: &str = "We watched forty gates of $n$ harbours over two long winters and count \
+     the failures by hand, because no harbour master kept a list that others could read.";
+
+/// A paper whose abstract has a formula, with a sentence after every section.
+fn with_formula() -> Paper {
+    let paper = paper(&format!(
+        "#align(center)[#text(17pt)[*Tidal gates in shallow harbours*]\n\nAnn Bee, North University]\n\n\
+         *Abstract.* {LONG}\n\n{BODY}"
+    ));
+    assert!(!paper.front.abstract_.is_empty());
+    paper
+}
+
+fn count(tex: &str, words: &str) -> usize {
+    let tex = tex.split_whitespace().collect::<Vec<_>>().join(" ");
+    tex.matches(words).count()
+}
+
+#[test]
+fn an_abstract_that_stands_in_the_text_too_goes_with_its_title() {
+    let mut paper = with_formula();
+    let copy = paper.front.abstract_.clone();
+    let title = Block::Align(
+        byetex_export::ir::Align::Center,
+        vec![Block::Par(vec![Inline::Text(
+            "Tidal gates in shallow harbours".into(),
+        )])],
+    );
+    paper.body.splice(0..0, std::iter::once(title).chain(copy));
+    net::mend(&mut paper);
+    let tex = tex(&paper);
+    assert_eq!(count(&tex, "no harbour master kept"), 1, "{tex}");
+    assert_eq!(count(&tex, "Tidal gates in shallow harbours"), 1, "{tex}");
+    assert!(paper.warnings.iter().any(|w| w.contains("came out twice")));
+}
+
+#[test]
+fn a_note_that_repeats_the_abstract_goes() {
+    let mut paper = with_formula();
+    let Block::Par(body) = paper.front.abstract_[0].clone() else {
+        panic!()
+    };
+    paper.front.thanks.push(body);
+    net::mend(&mut paper);
+    assert!(paper.front.thanks.is_empty(), "{:?}", paper.front.thanks);
+    assert_eq!(count(&tex(&paper), "no harbour master kept"), 1);
+}
+
+#[test]
+fn a_copy_that_cannot_go_is_told() {
+    let mut paper = with_formula();
+    let Block::Par(body) = paper.front.abstract_[0].clone() else {
+        panic!()
+    };
+    let at = paper
+        .body
+        .iter()
+        .position(|b| matches!(b, Block::Par(_)))
+        .unwrap();
+    let Block::Par(first) = &mut paper.body[at] else {
+        panic!()
+    };
+    first.push(Inline::Text(" ".into()));
+    first.extend(body);
+    net::mend(&mut paper);
+    let export = write::write(&paper, journals::find("ieee").unwrap());
+    assert!(
+        export.warnings.iter().any(|w| w.contains("stands twice")),
+        "{:?}",
+        export.warnings
+    );
+}
+
+#[test]
+fn what_the_pages_say_twice_may_stand_twice() {
+    let words =
+        "The keeper of the gate wrote down the hour, the wind, the height of the water and \
+         the name of every ship that passed.";
+    let source = format!("{HEAD}{BODY}\n\n{words}\n\nLater he did so again. {words}\n");
+    assert_eq!(alarms(&source), Vec::<String>::new());
+}
+
+#[test]
+fn a_lost_passage_returns_with_its_formulas() {
+    let source = format!(
+        "{HEAD}{BODY}\n\nThe pressure $p_0^2$ behind the gate was read twice by both of the students.\n\n\
+         The end of the story is short.\n"
+    );
+    let mut paper = paper(&source);
+    let at = at(&paper, "The pressure");
+    paper.body.remove(at);
+    net::mend(&mut paper);
+    assert!(
+        tex(&paper).contains("The pressure $p_0^2$ behind the gate"),
+        "{}",
+        tex(&paper)
+    );
+}
+
+#[test]
+fn a_second_abstract_returns_to_the_first() {
+    let mut paper = with_formula();
+    let lost = paper.front.abstract_.clone();
+    paper.front.abstract_.clear();
+    // The page has both: one in English, one in another language.
+    let source = format!(
+        "#align(center)[#text(17pt)[*Tidal gates in shallow harbours*]\n\nAnn Bee, North University]\n\n\
+         *Abstract.* {LONG}\n\nNous avons compté pendant deux longs hivers les pannes de quarante \
+         portes dans $n$ ports, faute de liste que chacun puisse lire.\n\n{BODY}"
+    );
+    let mut both = self::paper(&source);
+    both.front.abstract_ = lost;
+    both.body
+        .retain(|b| !matches!(b, Block::Par(p) if format!("{p:?}").contains("quarante")));
+    net::mend(&mut both);
+    assert!(
+        tex(&both)
+            .split("\\end{abstract}")
+            .next()
+            .unwrap_or_default()
+            .contains("portes dans $n$ ports"),
+        "{}",
+        tex(&both)
+    );
+}
+
+#[test]
+fn a_note_that_typst_swallows_is_told() {
+    let source = format!(
+        "#set page(columns: 2)\n#place(top, float: true, scope: \"parent\")[#align(center)[\n\
+         #text(17pt)[*Tidal gates in shallow harbours*]#footnote(numbering: \"*\")[This work was \
+         paid for by the Harbour Trust of the North, project LAI-77.]\n\nAnn Bee, North University]\n\n\
+         *Abstract.* We watched forty gates over two winters.]\n\n{BODY}"
+    );
+    let paper = paper(&source);
+    let tex = write::write(&paper, journals::find("ieee").unwrap()).tex;
+    assert_eq!(tex.matches("Harbour Trust").count(), 1, "{tex}");
+    assert!(net::lost_notes(&paper, &tex).is_empty());
+    let tex = "\\begin{document}\nText.\n% the Harbour Trust\n\\end{document}\n";
+    let lost = net::lost_notes(&paper, tex);
+    assert!(lost[0].starts_with("This work was paid for"), "{lost:?}");
+    // The pages have no such words.
+    let missing = net::missing(&paper, tex);
+    assert!(!missing.iter().any(|l| l.text.contains("Trust")));
+}
+
+#[test]
+fn five_common_words_are_missed_in_the_model_and_in_the_file() {
+    let paper = whole();
+    let tex = tex(&paper);
+    let words = "because the harbour master closed every gate";
+    let short = tex.replace(words, "");
+    assert_ne!(tex, short);
+    let missing = net::missing(&paper, &short);
+    assert!(
+        missing
+            .iter()
+            .any(|l| l.text.contains("master closed every")),
+        "{missing:?}"
+    );
+}
+
+#[test]
+fn an_address_that_the_class_prints_for_every_author_is_no_repeat() {
+    let source = "#align(center)[#text(17pt)[*Tidal gates in shallow harbours*]\n\n\
+        Ann Bee#super[1], Cleo Dee#super[1], and Eve Fox#super[1]\n\n\
+        #super[1]Institute for the Study of Coastal Engineering and Tides, North University, Port Lister, United Kingdom]\n\n\
+        *Abstract.* We watched forty gates over two winters and counted the failures by hand.\n\n";
+    let paper = paper(&format!("{source}{BODY}"));
+    let export = write::write(&paper, journals::find("ieee").unwrap());
+    assert!(
+        !export.warnings.iter().any(|w| w.contains("twice")),
+        "{:?}",
+        export.warnings
+    );
+}
+
+#[test]
+fn a_mail_in_a_note_that_typst_swallows_is_not_published() {
+    let mut paper = whole();
+    paper.printed.swallowed = vec!["Contact author: ann@north.example.org".into()];
+    let export = write::write(&paper, journals::find("ieee").unwrap());
+    let told = "% A footnote that Typst does not print: Contact author: [an e-mail address]\n";
+    assert!(export.tex.starts_with(told), "{}", export.tex);
+    let all = format!("{}{:?}", export.tex, export.warnings);
+    assert!(!all.contains("ann@"), "{all}");
+}
+
+#[test]
+fn a_mail_that_is_only_in_a_comment_is_told() {
+    let source = format!(
+        "#align(center)[#text(17pt)[*Tidal gates in shallow harbours*]\n\n\
+         Ann Bee (ann\\@north.example.org)]\n\n{BODY}"
+    );
+    let paper = paper(&source);
+    let tex = "\\begin{document}\n% ann@north.example.org\nText.\n\\end{document}\n";
+    assert_eq!(net::lost_mails(&paper, tex), ["ann@north.example.org"]);
+    for tex in [
+        "\\email{ann@north.example.org}",
+        "\\texttt{ann@\\allowbreak{}north.\\allowbreak{}example.org}",
+    ] {
+        assert!(net::lost_mails(&paper, tex).is_empty(), "{tex}");
+    }
+}
+
+#[test]
+fn a_line_of_the_title_page_may_be_torn_apart() {
+    let source = format!(
+        "#align(center)[#text(17pt)[*Tidal gates in shallow harbours*]\n\n\
+         Ann Bee and Cleo Dee\n\nUniversity of the North Shore, UK\n\n\
+         {{ann, cleo}}\\@example.org]\n\n{BODY}"
+    );
+    let paper = paper(&source);
+    for id in ["lncs", "ieee", "acm-sigconf"] {
+        let export = write::write(&paper, journals::find(id).unwrap());
+        let told = export.warnings.iter().find(|w| w.contains("did not get"));
+        assert_eq!(told, None, "{id}");
+    }
+}
+
+#[test]
+fn a_lost_caption_of_well_known_words_is_missed() {
+    let paper = paper(
+        "= Gates\nThe parameters of the gates are given by the model, and the model of the harbour \
+         is adopted from the experiment with the old gates in winter.\n\n\
+         #figure(table(columns: 2, [Gate], [Width], [A], [4 m]), caption: [Adopted parameters of \
+         the harbour gates])\n\nThe gates close at night.",
+    );
+    let tex = "\\begin{document}\n\\section{Gates}\nThe parameters of the gates are given by the \
+        model, and the model of the harbour is adopted from the experiment with the old gates in \
+        winter.\n\n\\begin{table}\\begin{tabular}{ll}Gate & Width\\\\A & 4 m\\end{tabular}\\end{table}\
+        \n\nThe gates close at night.\n\\end{document}\n";
+    let lost = net::missing(&paper, tex);
+    assert!(
+        lost.iter()
+            .any(|l| l.text.contains("Adopted parameters of the harbour gates")),
+        "{lost:?}"
+    );
+}
+
+#[test]
+fn keywords_of_the_file_alone_are_not_printed() {
+    let source = "#align(center)[#text(17pt)[*Tidal gates in shallow harbours*]\n\nAnn Bee]\n\n\
+        *Abstract.* We watched forty gates over two winters and counted the failures by hand.\n\n\
+        *Keywords:* tidal gates, corrosion, seals, inspection, storm surge\n\n";
+    let paper = paper(&format!("{source}{BODY}"));
+    let tex = write::write(&paper, journals::find("lncs").unwrap()).tex;
+    assert!(net::missing(&paper, &tex).is_empty());
+    let head = "\\hypersetup{pdfkeywords={tidal gates, corrosion, seals, inspection, storm surge}}";
+    let body = tex.lines().filter(|l| !l.contains("corrosion"));
+    let tex = format!("{head}\n{}", body.collect::<Vec<_>>().join("\n"));
+    assert!(!net::missing(&paper, &tex).is_empty());
+}
+
+#[test]
+fn what_acm_reads_aloud_is_no_second_copy() {
+    let paper = paper(
+        "= Gates\nThe gates close at night.\n\n#figure(rect(width: 3cm, height: 1cm), caption: \
+         [Measured height of the water behind the old gates in the first winter after the storm])",
+    );
+    let export = write::write(&paper, journals::find("acm-sigconf").unwrap());
+    assert!(export.tex.contains("\\Description{"));
+    assert!(
+        !export.warnings.iter().any(|w| w.contains("twice")),
+        "{:?}",
+        export.warnings
+    );
+}
+
+#[test]
+fn addresses_below_the_text_may_be_torn_apart() {
+    let source = format!(
+        "#align(center)[#text(17pt)[*Tidal gates in shallow harbours*]\n\n\
+         Ann Bee#super[1] and Cleo Dee#super[2]\n\n\
+         #super[1]North Institute for Tides, 8820 Port Lister, Norway\n\n\
+         #super[2]South Institute for Gates, 2900 Port Ellen, Norway]\n\n{BODY}"
+    );
+    let paper = paper(&source);
+    let export = write::write(&paper, journals::find("acm-sigconf").unwrap());
+    let told = export.warnings.iter().find(|w| w.contains("did not get"));
+    assert_eq!(told, None);
+}
+
+#[test]
+fn a_sentence_whose_words_all_stand_elsewhere_is_missed() {
+    let source = "= Gates\nThe monks open the old gates at night, and the harbour is calm by day. \
+        Calm water is good for the eels that the monks keep behind the harbour wall.\n\n\
+        The eels keep the monks calm at night behind the old wall.\n\n\
+        We watched the harbour for a year.";
+    let paper = paper(source);
+    let tex = write::write(&paper, journals::find("lncs").unwrap()).tex;
+    assert!(net::missing(&paper, &tex).is_empty());
+    let tex = tex.replace("keep the monks calm at night behind the old", "");
+    let lost = net::missing(&paper, &tex);
+    assert!(
+        lost.iter()
+            .any(|l| l.text.contains("monks calm at night behind")),
+        "{lost:?}"
+    );
 }

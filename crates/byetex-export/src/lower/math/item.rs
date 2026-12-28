@@ -420,7 +420,8 @@ pub struct Env {
     pub color: Option<Color>,
 }
 
-/// One bar with room on both sides separates: `{x | x > 0}`, `KL(p || q)`.
+/// A bar with room on both sides separates: `{x | x > 0}`, `KL(p || q)`,
+/// `e ::= x | e e`.
 pub fn separators(raw: &mut [Raw]) {
     separator(raw, '|', "\\mid");
     separator(raw, '‖', "\\parallel");
@@ -440,19 +441,42 @@ fn separator(raw: &mut [Raw], sign: char, tex: &str) {
             _ => {}
         }
     }
-    let [bar] = bars[..] else { return };
     let room = |i: Option<usize>| {
         i.and_then(|i| raw.get(i))
             .is_some_and(|r| matches!(r, Raw::Space))
     };
-    if !room(bar.checked_sub(1)) || !room(Some(bar + 1)) {
+    if !bars
+        .iter()
+        .all(|&i| room(i.checked_sub(1)) && room(Some(i + 1)))
+    {
         return;
     }
-    if let Raw::Item(item) = &mut raw[bar] {
-        item.body = Body::Tex(tex.into());
-        item.class = MathClass::Relation;
-        item.rclass = MathClass::Relation;
-        item.symbol = None;
+    // `| x | = | y |` has bars around something.
+    let operand = |class: Option<MathClass>| {
+        class.is_some_and(|c| {
+            !matches!(
+                c,
+                MathClass::Relation | MathClass::Binary | MathClass::Punctuation | MathClass::Fence
+            )
+        })
+    };
+    let several = bars.len() > 1;
+    let between = |i: &usize| {
+        let before = raw[..*i].iter().rev().find_map(|r| r.item());
+        let after = raw[i + 1..].iter().find_map(|r| r.item());
+        operand(before.map(|b| b.rclass).filter(|c| *c != MathClass::Unary))
+            && operand(after.map(|a| a.class))
+    };
+    if several && !bars.iter().all(between) {
+        return;
+    }
+    for bar in bars {
+        if let Raw::Item(item) = &mut raw[bar] {
+            item.body = Body::Tex(tex.into());
+            item.class = MathClass::Relation;
+            item.rclass = MathClass::Relation;
+            item.symbol = None;
+        }
     }
 }
 

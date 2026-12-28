@@ -715,7 +715,7 @@ const SYMBOLS: &[(char, &str)] = &[
     ('★', "\\bigstar"),
     ('△', "\\triangle"),
     ('▵', "\\vartriangle"),
-    ('▽', "\\bigtriangledown"),
+    ('▽', "\\triangledown"),
     ('▿', "\\triangledown"),
     ('▷', "\\triangleright"),
     ('▹', "\\triangleright"),
@@ -1058,6 +1058,8 @@ const SYMBOLS: &[(char, &str)] = &[
     ('⟶', "\\longrightarrow"),
     ('⟵', "\\longleftarrow"),
     ('⟷', "\\longleftrightarrow"),
+    // LaTeX has no long one.
+    ('⟿', "\\rightsquigarrow"),
     ('⟹', "\\Longrightarrow"),
     ('⟸', "\\Longleftarrow"),
     ('⟺', "\\Longleftrightarrow"),

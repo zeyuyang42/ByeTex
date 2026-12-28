@@ -8,6 +8,8 @@ use crate::ir::{self, Block, Inline, Inlines, Paper, Step};
 pub enum Where {
     Front,
     Body,
+    /// Said to the author in a warning.
+    Told,
 }
 
 /// A run of text with no paragraph inside it.
@@ -135,6 +137,7 @@ impl Walk<'_> {
                 self.push(text.clone(), true);
             }
         }
+        self.place = Where::Told;
         for warning in &self.paper.warnings {
             self.push(warning.clone(), true);
         }

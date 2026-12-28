@@ -355,6 +355,7 @@ pub fn settle(body: &mut Vec<Block>) {
         used: HashSet::new(),
         moved,
         lists: has_lists(body),
+        cited: has_typed_works(body),
     };
     each_text(body, &mut |text| mentions.text(text));
     let unused: HashSet<String> = count
@@ -912,6 +913,8 @@ struct Mentions {
     moved: HashSet<String>,
     /// The paper has lists with items `(1)`, `(2)`.
     lists: bool,
+    /// A list of references starts with `[1]`.
+    cited: bool,
     /// Second labels of equations.
     aliases: HashMap<String, String>,
     /// The list that is open has numbers without round brackets.
@@ -1113,9 +1116,17 @@ impl Mentions {
                 (Some(')' | '）'), _) => {
                     joined || is_cue(before, lists) || before.ends_with(['式', '程'])
                 }
+                // `Kramers' formula [6]` cites; only `Eq. [6]` does not.
+                (Some(']'), Some(Kind::Count)) if self.cited => {
+                    joined && self.bare
+                        || word.as_deref().is_some_and(is_equation)
+                            && before.trim_end().ends_with('.')
+                }
                 // `Eq. 2`, `Eqs. [1] and [2]`
                 (_, Some(Kind::Count)) => {
-                    joined && self.bare || word.as_deref().is_some_and(is_equation)
+                    // `Kramers' formula [6]` cites a paper.
+                    let fits = |w: &str| is_equation(w) && (close.is_none() || w.len() < 5);
+                    joined && self.bare || word.as_deref().is_some_and(fits)
                 }
                 _ => false,
             };
@@ -1254,6 +1265,16 @@ fn is_enumeration(text: &str) -> bool {
                 .unwrap_or(end);
             end.trim_end().ends_with([',', ';'])
         }
+    })
+}
+
+/// Whether the paper has a list of works that the author numbered `[1]`.
+fn has_typed_works(blocks: &[Block]) -> bool {
+    let starts = |body: &Inlines| matches!(body.first(), Some(Inline::Text(t)) if t.trim_start().starts_with("[1] "));
+    blocks.iter().any(|block| match block {
+        Block::Par(body) => starts(body),
+        Block::Align(_, inner) | Block::Boxed(inner) => has_typed_works(inner),
+        _ => false,
     })
 }
 

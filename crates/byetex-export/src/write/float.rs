@@ -97,8 +97,9 @@ impl Writer<'_> {
             body.push_str(&panels);
         }
         let mut fits = fits.into_iter();
-        for (i, block) in figure.body.iter().enumerate() {
-            let after = i.checked_sub(1).map(|i| &figure.body[i]);
+        let blocks = join_rules(&figure.body);
+        for (i, block) in blocks.iter().enumerate() {
+            let after = i.checked_sub(1).map(|i| &blocks[i]);
             let part = match block {
                 // Small ones would share a line.
                 Block::Graphic(g) if matches!(after, Some(Block::Graphic(_))) => {
@@ -113,6 +114,10 @@ impl Writer<'_> {
                     self.table(t, &fit)
                 }
                 Block::Grid(grid) => self.side_by_side(grid),
+                Block::Par(body) if crate::lower::math::rules::are_rules(body) => self.rules(body),
+                Block::Align(crate::ir::Align::Center, inner) if matches!(inner.as_slice(), [Block::Par(p)] if crate::lower::math::rules::are_rules(p)) => {
+                    self.blocks(inner).trim_end().to_string() + "\n"
+                }
                 // Words under a table or a picture are notes on it.
                 Block::Par(text) if !has_picture(text) => {
                     let under_picture = matches!(after, Some(Block::Graphic(_)));
@@ -210,10 +215,10 @@ impl Writer<'_> {
             let place = match figure.placement {
                 Placement::Here if wide => "tp",
                 Placement::Here => "htbp",
-                Placement::Top => "t",
-                Placement::Bottom if wide => "t",
-                Placement::Bottom => "b",
-                Placement::Auto => "tb",
+                Placement::Top => "tp",
+                Placement::Bottom if wide => "tp",
+                Placement::Bottom => "bp",
+                Placement::Auto => "tbp",
             };
             // These classes print the placement; nature's figures do not float.
             let place = match (self.journal.class, env.as_str()) {
@@ -570,7 +575,10 @@ impl Writer<'_> {
                 // Inside a minipage the line is the panel.
                 self.panel = Some(1.0);
                 let line = std::mem::replace(&mut self.in_box, true);
+                let argument = self.in_argument;
+                self.in_argument |= named && lettering == Lettering::Subfig;
                 let body = self.panel_body(&panel.body, width);
+                self.in_argument = argument;
                 self.in_box = line;
                 body
             };
@@ -823,13 +831,18 @@ impl Writer<'_> {
 
     pub(super) fn algorithm(&mut self, algorithm: &Algorithm, out: &mut String) {
         let (env, own) = self.algorithm_float();
+        // Not even `[H]` can stand in a cell or another float.
+        let inside = self.in_table || self.in_float;
+        let own = own || inside;
         let line = if own { "\\hrule\\smallskip\n" } else { "" };
         let boxed = self.in_box || self.in_float || self.in_table || self.in_argument;
         let (begin, end) = match (boxed, own) {
             (false, _) => (format!("\\begin{{{env}}}[htbp]"), format!("\\end{{{env}}}")),
             (true, false) => (format!("\\begin{{{env}}}[H]"), format!("\\end{{{env}}}")),
             (true, true) => {
-                self.define_caption_of();
+                if !inside {
+                    self.define_caption_of();
+                }
                 (
                     "\\par\\smallskip\\noindent\\begin{minipage}{\\linewidth}".into(),
                     "\\end{minipage}\\par\\smallskip".into(),
@@ -842,7 +855,14 @@ impl Writer<'_> {
         };
         out.push_str(&format!("{begin}\n{line}"));
         let outer = std::mem::replace(&mut self.in_float, true);
-        if let Some(caption) = &algorithm.caption {
+        if inside {
+            // The package wants its captions in its floats.
+            let caption = algorithm.caption.as_deref().unwrap_or_default();
+            let caption = self.inlines(caption);
+            out.push_str(&format!(
+                "\\refstepcounter{{{env}}}\\textbf{{Algorithm \\the{env}}} {caption}\\par\n"
+            ));
+        } else if let Some(caption) = &algorithm.caption {
             let caption = self.caption_text(caption);
             out.push_str(&format!("\\caption{of}{{{caption}}}\n"));
         } else if algorithm.label.is_some() {
@@ -945,6 +965,24 @@ fn own_lettering(kind: &str) -> String {
          \\refstepcounter{{{kind}part}}\\addtocounter{{{kind}}}{{-1}}%\n  \
          {{\\footnotesize(\\{kind}partletter) #1\\par}}}}"
     )
+}
+
+/// Rows of inference rules are set as one paragraph, with room between them.
+fn join_rules(body: &[Block]) -> Vec<Block> {
+    use crate::lower::math::rules::are_rules;
+    let mut out: Vec<Block> = Vec::new();
+    for block in body {
+        match (out.last_mut(), block) {
+            (Some(Block::Par(before)), Block::Par(more))
+                if are_rules(before) && are_rules(more) =>
+            {
+                before.push(Inline::Break);
+                before.extend(more.iter().cloned());
+            }
+            _ => out.push(block.clone()),
+        }
+    }
+    out
 }
 
 fn minipage(width: f64, body: &str) -> String {

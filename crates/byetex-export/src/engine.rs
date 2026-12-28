@@ -393,7 +393,7 @@ fn compile(world: &dyn World) -> SourceResult<ir::Paper> {
             if !delayed.is_empty() {
                 return Err(delayed);
             }
-            paper.printed = captured.pages.print();
+            print(&mut paper, captured.pages);
             return Ok(paper);
         }
         previous = Some(next);
@@ -403,11 +403,18 @@ fn compile(world: &dyn World) -> SourceResult<ir::Paper> {
     match last {
         Some((_, delayed)) if !delayed.is_empty() => Err(delayed),
         Some((mut paper, _)) => {
-            paper.printed = captured.pages.print();
+            print(&mut paper, captured.pages);
             Ok(paper)
         }
         None => Ok(ir::Paper::default()),
     }
+}
+
+/// Puts the printed pages beside the paper.
+fn print(paper: &mut ir::Paper, pages: lower::front::layout::Pages) {
+    let mut printed = pages.print();
+    printed.translate(&std::mem::take(&mut paper.formulas));
+    paper.printed = printed;
 }
 
 /// Answers the paper's questions about itself. There are no pages, so every

@@ -177,7 +177,7 @@ fn wide_figures_span_columns() {
     let out = run(
         "#set page(columns: 2)\n#figure(image(\"a.png\"), scope: \"parent\", placement: top, caption: [W.])",
     );
-    has(&out, &["\\begin{figure*}[t]", "\\end{figure*}"]);
+    has(&out, &["\\begin{figure*}[tp]", "\\end{figure*}"]);
 }
 
 #[test]
@@ -1088,4 +1088,79 @@ fn letters_below_stacked_pictures_stand_in_the_middle() {
             "\\centering\\footnotesize\n(b)\n",
         ],
     );
+}
+
+#[test]
+fn code_in_a_lettered_panel_is_no_verbatim_text() {
+    let out = run(
+        "#figure(grid(columns: 2,\n\
+         figure(```\na_b%\n```, caption: [Code], numbering: \"(a)\", kind: \"sub\", supplement: none),\n\
+         figure(image(\"a.png\", width: 20pt), caption: [Dot], numbering: \"(a)\", kind: \"sub\", supplement: none)),\n\
+         caption: [Both.])",
+    );
+    has(&out, &["\\subfloat[Code]", "\\texttt{a\\_b\\%}"]);
+    lacks(&out, &["Verbatim}"]);
+}
+
+#[test]
+fn an_algorithm_inside_a_figure_is_no_float() {
+    let out = run(
+        "#figure([Words.\n#figure(kind: \"algorithm\", supplement: [Algorithm], caption: [Sort], \
+         [+ *while* $x$ *do*\n  + step\n+ *end*])], kind: image, supplement: [Figure], caption: [F.])",
+    );
+    has(&out, &["\\begin{algorithmic}", "\\begin{figure}", "Sort"]);
+    lacks(&out, &["\\begin{algorithm}"]);
+}
+
+#[test]
+fn physical_review_with_many_floats() {
+    let figure = "#figure(image(\"a.png\", width: 20pt), caption: [Dot.])\nText.\n\n";
+    let out = run_for(&figure.repeat(20), "prl");
+    has(&out, &["floatfix"]);
+    lacks(&run_for(&figure.repeat(3), "prl"), &["floatfix"]);
+}
+
+#[test]
+fn roman_numbers_typed_in_the_text_lead_to_the_table() {
+    let out = run_for(
+        "= One\nTable I shows it, and so does Table II.\n\
+         #figure(table(columns: 2)[a][b], caption: [First.], supplement: [Table], numbering: \"I\")\n\
+         #figure(table(columns: 2)[a][b], caption: [Second.], supplement: [Table], numbering: \"I\")\n",
+        "elsevier",
+    );
+    has(&out, &["\\ref{tab-1} shows", "\\ref{tab-2}"]);
+    lacks(&out, &["Table I"]);
+}
+
+#[test]
+fn a_formula_in_a_figure_has_no_number_when_a_rule_says_so() {
+    let paper = |rule: &str| {
+        run_for(
+            &format!(
+                "#set math.equation(numbering: \"(1)\")\n{rule}\n= One\n\
+                 #figure($ a &::= b \\ c &::= d $, caption: [Syntax.], kind: image)\n\
+                 Then $ x = 1 $ <x> as @x says."
+            ),
+            "lncs",
+        )
+    };
+    let without = paper("#show figure.where(kind: image): set math.equation(numbering: none)");
+    has(&without, &["\\begin{equation}\\label{x}"]);
+    assert_eq!(
+        without.tex.matches("\\begin{equation}").count(),
+        1,
+        "{}",
+        without.tex
+    );
+    assert_eq!(paper("").tex.matches("\\begin{equation}").count(), 2);
+}
+
+#[test]
+fn a_figure_too_tall_for_the_top_of_a_page_gets_one_of_its_own() {
+    // With `[t]` alone it would wait for the end of the paper, and so would
+    // all figures behind it.
+    for (place, out) in [("top", "[tp]"), ("bottom", "[bp]"), ("auto", "[tbp]")] {
+        let paper = format!("= One\n#figure(image(\"a.png\"), caption: [A.], placement: {place})");
+        has(&run(&paper), &[&format!("\\begin{{figure}}{out}")]);
+    }
 }

@@ -200,7 +200,10 @@ fn front(w: &mut Writer) -> String {
         let concept = concept.trim_end_matches('~');
         out.push_str(&format!("\\ccsdesc[{weight}]{{{concept}}}\n"));
     }
-    out.push_str(&parts::keywords_command(w, ", "));
+    // The class copies the keywords into the data of the PDF.
+    out.push_str(&crate::tex::notes_off_bookmarks(&parts::keywords_command(
+        w, ", ",
+    )));
     out.push_str("\\maketitle\n\n");
     out.push_str(&parts::spelled(w, &rest));
     out

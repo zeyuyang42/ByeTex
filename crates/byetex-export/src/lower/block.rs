@@ -175,7 +175,26 @@ pub fn blocks(
                                 let shown =
                                     pairs[i + 1..end].iter().find(|(c, _)| !c.is::<TagElem>());
                                 ctx.place = shown.map(|(_, s)| s.get(AlignElem::alignment));
+                                let on = styles.get_ref(EquationElem::numbering).is_some();
+                                ctx.uncounted = on
+                                    && shown.is_some_and(|(_, s)| {
+                                        s.get_ref(EquationElem::numbering).is_none()
+                                    });
                             }
+                            // `show figure: set math.equation(numbering: none)`
+                            let numbers = ctx.place.is_some().then(|| {
+                                let shown = pairs[i + 1..end].iter();
+                                shown.filter(|(c, _)| !c.is::<TagElem>()).map(|(_, s)| {
+                                    EquationElem::numbering
+                                        .set(s.get_cloned(EquationElem::numbering))
+                                        .wrap()
+                                })
+                            });
+                            let numbers = numbers.and_then(|mut n| n.next());
+                            let styles = match &numbers {
+                                Some(numbers) => styles.chain(numbers),
+                                None => styles,
+                            };
                             block(ctx, elem, styles, locator, &mut out)?;
                             if let (Some(elem), Some(Block::Theorem(t))) =
                                 (elem.to_packed::<FigureElem>(), out.last_mut())
@@ -270,6 +289,22 @@ fn is_semantic(elem: &Content) -> bool {
         || super::inline::is_semantic(elem)
 }
 
+fn rule(
+    ctx: &mut Ctx,
+    child: &Content,
+    styles: StyleChain,
+    locator: &mut SplitLocator,
+) -> SourceResult<Option<String>> {
+    let fits = child.is::<StackElem>()
+        || child.is::<GridElem>()
+        || child.is::<BoxElem>()
+        || child.is::<BlockElem>();
+    if !fits {
+        return Ok(None);
+    }
+    super::math::rules::read(ctx, child, styles, locator)
+}
+
 /// Lowers one block-level element.
 pub fn block(
     ctx: &mut Ctx,
@@ -284,6 +319,9 @@ pub fn block(
         let done = par(ctx, out, |ctx| ctx.inlines(&elem.body, locator, styles));
         ctx.base.mono = mono;
         done?;
+    } else if let Some(rule) = rule(ctx, child, styles, locator)? {
+        ctx.seen.text += 1;
+        out.push(Block::Par(vec![ir::Inline::Math(rule)]));
     } else if let Some(elem) = child.to_packed::<HeadingElem>() {
         let level = elem.resolve_level(styles).get();
         ctx.seen.text += 1;

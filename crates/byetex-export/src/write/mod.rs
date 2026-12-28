@@ -5,6 +5,7 @@ pub(crate) use block::has_graphic;
 mod class;
 mod code;
 mod float;
+mod guard;
 mod inline;
 mod math;
 mod measure;
@@ -66,6 +67,12 @@ pub struct Writer<'a> {
     /// same digits in formulas.
     roman: bool,
     in_heading: bool,
+    /// Inside an argument that ends with its paragraph.
+    one_paragraph: bool,
+    /// Notes here only leave their mark; their text follows.
+    marks_only: bool,
+    /// Parts of headings that no change of case may touch.
+    caseless: Vec<String>,
     /// Some reference prints a section number.
     refers_to_sections: bool,
     /// The lowest level of heading among them.
@@ -101,7 +108,7 @@ struct Known {
 }
 
 pub fn write(paper: &Paper, journal: &Journal) -> Export {
-    let own = crate::journals::parts::notes_of_the_subtitle(paper, journal);
+    let own = crate::journals::parts::stray_notes(paper, journal);
     let paper = own.as_ref().unwrap_or(paper);
     let mut first = Writer::new(paper, journal, Known::default());
     let text = first.document();
@@ -118,7 +125,10 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
     };
     let mut w = Writer::new(paper, journal, known);
     let mut tex = w.document();
+    tell_doubled(&mut w, &tex);
     tell_missing(&mut w, &mut tex);
+    tell_mails(&mut w, &tex);
+    tell_notes(&mut w, &mut tex);
     tell_links(&mut w, &mut tex);
 
     let mut assets: Vec<Asset> = w
@@ -178,6 +188,57 @@ fn tell_links(w: &mut Writer, tex: &mut String) {
         lost.join("; ")
     ));
     tex.insert_str(0, &lines);
+}
+
+/// Says which footnotes the pages have lost themselves.
+fn tell_notes(w: &mut Writer, tex: &mut String) {
+    let lost = crate::net::lost_notes(w.paper, tex);
+    if lost.is_empty() {
+        return;
+    }
+    // An address that nobody can see in the paper is not ours to publish.
+    let one = |n: &String| {
+        let words = n.split_whitespace().map(|word| match word.contains('@') {
+            true => "[an e-mail address]",
+            false => word,
+        });
+        words.collect::<Vec<_>>().join(" ")
+    };
+    let lost: Vec<String> = lost.iter().map(one).collect();
+    w.warn(format!(
+        "Typst prints the marks of these footnotes, but not their text, so they are only in a \
+         comment at the top of the .tex; please add what you want printed: “{}”.",
+        lost.join("”; “")
+    ));
+    let lines = lost.iter();
+    let lines = lines.map(|n| format!("% A footnote that Typst does not print: {n}\n"));
+    tex.insert_str(0, &lines.collect::<String>());
+}
+
+/// Says which e-mail addresses are at most in a comment.
+fn tell_mails(w: &mut Writer, tex: &str) {
+    let lost = crate::net::lost_mails(w.paper, tex);
+    if !lost.is_empty() {
+        w.warn(format!(
+            "These e-mail addresses of the paper are not in the LaTeX, unless in a comment; \
+             please add them to their authors: {}.",
+            lost.join(", ")
+        ));
+    }
+}
+
+/// Says which passages stand in the LaTeX again.
+fn tell_doubled(w: &mut Writer, tex: &str) {
+    for text in crate::net::doubled(w.paper, tex) {
+        let words: Vec<&str> = text.split_whitespace().collect();
+        let start = words[..words.len().min(12)].join(" ");
+        let more = if words.len() > 12 { " …" } else { "" };
+        w.warn(format!(
+            "This passage of {} words stands twice in the LaTeX, but once on the paper's pages; \
+             please delete one of them: “{start}{more}”.",
+            words.len()
+        ));
+    }
 }
 
 /// Says which words of the paper's pages did not get into the LaTeX.
@@ -337,6 +398,9 @@ impl<'a> Writer<'a> {
             italic: false,
             roman: false,
             in_heading: false,
+            one_paragraph: false,
+            marks_only: false,
+            caseless: Vec::new(),
             refers_to_sections: false,
             deepest_section: 0,
             counts: [0; 3],
@@ -361,7 +425,10 @@ impl<'a> Writer<'a> {
         self.refers_to_sections |= self.theorem_plan.by_section();
         // Titles and abstracts are copied into forms: no fine tuning there.
         let clean = |text: String| text.replace("-\\hspace{0pt}", "-");
+        // Most of it goes into the arguments of commands.
+        self.one_paragraph = true;
         let mut front = clean((self.journal.front)(self));
+        self.one_paragraph = false;
         self.title_block = clean(std::mem::take(&mut self.title_block));
         let ordered = order(&paper.body, self.journal);
         let mut body = ordered.as_slice();
@@ -417,7 +484,16 @@ impl<'a> Writer<'a> {
         // figures and tables into the class.
         let foreign = tex::count_foreign(&text) + tex::count_foreign(&self.title_block);
         self.few_foreign = self.lang() == "en" && (1..=30).contains(&foreign);
-        let preamble = self.finish_preamble(&text);
+        let mut preamble = self.finish_preamble(&text);
+        let mut theirs = self.theorem_plan.theirs.to_vec();
+        if self.journal.class == "achemso" {
+            theirs.extend(["scheme", "chart", "graph"]);
+        }
+        let missing = guard::missing(&preamble, &text, &theirs);
+        if !missing.is_empty() {
+            preamble.truncate(preamble.trim_end().len());
+            preamble.push_str(&format!("\n{missing}"));
+        }
         let whole = format!("{preamble}\n\\begin{{document}}\n\n{text}\\end{{document}}\n");
         if self.few_foreign {
             tex::foreign_by_encoding(&whole)
@@ -574,7 +650,11 @@ impl Writer<'_> {
     pub(crate) fn shouts(&self) -> bool {
         matches!(
             self.journal.class,
-            "acmart"
+            "aastex631"
+                | "acmart"
+                | "ascelike"
+                | "mnras"
+                | "spie"
                 | "amsart"
                 | "amsproc"
                 | "aomart"
@@ -595,10 +675,33 @@ impl Writer<'_> {
     }
 
     /// Text that the class may turn into capitals.
-    pub(crate) fn keep_case(&self, text: String) -> String {
-        match self.paper.cjk.filter(|_| self.shouts()) {
+    pub(crate) fn keep_case(&mut self, text: String) -> String {
+        if !self.shouts() {
+            return text;
+        }
+        let text = match self.paper.cjk {
             Some(family) => tex::keep_case(&text, family),
             None => text,
+        };
+        // A command by its name keeps whatever it stands for.
+        let raw = matches!(
+            self.journal.class,
+            "aastex631" | "ascelike" | "mnras" | "spie"
+        );
+        tex::caseless(&text, raw, &mut self.caseless)
+    }
+
+    /// Defines what [`Self::keep_case`] took out.
+    fn caseless_parts(&mut self) {
+        for (i, part) in self.caseless.iter().enumerate() {
+            let why = match i {
+                0 => " % kept as it is in headings that the class sets in capitals",
+                _ => "",
+            };
+            self.setup.push(format!(
+                "\\DeclareRobustCommand{{{}}}{{{part}}}{why}",
+                tex::caseless_name(i)
+            ));
         }
     }
 

@@ -75,6 +75,8 @@ pub struct Ctx<'a, 'e> {
     pub figures: usize,
     /// Where the figure that comes next puts its content.
     pub place: Option<typst::layout::Alignment>,
+    /// A show rule took the numbers off the formulas in the next figure.
+    pub uncounted: bool,
     /// Lowering a paragraph, which can be split at a block inside it.
     pub hold: bool,
     /// Inside pseudocode, where indents carry meaning.
@@ -99,6 +101,8 @@ pub struct Ctx<'a, 'e> {
     pub appendix: Option<std::collections::HashSet<Location>>,
     /// Labels that links and references point at; filled on first use.
     pub jumps: Option<std::collections::HashSet<String>>,
+    /// Formulas in the text, by their place in the source.
+    pub formulas: crate::net::Translated,
 }
 
 /// The visible text properties we turn into markup.
@@ -204,6 +208,7 @@ pub fn document(
         sections: 0,
         share: 1.0,
         place: None,
+        uncounted: false,
         math_parts: Vec::new(),
         watch: front::Watch::default(),
         shown: block::Shown::Usual,
@@ -211,6 +216,7 @@ pub fn document(
         float_numbers: HashMap::new(),
         appendix: None,
         jumps: None,
+        formulas: Default::default(),
     };
     let mut info = DocumentInfo::default();
     info.populate(styles);
@@ -250,6 +256,7 @@ pub fn document(
         chapter: ctx.chapter.filter(|n| *n > 0),
         own: None,
         printed: Default::default(),
+        formulas: std::mem::take(&mut ctx.formulas),
     };
     floats::finish(&mut paper, &ctx.float_numbers);
     Ok((paper, ctx.nodes))

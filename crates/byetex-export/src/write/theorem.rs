@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use super::Writer;
-use crate::ir::{Block, Theorem};
+use crate::ir::{Block, Inline, Theorem};
 
 /// What the whole paper needs, worked out before anything is printed.
 #[derive(Debug, Default)]
@@ -16,7 +16,7 @@ pub struct Plan {
     /// Class options that set the scheme.
     pub options: Vec<&'static str>,
     /// Environments that the class defines, where their words are the author's.
-    theirs: &'static [&'static str],
+    pub(super) theirs: &'static [&'static str],
     /// Environments in order of appearance.
     envs: Vec<Env>,
     /// The class's environment whose counter all use.
@@ -49,6 +49,8 @@ struct Env {
 #[derive(Debug, Clone, Default)]
 struct Use {
     env: usize,
+    /// The word and number that the reader sees.
+    shown: (String, Option<String>),
     fix: Fix,
 }
 
@@ -262,6 +264,7 @@ impl Plan {
                     });
                     self.uses.push(Use {
                         env,
+                        shown: (t.word.clone(), t.number.clone()),
                         fix: Fix::None,
                     });
                     if events.iter().any(|e| matches!(e, Event::Appendix)) {
@@ -271,6 +274,17 @@ impl Plan {
                 }
                 Block::Align(_, inner) | Block::Boxed(inner) => self.collect(inner, events),
                 Block::Quote { body, .. } => self.collect(body, events),
+                Block::Figure(figure) => {
+                    self.collect(&figure.body, events);
+                    for panel in &figure.panels {
+                        self.collect(&panel.body, events);
+                    }
+                }
+                Block::Grid(grid) => {
+                    for cell in &grid.cells {
+                        self.collect(&cell.body, events);
+                    }
+                }
                 Block::List(list) => {
                     for item in &list.items {
                         self.collect(&item.body, events);
@@ -597,14 +611,51 @@ impl Writer<'_> {
             .collect()
     }
 
+    /// A statement where no environment can stand.
+    fn typed_theorem(&mut self, theorem: &Theorem, out: &mut String) {
+        let mut head = theorem.word.clone();
+        if let Some(number) = theorem.number.as_ref().filter(|_| theorem.numbered) {
+            head = format!("{head} {number}");
+        }
+        let mut head = self.text(head.trim());
+        if let Some(name) = &theorem.name {
+            head = format!("{head} ({})", self.inlines(name));
+        }
+        let command = match theorem.kind.as_str() {
+            "proof" => "textit",
+            _ => "textbf",
+        };
+        let body = self.blocks(&theorem.body);
+        out.push_str(&format!("\\{command}{{{head}.}} {}\n\n", body.trim()));
+    }
+
     pub(super) fn theorem(&mut self, theorem: &Theorem, out: &mut String) {
+        if self.in_table || self.in_argument {
+            return self.typed_theorem(theorem, out);
+        }
+        // One that the plan has not met has no environment.
+        let shown = (theorem.word.clone(), theorem.number.clone());
+        let plan = &self.theorem_plan;
+        let same = |u: &&Use| u.shown == shown;
+        let ahead = plan.uses.iter().skip(plan.next).position(|u| same(&u));
+        let planned = ahead
+            .map(|i| i + plan.next)
+            .or_else(|| plan.uses.iter().position(|u| same(&u)));
+        if theorem.kind != "proof" && planned.is_none() {
+            return self.typed_theorem(theorem, out);
+        }
         let ams = self.takes_amsthm();
         if ams {
             self.need("amsthm");
         }
         let name = match &theorem.name {
             Some(name) => {
+                let one = std::mem::replace(&mut self.one_paragraph, true);
                 let name = self.inlines(name);
+                self.one_paragraph = one;
+                // The class ends its heading with a full stop.
+                let bare = name.strip_suffix('.').filter(|n| !n.ends_with('.'));
+                let name = bare.map(str::to_string).unwrap_or(name);
                 if name.contains(']') {
                     format!("[{{{name}}}]")
                 } else {
@@ -633,8 +684,9 @@ impl Writer<'_> {
             ("proof".to_string(), Fix::None)
         } else {
             let plan = &mut self.theorem_plan;
-            let used = plan.uses.get(plan.next).cloned().unwrap_or_default();
-            plan.next += 1;
+            let at = planned.unwrap_or_default();
+            let used = plan.uses.get(at).cloned().unwrap_or_default();
+            plan.next = at + 1;
             match plan.envs.get(used.env) {
                 Some(env) => {
                     looks = env.style;
@@ -658,7 +710,14 @@ impl Writer<'_> {
         let kind = theorem.kind.as_str();
         let italic = kind != "proof" && looks < if ams { 1 } else { 2 };
         let around = std::mem::replace(&mut self.italic, italic);
-        let mut body = self.blocks(&theorem.body);
+        let mut inner = theorem.body.clone();
+        if let Some(Block::Par(line)) = inner.first() {
+            if let [Inline::Graphic(graphic)] = line.as_slice() {
+                // It would run on in the line of the heading.
+                inner[0] = Block::Graphic(graphic.clone());
+            }
+        }
+        let mut body = self.blocks(&inner);
         self.italic = around;
         body.truncate(body.trim_end().len());
         if env == "proof" && !ams {
@@ -680,8 +739,15 @@ impl Writer<'_> {
                 _ => {}
             }
         }
-        let gap = if matches!(theorem.body.first(), Some(Block::List(_) | Block::Terms(_))) {
-            // Otherwise the first item runs on in the heading's line.
+        // Lists of LaTeX's kind keep the heading in one box, which no line can
+        // break, or run on in its line.
+        let first = body.trim_start().strip_prefix("\\begin{");
+        let first = first.and_then(|b| b.split('}').next());
+        let list = first.is_some_and(|env| {
+            let runs = ["equation", "align", "gather", "multline", "figure", "table"];
+            !runs.contains(&env.trim_end_matches('*'))
+        });
+        let gap = if list || matches!(inner.first(), Some(Block::List(_) | Block::Terms(_))) {
             "\\leavevmode"
         } else {
             ""

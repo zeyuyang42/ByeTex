@@ -8,6 +8,7 @@
 mod item;
 mod matrix;
 mod number;
+pub mod rules;
 pub mod symbols;
 pub mod typed;
 mod units;
@@ -44,11 +45,17 @@ pub fn inline(
     let WeightDelta(delta) = styles.get(TextElem::delta);
     let weight = i64::from(styles.get(TextElem::weight).to_number()) + delta;
     // In `*strong*` text.
-    Ok(if weight >= 600 && !group.tex.is_empty() {
+    let tex = if weight >= 600 && !group.tex.is_empty() {
         format!("\\boldsymbol{{{}}}", group.tex)
     } else {
         group.breakable()
-    })
+    };
+    let known = ctx.formulas.entry(elem.span().into_raw().get());
+    let known = known.or_insert_with(|| Some(tex.clone()));
+    if known.as_ref().is_some_and(|k| *k != tex) {
+        *known = None;
+    }
+    Ok(tex)
 }
 
 /// A displayed equation.

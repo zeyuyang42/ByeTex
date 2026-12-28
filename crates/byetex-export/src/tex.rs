@@ -147,7 +147,7 @@ const SYMBOLS: &[(char, &str)] = &[
     ('⇌', "\\rightleftharpoons"),
     ('⇄', "\\rightleftarrows"),
     ('⇝', "\\rightsquigarrow"),
-    ('↝', "\\leadsto"),
+    ('↝', "\\rightsquigarrow"),
     ('↻', "\\circlearrowright"),
     ('↺', "\\circlearrowleft"),
     ('⋯', "\\cdots"),
@@ -270,10 +270,9 @@ const COMMANDS: &[(char, &str)] = &[
     ('☎', "\\ding{37}"),
     ('●', "\\ding{108}"),
     ('⚫', "\\ding{108}"),
-    ('ʼ', "'"),
-    ('ʻ', "`"),
-    ('ʹ', "$'$"),
-    ('ˈ', "\\textquotesingle{}"),
+    ('ʼ', "\\textquoteright{}"),
+    ('ʻ', "\\textquoteleft{}"),
+    ('ʹ', "$^{\\prime}$"),
 ];
 
 const SUPERSCRIPTS: &str = "⁰0¹1²2³3⁴4⁵5⁶6⁷7⁸8⁹9⁺+⁻-⁼=⁽(⁾)ⁿnⁱiᵃaᵇbᶜcᵈdᵉeᶠfᵍgʰhʲjᵏkˡlᵐmᵒoᵖpʳrˢsᵗtᵘuᵛvʷwˣxʸyᶻzᵀTᴺNᴴHᴬAᴮBᴰDᴱEᴳGᴵIᴶJᴷKᴸLᴹMᴼOᴾPᴿRᵁUᵂW";
@@ -387,8 +386,8 @@ fn script(table: &str, c: char) -> Option<char> {
 fn is_greek(c: char) -> bool {
     // The rest of the block (archaic letters, Coptic) has no place in LGR.
     let lacking = matches!(c, '\u{370}'..='\u{373}' | '\u{376}' | '\u{377}'
-        | '\u{37b}'..='\u{37d}' | '\u{37f}' | '\u{3cf}' | '\u{3d0}' | '\u{3d2}' | '\u{3d3}' | '\u{3d4}'
-        | '\u{3d7}' | '\u{3e2}'..='\u{3ef}' | '\u{3f2}'..='\u{3f4}' | '\u{3f6}'..='\u{3ff}');
+        | '\u{37b}'..='\u{37d}' | '\u{37f}' | '\u{3cf}' | '\u{3d0}'..='\u{3d2}' | '\u{3d3}' | '\u{3d4}'
+        | '\u{3d5}'..='\u{3d7}' | '\u{3e2}'..='\u{3ff}');
     matches!(c, '\u{370}'..='\u{3ff}' | '\u{1f00}'..='\u{1fff}') && !lacking
 }
 
@@ -431,32 +430,59 @@ impl Script {
 pub fn foreign_words(text: &str, main: Option<Script>) -> (String, Vec<&'static str>) {
     let mut out = String::with_capacity(text.len());
     let mut used = Vec::new();
-    let mut rest = text;
-    while let Some(start) = rest.find(|c| Script::of(c).is_some_and(|s| Some(s) != main)) {
-        let script = rest[start..].chars().next().and_then(Script::of);
-        let mut end = start;
-        for (i, c) in rest[start..].char_indices() {
-            if Script::of(c) == script {
-                end = start + i + c.len_utf8();
-            } else if !matches!(c, ' ' | '-' | ',' | '.') {
-                break;
+    // Up to where the text is copied already.
+    let mut done = 0;
+    let mut at = 0;
+    while let Some(c) = text[at..].chars().next() {
+        let Some((script, len)) = letter(&text[at..]).filter(|(s, _)| Some(*s) != main) else {
+            at += c.len_utf8();
+            continue;
+        };
+        let mut end = at + len;
+        let mut next = end;
+        while let Some(c) = text[next..].chars().next() {
+            match letter(&text[next..]) {
+                Some((same, len)) if same == script => {
+                    next += len;
+                    end = next;
+                }
+                _ if matches!(c, ' ' | '-' | ',' | '.') => next += 1,
+                _ => break,
             }
         }
-        let words = &rest[start..end];
+        let words = &text[at..end];
         let language = match script {
-            Some(Script::Greek) => "greek",
+            Script::Greek => "greek",
             _ if words.contains(['і', 'ї', 'є', 'ґ', 'І', 'Ї', 'Є', 'Ґ']) => "ukrainian",
             _ => "russian",
         };
         if !used.contains(&language) {
             used.push(language);
         }
-        out.push_str(&rest[..start]);
-        out.push_str(&format!("\\foreignlanguage{{{language}}}{{{words}}}"));
-        rest = &rest[end..];
+        out.push_str(&text[done..at]);
+        out.push_str(&format!("{FOREIGN}{language}}}{{{words}}}"));
+        (at, done) = (end, end);
     }
-    out.push_str(rest);
+    out.push_str(&text[done..]);
     (out, used)
+}
+
+/// The letter of another script that `text` begins with, together with the
+/// accents around it (`\'{я}`), and its length.
+fn letter(text: &str) -> Option<(Script, usize)> {
+    let first = text.chars().next()?;
+    if first != '\\' {
+        return Some((Script::of(first)?, first.len_utf8()));
+    }
+    let (_, command) = ACCENTS.iter().find(|(_, command)| {
+        text.strip_prefix(command)
+            .is_some_and(|rest| rest.starts_with('{'))
+    })?;
+    let inside = &text[command.len() + 1..];
+    let (script, len) = letter(inside)?;
+    inside[len..]
+        .starts_with('}')
+        .then_some((script, command.len() + len + 2))
 }
 
 const FOREIGN: &str = "\\foreignlanguage{";
@@ -465,9 +491,25 @@ const FOREIGN: &str = "\\foreignlanguage{";
 pub fn count_foreign(text: &str) -> usize {
     text.split(FOREIGN)
         .skip(1)
-        .filter_map(|part| part.split_once("}{")?.1.split_once('}'))
-        .map(|(words, _)| words.split_whitespace().count())
+        .filter_map(|part| part.split_once("}{"))
+        .map(|(_, rest)| rest[..closing(rest)].split_whitespace().count())
         .sum()
+}
+
+/// Where the bracket closes that is open at the start.
+fn closing(text: &str) -> usize {
+    let (mut depth, mut escaped) = (0, false);
+    for (i, c) in text.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '{' => depth += 1,
+            '}' if depth == 0 => return i,
+            '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    text.len()
 }
 
 /// `\foreignlanguage` as a mere change of the font's encoding.
@@ -580,9 +622,9 @@ pub fn scoped_cjk(text: &str, family: &str) -> Option<String> {
 fn strays(texts: &[&str]) -> BTreeSet<char> {
     let mut out = BTreeSet::new();
     for text in texts {
-        for (i, part) in text.split("\\foreignlanguage{").enumerate() {
-            let part = match part.split_once('}') {
-                Some((_, rest)) if i > 0 => rest.split_once('}').map_or("", |(_, rest)| rest),
+        for (i, part) in text.split(FOREIGN).enumerate() {
+            let part = match part.split_once("}{") {
+                Some((_, rest)) if i > 0 => &rest[closing(rest)..],
                 _ => part,
             };
             out.extend(part.chars().filter(|c| Script::of(*c).is_some()));
@@ -629,6 +671,100 @@ pub fn keep_case(text: &str, family: &str) -> String {
     out
 }
 
+/// `\caselessa`, `\caselessb`, …
+pub fn caseless_name(i: usize) -> String {
+    let mut name = String::new();
+    let mut rest = i + 1;
+    while rest > 0 {
+        name.insert(0, char::from(b'a' + ((rest - 1) % 26) as u8));
+        rest = (rest - 1) / 26;
+    }
+    format!("\\caseless{name}")
+}
+
+/// Whether LaTeX cannot print the capital of a small letter.
+fn lacks_capital(c: char) -> bool {
+    if c.is_ascii() || !c.is_alphabetic() || c.to_uppercase().eq([c]) {
+        return false;
+    }
+    let printed = |c: char| {
+        c.is_ascii()
+            || KNOWN.contains(c)
+            || accented(c).is_some()
+            || vietnamese(c).is_some()
+            || is_greek(c)
+            || matches!(c, '\u{401}'..='\u{42f}')
+    };
+    !c.to_uppercase().all(printed)
+}
+
+/// Takes out what falls apart in capitals: pictures, drawn words, rare letters
+/// and units with a micro sign, whose capital is another letter. `parts`
+/// collects them. LaTeX's own way to capitals keeps references; TeX's (`raw`)
+/// does not.
+pub fn caseless(text: &str, raw: bool, parts: &mut Vec<String>) -> String {
+    // The commands, and how many arguments go with them. Names of labels,
+    // works and places in the web would be others in capitals.
+    let arguments = |name: &str| match name {
+        "includegraphics" | "rtltext" | "textcircled" => Some(1),
+        "rtlword" | "adjustbox" | "href" | "hyperref" => Some(2),
+        "url" => Some(1),
+        "ref" | "eqref" | "pageref" | "nameref" | "autoref" | "cref" | "Cref" => raw.then_some(1),
+        _ => (raw && name.starts_with("cite")).then_some(1),
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(c) = text[at..].chars().next() {
+        let rest = &text[at..];
+        let drawn = rest.strip_prefix('\\').and_then(|after| {
+            let letters = |c: char| c.is_ascii_alphabetic();
+            let name = &after[..after.find(|c| !letters(c)).unwrap_or(after.len())];
+            let mut count = arguments(name)?;
+            let mut end = 1 + name.len();
+            if rest[end..].starts_with('*') {
+                end += 1;
+            }
+            while rest[end..].starts_with('[') {
+                end += rest[end..].find(']')? + 1;
+                if name == "hyperref" {
+                    count = 1;
+                }
+            }
+            for _ in 0..count {
+                end += closing(rest[end..].strip_prefix('{')?) + 2;
+            }
+            rest.get(..end).map(|_| end)
+        });
+        let unit = (c == 'µ').then(|| {
+            let letters = |c: char| c.is_alphabetic();
+            rest.find(|c: char| !letters(c)).unwrap_or(rest.len())
+        });
+        let letters = lacks_capital(c).then(|| {
+            let marks = |c: char| lacks_capital(c) || ('\u{300}'..='\u{36f}').contains(&c);
+            rest.find(|c: char| !marks(c)).unwrap_or(rest.len())
+        });
+        // The name of an environment would be another one in capitals.
+        let maths = rest.strip_prefix('$').and_then(|inside| {
+            let end = inside.find('$')?;
+            inside[..end].contains("\\begin{").then_some(end + 2)
+        });
+        let Some(end) = drawn.or(unit).or(letters).or(maths) else {
+            out.push(c);
+            at += c.len_utf8();
+            continue;
+        };
+        let part = rest[..end].to_string();
+        let known = parts.iter().position(|p| *p == part);
+        let i = known.unwrap_or_else(|| {
+            parts.push(part);
+            parts.len() - 1
+        });
+        out.push_str(&format!("{}{{}}", caseless_name(i)));
+        at += end;
+    }
+    out
+}
+
 /// The family that has most of these characters, if any has one.
 pub fn cjk_family(chars: &BTreeSet<char>) -> Option<&'static str> {
     let kana = chars.iter().any(|c| matches!(c, '\u{3041}'..='\u{30ff}'));
@@ -661,7 +797,11 @@ fn math_letter(c: char) -> Option<String> {
         return None;
     }
     let base = c.to_string().nfkc().next()?;
-    let base = lookup(GREEK, base).map_or_else(|| base.to_string(), str::to_string);
+    let base = match lookup(GREEK, base) {
+        Some(command) => command.to_string(),
+        None if base.is_ascii() => base.to_string(),
+        None => return None,
+    };
     let font = match code {
         0x1d400..=0x1d433 | 0x1d7ce..=0x1d7d7 => "\\mathbf",
         0x1d434..=0x1d467 | 0x1d6e2..=0x1d71b => "",
@@ -671,6 +811,15 @@ fn math_letter(c: char) -> Option<String> {
         0x1d538..=0x1d56b | 0x1d7d8..=0x1d7e1 => "\\mathbb",
         0x1d5a0..=0x1d66f | 0x1d7e2..=0x1d7f5 => "\\mathsf",
         _ => "\\mathtt",
+    };
+    // These fonts have capitals only; a small letter prints some sign.
+    let capital = base.starts_with(|c: char| c.is_ascii_uppercase());
+    let font = match font {
+        "\\mathcal" if !capital => "\\mathpzc",
+        // Of the figures, it has the one alone.
+        "\\mathbb" if base != "1" && base.starts_with(|c: char| c.is_ascii_digit()) => return None,
+        "\\mathbb" if !capital && base != "k" => "\\mathbbm",
+        font => font,
     };
     Some(if font.is_empty() {
         base
@@ -688,6 +837,34 @@ fn accented(c: char) -> Option<String> {
         return None;
     }
     accents(base.to_string(), marks)
+}
+
+/// Whether an accent stands on an accent, or a sign is built from maths, which
+/// no bookmark can show.
+pub fn has_stacked_accents(tex: &str) -> bool {
+    let plain: String = tex
+        .split("\\texorpdfstring{")
+        .enumerate()
+        .map(|(i, part)| match i {
+            0 => part,
+            _ => part.get(closing(part)..).unwrap_or_default(),
+        })
+        .collect();
+    if ["\\tfrac{", "\\underset{", "\\overset{", "\\boldsymbol{"]
+        .iter()
+        .any(|c| plain.contains(c))
+    {
+        return true;
+    }
+    let accent = |text: &str| {
+        ACCENTS
+            .iter()
+            .find_map(|(_, a)| text.strip_prefix(a)?.strip_prefix('{'))
+            .is_some()
+    };
+    ACCENTS
+        .iter()
+        .any(|(_, a)| tex.split(&format!("{a}{{")).skip(1).any(accent))
 }
 
 /// Puts combining marks on a letter; the ones below go outermost.
@@ -1039,6 +1216,8 @@ pub fn plain_math(math: &str) -> String {
                 let symbol = GREEK.iter().chain(SYMBOLS).find(|(_, v)| *v == name);
                 match (symbol, name.as_str()) {
                     (Some((c, _)), _) => out.push(*c),
+                    (_, "\\langle") => out.push('⟨'),
+                    (_, "\\rangle") => out.push('⟩'),
                     (_, "\\le") => out.push('≤'),
                     (_, "\\ge") => out.push('≥'),
                     (_, "\\to") => out.push('→'),
@@ -1063,7 +1242,98 @@ pub fn plain_math(math: &str) -> String {
             c => out.push(c),
         }
     }
-    escape(out.trim()).replace('$', "")
+    // hyperref takes any letter here, but no command.
+    out.trim().chars().fold(String::new(), |mut out, c| {
+        match c {
+            '\\' | '{' | '}' | '$' | '&' | '#' | '%' | '_' | '~' | '^' => {
+                out.push_str(&escape(&c.to_string()));
+            }
+            c => out.push(c),
+        }
+        out
+    })
+}
+
+/// `tex` without the plain twins of formulas, which are never set.
+pub fn without_twins(tex: &str) -> String {
+    let mut parts = tex.split("\\texorpdfstring{");
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        let (set, rest) = part.split_at(closing(part));
+        out.push_str(set);
+        let twin = rest.strip_prefix("}{").unwrap_or(rest);
+        out.push_str(&twin[closing(twin)..]);
+    }
+    out
+}
+
+/// The text of an optional argument, whose brackets end no argument.
+pub fn optional(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut depth = 0usize;
+    // Options of commands inside keep theirs.
+    let mut options = 0usize;
+    let mut command = false;
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        let after = std::mem::replace(&mut command, false);
+        match c {
+            '\\' => {
+                out.push(c);
+                match chars.next() {
+                    Some(n) => {
+                        command = n.is_ascii_alphabetic();
+                        out.push(n);
+                    }
+                    None => break,
+                }
+                continue;
+            }
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            '[' if after => options += 1,
+            ']' if options > 0 => options -= 1,
+            '[' | ']' if depth == 0 => {
+                out.push_str(if c == '[' { "\\lbrack{}" } else { "\\rbrack{}" });
+                continue;
+            }
+            c => command = after && (c.is_ascii_alphabetic() || c == '*'),
+        }
+        out.push(c);
+    }
+    if out.contains(']') {
+        out = format!("{{{out}}}");
+    }
+    out
+}
+
+/// Keeps the notes in `text` out of what hyperref makes of it.
+pub fn notes_off_bookmarks(text: &str) -> String {
+    const NOTE: &str = "\\footnote{";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(NOTE) {
+        let end = at + NOTE.len() + closing(&rest[at + NOTE.len()..]);
+        let end = (end + 1).min(rest.len());
+        out.push_str(&rest[..at]);
+        out.push_str(&format!("\\texorpdfstring{{{}}}{{}}", &rest[at..end]));
+        rest = &rest[end..];
+    }
+    out + rest
+}
+
+/// Text for an argument that takes one paragraph only.
+pub fn one_paragraph(text: &str) -> String {
+    let text = text.trim().replace("\n\n", "\n\\endgraf\n");
+    let mut out = String::with_capacity(text.len());
+    for (i, part) in text.split("\\par").enumerate() {
+        if i > 0 {
+            let word = part.starts_with(|c: char| c.is_ascii_alphabetic());
+            out.push_str(if word { "\\par" } else { "\\endgraf" });
+        }
+        out.push_str(part);
+    }
+    out
 }
 
 /// Vietnamese letters with a horn or a hook, which T1 cannot build, and their
@@ -1145,6 +1415,18 @@ pub fn composed(debug: &str) -> String {
     out.nfc().collect()
 }
 
+/// Letters that LaTeX knows in the encoding T1 alone.
+const LATE_LATIN: &[(char, &str)] = &[
+    ('ŋ', "ng"),
+    ('Ŋ', "NG"),
+    ('đ', "dj"),
+    ('Đ', "DJ"),
+    ('ð', "dh"),
+    ('Ð', "DH"),
+    ('þ', "th"),
+    ('Þ', "TH"),
+];
+
 /// What the preamble must hold for the characters in the finished files.
 #[derive(Debug, Default)]
 pub struct Extras {
@@ -1165,6 +1447,7 @@ pub fn extras(
     cjk: Option<&str>,
     pictures: &[char],
     path: &str,
+    capitals: bool,
 ) -> Extras {
     let mut extras = Extras::default();
     let mut used: BTreeSet<char> = texts
@@ -1172,6 +1455,11 @@ pub fn extras(
         .flat_map(|t| t.chars())
         .filter(|c| !c.is_ascii() && (*c == HYPHEN || !KNOWN.contains(*c)))
         .collect();
+    if capitals {
+        let small = texts.iter().flat_map(|t| t.chars());
+        let capital = small.filter(|c| !c.is_ascii()).flat_map(char::to_uppercase);
+        used.extend(capital.filter(|c| !KNOWN.contains(*c) && accented(*c).is_some()));
+    }
     let horned: Vec<char> = used
         .iter()
         .copied()
@@ -1213,6 +1501,16 @@ pub fn extras(
             ));
         }
     }
+    if main.is_some() {
+        // Latin letters that the paper's own encoding cannot name.
+        for (letter, name) in LATE_LATIN {
+            if texts.iter().any(|t| t.contains(*letter)) {
+                extras
+                    .lines
+                    .push(format!("\\DeclareTextSymbolDefault{{\\{name}}}{{T1}}"));
+            }
+        }
+    }
     let mut drawn = false;
     let mut beyond = false;
     let mut lines = Vec::new();
@@ -1228,12 +1526,18 @@ pub fn extras(
         } else if let Some(command) = lookup(COMMANDS, c) {
             command.to_string()
         } else if let Some(symbol) = lookup(SYMBOLS, c) {
+            // The apostrophe is another command in verbatim text.
+            let primes = !symbol.is_empty() && symbol.chars().all(|c| c == '\'');
+            let symbol = match primes {
+                true => format!("^{{{}}}", "\\prime".repeat(symbol.len())),
+                false => symbol.to_string(),
+            };
             format!("\\ensuremath{{{symbol}}}")
         } else if let Some(s) = script(SUPERSCRIPTS, c) {
             format!("\\ensuremath{{^{s}}}")
         } else if let Some(s) = script(SUBSCRIPTS, c) {
             format!("\\ensuremath{{_{s}}}")
-        } else if let Some(done) = accented(c) {
+        } else if let Some(done) = accented(c).or_else(|| circled(c)) {
             done
         } else if let Some(at) = vietnamese(c) {
             format!("\\vnletter{{{at}}}")
@@ -1252,10 +1556,13 @@ pub fn extras(
             }
             String::new()
         };
-        lines.push(format!(
-            "\\DeclareUnicodeCharacter{{{:04X}}}{{{what}}}",
-            c as u32
-        ));
+        let line = format!("\\DeclareUnicodeCharacter{{{:04X}}}{{{what}}}", c as u32);
+        // The package for Greek letters brings signs of its own that late.
+        let late = extras.packages.contains(&"alphabeta") && ('\u{370}'..='\u{3ff}').contains(&c);
+        lines.push(match late {
+            true => format!("\\AtBeginDocument{{{line}}}"),
+            false => line,
+        });
     }
     if drawn {
         extras.packages.push("graphicx");

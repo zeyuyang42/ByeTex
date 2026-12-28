@@ -410,6 +410,18 @@ impl Writer<'_> {
                     _ => self.cell(cell, wraps),
                 };
                 self.on_fill = around;
+                if !wraps && !(span > 1 && is_prose(&cell.body)) && has_paragraphs(&body) {
+                    let size = self.page().sizes[0];
+                    let gap = if fit.tight { 8.0 } else { 12.0 };
+                    let have = fit.widths.iter().skip(x).take(span);
+                    let have = have.map(|w| w + gap).sum::<f64>() - gap;
+                    let need = measure::cell(&cell.body).0 * size + 3.0 * size;
+                    let width = have.max(need.min(0.45 * self.line_width()));
+                    body = format!(
+                        "\\begin{{minipage}}[t]{{{width:.0}pt}}\n{}\n\\end{{minipage}}",
+                        body.trim()
+                    );
+                }
                 // Fractions as tall as two lines would touch those of the next
                 // row.
                 let tall = ["\\dfrac", "\\displaystyle", "matrix}"];
@@ -553,6 +565,24 @@ impl Writer<'_> {
         let align = letter(align.unwrap_or(Align::Left));
         format!("\\makecell[{align}]{{{}}}", lines.join(" \\\\ "))
     }
+}
+
+/// Whether the text of a cell needs a column with lines of a fixed length.
+fn has_paragraphs(body: &str) -> bool {
+    [
+        "itemize",
+        "enumerate",
+        "description",
+        "LaTeXdescription",
+        "quote",
+        "center",
+        "flushleft",
+        "flushright",
+        "algorithmic",
+    ]
+    .iter()
+    .any(|env| body.contains(&format!("\\begin{{{env}}}")))
+        || body.contains("\\par ")
 }
 
 /// Whether a merged cell holds sentences and not the name of its columns.

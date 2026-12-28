@@ -391,3 +391,67 @@ fn a_number_before_the_words_of_a_cell_is_no_list() {
     );
     lacks(&out, &["enumerate"]);
 }
+
+#[test]
+fn lists_and_centred_things_in_cells_have_a_box() {
+    let out = run(
+        "#figure(table(columns: 3, table.cell(colspan: 2)[- one\n- two], [z], table.cell(rowspan: 2)[+ a\n+ b], [b], [c], [d], [e]), caption: [T.])\n\
+         #table(columns: 2, [x], table(columns: 2)[- l][b])\n",
+    );
+    for list in ["\\item one", "\\item a", "\\item l"] {
+        let at = out
+            .tex
+            .find(list)
+            .unwrap_or_else(|| panic!("{list}\n{}", out.tex));
+        let before = &out.tex[..at];
+        let open =
+            before.matches("\\begin{minipage}").count() - before.matches("\\end{minipage}").count();
+        let column = before
+            .rfind("\\multirow{2}{=}")
+            .is_some_and(|m| !before[m..].contains("\\\\"));
+        assert!(open == 1 || column, "{list}\n{}", out.tex);
+    }
+}
+
+#[test]
+fn an_address_in_a_merged_cell_keeps_its_ampersand() {
+    let out = run(
+        "#figure(table(columns: 2, table.cell(colspan: 2)[#link(\"https://x.org/?a=b&c=d\")[here]], [a], [b]), caption: [T.])\n\
+         #link(\"https://x.org/?a=b&c=d\")[there]",
+    );
+    has(&out, &["\\href{https://x.org/?a=b\\&c=d}{here}"]);
+}
+
+#[test]
+fn an_algorithm_in_a_cell_is_no_float() {
+    let out = run(
+        "#figure(table(columns: 2)[#figure(kind: \"algorithm\", supplement: [Algorithm], caption: [Sort _x_], \
+         [+ *while* $x$ *do*\n  + step\n+ *end*])][b], caption: [T.])\n",
+    );
+    has(
+        &out,
+        &[
+            "\\refstepcounter{algorithm}",
+            "Sort \\emph{x}",
+            "\\begin{algorithmic}",
+        ],
+    );
+    lacks(&out, &["\\captionof", "\\begin{algorithm}"]);
+}
+
+#[test]
+fn a_mark_beside_a_sentence_stays_on_its_line() {
+    let body = "#let premise(n, body) = block(inset: (left: 2em), grid(columns: (2.6em, 1fr), [(#n)], body))\n\
+        = One\nThe argument is this.\n\n#premise[P1][To trust _x_ is to rely on _x_.]\n#premise[C\\*][Betrayal is fitting only to agents.]\n\n\
+        So it goes.\n\n#grid(columns: 2, [Q1.], [The first question that the study asked its readers.], [Q2.], [The second question that it asked them later.])\n\nThe end.";
+    for journal in ["ieee", "lncs"] {
+        let tex = run_for(body, journal).tex;
+        for needle in [
+            "\n\n(P1) To trust \\emph{x} is",
+            "\n\n(C*) Betrayal",
+            "\n\nQ1. The first question that the study asked its readers.\n\nQ2. The second",
+        ] {
+            assert!(tex.contains(needle), "missing {needle}\n{tex}");
+        }
+    }
+}

@@ -2,13 +2,13 @@
 //! read, with what is known about each: where it stands, how it looks and
 //! whether it is text at all.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use typst::foundations::{Content, Value};
 use typst::introspection::{Location, Tag};
 use typst::layout::{Frame, FrameItem, Point};
-use typst::model::FootnoteEntry;
-use typst::model::{Destination, LinkElem, LinkTarget};
+use typst::model::{Destination, FootnoteBody, FootnoteElem, FootnoteEntry, LinkElem, LinkTarget};
 use typst::text::FontStyle;
 use typst_layout::PagedDocument;
 
@@ -62,7 +62,26 @@ pub struct Printed {
     pub displays: Vec<usize>,
     /// The words of links to other places, and their addresses.
     pub links: Vec<(String, String)>,
+    /// Formulas in the text.
+    pub formulas: Vec<Formula>,
+    /// Notes whose mark is printed while their text is not: Typst loses the
+    /// notes of some placed titles.
+    pub swallowed: Vec<String>,
 }
+
+/// A formula in the text.
+#[derive(Debug, Clone)]
+pub struct Formula {
+    /// The pieces it is printed with.
+    pub pieces: Range<usize>,
+    /// Where the source has it; see [`Printed::translate`].
+    span: u64,
+    pub tex: Option<String>,
+}
+
+/// What formulas have become in LaTeX, by their place in the source. `None`
+/// where a function of the paper makes several of them.
+pub type Translated = HashMap<u64, Option<String>>;
 
 /// An element that has begun and not ended.
 struct Open {
@@ -72,6 +91,8 @@ struct Open {
     /// Text in it has cells and no paragraphs.
     cells: bool,
     flow: usize,
+    /// Its number, if it is a formula in the text.
+    formula: Option<usize>,
 }
 
 /// How an element stands on the page.
@@ -90,6 +111,9 @@ struct Reader {
     open: Vec<Open>,
     unit: usize,
     flows: usize,
+    /// Notes whose marks have been met, and those that have been printed.
+    notes: Vec<(Location, String)>,
+    entries: Vec<Location>,
 }
 
 impl Printed {
@@ -98,7 +122,23 @@ impl Printed {
         for (page, sheet) in document.pages().iter().enumerate() {
             reader.frame(&sheet.frame, Point::zero(), page);
         }
+        reader.swallowed();
         reader.out
+    }
+
+    /// Gives the formulas the LaTeX they have become.
+    pub fn translate(&mut self, translated: &Translated) {
+        for formula in &mut self.formulas {
+            formula.tex = translated.get(&formula.span).cloned().flatten();
+        }
+    }
+
+    /// The formula that a piece belongs to.
+    pub(super) fn formula(&self, piece: usize) -> Option<&Formula> {
+        let next = self.formulas.partition_point(|f| f.pieces.end <= piece);
+        self.formulas
+            .get(next)
+            .filter(|f| f.pieces.contains(&piece))
     }
 }
 
@@ -134,7 +174,10 @@ impl Reader {
                     if elem.elem().name() == "equation" && is_block(elem) {
                         self.out.displays.push(self.out.pieces.len());
                     }
+                    self.note(elem);
                     if let (Some((part, stands)), Some(location)) = (part, elem.location()) {
+                        let formula = (elem.elem().name() == "equation" && !is_block(elem))
+                            .then(|| self.formula(elem));
                         self.unit += usize::from(stands != Stands::InLine);
                         let flow = if stands == Stands::Afloat {
                             self.flows += 1;
@@ -148,12 +191,17 @@ impl Reader {
                             stands,
                             cells: matches!(elem.elem().name(), "table" | "grid"),
                             flow,
+                            formula,
                         });
                     }
                 }
                 FrameItem::Tag(Tag::End(location, ..)) => {
                     if let Some(i) = self.open.iter().rposition(|o| o.location == *location) {
                         let ended = self.open.remove(i);
+                        let pieces = self.out.pieces.len();
+                        if let Some(f) = ended.formula.and_then(|f| self.out.formulas.get_mut(f)) {
+                            f.pieces.end = pieces;
+                        }
                         if ended.stands != Stands::InLine {
                             self.unit += 1;
                             // Citations set as notes may not end where they began.
@@ -165,6 +213,37 @@ impl Reader {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Notes a formula in the text; it ends with its tag.
+    fn formula(&mut self, elem: &Content) -> usize {
+        let at = self.out.pieces.len();
+        self.out.formulas.push(Formula {
+            pieces: at..at,
+            span: elem.span().into_raw().get(),
+            tex: None,
+        });
+        self.out.formulas.len() - 1
+    }
+
+    fn note(&mut self, elem: &Content) {
+        if let Some(entry) = elem.to_packed::<FootnoteEntry>() {
+            self.entries.extend(entry.note.location());
+        } else if let (Some(note), Some(at)) = (elem.to_packed::<FootnoteElem>(), elem.location()) {
+            if let FootnoteBody::Content(body) = &note.body {
+                self.notes.push((at, body.plain_text().to_string()));
+            }
+        }
+    }
+
+    /// The notes that should have been printed.
+    fn swallowed(&mut self) {
+        for (at, text) in std::mem::take(&mut self.notes) {
+            if self.entries.contains(&at) || self.out.swallowed.contains(&text) {
+                continue;
+            }
+            self.out.swallowed.push(text);
         }
     }
 

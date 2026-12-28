@@ -5,18 +5,21 @@
 //! [`missing`] looks at the finished LaTeX and lists what still is not there.
 
 mod compare;
+mod copies;
 mod model;
 mod page;
 mod place;
+mod repeats;
 mod tex;
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-pub use page::{Part, Piece, Printed};
+pub use page::{Part, Piece, Printed, Translated};
 pub use place::mend;
+pub use repeats::doubled;
 
-use crate::ir::Paper;
+use crate::ir::{Inline, Paper};
 use compare::{Match, Text};
 
 /// Words of the page that the export lacks.
@@ -51,13 +54,21 @@ enum State {
 struct Compared {
     text: Text,
     states: Vec<State>,
+    /// Words whose sentence another part of the page has claimed.
+    claimed: Vec<bool>,
     /// Letters of the other text that the page has.
     used: Vec<bool>,
+    other: Vec<char>,
 }
 
 /// Passages with fewer lost words than this are not told, unless nothing else
 /// stands in their line or cell.
 const PASSAGE: usize = 3;
+/// So many words without a place of their own are a passage, if so many of them
+/// tell something.
+const GAP: (usize, usize) = (5, 3);
+/// The longest passage that a class may tear apart on the title page.
+const TORN: usize = 12;
 /// Numbers can be anything; only a row of them is a loss.
 const NUMBERS: usize = 4;
 /// A heading of so many letters and telling words would have been found.
@@ -168,6 +179,7 @@ const MADE: &[&str] = &[
     "courriel",
     "orcid",
     "doi",
+    "highlights",
     "correspondence",
     "corresponding",
     "author",
@@ -371,11 +383,17 @@ impl Printed {
             }
             State::Lost
         });
-        let states = states.collect();
+        let states: Vec<State> = states.collect();
+        let claimed = text.words.iter().map(|w| {
+            let again = found.page[w.at.clone()].iter();
+            again.filter(|m| **m == Match::Again).count() * 2 >= w.at.len().max(1)
+        });
         Compared {
+            claimed: claimed.collect(),
             text,
             states,
             used: found.model,
+            other: other.letters.clone(),
         }
     }
 
@@ -441,6 +459,28 @@ impl Printed {
             out.retain(|r| r.end <= unit.start || unit.end <= r.start);
             out.push(unit);
         }
+        // Only the finished file has every passage in its last form.
+        let unsaid = match by_lines {
+            true => Vec::new(),
+            false => self.unsaid(compared),
+        };
+        for gap in self.gaps(compared).into_iter().chain(unsaid) {
+            // Of two views of one loss, the longer one is told.
+            out.retain(|r| r.start < gap.start || gap.end < r.end || *r == gap);
+            if out.iter().any(|r| r.start <= gap.start && gap.end <= r.end) {
+                continue;
+            }
+            // The two may overlap.
+            let mut gap = gap;
+            out.retain(|r| {
+                let apart = r.end <= gap.start || gap.end <= r.start;
+                if !apart {
+                    gap = gap.start.min(r.start)..gap.end.max(r.end);
+                }
+                apart
+            });
+            out.push(gap);
+        }
         out.sort_by_key(|r| r.start);
         let shown = |range: Range<usize>| {
             let shown: Vec<&str> = text.words[range].iter().map(|w| w.shown.as_str()).collect();
@@ -448,12 +488,226 @@ impl Printed {
         };
         out.into_iter()
             .map(|range| Lost {
-                text: shown(range.clone()),
+                text: self.told(text, range.clone()),
                 after: shown(range.start.saturating_sub(4)..range.start),
                 page: self.pieces[text.words[range.start].piece].page + 1,
                 words: range,
             })
             .collect()
+    }
+
+    /// A passage with its formulas, for the author.
+    fn told(&self, text: &Text, range: Range<usize>) -> String {
+        fn plain(inlines: &[Inline], out: &mut String) {
+            for inline in inlines {
+                match inline {
+                    Inline::Text(t) => out.push_str(t),
+                    Inline::Strong(b) | Inline::Emph(b) => plain(b, out),
+                    Inline::Math(t) => out.push_str(&format!("${t}$")),
+                    _ => {}
+                }
+            }
+        }
+        let mut out = String::new();
+        plain(&place::styled(self, text, range), &mut out);
+        out.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// Passages without a place of their own, however common their words are:
+    /// what stands on both sides of them is one text in the other, or they are
+    /// a line by themselves.
+    fn gaps(&self, compared: &Compared) -> Vec<Range<usize>> {
+        let Compared {
+            text,
+            states,
+            claimed,
+            other,
+            used,
+        } = compared;
+        let stray = strays(text, states, |word| self.unit(text, word));
+        // Letters that strays have taken from where they are missed.
+        let mut used = used.clone();
+        for i in (0..states.len()).filter(|i| stray[*i]) {
+            if let State::At(place) = states[i] {
+                let end = (place + text.words[i].at.len()).min(used.len());
+                used[place.min(end)..end].fill(false);
+            }
+        }
+        let is_at = |i: &usize| matches!(states[*i], State::At(_)) && !stray[*i];
+        let mut out = Vec::new();
+        let mut last: Option<usize> = None;
+        let mut at = 0;
+        while at < states.len() {
+            if is_at(&at) {
+                last = Some(at);
+            }
+            if is_at(&at) || states[at] == State::Blank {
+                at += 1;
+                continue;
+            }
+            let next = (at..states.len()).find(is_at);
+            let end = next.unwrap_or(states.len());
+            let end = (at..end)
+                .rfind(|i| states[*i] != State::Blank)
+                .map_or(end, |i| i + 1);
+            let range = at..end;
+            at = next.unwrap_or(states.len());
+            let count = |state: State| range.clone().filter(|i| states[*i] == state).count();
+            // `A. Bee is with the`: the class has its own way to say so.
+            let mut said = range.clone();
+            for by_class in ["the", "with", "are", "is"] {
+                let last = said.end - 1;
+                if said.len() > 1 && text.words[last].shown == by_class {
+                    said.end = last;
+                }
+            }
+            let words = said.clone().filter(|i| states[*i] != State::Blank).count();
+            let shown: Vec<&str> = text.words[said].iter().map(|w| w.shown.as_str()).collect();
+            if words < GAP.0 || weight(&shown.join(" ")) < GAP.1 {
+                continue;
+            }
+            // Nothing that others have no use for stands where it should be.
+            let room = range
+                .clone()
+                .map(|i| text.words[i].at.len())
+                .sum::<usize>()
+                .min(12);
+            let behind = last.map_or(0, |a| match states[a] {
+                State::At(from) => from + text.words[a].at.len(),
+                _ => 0,
+            });
+            let before = next.map_or(used.len(), |b| match states[b] {
+                State::At(to) => to,
+                _ => used.len(),
+            });
+            let taken = |at: Range<usize>| {
+                let free = used[at.start.min(at.end)..at.end].iter().filter(|u| !**u);
+                free.count() <= 3
+            };
+            let end = (behind + room).min(used.len());
+            let gap = taken(behind.min(end)..end) && taken(before.saturating_sub(room)..before);
+            let letters = text.words[range.start].at.start..text.words[range.end - 1].at.end;
+            let said = &text.letters[letters];
+            let times = |all: &[char]| all.windows(said.len()).filter(|w| *w == said).count();
+            // The head of a table comes again on every page.
+            let again = times(&text.letters) > 1 && (times(other) > 0 || count(State::Lost) == 0);
+            let alone = |range: &Range<usize>| {
+                (range.start == 0 || self.apart(text, range.start - 1))
+                    && self.apart(text, range.end - 1)
+                    && count(State::Found) * 2 <= words
+            };
+            // The address of two authors stands once.
+            let known = range.clone().filter(|i| claimed[*i]).count();
+            let unit = self.unit(text, range.start);
+            let inside = |i: Option<usize>| i.is_some_and(|i| self.unit(text, i) == unit);
+            let prose = range
+                .clone()
+                .filter(|i| text.words[*i].shown.starts_with(char::is_lowercase))
+                .count();
+            let sentence = inside(last) && inside(next) && prose * 2 >= words;
+            let gap = gap && (sentence || count(State::Found).max(known) * 2 <= words);
+            if again {
+                continue;
+            }
+            let whole = |range: &Range<usize>| {
+                // `Figure 2:` and the number of the next heading are no words
+                // of the sentence.
+                let label = |i: &usize| {
+                    let word = &text.words[*i].shown;
+                    word.chars().all(|c| !c.is_alphabetic()) || states[*i] == State::Blank
+                };
+                let start = match (range.start..range.end).nth(1) {
+                    Some(second) if label(&second) && !label(&range.start) => second,
+                    _ => range.start,
+                };
+                let from = (start..range.end).find(|i| !label(i)).unwrap_or(range.end);
+                let to = (from..range.end)
+                    .rfind(|i| !label(i))
+                    .map_or(from, |i| i + 1);
+                let stops = |i: usize| text.words[i].shown.ends_with(['.', '?', '!', ':']);
+                let opens =
+                    from == 0 || from > start || self.apart(text, from - 1) || stops(from - 1);
+                let words = &text.words[from..to];
+                let new = (from..to).filter(|i| {
+                    !claimed[*i]
+                        && matches!(states[*i], State::Lost | State::Elsewhere | State::Again)
+                });
+                let shown: Vec<&str> = words.iter().map(|w| w.shown.as_str()).collect();
+                words.len() >= GAP.0
+                    && weight(&shown.join(" ")) >= GAP.1
+                    && new.count() * 2 >= words.len()
+                    && opens
+                    && (stops(to - 1) || self.apart(text, to - 1))
+                    && {
+                        let said = &text.letters[words[0].at.start..words[words.len() - 1].at.end];
+                        !other.windows(said.len().max(1)).any(|w| w == said)
+                    }
+            };
+            if gap || words - known.min(words) >= GAP.0 && alone(&range) || whole(&range) {
+                out.push(range);
+            }
+        }
+        out
+    }
+
+    /// Passages of which the other text has no stretch of letters, though it may
+    /// have all of their words.
+    fn unsaid(&self, compared: &Compared) -> Vec<Range<usize>> {
+        const STRETCH: usize = 12;
+        // Algorithm packages print them.
+        const STEPS: &[&str] = &["if", "then", "else", "for", "while", "do", "return", "end"];
+        let Compared { text, other, .. } = compared;
+        let said: HashSet<&[char]> = other.windows(STRETCH).collect();
+        let mut there = vec![false; text.letters.len()];
+        for (at, part) in text.letters.windows(STRETCH).enumerate() {
+            if said.contains(part) {
+                there[at..at + STRETCH].fill(true);
+            }
+        }
+        let is_new = |i: usize| {
+            let at = text.words[i].at.clone();
+            let new = there[at.clone()].iter().filter(|t| !**t).count();
+            at.is_empty() || new * 2 > at.len()
+        };
+        // Behind a formula, whose neighbours are often short.
+        let made = |i: usize| {
+            let (a, b) = (text.words[i - 1].piece, text.words[i].piece);
+            self.pieces[a..b].iter().any(|p| p.part == Part::Made)
+        };
+        let mut out = Vec::new();
+        let mut at = 0;
+        while at < text.words.len() {
+            let unit = self.unit(text, at);
+            let end = (at..text.words.len())
+                .find(|i| !is_new(*i) || self.unit(text, *i) != unit || *i > at && made(*i))
+                .unwrap_or(text.words.len());
+            let range = at..end;
+            at = end.max(at + 1);
+            let shown: Vec<&str> = text.words[range.clone()]
+                .iter()
+                .filter(|w| w.shown.chars().any(char::is_alphabetic))
+                .map(|w| w.shown.as_str())
+                .filter(|w| !STEPS.contains(&w.to_lowercase().as_str()))
+                .collect();
+            // Pages have these from the left to the right.
+            let hebrew = |c: char| matches!(c, '\u{590}'..='\u{8ff}');
+            let leftwards = shown.iter().any(|w| w.contains(hebrew));
+            // Classes and tables have their own order for names and heads, and
+            // their own `A. Bee is with the`.
+            let small = shown.iter().filter(|w| w.starts_with(char::is_lowercase));
+            let sentence = small.count() + 1 >= GAP.0 && !shown.join(" ").ends_with(" with the");
+            let part = |i: usize| self.pieces[text.words[i].piece].part;
+            let prose = range.clone().all(|i| part(i) != Part::Code);
+            if prose
+                && sentence
+                && !leftwards
+                && shown.len() >= GAP.0
+                && weight(&shown.join(" ")) >= GAP.1
+            {
+                out.push(range);
+            }
+        }
+        out
     }
 
     /// Paragraphs and headings that are lost as a whole although most of their
@@ -498,10 +752,8 @@ impl Printed {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Extra {
     text: String,
-    /// The line of the model.
-    line: usize,
-    /// It is all of its line.
-    whole: bool,
+    /// Letters of the model.
+    letters: Range<usize>,
     repeated: bool,
 }
 
@@ -555,21 +807,134 @@ fn extras(
         };
         if weight(&text) >= EXTRA && !lines.iter().enumerate().any(told) {
             let has = |all: &[char]| all.windows(part.len()).any(|w| w == part);
-            let repeated = part.len() <= page.letters.len() && has(&page.letters);
+            // With the formulas, or without them.
+            let has = |all: &[char]| part.len() <= all.len() && has(all);
+            let repeated = has(&page.letters) || has(&compared.text.letters);
             let new = |w: &&compare::Word| !known.contains(&other.letters[w.at.clone()]);
             let new = other.words[at..end].iter().filter(new).count();
             // In between, it is on the page in another form.
-            if repeated && has(&compared.text.letters) || new * 2 > end - at {
+            if repeated || new * 2 > end - at {
                 out.push(Extra {
                     text,
-                    line,
-                    whole: (at == 0 || other.words[at - 1].piece != line)
-                        && other.words.get(end).is_none_or(|w| w.piece != line),
+                    letters: other.words[at].at.start..other.words[end - 1].at.end,
                     repeated,
                 });
             }
         }
         at = end;
+    }
+    out
+}
+
+/// Notes that Typst has not printed and the LaTeX has not either.
+pub fn lost_notes(paper: &Paper, tex: &str) -> Vec<String> {
+    if paper.printed.swallowed.is_empty() {
+        return Vec::new();
+    }
+    let tex = tex::words(tex);
+    let mut there = Text::default();
+    there.push(&tex.text, 0, false);
+    let is_there = |note: &&String| {
+        let mut own = Text::default();
+        own.push(note, 0, false);
+        let own = &own.letters;
+        own.is_empty()
+            || there
+                .letters
+                .windows(own.len())
+                .any(|w| w == own.as_slice())
+    };
+    let notes = paper.printed.swallowed.iter();
+    notes.filter(|n| !is_there(n)).cloned().collect()
+}
+
+/// E-mail addresses of the pages that are at most in a comment of the LaTeX.
+pub fn lost_mails(paper: &Paper, tex: &str) -> Vec<String> {
+    if paper.front.anonymous {
+        return Vec::new();
+    }
+    let live: String = tex
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('%'))
+        .chain(paper.bib.iter().map(|b| b.text.as_str()))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .replace("\\allowbreak{}", "")
+        .replace("\\allowbreak ", "")
+        .replace("\\_", "_")
+        .to_lowercase();
+    let mut out: Vec<String> = Vec::new();
+    for word in paper.printed.text(|p| p.part.is_text()).words {
+        for part in word.shown.split([',', ';', '(', ')', '<', '>', ':']) {
+            let mail = part.trim_matches(|c: char| !c.is_alphanumeric());
+            let Some((name, host)) = mail.split_once('@') else {
+                continue;
+            };
+            let plain = |s: &str| {
+                let sign = |c: char| c.is_ascii_alphanumeric() || "._-+".contains(c);
+                !s.is_empty() && s.chars().all(sign)
+            };
+            let is_mail = plain(name) && plain(host) && host.contains('.');
+            // `{ann,bob}@example.org` may have been written out.
+            let there = live.contains(&mail.to_lowercase());
+            let shown = mail.to_string();
+            if is_mail && !part.starts_with(['{', '}']) && !there && !out.contains(&shown) {
+                out.push(shown);
+            }
+        }
+    }
+    out
+}
+
+/// Few words in the middle of a paragraph that have been found far from their
+/// neighbours: those of another sentence.
+fn strays(text: &Text, states: &[State], unit: impl Fn(usize) -> Option<usize>) -> Vec<bool> {
+    const FEW: usize = 4;
+    const NEAR: usize = 200;
+    // Runs of words that stand together in both texts: words, places.
+    let mut runs: Vec<(Range<usize>, Range<usize>)> = Vec::new();
+    for (i, state) in states.iter().enumerate() {
+        let State::At(place) = *state else { continue };
+        let end = place + text.words[i].at.len();
+        match runs.last_mut() {
+            Some((words, places)) if places.end.abs_diff(place) <= 4 => {
+                words.end = i + 1;
+                places.end = end;
+            }
+            _ => runs.push((i..i + 1, place..end)),
+        }
+    }
+    let mut out = vec![false; states.len()];
+    let long = |r: &(Range<usize>, Range<usize>)| r.0.len() > FEW;
+    for (n, (words, places)) in runs.iter().enumerate() {
+        if words.len() > FEW {
+            continue;
+        }
+        // Headings and cells may stand anywhere.
+        let own = unit(words.start);
+        let mut around = (0..words.start).rev().take_while(|i| unit(*i) == own);
+        let first = around.by_ref().last().unwrap_or(words.start);
+        let end = (words.end..states.len()).find(|i| unit(*i) != own);
+        let end = end.unwrap_or(states.len());
+        let (mut there, mut gone) = (0, 0);
+        for i in first..end {
+            match states[i] {
+                State::At(_) | State::Found => there += text.words[i].at.len(),
+                _ => gone += text.words[i].at.len(),
+            }
+        }
+        let inside = |r: &&(Range<usize>, Range<usize>)| first <= r.0.start && r.0.end <= end;
+        if gone <= there && !runs.iter().filter(inside).any(long) {
+            continue;
+        }
+        let before = runs[..n].iter().rev().find(|r| long(r));
+        let after = runs[n + 1..].iter().find(|r| long(r));
+        let near = |from: usize, to: usize| (from.saturating_sub(4)..from + NEAR).contains(&to);
+        let fits = before.is_some_and(|b| near(b.1.end, places.start))
+            || after.is_some_and(|a| near(places.end, a.1.start));
+        if !fits && before.or(after).is_some() {
+            out[words.clone()].fill(true);
+        }
     }
     out
 }
@@ -619,7 +984,8 @@ pub fn missing(paper: &Paper, tex: &str) -> Vec<Lost> {
     if paper.printed.pieces.is_empty() {
         return Vec::new();
     }
-    let tex = tex::words(tex);
+    // What only the file's data say is not printed.
+    let tex = tex::words(&repeats::without_heads(tex));
     let mut other = Text::default();
     other.push(&tex.text, 0, false);
     other.push(&tex.aside, 0, false);
@@ -636,5 +1002,64 @@ pub fn missing(paper: &Paper, tex: &str) -> Vec<Lost> {
     for warning in &paper.warnings {
         other.push(warning, 0, false);
     }
-    paper.printed.lost(&paper.printed.compare(&other), false)
+    // In the words of the class.
+    if tex.text.contains("Equal contribution") {
+        other.push("Both authors contributed equally.", 0, false);
+    }
+    let mut lost = paper.printed.lost(&paper.printed.compare(&other), false);
+    // Classes tear the lines about the authors apart; whether each word of them
+    // is there has been looked at while writing the title page.
+    let front = &paper.front;
+    let labels = front
+        .page
+        .iter()
+        .filter(|l| l.split_whitespace().count() <= 3);
+    let mut known: HashSet<String> = labels.flat_map(|l| words_of(l)).collect();
+    let labels = front.page.iter().filter_map(|l| l.split_once(':'));
+    let labels = labels.filter(|(l, _)| l.split_whitespace().count() <= 3);
+    known.extend(labels.flat_map(|(l, _)| words_of(l)));
+    for author in &front.authors {
+        known.extend(words_of(&author.name));
+        known.extend(author.email.iter().flat_map(|m| words_of(m)));
+        known.extend(
+            author
+                .note
+                .iter()
+                .flat_map(|n| words_of(&crate::lower::front::text::plain(n))),
+        );
+    }
+    for a in &front.affiliations {
+        let rest = [
+            &a.department,
+            &a.address,
+            &a.city,
+            &a.region,
+            &a.postcode,
+            &a.country,
+        ];
+        known.extend(words_of(&a.institution));
+        known.extend(rest.into_iter().flatten().flat_map(|p| words_of(p)));
+    }
+    let there = words_of(&format!("{} {}", tex.text, tex.aside));
+    lost.retain(|l| {
+        let words = words_of(&l.text);
+        let first = l.text.split(|c: char| !c.is_alphanumeric()).next();
+        // Numbers of notes, and an `of the` that has nothing to join any more.
+        let small = |w: &str| w.chars().count() <= 2;
+        let torn = |w: &String| {
+            // `2University`
+            let w = w.trim_start_matches(|c: char| c.is_ascii_digit());
+            // `Engineer-ing`
+            let half = first == Some(w) && known.iter().any(|k| k.ends_with(w));
+            MADE.contains(&w) || small(w) || half || known.contains(w) && there.contains(w)
+        };
+        l.page > 1 || words.len() > TORN || !words.iter().all(torn)
+    });
+    lost
+}
+
+fn words_of(text: &str) -> HashSet<String> {
+    let words = text.split(|c: char| !c.is_alphanumeric());
+    let words = words.filter(|w| !w.is_empty()).map(str::to_lowercase);
+    words.collect()
 }

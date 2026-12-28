@@ -3787,7 +3787,9 @@ fn a_note_inside_a_link_or_emphasis_is_a_note_of_the_title_page() {
                 ] {
                     let line = printed.split(start).nth(1).unwrap_or_default();
                     let line = line.split(end).next().unwrap_or_default();
-                    let own = start == "\\subtitle{" && name == "lncs";
+                    // These two print it where it stands.
+                    let own = name == "lncs" && start != "\\title{"
+                        || name.starts_with("acm") && start == "\\keywords{";
                     assert!(own || !line.contains("\\footnote{"), "{why}");
                 }
             }
@@ -3803,4 +3805,25 @@ fn a_note_in_the_middle_of_a_linked_title() {
         assert_eq!(count(&tex, "Zebra note here"), 1, "{name}: {tex}");
         assert!(!tex.contains("\\footnote{"), "{name}: {tex}");
     }
+}
+
+#[test]
+fn notes_with_lists_in_keywords_of_acm_stay_out_of_the_bookmarks() {
+    let paper = "#align(center)[#text(17pt)[*A Fine Title*]\\ Ann Ferrante]\n\n\
+        *Abstract.* We say what we did, and why it matters to all readers of it.\n\n\
+        *Keywords:* birds, trees#footnote[- one\n - two\n\n More of it.]\n\n= One\nText.";
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("paper.typ");
+    std::fs::write(&file, paper).unwrap();
+    let options = byetex_export::Options {
+        journal: "acm".into(),
+        ..Default::default()
+    };
+    let tex = byetex_export::export(&file, &options).unwrap().tex;
+    let at = tex
+        .find("\\keywords{")
+        .unwrap_or_else(|| panic!("no keywords\n{tex}"));
+    let words = &tex[at..tex[at..].find("\\maketitle").unwrap() + at];
+    assert!(words.contains("\\texorpdfstring{\\footnote{"), "{words}");
+    assert!(!words.trim_end().contains("\n\n"), "{words}");
 }

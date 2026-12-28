@@ -178,6 +178,16 @@ impl Writer<'_> {
         )
     }
 
+    /// Whether the class puts a full stop or a colon behind this heading.
+    pub(super) fn ends_heading(&self, command: &str) -> bool {
+        match self.journal.class {
+            "smfart" => true,
+            "IEEEtran" => matches!(command, "subsubsection" | "paragraph" | "subparagraph"),
+            "elsarticle" | "aastex631" => matches!(command, "paragraph" | "subparagraph"),
+            _ => false,
+        }
+    }
+
     /// The commands for headings, from the top down.
     pub(super) fn headings(&self) -> &'static [&'static str] {
         const ALL: &[&str] = &[

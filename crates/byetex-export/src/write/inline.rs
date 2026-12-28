@@ -205,31 +205,48 @@ impl Writer<'_> {
         } else {
             context
         });
-        self.inlines(body)
+        let one = std::mem::replace(&mut self.one_paragraph, true);
+        let text = self.inlines(body);
+        self.one_paragraph = one;
+        text
     }
 
     /// A section title: no line breaks, and maths with a plain twin for the
     /// PDF bookmarks. Footnotes are kept out of the running head.
     pub fn heading(&mut self, body: &[Inline]) -> (String, String) {
-        let body = &crate::journals::parts::uncolored(body);
+        let body = crate::journals::parts::uncolored(body);
+        let mut bare = body.to_vec();
+        let (mut notes, mut long) = (false, false);
+        crate::lower::front::text::visit_inlines(&mut bare, &mut |line| {
+            let all = line.len();
+            line.retain(|i| match i {
+                Inline::Footnote { body, .. } => {
+                    long |= !body.iter().all(|b| matches!(b, crate::ir::Block::Par(_)));
+                    false
+                }
+                i => !matches!(i, Inline::FootnoteRef(_)),
+            });
+            notes |= line.len() < all;
+        });
+        let option = if notes {
+            format!("[{{{}}}]", self.heading_text(&bare))
+        } else {
+            String::new()
+        };
+        self.marks_only = long;
+        let text = self.heading_text(&body);
+        self.marks_only = false;
+        (option, text)
+    }
+
+    fn heading_text(&mut self, body: &[Inline]) -> String {
         let around = std::mem::replace(&mut self.roman, false);
         self.in_heading = true;
+        let one = std::mem::replace(&mut self.one_paragraph, true);
         let mut text = String::new();
-        let mut short = String::new();
-        let mut notes = false;
         for inline in body {
             let part = match inline {
                 Inline::Break => " ".to_string(),
-                Inline::Math(math) if self.known.hyperref => {
-                    let math = self.math(math);
-                    format!("\\texorpdfstring{{${math}$}}{{{}}}", tex::plain_math(&math))
-                }
-                Inline::Footnote { .. } => {
-                    notes = true;
-                    let note = self.inlines(std::slice::from_ref(inline));
-                    text.push_str(&note);
-                    continue;
-                }
                 _ => {
                     let mut part = String::new();
                     self.inline(inline, &text.clone(), &mut part);
@@ -237,18 +254,17 @@ impl Writer<'_> {
                 }
             };
             text.push_str(&part);
-            short.push_str(&part);
         }
         self.roman = around;
         self.in_heading = false;
-        text = self.keep_case(text);
-        short = self.keep_case(short);
-        let option = if notes {
-            format!("[{{{}}}]", short.trim())
-        } else {
-            String::new()
-        };
-        (option, text.trim().to_string())
+        self.one_paragraph = one;
+        let text = self.keep_case(text).trim().to_string();
+        if self.known.hyperref && tex::has_stacked_accents(&text) {
+            let words = crate::journals::parts::text_of(&body.to_vec());
+            let plain = words.replace(['\\', '{', '}', '%', '#', '&', '$', '_', '^', '~'], " ");
+            return format!("\\texorpdfstring{{{text}}}{{{plain}}}");
+        }
+        text
     }
 
     fn wrap(&mut self, command: &str, body: &[Inline], before: &str, out: &mut String) {
@@ -417,7 +433,7 @@ impl Writer<'_> {
             Inline::Strike(b) => {
                 // `ulem` is not in every TeX installation.
                 self.define(
-                    "\\newcommand{\\sout}[1]{\\leavevmode\\rlap{\\rule[0.5ex]{\\widthof{#1}}{0.4pt}}#1}",
+                    "\\DeclareRobustCommand{\\sout}[1]{\\leavevmode\\rlap{\\rule[0.5ex]{\\widthof{#1}}{0.4pt}}#1}",
                 );
                 self.need("calc");
                 self.wrap("sout", b, before, out)
@@ -462,7 +478,7 @@ impl Writer<'_> {
                     return;
                 }
                 self.define(
-                    "\\newcommand{\\highlight}[2]{{\\setlength{\\fboxsep}{1pt}\\colorbox[HTML]{#1}{#2}}}",
+                    "\\DeclareRobustCommand{\\highlight}[2]{{\\setlength{\\fboxsep}{1pt}\\colorbox[HTML]{#1}{#2}}}",
                 );
                 out.push_str(&format!(
                     "\\highlight{{{:02X}{:02X}{:02X}}}{{{body}}}",
@@ -492,6 +508,12 @@ impl Writer<'_> {
             }
             // `$$` would open a display.
             Inline::Math(tex) if tex.trim().is_empty() => {}
+            // The bookmarks need it in plain letters.
+            Inline::Math(math) if self.in_heading && self.known.hyperref => {
+                let math = self.math(math);
+                let plain = tex::plain_math(&math);
+                out.push_str(&format!("\\texorpdfstring{{${math}$}}{{{plain}}}"));
+            }
             Inline::Math(math) => {
                 let math = &self.inline_math(math);
                 if !math.is_empty() {
@@ -528,24 +550,23 @@ impl Writer<'_> {
                 }
                 let outer = std::mem::replace(&mut self.in_argument, true);
                 let held = std::mem::take(&mut self.held_notes);
+                let marks_only = std::mem::take(&mut self.marks_only);
+                let protect = if self.in_heading { "\\protect" } else { "" };
                 let body = self.blocks(body);
+                self.marks_only = marks_only;
                 self.held_notes = held;
                 self.in_argument = outer;
-                let body = if self.notes_take_paragraphs() {
+                let body = if self.notes_take_paragraphs() && !self.one_paragraph {
                     body.trim().to_string()
                 } else {
-                    // `\par` would end the command's argument.
-                    body.trim()
-                        .replace("\n\n", "\n\\endgraf\n")
-                        .replace("\\par\n", "\\endgraf\n")
-                        .replace("\\par\\", "\\endgraf\\")
+                    tex::one_paragraph(&body)
                 };
-                if self.in_float || self.in_table {
+                if self.in_float || self.in_table || marks_only {
                     // LaTeX loses the text of notes in floats and tables.
                     let label = label.as_ref().map(|l| self.label(l));
                     let label = label.map(|l| format!("\\label{{{l}}}")).unwrap_or_default();
                     self.held_notes.push(format!("{}{label}", body.trim()));
-                    out.push_str("\\footnotemark{}");
+                    out.push_str(&format!("{protect}\\footnotemark{{}}"));
                     return;
                 }
                 let label = match label {
@@ -558,7 +579,7 @@ impl Writer<'_> {
                     true if written => format!("\\unexpanded{{{body}}}"),
                     _ => body,
                 };
-                out.push_str(&format!("\\footnote{{{label}{}}}", body.trim()));
+                out.push_str(&format!("{protect}\\footnote{{{label}{}}}", body.trim()));
             }
             Inline::FootnoteRef(label) => {
                 out.push_str(&format!(
@@ -613,8 +634,23 @@ impl Writer<'_> {
             out.push_str(&body);
             return;
         }
-        let target = tex::url(url);
+        // In the argument of `\multicolumn` it would end the cell.
+        let table = self.in_table;
+        let address = |url: &str| match tex::url(url) {
+            url if table => url.replace('&', "\\&"),
+            url => url,
+        };
+        let target = address(url);
         match plain {
+            // Addresses fall apart on their way to the bookmarks.
+            Some(text) if self.in_heading && (text == url || bare(text) == bare(url)) => {
+                let shown = tex::code(bare(text).as_str());
+                let shown = match text == url && !url.starts_with("mailto:") {
+                    true => tex::code(text),
+                    false => shown,
+                };
+                out.push_str(&format!("\\href{{{target}}}{{\\texttt{{{shown}}}}}"));
+            }
             // The address itself, or a part of it that must be able to break.
             Some(text)
                 if bare(text) == bare(url)
@@ -626,7 +662,7 @@ impl Writer<'_> {
                 if text == url {
                     out.push_str(&format!("\\url{{{target}}}"));
                 } else {
-                    let shown = tex::url(text);
+                    let shown = address(text);
                     out.push_str(&format!("\\href{{{target}}}{{\\nolinkurl{{{shown}}}}}"));
                 }
             }
@@ -700,7 +736,8 @@ impl Writer<'_> {
         };
         match cite.form {
             CiteForm::Hidden => {
-                out.push_str(&format!("\\nocite{{{}}}", keys(&cite.items)));
+                let safe = if self.in_float { "\\protect" } else { "" };
+                out.push_str(&format!("{safe}\\nocite{{{}}}", keys(&cite.items)));
                 return;
             }
             CiteForm::Full => {
@@ -709,7 +746,8 @@ impl Writer<'_> {
                     texts.push(shown(self, item));
                 }
                 out.push_str(&texts.join("; "));
-                out.push_str(&format!("\\nocite{{{}}}", keys(&cite.items)));
+                let safe = if self.in_float { "\\protect" } else { "" };
+                out.push_str(&format!("{safe}\\nocite{{{}}}", keys(&cite.items)));
                 return;
             }
             CiteForm::Author | CiteForm::Year if named => {
@@ -733,7 +771,14 @@ impl Writer<'_> {
                 // The number leads to the entry. `Knuth (1984)` in two halves
                 // needs it once.
                 let (gap, command) = if self.cited_later {
-                    ("", "nocite")
+                    (
+                        "",
+                        if self.in_float {
+                            "protect\\nocite"
+                        } else {
+                            "nocite"
+                        },
+                    )
                 } else {
                     ("~", "cite")
                 };
@@ -830,11 +875,7 @@ impl Writer<'_> {
                     Some(rest) => format!("{}~{rest}", p.trim_end()),
                     None => note,
                 });
-                if note.contains(']') {
-                    format!("[{{{note}}}]")
-                } else {
-                    format!("[{note}]")
-                }
+                format!("[{}]", tex::optional(&note))
             }
             None => String::new(),
         }

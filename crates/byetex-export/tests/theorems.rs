@@ -757,3 +757,78 @@ See @l and @m.
     assert!(out.contains("[section]"), "{out}");
     assert!(!out.contains("\\setcounter"), "{out}");
 }
+
+#[test]
+fn a_note_below_a_table_is_no_statement() {
+    let out = run("#align(center)[#text(17pt)[*A title*]\\ Ada Smith]\n= One\nText.\n\
+         #figure({ table(columns: 2)[a][b]; align(left, block(text(size: 9pt)[_Note._ Means of five runs.])) }, \
+         caption: [Scores.])\nMore text.");
+    has(&out, &["Means of five runs."]);
+    lacks(&out, &["\\begin{note}", "\\newtheorem"]);
+    assert!(out.tex.contains("Note."), "{}", out.tex);
+}
+
+#[test]
+fn statements_in_floats_and_grids_are_defined() {
+    let out = run(
+        "#align(center)[#text(17pt)[*A title*]\\ Ada Smith]\n= One\nText.\n\
+         #figure(block[*Definition 4.* A tree is a graph.], caption: [What we need.])\n\
+         #grid(columns: 2, block[*Lemma 2.* Left.], block[*Remark.* Right.])\n",
+    );
+    for kind in ["definition", "lemma", "remark"] {
+        assert_eq!(
+            out.tex.contains(&format!("\\begin{{{kind}}}")),
+            out.tex.contains(&format!("{{{kind}}}{{")) || out.tex.contains(&format!("{{{kind}}}[")),
+            "{kind}\n{}",
+            out.tex
+        );
+    }
+    has(&out, &["A tree is a graph.", "Left.", "Right."]);
+}
+
+#[test]
+fn statements_in_cells_and_notes_are_text() {
+    let out = run(
+        "#align(center)[#text(17pt)[*A title*]\\ Ada Smith]\n= One\n\
+         *Lemma 1.* In the text.\n\n\
+         #figure(table(columns: 2)[#block[*Lemma 2 (Small).* In a cell.]][b], caption: [T.])\n\
+         Words#footnote[#block[*Lemma 3.* In a note.]] and more.\n\n\
+         *Lemma 4.* Again.",
+    );
+    has(
+        &out,
+        &[
+            "\\textbf{Lemma 2 (Small).} In a cell.",
+            "\\textbf{Lemma 3.} In a note.",
+            "\\setcounter{lemma}{3}",
+        ],
+    );
+    assert_eq!(out.tex.matches("\\begin{lemma}").count(), 2, "{}", out.tex);
+}
+
+#[test]
+fn a_picture_first_in_a_statement_stands_below_its_heading() {
+    let paper = |part: &str| {
+        "#let ejemplo = figure.with(kind: \"example\", supplement: [Example])\n\
+         #show figure.where(kind: \"example\"): it => block[*#it.supplement #it.counter.display().* #it.caption.body #it.body]\n\
+         = Zero\n= One\n#ejemplo(caption: [A long name of the example.], PART)\n\nText.\n\n\
+         #ejemplo(caption: [Code.], ```py\nx = 1\n```)"
+            .replace("PART", part)
+    };
+    let pictures = [
+        "line(length: 50%, angle: 10deg)",
+        "box(width: 90pt, height: 20pt, place(line(length: 50pt, angle: 10deg)))",
+    ];
+    for journal in ["ieee", "lncs", "acm-sigconf"] {
+        for picture in pictures {
+            let tex = run_for(&paper(picture), journal);
+            has(
+                &tex,
+                &[
+                    "[A long name of the example]\\leavevmode\n\\begin{center}\n\\includegraphics",
+                    "[Code]\\leavevmode\n",
+                ],
+            );
+        }
+    }
+}

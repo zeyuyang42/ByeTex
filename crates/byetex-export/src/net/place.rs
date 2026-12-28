@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use super::compare::Text;
-use super::{extras, model, weight, Compared, Lost, Part, Printed, State};
+use super::{copies, extras, model, weight, Compared, Extra, Lost, Part, Printed, State};
 use crate::ir::{Block, Inline, Inlines, Paper};
 
 /// Where a passage belongs.
@@ -12,6 +12,8 @@ enum Spot {
     /// A paragraph of its own behind a block: the way to that block,
     /// and how many display equations come between.
     Behind(Vec<(usize, usize)>, usize),
+    /// A paragraph of the abstract, behind this one.
+    Abstract(Vec<(usize, usize)>),
     /// In a line, behind so many of its letters and digits.
     Within { line: usize, letters: usize },
 }
@@ -39,36 +41,54 @@ fn text_of(paper: &Paper) -> (Vec<model::Line>, Text) {
 /// Drops second copies of a paragraph, and tells about other words that the
 /// pages do not print.
 fn settle_extras(paper: &mut Paper, printed: &Printed) {
-    let (lines, other) = text_of(paper);
-    let compared = printed.compare(&other);
-    for extra in extras(printed, &lines, &other, &compared).into_iter().rev() {
-        let line = &lines[extra.line];
-        let start: String = extra.text.chars().take(100).collect();
-        let more = if start.len() < extra.text.len() {
-            "…"
-        } else {
-            ""
+    // Every copy that goes may leave others in another place.
+    for _ in 0..8 {
+        let (lines, other) = text_of(paper);
+        let compared = printed.compare(&other);
+        let extras = extras(printed, &lines, &other, &compared);
+        let copy = extras
+            .iter()
+            .filter(|e| e.repeated)
+            .find_map(|e| copies::find(paper, &lines, &other, e));
+        let Some(copy) = copy else {
+            tell_extras(paper, &extras);
+            return;
         };
-        let at = match line.path.as_slice() {
-            [(_, at)] if line.place == model::Where::Body => paper.body.get(*at).map(|b| (*at, b)),
-            _ => None,
-        };
-        let warning = match at {
-            Some((at, Block::Par(_))) if extra.whole && extra.repeated => {
-                paper.body.remove(at);
-                format!(
-                    "This paragraph came out twice, but the paper prints it once; the second copy \
-                     has been dropped: “{start}{more}”."
-                )
-            }
-            _ if extra.repeated => format!(
-                "These words stand twice in the LaTeX, but once in the paper; please check them: \
-                 “{start}{more}”."
-            ),
-            _ => format!(
+        let title = copy.is_title();
+        let dropped = copy.drop(paper);
+        paper.warnings.push(format!(
+            "This paragraph came out twice, but the paper prints it once; the second copy has \
+             been dropped: “{}”.",
+            start_of(&dropped)
+        ));
+        if title {
+            copies::drop_title(paper);
+        }
+    }
+}
+
+fn start_of(text: &str) -> String {
+    let start: String = text.chars().take(100).collect();
+    let more = if start.len() < text.len() { "…" } else { "" };
+    start + more
+}
+
+fn tell_extras(paper: &mut Paper, extras: &[Extra]) {
+    for extra in extras.iter().rev() {
+        let start = start_of(&extra.text);
+        let warning = if !extra.repeated {
+            format!(
                 "These words are in the LaTeX, but the paper does not print them; please check \
-                 whether they should be there: “{start}{more}”."
-            ),
+                 whether they should be there: “{start}”."
+            )
+        // Longer ones are looked for in the finished LaTeX.
+        } else if extra.text.split_whitespace().count() < super::repeats::PASSAGE {
+            format!(
+                "These words stand twice in the LaTeX, but once in the paper; please check them: \
+                 “{start}”."
+            )
+        } else {
+            continue;
         };
         paper.warnings.push(warning);
     }
@@ -101,6 +121,9 @@ fn mend_with(paper: &mut Paper, printed: &Printed) {
                         _ => Block::Par(body),
                     };
                     behind(&mut paper.body, path, *skip, block)
+                }
+                Spot::Abstract(path) => {
+                    behind(&mut paper.front.abstract_, path, 0, Block::Par(body))
                 }
                 Spot::Within { line, letters } => within(paper, &lines[*line], *letters, body),
             };
@@ -218,7 +241,9 @@ fn spot(
     let line = |place: usize| other.words[other.of[place]].piece;
     let (from, before) = left?;
     let above = line(before);
-    if lines[above].place != model::Where::Body || lines[above].soft {
+    // Of the title page, only the abstract has a place of its own.
+    let abstract_ = lines[above].place == model::Where::Front && !lines[above].path.is_empty();
+    if lines[above].place != model::Where::Body && !abstract_ || lines[above].soft {
         return None;
     }
     let unit = |i: usize| printed.unit(text, i);
@@ -236,6 +261,16 @@ fn spot(
             line: above,
             letters: offset(before),
         });
+    }
+    if abstract_ {
+        // Not key words or an address, which have places of their own.
+        let words: Vec<&str> = text.words[range.clone()]
+            .iter()
+            .map(|w| w.shown.as_str())
+            .collect();
+        let path = &lines[above].path;
+        let prose = weight(&words.join(" ")) >= 12 && first.part == Part::Text;
+        return (prose && path.len() == 1).then(|| Spot::Abstract(path.clone()));
     }
     let Some((_, below)) = below else {
         // The last words of the paper.
@@ -255,7 +290,7 @@ fn spot(
 
 /// The words with the look they have on the page, and the formulas and
 /// references among them.
-fn styled(printed: &Printed, text: &Text, range: Range<usize>) -> Inlines {
+pub(super) fn styled(printed: &Printed, text: &Text, range: Range<usize>) -> Inlines {
     let piece = |word: usize| text.words[word].piece;
     let (mut from, mut to) = (piece(range.start), piece(range.end - 1) + 1);
     let unit = printed.pieces[from].unit;
@@ -286,7 +321,7 @@ fn styled(printed: &Printed, text: &Text, range: Range<usize>) -> Inlines {
             to += 1;
         }
     }
-    let mut runs: Vec<((bool, bool), String)> = Vec::new();
+    let mut runs: Vec<(Look, String)> = Vec::new();
     let mut last: Option<&super::Piece> = None;
     for (i, piece) in printed.pieces.iter().enumerate().take(to).skip(from) {
         if !(piece.part.is_text() || piece.part == Part::Made) {
@@ -301,11 +336,31 @@ fn styled(printed: &Printed, text: &Text, range: Range<usize>) -> Inlines {
         let Some(shown) = piece.text.get(start..end) else {
             continue;
         };
-        let look = (piece.bold, piece.italic && piece.part.is_text());
+        // A formula that is known in LaTeX.
+        let formula = printed
+            .formula(i)
+            .filter(|f| from <= f.pieces.start && f.pieces.end <= to)
+            .and_then(|f| Some((f.pieces.start, f.tex.as_ref()?)));
+        let look = match formula {
+            Some(_) => Look::Formula,
+            None => Look::Words(piece.bold, piece.italic && piece.part.is_text()),
+        };
         let broken = last.is_some_and(|l| l.text.ends_with('\u{ad}'));
         let level = last.is_some_and(|l| (l.y - piece.y).abs() < l.size * 0.6);
         let gap = last.map_or(0.0, |l| piece.x.start - l.x.end);
         let apart = !broken && last.is_some() && !(level && gap < piece.size * 0.12);
+        if let Some((start, tex)) = formula {
+            if i == start || i == from {
+                if let Some((_, run)) = runs.last_mut().filter(|_| apart) {
+                    if !run.ends_with(char::is_whitespace) {
+                        run.push(' ');
+                    }
+                }
+                runs.push((look, tex.clone()));
+            }
+            last = Some(piece);
+            continue;
+        }
         if !runs.last().is_some_and(|r| r.0 == look) {
             runs.push((look, String::new()));
         }
@@ -320,7 +375,10 @@ fn styled(printed: &Printed, text: &Text, range: Range<usize>) -> Inlines {
     let count = runs.len();
     runs.into_iter()
         .enumerate()
-        .map(|(i, ((bold, italic), run))| {
+        .map(|(i, (look, run))| {
+            let Look::Words(bold, italic) = look else {
+                return Inline::Math(run);
+            };
             let run: String = if count == 1 {
                 run.trim().to_string()
             } else if i == 0 {
@@ -338,6 +396,14 @@ fn styled(printed: &Printed, text: &Text, range: Range<usize>) -> Inlines {
             out
         })
         .collect()
+}
+
+/// How a run of words is set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Look {
+    /// Bold, and italic.
+    Words(bool, bool),
+    Formula,
 }
 
 fn list_at<'a>(body: &'a mut Vec<Block>, path: &[(usize, usize)]) -> Option<&'a mut Vec<Block>> {
@@ -377,7 +443,11 @@ fn within(paper: &mut Paper, line: &model::Line, letters: usize, words: Inlines)
     let Some(&(_, at)) = line.path.last() else {
         return false;
     };
-    let list = list_at(&mut paper.body, &line.path);
+    let body = match line.place {
+        model::Where::Front => &mut paper.front.abstract_,
+        _ => &mut paper.body,
+    };
+    let list = list_at(body, &line.path);
     let Some(Block::Par(body)) = list.and_then(|l| l.get_mut(at)) else {
         return false;
     };

@@ -61,14 +61,25 @@ pub fn title(w: &mut Writer) -> String {
 }
 
 /// Most classes have the subtitle in the title, and many lose a `\footnote`
-/// there or stop at it: its notes go with those of the title.
-pub fn notes_of_the_subtitle(paper: &Paper, journal: &Journal) -> Option<Paper> {
-    let (subtitle, notes) = super::acm::without_notes(paper.front.subtitle.clone());
-    if notes.is_empty() || matches!(journal.class, "acmart" | "llncs") {
+/// there or among the keywords, or stop at it: these notes go with those of
+/// the title.
+pub fn stray_notes(paper: &Paper, journal: &Journal) -> Option<Paper> {
+    if matches!(journal.class, "acmart" | "llncs") {
+        return None;
+    }
+    let (subtitle, mut notes) = super::acm::without_notes(paper.front.subtitle.clone());
+    let mut keywords = Vec::new();
+    for keyword in &paper.front.keywords {
+        let (keyword, own) = super::acm::without_notes(keyword.clone());
+        keywords.push(keyword);
+        notes.extend(own);
+    }
+    if notes.is_empty() {
         return None;
     }
     let mut paper = paper.clone();
     paper.front.subtitle = subtitle;
+    paper.front.keywords = keywords;
     let notes = notes.into_iter().map(crate::lower::inline::flatten);
     paper.front.thanks.extend(notes);
     Some(paper)
