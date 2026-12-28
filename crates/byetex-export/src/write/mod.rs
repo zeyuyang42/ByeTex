@@ -298,7 +298,10 @@ impl<'a> Writer<'a> {
             self.option(option);
         }
         self.refers_to_sections |= self.theorem_plan.by_section();
-        let mut front = (self.journal.front)(self);
+        // Titles and abstracts are copied into forms: no fine tuning there.
+        let clean = |text: String| text.replace("-\\hspace{0pt}", "-");
+        let mut front = clean((self.journal.front)(self));
+        self.title_block = clean(std::mem::take(&mut self.title_block));
         let ordered = order(&paper.body, self.journal);
         let mut body = ordered.as_slice();
         if let Some(teaser) = self.teaser(body) {

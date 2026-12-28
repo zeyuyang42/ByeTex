@@ -1406,3 +1406,19 @@ fn places_in_other_works_are_not_linked() {
     assert_eq!(tex.matches("\\ref{sec-2}").count(), 2, "{tex}");
     has(&tex, &["but see Section~\\ref{sec-2}."]);
 }
+
+#[test]
+fn titles_and_abstracts_have_no_break_commands() {
+    let body = "#align(center)[#text(17pt)[*Esters of N-hydroxyphthalimidecarboxylate*]\\ Ada Smith]\n\n*Abstract.* The salt N-hydroxyphthalimidecarboxylate is stable for a week in air and light.\n\n= Introduction\nThe salt N-hydroxyphthalimidecarboxylate is old.";
+    for journal in ["ieee", "elsevier", "acm-sigconf"] {
+        let tex = run(journal, body).tex;
+        has(
+            &tex,
+            &[
+                "Esters of N-hydroxy",
+                "salt N-hydroxyphthalimidecarboxylate is stable",
+                "salt N-\\hspace{0pt}hydroxyphthalimidecarboxylate is old",
+            ],
+        );
+    }
+}
