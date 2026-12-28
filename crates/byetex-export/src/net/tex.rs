@@ -219,8 +219,15 @@ fn command<'t>(rest: &'t str, out: &mut Words) -> &'t str {
                     return &body[at + end.len()..];
                 }
             }
-            // Columns, widths and the like.
+            // Columns, widths and the like, also after `[t]`.
             let mut body = body;
+            if let Some((option, rest)) = body.strip_prefix('[').and_then(|b| b.split_once(']')) {
+                if name == "begin" && rest.starts_with('{') {
+                    out.aside.push_str(option);
+                    out.aside.push('\n');
+                    body = rest;
+                }
+            }
             while let Some((columns, rest)) = braced(body).filter(|_| name == "begin") {
                 out.aside.push_str(columns);
                 out.aside.push('\n');
@@ -344,6 +351,10 @@ mod tests {
             "a 北見 b"
         );
         assert_eq!(text("\\begin{lemma}[Zorn] c\\end{lemma}"), "Zorn c");
+        assert_eq!(
+            text("\\begin{tabular}[t]{@{}l@{}}Punu\\\\ Puno\\end{tabular}"),
+            "Punu Puno"
+        );
     }
 
     #[test]
