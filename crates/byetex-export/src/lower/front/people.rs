@@ -1085,8 +1085,9 @@ enum Piece {
 pub fn persons(body: &[Inline]) -> Vec<Person> {
     let mut all = inverted(body).unwrap_or_else(|| listed(body));
     // `Ann Bee (corresponding author)`
+    let alone = all.len() == 1;
     for author in all.iter_mut().map(|p| &mut p.author) {
-        if let Some((name, town)) = in_town(&author.name) {
+        if let Some((name, town)) = in_town(&author.name).filter(|_| alone) {
             author.name = name;
             author
                 .note

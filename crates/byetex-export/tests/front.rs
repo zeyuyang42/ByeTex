@@ -3702,3 +3702,18 @@ fn a_second_title_that_looks_like_a_name() {
     assert!(!tex.contains("D.-I."), "{tex}");
     assert_eq!(p.front.authors[1].email.as_deref(), Some("c.dee@x.org"));
 }
+
+#[test]
+fn support_in_other_words() {
+    for line in [
+        "Financial support came from the Northern Roads Agency (contract 2023-118).",
+        "With support from the Harbour Trust.",
+        "Mit Unterstützung der Stiftung Nordlicht.",
+        "Avec le soutien financier de la Fondation du Port.",
+    ] {
+        let p = one(&format!("#align(center)[#text(17pt)[*Fog Lamps*]\n\nAnn Bee \\ North College, Oslo, Norway]\n\n#text(9pt)[{line}]\n\n*Abstract.* {LONG}\n\n{TEXT}"));
+        let tex = tex_of(&p, "ieee");
+        assert_eq!(count(&tex, line.trim_end_matches('.')), 1, "{tex}");
+        assert_eq!(p.front.affiliations.len(), 1, "{:?}", p.front.affiliations);
+    }
+}
