@@ -213,6 +213,24 @@ pub fn semantic(
     locator: &mut SplitLocator,
     out: &mut Inlines,
 ) -> SourceResult<()> {
+    if let Some(heading) = elem.to_packed::<HeadingElem>() {
+        // At the front of its paragraph; the rule may leave the number out.
+        let numbered = heading.numbering.get_ref(styles).is_some();
+        let named = |label| refs::is_jump_target(ctx, label);
+        if numbered && !elem.label().is_some_and(named) {
+            let count = ctx.nodes.len();
+            let printed = words(&inlines(ctx, inside, locator)?);
+            let title = words(&ctx.inlines(&heading.body, locator, styles)?);
+            ctx.nodes.truncate(count);
+            let bare = |text: &str| -> String {
+                let letters = text.chars().filter(|c| c.is_alphanumeric());
+                letters.flat_map(char::to_lowercase).collect()
+            };
+            if !bare(&title).is_empty() && bare(&printed) == bare(&title) {
+                ctx.shown = super::block::Shown::Hidden;
+            }
+        }
+    }
     let Some(reference) = elem.to_packed::<RefElem>() else {
         return element(ctx, elem, styles, locator, out);
     };

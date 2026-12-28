@@ -1119,3 +1119,15 @@ fn physical_review_with_many_floats() {
     has(&out, &["floatfix"]);
     lacks(&run_for(&figure.repeat(3), "prl"), &["floatfix"]);
 }
+
+#[test]
+fn roman_numbers_typed_in_the_text_lead_to_the_table() {
+    let out = run_for(
+        "= One\nTable I shows it, and so does Table II.\n\
+         #figure(table(columns: 2)[a][b], caption: [First.], supplement: [Table], numbering: \"I\")\n\
+         #figure(table(columns: 2)[a][b], caption: [Second.], supplement: [Table], numbering: \"I\")\n",
+        "elsevier",
+    );
+    has(&out, &["\\ref{tab-1} shows", "\\ref{tab-2}"]);
+    lacks(&out, &["Table I"]);
+}

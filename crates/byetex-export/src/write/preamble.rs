@@ -308,7 +308,8 @@ impl Writer<'_> {
         if journal.class == "revtex4-2" && floats.sum::<usize>() > 12 {
             // Otherwise it gives up where too many of them wait for a place.
             self.option("floatfix");
-            self.setup.push("\\maxdeadcycles=1000 % for many floats".into());
+            self.setup
+                .push("\\maxdeadcycles=1000 % for many floats".into());
         }
         if journal.class == "revtex4-2" && journal.columns > 1 && has_float(text) {
             self.setup.push(
@@ -579,7 +580,8 @@ impl Writer<'_> {
             _ => "",
         };
         let own = own.to_lowercase() == words.to_lowercase();
-        let plain = crate::lower::bib::is_reference_word(words);
+        let plain = ["reference", "references", "bibliography"];
+        let plain = plain.contains(&words.to_lowercase().as_str());
         if words.is_empty() || own || lang == "en" && plain {
             return;
         }

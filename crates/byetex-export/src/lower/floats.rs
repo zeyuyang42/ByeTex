@@ -432,7 +432,7 @@ fn link(paper: &mut ir::Paper, printed: &HashMap<String, String>, failed: &HashS
         let n = count.entry(sort).or_default();
         *n += 1;
         let number = match printed.get(&text::plain(caption)) {
-            Some(number) => number.parse().ok(),
+            Some(number) => single(number),
             None => Some(*n),
         };
         if let Some(number) = number {

@@ -1749,3 +1749,47 @@ fn signs_in_code_are_declared_once() {
         "{out}"
     );
 }
+
+#[test]
+fn a_run_in_heading_printed_without_its_number_has_none() {
+    let paper = |rule: &str, label: &str| {
+        text(
+            "ieee",
+            &format!(
+                "#set heading(numbering: \"1.1\")\n#show heading.where(level: 3): it => {rule}\n\
+                 = Zero\n= One\nText.\n=== Why it stalls {label}\nBecause it does.\n\n=== Then what\nNothing. {}",
+                if label.is_empty() { "" } else { "See @why." }
+            ),
+        )
+    };
+    let bare = paper("text(style: \"italic\", it.body + [.] + h(.5em))", "");
+    has(&bare, &["section*{Why it stalls", "section*{Then what"]);
+    let numbered = paper(
+        "text(style: \"italic\", counter(heading).display() + [ ] + it.body + [.] + h(.5em))",
+        "",
+    );
+    has(&numbered, &["section{Why it stalls", "section{Then what"]);
+    // A reference to it needs the number.
+    let named = paper("text(style: \"italic\", it.body + [.] + h(.5em))", "<why>");
+    has(&named, &["section{Why it stalls"]);
+}
+
+#[test]
+fn the_authors_title_of_the_references_stays() {
+    let paper = |title: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let paper = dir.path().join("paper.typ");
+        fs::write(dir.path().join("refs.bib"), BIB).unwrap();
+        fs::write(
+            &paper,
+            format!("= One\nSee @knuth.\n#bibliography(\"refs.bib\", title: [{title}])"),
+        )
+        .unwrap();
+        export(&paper, &Options::default()).unwrap().tex
+    };
+    has(&paper("Literature"), &["\\def\\refname{Literature}"]);
+    has(&paper("Works Cited"), &["\\def\\refname{Works Cited}"]);
+    for plain in ["References", "Bibliography", "REFERENCES"] {
+        assert!(!paper(plain).contains("refname"), "{plain}");
+    }
+}
