@@ -856,7 +856,7 @@ pub fn has_stacked_accents(tex: &str) -> bool {
     ACCENTS.iter().any(|(_, a)| {
         tex.split(&format!("{a}{{"))
             .skip(1)
-            .any(|inside| accent(inside))
+            .any(accent)
     })
 }
 
