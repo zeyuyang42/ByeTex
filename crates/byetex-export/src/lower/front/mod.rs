@@ -1042,6 +1042,19 @@ fn fall_back(front: &mut ir::Front, info: &DocumentInfo, known: &Known) {
 
 /// What stands in the name or in a field of its own needs no note.
 fn once(front: &mut ir::Front) {
+    // `Funding: Supported by …` below the one author who has this note.
+    let notes = front.authors.iter().filter_map(|a| a.note.as_ref());
+    let notes: Vec<Vec<String>> = notes.map(|n| text::words(n)).collect();
+    front.thanks.retain(|line| {
+        let words = text::words(line);
+        let label = plain(line)
+            .split_once(':')
+            .map_or(0, |(l, _)| tokens(l).len());
+        let rest = words.get(label.min(3)..).unwrap_or_default();
+        !notes
+            .iter()
+            .any(|n| !n.is_empty() && (*n == words || n == rest))
+    });
     for author in &mut front.authors {
         let name = tokens(&author.name);
         let known = |n: &Inlines| text::words(n).iter().all(|w| name.contains(w));
@@ -1713,7 +1726,8 @@ fn leftovers(
                 continue;
             }
             What::Block(block) => {
-                let own = !by_template || item.from_body || {
+                // A picture beside the abstract; others may be a journal's sign.
+                let own = !by_template || item.from_body || tag == Tag::Abstract || {
                     let words = text::block_words(block);
                     let sure = coverage(&words, &printed);
                     let given = coverage(&words, told);

@@ -43,6 +43,9 @@ fn push_plain(body: &[Inline], out: &mut String, marks: bool) {
                     push_plain(b, out, marks);
                 }
             }
+            // `$dot$` between two keywords
+            Inline::Math(t) if t.trim() == "\\cdot" => out.push('·'),
+            Inline::Math(t) if t.trim() == "\\bullet" => out.push('•'),
             Inline::Code(t) | Inline::Math(t) => out.push_str(t),
             Inline::Footnote { .. }
             | Inline::FootnoteRef(_)

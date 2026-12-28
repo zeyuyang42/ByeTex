@@ -3259,3 +3259,121 @@ fn authors_side_by_side_below_a_heading() {
     assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
     assert_eq!(p.front.affiliations.len(), 2);
 }
+
+const TEXT: &str = "= Intro\nThe town lies on a river and has a market on every day but one.";
+
+#[test]
+fn a_note_below_the_name_that_the_template_knows() {
+    let template = "#let paper(title: none, authors: (), body) = {\n  align(center, text(17pt)[*#title*])\n  for a in authors { par[#a.name \\ #a.place]; if \"funding\" in a [#text(9pt)[_Funding_: #a.funding]] }\n  body\n}";
+    let p = with_template(template, &format!("#import \"template.typ\": paper\n#show: paper.with(title: [Fog Lamps], authors: ((name: \"Ann Bee\", place: \"North College, Oslo\", funding: [Supported by the Kite Fund, grant 6.]), (name: \"Cid Dee\", place: \"South College, Bern\")))\n{TEXT}"));
+    let tex = tex_of(&p, "ieee");
+    assert_eq!(tex.matches("Kite Fund").count(), 1, "{tex}");
+}
+
+#[test]
+fn keywords_between_dots_are_printed_once() {
+    let template = "#let paper(title: none, authors: (), keywords: (), body) = {\n  align(center)[#text(17pt)[*#title*]\n\n#authors.join(\", \")]\n  [*Keywords:* #keywords.join($dot$)]\n  body\n}";
+    let p = with_template(template, &format!("#import \"template.typ\": paper\n#show: paper.with(title: [Fog Lamps], authors: (\"Ann Bee\", \"Cid Dee\"), keywords: (\"Fog\", \"Oil lamps\", \"Wicks\"))\n{TEXT}"));
+    assert_eq!(keywords(&p.front), ["Fog", "Oil lamps", "Wicks"]);
+    assert!(p.front.unplaced.is_empty(), "{:?}", p.front.unplaced);
+}
+
+#[test]
+fn the_number_of_pages() {
+    let p = one(&format!("#align(center)[#text(17pt)[*Fog Lamps*]\n\nAnn Bee]\n\nThis paper has #context counter(page).final().first() pages in all, and no more.\n\n{TEXT}\n#pagebreak()\nTwo.\n#pagebreak()\nThree."));
+    let all = said(&p.body) + &said(&p.front.abstract_);
+    assert!(all.contains("has 3 pages"), "{all}");
+}
+
+#[test]
+fn a_note_in_a_letter_without_references() {
+    let p = one(&format!("#align(center)[#text(17pt)[*Fog Lamps*#footnote[Read in Oslo.]]\n\nAnn Bee\\\nNorth College, Bern]\n\n{TEXT}"));
+    let tex = tex_of(&p, "prl");
+    assert!(tex.contains("nobibnotes"), "{tex}");
+    assert!(tex.contains("Read in Oslo."), "{tex}");
+}
+
+#[test]
+fn a_word_to_the_reader_is_no_place() {
+    for line in ["Comments welcome.", "Please do not cite without permission"] {
+        let p = one(&format!("#block(width: 100%, inset: 14pt)[\n#text(18pt, weight: \"bold\")[Fog Lamps]\n\n#grid(columns: (1fr, 1fr), text(9pt)[*Ann Bee* \\ North College, Bern], text(9pt)[*Cid Dee* \\ South College, Oslo])]\n#grid(columns: (1fr, 2fr), gutter: 1cm, [#text(9pt)[*Abstract.* We light lamps in the fog and count the ships that come home in a year of rain and of long nights at sea.\n\n*This version:* 7 June 2024 \\\n*{line}*\n\n#line(length: 100%)\n#text(8pt)[We thank the crew of the kite and the town of Oslo.]]], [\n{TEXT}\n])"));
+        assert_eq!(p.front.affiliations.len(), 2, "{:?}", p.front.affiliations);
+        let told = &p.front.asides;
+        assert!(told.iter().any(|a| a == line), "{told:?}");
+    }
+}
+
+#[test]
+fn the_conference_in_the_middle_of_a_line() {
+    let p = one(&format!("#align(center)[#text(17pt)[*Fog Lamps*]\n\nAnn Bee\\\nNorth College, Bern\n\n#text(8pt)[Accepted at the 9th Conference on Lamps at Sea (LAS '24), Oslo, 14–16 August 2024]]\n\n{TEXT}"));
+    let tex = tex_of(&p, "acm-sigconf");
+    let line =
+        "\\acmConference[LAS '24]{9th Conference on Lamps at Sea}{14--16 August 2024}{Oslo}\n";
+    assert!(tex.contains(line), "{tex}");
+    assert!(tex.contains("\\acmYear{2024}"));
+
+    let foot = |line: &str| {
+        one(&format!("#set page(footer: context if counter(page).get().first() == 1 [#text(7pt)[© Ann Bee; licensed under CC-BY 4.0 \\ {line}]])\n#align(center)[#text(17pt)[*Fog Lamps*]\n\nAnn Bee\\\nNorth College, Bern]\n\n{TEXT}"))
+    };
+    let p = foot("Workshop on Small Lamps (WSL 2026). Article No. 17");
+    let event = p.front.event.unwrap();
+    assert_eq!(event.name, "Workshop on Small Lamps");
+    assert_eq!(event.short, "WSL 2026");
+    let p = foot("Journal of Lamps · DOI 10.1000/lamps.2024.7");
+    assert_eq!(p.front.event.unwrap().doi, "10.1000/lamps.2024.7");
+    // Of the data
+    let p = foot("Data: https://doi.org/10.1000/lamps.2024.7");
+    assert!(p.front.event.is_none_or(|e| e.doi.is_empty()));
+}
+
+#[test]
+fn a_chapter_and_its_title() {
+    for (line, title) in [
+        ("CHAPTER THREE", "Chapter Three: Methods"),
+        ("Kapitel 4", "Kapitel 4: Methods"),
+        ("CHAPTER IV", "Chapter IV: Methods"),
+    ] {
+        let p = one(&format!(
+            "#align(center)[#text(9pt)[{line}]\n\n#text(22pt)[Methods]\n\nAnn Bee]\n\n{TEXT}"
+        ));
+        assert_eq!(words(&p.front.title), title);
+        assert!(p.front.asides.is_empty(), "{:?}", p.front.asides);
+    }
+}
+
+#[test]
+fn a_picture_beside_the_abstract() {
+    let template = "#let paper(title: none, authors: (), toc: none, abstract: none, body) = {\n  align(center)[#text(17pt)[*#title*]\n\n#authors.join(\", \")]\n  box(width: 100%, inset: 8pt)[#grid(columns: (1.6fr, 1fr))[*ABSTRACT:* #abstract][#toc]]\n  body\n}";
+    let picture = "#box(width: 90pt, height: 50pt, { place(line(end: (20pt, 5pt))); place(dx: 60pt, text(8pt)[NMe]) })";
+    for below in ["\\ #text(8pt)[λ = 401 nm]", ""] {
+        let p = with_template(template, &format!("#import \"template.typ\": paper\n#show: paper.with(title: [Fog Lamps], authors: (\"Ann Bee\", \"Cid Dee\"), toc: align(center)[{picture}{below}], abstract: [Lamps fail, and we measured how many of them fail in a year of rain.])\n{TEXT}"));
+        assert_eq!(p.front.abstract_.len(), 1);
+        let tex = tex_of(&p, "ieee");
+        let (before, after) = tex.split_once("\\end{abstract}").unwrap();
+        assert!(!before.contains("\\includegraphics"), "{tex}");
+        assert!(after.contains("\\includegraphics"), "{tex}");
+        assert_eq!(after.contains("401 nm"), !below.is_empty(), "{tex}");
+    }
+}
+
+#[test]
+fn a_german_subtitle_with_a_small_word() {
+    let p = one(&format!("#set text(lang: \"de\")\n#align(center, text(17pt, weight: \"bold\")[Lampen im Nebel])\n#align(center, text(12pt)[Ergebnisse einer kleinen Studie mit neuen Dochten])\n#align(center)[Ann Bee#super[1] und Cid Dee#super[2] \\\n#text(9pt)[#super[1] Hochschule Bern · #super[2] MIT]]\n\n{TEXT}"));
+    assert_eq!(
+        words(&p.front.subtitle),
+        "Ergebnisse einer kleinen Studie mit neuen Dochten"
+    );
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+    assert_eq!(houses(&p.front, 1), ["MIT"]);
+}
+
+#[test]
+fn somebody_who_works_for_himself() {
+    let p = one(&format!("#align(center)[#text(17pt)[*Fog Lamps*]\n\nAnn Bee#super[1], Cid Dee#super[2]\n\n#super[1] Freelance writer, Accra, Ghana \\\n#super[2] North College, Oslo, Norway]\n\n{TEXT}"));
+    let tex = tex_of(&p, "ieee");
+    assert!(
+        tex.contains("A. Bee is a freelance writer, Accra, Ghana."),
+        "{tex}"
+    );
+    assert!(tex.contains("C. Dee is with North College"), "{tex}");
+}

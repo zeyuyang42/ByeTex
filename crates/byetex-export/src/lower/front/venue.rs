@@ -60,6 +60,11 @@ pub fn read(front: &mut Front) -> Vec<String> {
         }
         !rights && !told
     });
+    // These lines stay: they say more than fits into the fields.
+    let codes: Vec<String> = front.unplaced.iter().map(|l| plain(l)).collect();
+    for line in front.asides.iter().chain(&codes) {
+        mention(&mut event, line);
+    }
     if note(&mut event, &plain(&front.date)) {
         front.lines.push(squeeze(&plain(&front.date)));
         front.date.clear();
@@ -69,6 +74,127 @@ pub fn read(front: &mut Front) -> Vec<String> {
     }
     dropped.retain(|t| !t.is_empty());
     dropped
+}
+
+const MEETS: &[&str] = &[
+    "conference",
+    "workshop",
+    "symposium",
+    "congress",
+    "meeting",
+    "colloquium",
+];
+
+/// Reads the DOI and the conference in the middle of a line, such as
+/// `Accepted at the 9th Example Conference (EX 2024), Oslo, 14 August 2024`.
+fn mention(event: &mut Event, text: &str) {
+    let text = squeeze(text).replace(['‘', '’'], "'");
+    if let (true, Some(doi)) = (event.doi.is_empty(), own_doi(&text)) {
+        event.doi = doi;
+    }
+    let lower = text.to_lowercase();
+    let open = ["submitted", "under review", "in review", "acm reference"];
+    if !(event.name.is_empty() && event.short.is_empty())
+        || open.iter().any(|w| lower.starts_with(w))
+    {
+        return;
+    }
+    let found = text.match_indices(" (").find_map(|(at, _)| {
+        let (short, rest) = text[at + 2..].split_once(')')?;
+        let (word, year) = short.rsplit_once(' ')?;
+        let year = match year.strip_prefix('\'') {
+            Some(two) => format!("20{two}"),
+            None => year.to_string(),
+        };
+        let fits = year.len() == 4
+            && year.starts_with("20")
+            && year.bytes().all(|b| b.is_ascii_digit())
+            && word.len() <= 20
+            && word.chars().filter(|c| c.is_uppercase()).count() >= 2;
+        let name = name_before(&text[..at]).filter(|_| fits)?;
+        Some((name, short.to_string(), year, rest.to_string()))
+    });
+    let Some((name, short, year, rest)) = found else {
+        return;
+    };
+    (event.name, event.short) = (name, short);
+    let rest = rest.split(". ").next().unwrap_or_default();
+    let parts = rest.trim_matches([',', '.', ' ']).split(", ");
+    let mut place = Vec::new();
+    for part in parts.map(str::trim).filter(|p| !p.is_empty()) {
+        if part.ends_with(&year) {
+            if event.date.is_empty() && !place.is_empty() && part != year {
+                event.date = part.to_string();
+            }
+            break;
+        }
+        if part.contains(|c: char| c.is_ascii_digit()) || part.split(' ').count() > 4 {
+            place.clear();
+            break;
+        }
+        place.push(part);
+    }
+    if event.place.is_empty() {
+        event.place = place.join(", ");
+    }
+    if event.year.is_empty() {
+        event.year = year;
+    }
+}
+
+/// `9th Example Conference on Kites` at the end of some words.
+fn name_before(text: &str) -> Option<String> {
+    let words: Vec<&str> = text.split(' ').collect();
+    let meets = |w: &&str| MEETS.contains(&w.to_lowercase().as_str());
+    let at = words.iter().rposition(meets)?;
+    let first = |w: &&&str| {
+        let count = ["st", "nd", "rd", "th"].iter().any(|e| w.ends_with(e));
+        w.starts_with(char::is_uppercase)
+            || w.starts_with(|c: char| c.is_ascii_digit()) && count
+            || matches!(**w, "on" | "of" | "for" | "and" | "&" | "the")
+    };
+    let from = at - words[..at].iter().rev().take_while(first).count();
+    let name = words[from..].join(" ");
+    let mut name = name.as_str();
+    for word in ["Accepted ", "Proceedings ", "of ", "the ", "The "] {
+        name = name.strip_prefix(word).unwrap_or(name);
+    }
+    (!name.contains(". ")).then(|| name.to_string())
+}
+
+/// The paper's own DOI: behind the word, or in the publisher's line.
+fn own_doi(text: &str) -> Option<String> {
+    let lower = text.to_lowercase();
+    // Of the data, or of another version
+    const OTHERS: &[&str] = &[
+        "data",
+        "code",
+        "software",
+        "preprint",
+        "supplement",
+        "material",
+        "version",
+        "zenodo",
+        "arxiv",
+        "repository",
+    ];
+    if OTHERS.iter().any(|w| lower.contains(w)) {
+        return None;
+    }
+    let words: Vec<&str> = text.split(' ').collect();
+    words.iter().enumerate().find_map(|(at, word)| {
+        let word = word.trim_matches([',', ';', '.', '(', ')']);
+        let bare = word
+            .strip_prefix("https://doi.org/")
+            .or_else(|| word.strip_prefix("doi.org/"))
+            .or_else(|| word.strip_prefix("DOI:"))
+            .or_else(|| word.strip_prefix("doi:"));
+        let before = at.checked_sub(1).and_then(|b| words.get(b));
+        let named = before.is_some_and(|b| b.trim_end_matches(':').eq_ignore_ascii_case("doi"));
+        let doi = bare.or_else(|| named.then_some(word))?;
+        let doi = doi.strip_prefix("https://doi.org/").unwrap_or(doi);
+        (doi.starts_with("10.") && doi.contains('/')).then(|| doi.to_string())
+    })
 }
 
 fn is_permission(text: &str) -> bool {
@@ -153,16 +279,7 @@ fn proceedings(event: &mut Event, text: &str) -> bool {
     let known = event.name.is_empty() && event.short.is_empty();
     // `Proceedings of the Royal Society` is a journal.
     let meets = name.to_lowercase();
-    let meets = [
-        "conference",
-        "workshop",
-        "symposium",
-        "congress",
-        "meeting",
-        "colloquium",
-    ]
-    .iter()
-    .any(|w| meets.contains(w));
+    let meets = MEETS.iter().any(|w| meets.contains(w));
     if !known || !meets || told.is_none() || !(place.is_empty() || words::is_place(&place)) {
         return false;
     }

@@ -60,6 +60,8 @@ impl Spot {
 pub struct Layout {
     pub prints: Vec<Print>,
     pub links: Vec<String>,
+    /// How many pages the whole paper has.
+    pub pages: usize,
     /// Letters and digits of all pages in the order in which they were set,
     /// and the print each one is in.
     letters: Vec<char>,
@@ -93,6 +95,7 @@ impl Layout {
             return out;
         };
         out.print = Printed::read(&document);
+        out.pages = document.pages().len();
         for (page, sheet) in document.pages().iter().take(PAGES).enumerate() {
             out.walk(&sheet.frame, Point::zero(), page);
             if page == 0 {
