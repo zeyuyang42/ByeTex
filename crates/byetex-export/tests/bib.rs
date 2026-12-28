@@ -420,3 +420,29 @@ fn typed_brackets_around_a_citation_are_its_own() {
         ],
     );
 }
+
+#[test]
+fn a_work_cited_behind_the_word_formula_is_no_equation() {
+    let body = "= One\nIt follows from Kramers' formula [2] and the wave equation [1].\n\n\
+        $ x = 1 #h(1fr) (1) $\n\n$ y = 2 #h(1fr) (2) $\n\nBy (2) and formula (1) and Eq. [2] it holds.\n\n";
+    let list = "= References\n[1] L. D. Landau, _Mechanics_ (Pergamon, 1976)\n\n[2] H. A. Kramers, Physica *7*, 284 (1940)\n";
+    let dir = tempfile::tempdir().unwrap();
+    let paper = dir.path().join("paper.typ");
+    let print = |text: &str| {
+        std::fs::write(&paper, text).unwrap();
+        export(&paper, &Options::default()).unwrap().tex
+    };
+    let tex = print(&format!("{body}{list}"));
+    for needle in [
+        "formula~\\cite{ref2}",
+        "equation~\\cite{ref1}",
+        "By \\eqref{eq:2}",
+        "formula~\\eqref{eq:1}",
+        "Eq.~\\eqref{eq:2}",
+    ] {
+        assert!(tex.contains(needle), "missing {needle}\n{tex}");
+    }
+    // Without such a list, the brackets are those of the equations.
+    let tex = print(body);
+    assert!(tex.contains("formula~\\eqref{eq:2}"), "{tex}");
+}

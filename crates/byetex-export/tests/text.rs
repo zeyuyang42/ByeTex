@@ -1793,3 +1793,25 @@ fn the_authors_title_of_the_references_stays() {
         assert!(!paper(plain).contains("refname"), "{plain}");
     }
 }
+
+#[test]
+fn a_heading_ends_with_one_sign() {
+    let paper = "#set heading(numbering: \"1.1\")\n= Zero\n= One.\n== Two.\n=== Three.\nText.\n\
+                 #heading(level: 4, numbering: none)[Four.] More.\n#heading(level: 4, numbering: none)[Why?] More.";
+    let ieee = text("ieee", paper);
+    has(
+        &ieee,
+        &[
+            "section{Two.}",
+            "\\subsubsection{Three}",
+            "\\paragraph*{Four}",
+            "\\paragraph*{Why?}",
+        ],
+    );
+    let elsevier = text("elsevier", paper);
+    has(
+        &elsevier,
+        &["\\subsubsection{Three.}", "\\paragraph*{Four}"],
+    );
+    has(&text("lncs", paper), &["\\paragraph*{Four.}"]);
+}

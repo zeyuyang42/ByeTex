@@ -133,6 +133,10 @@ impl Writer<'_> {
                 let (short, body) = self.heading(body);
                 let (body, cited) = without_nocite(&body);
                 let short = without_nocite(&short).0;
+                let body = match self.ends_heading(command) && !body.ends_with("..") {
+                    true => body.strip_suffix('.').unwrap_or(&body).to_string(),
+                    false => body,
+                };
                 let short = if *numbered { short } else { String::new() };
                 out.push_str(&format!("\\{command}{star}{short}{{{body}}}{cited}"));
                 if let Some(label) = label {
