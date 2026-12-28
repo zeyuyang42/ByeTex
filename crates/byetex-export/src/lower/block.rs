@@ -554,7 +554,13 @@ pub fn block(
                     };
                     let share = ctx.share;
                     ctx.share *= part;
+                    let sides = elem.inset.get_cloned(styles);
+                    let side = |s: Option<_>| s.map_or(0.0, |s| em(s, styles));
+                    let set_in = side(sides.left) >= 1.0 && !framed;
+                    let spaced = ctx.spaced;
+                    ctx.spaced |= set_in && has_gaps(body);
                     let mut inner = ctx.blocks(body, locator, styles)?;
+                    ctx.spaced = spaced;
                     ctx.share = share;
                     super::graphic::shrink(&mut inner, part);
                     if ctx.pseudocode {
@@ -562,11 +568,9 @@ pub fn block(
                             algorithm::shift(&mut inner, em(left, styles));
                         }
                     }
-                    let sides = elem.inset.get_cloned(styles);
-                    let side = |s: Option<_>| s.map_or(0.0, |s| em(s, styles));
+                    let inset = side(sides.left).min(side(sides.right)) >= 0.5;
                     if !framed
-                        && side(sides.left).min(side(sides.right)) >= 0.5
-                        && is_quotation(ctx, &inner)
+                        && (inset && is_quotation(ctx, &inner) || set_in && is_verse(ctx, &inner))
                     {
                         out.push(Block::Quote {
                             body: inner,
@@ -611,14 +615,19 @@ pub fn block(
             out.push(Block::Align(align, inner));
         }
     } else if let Some(elem) = child.to_packed::<PadElem>() {
+        let [left, right] =
+            [elem.left.get(styles), elem.right.get(styles)].map(|side| em(side, styles));
+        let spaced = ctx.spaced;
+        ctx.spaced |= left >= 1.0 && has_gaps(&elem.body);
         let mut inner = ctx.blocks(&elem.body, locator, styles)?;
+        ctx.spaced = spaced;
         if ctx.pseudocode {
             algorithm::shift(&mut inner, em(elem.left.get(styles), styles));
         }
         ctx.mark(out, BOX_OPEN);
-        let [left, right] =
-            [elem.left.get(styles), elem.right.get(styles)].map(|side| em(side, styles));
-        match left.min(right) >= 0.5 && is_quotation(ctx, &inner) {
+        let quoted = left.min(right) >= 0.5 && is_quotation(ctx, &inner)
+            || left >= 1.0 && is_verse(ctx, &inner);
+        match quoted {
             true => out.push(Block::Quote {
                 body: inner,
                 attribution: None,
@@ -783,6 +792,43 @@ fn whole_or(
         Err(graphic) => out.push(Block::Graphic(graphic)),
     }
     Ok(())
+}
+
+/// Lines that the author divides, with gaps wider than a space in them.
+fn has_gaps(body: &Content) -> bool {
+    let (mut breaks, mut gaps) = (false, false);
+    let _ = body.traverse(&mut |c: Content| {
+        breaks |= c.is::<typst::text::LinebreakElem>();
+        gaps |= c.to_packed::<HElem>().is_some_and(|h| match h.amount {
+            typst::layout::Spacing::Rel(rel) => {
+                rel.abs.em.get() >= 0.8 || rel.abs.abs.to_pt() >= 8.0
+            }
+            typst::layout::Spacing::Fr(_) => false,
+        });
+        std::ops::ControlFlow::<()>::Continue(())
+    });
+    breaks && gaps
+}
+
+/// Short lines divided by the author, as in a poem.
+fn is_verse(ctx: &Ctx, inner: &[Block]) -> bool {
+    use ir::Inline;
+    let is_break = |i: &Inline| matches!(i, Inline::Break);
+    let short = |line: &[Inline]| {
+        let text = super::front::text::plain(line);
+        text.chars().count() <= 60 && text.chars().any(char::is_alphabetic)
+    };
+    // A name in bold is the head of something else.
+    let verse = |p: &[Inline]| {
+        !matches!(p.first(), Some(Inline::Strong(_))) && p.split(is_break).all(short)
+    };
+    !ctx.pseudocode
+        && !ctx.words_only
+        && (ctx.sections > 0 || ctx.watch.in_text())
+        && inner.iter().all(|b| matches!(b, Block::Par(p) if verse(p)))
+        && inner
+            .iter()
+            .any(|b| matches!(b, Block::Par(p) if p.iter().any(is_break)))
 }
 
 /// What a block holds: a theorem, a box, or just its content.

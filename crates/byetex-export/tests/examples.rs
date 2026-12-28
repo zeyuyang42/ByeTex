@@ -172,3 +172,19 @@ fn a_line_break_in_bold_breaks_the_line_of_a_cell() {
         missing(&tex, &["\\newline"]);
     }
 }
+
+#[test]
+fn verse_set_in_from_the_margin_keeps_its_lines_and_gaps() {
+    let lines = "la barque #h(2em) on ne l’attend plus \\ elle vient #h(.9em) de plus loin";
+    for set in ["pad(left: 2em)", "block(inset: (left: 2em))", "pad(x: 2em)"] {
+        let source = format!(
+            "= Introduction\nVoici un exemple :\n\n#{set}[{lines}]\n\nLe blanc #h(2em) seul."
+        );
+        for journal in ["ieee", "lncs"] {
+            has(
+                &run(journal, &source).tex,
+                &["\\begin{quote}\nla barque \\quad{}\\quad{}on ne l'attend plus \\\\\nelle vient \\quad{}de plus loin\n\\end{quote}", "Le blanc  seul"],
+            );
+        }
+    }
+}

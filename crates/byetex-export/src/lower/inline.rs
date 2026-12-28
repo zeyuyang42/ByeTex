@@ -582,7 +582,13 @@ pub fn element(
             Spacing::Fr(_) => true,
             Spacing::Rel(rel) => rel.resolve(styles).abs.to_pt() >= 9.0,
         };
-        if ctx.watch.open && wide {
+        if let (true, Spacing::Rel(rel)) = (ctx.spaced, elem.amount) {
+            let size = styles.resolve(TextElem::size).to_pt();
+            let em = rel.abs.resolve(styles).to_pt() / size.max(1.0);
+            let quads = (em.max(0.0) + 0.2).min(6.0) as usize;
+            push_raw(out, if quads > 0 { &"\u{2003}"[..] } else { " " });
+            (1..quads).for_each(|_| push_raw(out, "\u{2003}"));
+        } else if ctx.watch.open && wide {
             push_raw(out, &super::front::text::GAP.to_string());
         } else if !elem.amount.is_zero() {
             push_raw(out, " ");

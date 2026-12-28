@@ -3837,3 +3837,28 @@ fn notes_with_lists_in_keywords_of_acm_stay_out_of_the_bookmarks() {
     assert!(words.contains("\\texorpdfstring{\\footnote{"), "{words}");
     assert!(!words.trim_end().contains("\n\n"), "{words}");
 }
+
+#[test]
+fn an_epigraph_whose_author_stands_at_the_right() {
+    let template = "#let chapter(title: none, author: none, summary: none, epigraph: none, body) = {\n  text(20pt, title)\n  parbreak()\n  author\n  block(inset: (y: 1em), stroke: (y: 1pt), text(9pt)[*Abstract.* #summary])\n  align(right, block(width: 60%, { set align(left); text(9pt, epigraph) }))\n  v(1em)\n  body\n}";
+    for source in ["A. Keeper, notebook II", "--- A. Keeper, notebook II"] {
+        let p = with_template(template, &format!("#import \"template.typ\": chapter\n#show: chapter.with(title: [Fog Lamps in the Rain], author: \"Ann Bee\", epigraph: [Light it again and see \\ where the ships have gone. #align(right)[{source}]], summary: [{LONG}])\n\n= Introduction\n{TEXT}"));
+        assert_eq!(names(&p.front), ["Ann Bee"]);
+        for journal in ["ieee", "acm-sigconf", "elsevier"] {
+            let tex = tex_of(&p, journal);
+            let start = tex
+                .find("\\maketitle")
+                .or(tex.find("\\end{frontmatter}"))
+                .unwrap();
+            let end = tex.find("\\section").unwrap();
+            for part in ["Light it again", "ships have gone", "Keeper, notebook II"] {
+                assert_eq!(count(&tex, part), 1, "{tex}");
+                assert!(tex[start..end].contains(part), "{part}\n{tex}");
+            }
+            assert!(
+                tex.contains("\\begin{quote}\nLight it again and see \\\\\n"),
+                "{tex}"
+            );
+        }
+    }
+}

@@ -1894,6 +1894,19 @@ fn leftovers(
                 aside(front, &squeeze(&line));
                 continue;
             }
+            let lines: Vec<Inlines> = lines().map(|l| l.body.clone()).collect();
+            if let (true, Some((who, said))) = (
+                tags::is_quoted(items, from) && lines.len() == run.len(),
+                lines.split_last(),
+            ) {
+                let said = said.join(&Inline::Break);
+                let who = vec![Block::Par(who.clone())];
+                out.push(Block::Quote {
+                    body: vec![Block::Par(said), Block::Align(ir::Align::Right, who)],
+                    attribution: None,
+                });
+                continue;
+            }
             extra(front, &mut out, &run, &printed);
             continue;
         }

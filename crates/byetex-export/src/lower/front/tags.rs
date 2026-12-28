@@ -215,7 +215,8 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
             let epigraph = count <= 60
                 && (set_off(item) || count < 12)
                 && found.is_none()
-                && (source(item) && at > 0 || beside.is_some_and(source));
+                && (source(item) && at > 0 || beside.is_some_and(source))
+                || is_quoted(items, at);
             let all = plain(&line.body);
             let head = match words::head(&all) {
                 Some(head) => Some((head, true)),
@@ -1807,6 +1808,45 @@ pub fn alike(a: &Item, b: &Item) -> bool {
 }
 
 /// Whether a paragraph is set apart as abstracts are.
+/// A few lines set to the right of the page, with the name of who said so
+/// further to the right below them.
+pub fn is_quoted(items: &[Item], at: usize) -> bool {
+    let spot = |i: &Item| i.line().and(i.spot.clone());
+    let same = |i: &Item| i.boxes == items[at].boxes && spot(i).is_some();
+    if at == 0 || !set_off(&items[at]) || !same(&items[at]) {
+        return false;
+    }
+    let from = items[..at]
+        .iter()
+        .rposition(|i| !same(i))
+        .map_or(0, |i| i + 1);
+    let to = items[at..].iter().position(|i| !same(i));
+    let to = to.map_or(items.len(), |n| at + n);
+    let Some((name, lines)) = items[from..to].split_last() else {
+        return false;
+    };
+    let (Some(name), Some(first)) = (spot(name).zip(Some(name)), lines.first()) else {
+        return false;
+    };
+    // What stands above it begins at the margin.
+    let margin = items[..from].iter().filter_map(spot).map(|s| s.x.start);
+    let margin = margin.fold(f64::INFINITY, f64::min);
+    let Some(start) = spot(first).map(|s| s.x.start) else {
+        return false;
+    };
+    let words = lines.iter().map(|i| text::count(&i.text())).sum::<usize>();
+    let level = lines
+        .iter()
+        .filter_map(spot)
+        .all(|s| (s.x.start - start).abs() < 3.0);
+    (1..=8).contains(&lines.len())
+        && (4..=80).contains(&words)
+        && text::count(&name.1.text()) <= 10
+        && level
+        && start > margin + 60.0
+        && name.0.x.start > start + 20.0
+}
+
 fn set_off(item: &Item) -> bool {
     item.set_off
 }
