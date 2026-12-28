@@ -806,12 +806,28 @@ fn openers(items: &[Item], looks: &mut [Look]) {
             let full = looks[i].names > 0.9 && looks[i].count > 1 && !looks[i].place;
             items[i].line().is_some() && (full || single(&looks[i]))
         };
-        while at < items.len() && named(at) && alike(&items[first], &items[at]) {
+        // One list: each on a line of its own below the one before.
+        let next = |i: usize| {
+            let (a, b) = (&items[i - 1], &items[i]);
+            let apart = a.par != b.par;
+            let below = match (&a.spot, &b.spot) {
+                (Some(a), Some(b)) => b.below(a),
+                _ => true,
+            };
+            let start = first + 1;
+            !b.glued && below && apart == (items[first].par != items[start].par)
+        };
+        while at < items.len()
+            && named(at)
+            && alike(&items[first], &items[at])
+            && face(&items[first]) == face(&items[at])
+            && (at == first || next(at))
+        {
             at += 1;
         }
         let few: Vec<usize> = (first..at).filter(|&i| single(&looks[i])).collect();
         // Not `Ann Bee`, `Old Museum`, `Ghent`
-        let inner = few.iter().all(|&i| i + 1 < at || i + 1 - first > 3);
+        let inner = few.iter().all(|&i| i + 1 < at);
         if few.len() * 3 < at - first && inner && items[first].cell.is_none() {
             found.extend(few);
         }
@@ -910,6 +926,34 @@ fn leading_mark(body: &[Inline]) -> Option<String> {
     super::page::leading_mark(&plain(body)).0
 }
 
+/// Whether what follows the first name is set in another way than it.
+fn mixed(body: &[Inline]) -> bool {
+    let word = |t: &str| {
+        t.split_whitespace()
+            .any(|w| w.starts_with(char::is_uppercase))
+    };
+    let styled = |i: &Inline| {
+        matches!(
+            i,
+            Inline::Strong(_) | Inline::Emph(_) | Inline::SmallCaps(_)
+        )
+    };
+    let mut parts = body
+        .iter()
+        .filter(|i| !text::is_blank(std::slice::from_ref(i)));
+    parts.next().is_some_and(styled) && parts.any(|i| matches!(i, Inline::Text(t) if word(t)))
+}
+
+/// How the first letters of a line are set.
+fn face(item: &Item) -> Option<std::mem::Discriminant<Inline>> {
+    let line = item.line()?;
+    let mut parts = line
+        .body
+        .iter()
+        .filter(|i| !text::is_blank(std::slice::from_ref(i)));
+    parts.next().map(std::mem::discriminant)
+}
+
 /// How much of a line is made of persons' names.
 fn name_share(body: &[Inline]) -> f64 {
     let found = people::persons(body);
@@ -924,7 +968,14 @@ fn name_share(body: &[Inline]) -> f64 {
     // but `Old Mill House, Ghent` is a house in a town.
     let town = found.len() == 2 && plain(body).contains(", ");
     let led = leading_mark(body).is_some();
-    let others = found.len() > 1 && !town && !led && found.iter().any(full);
+    // `Ann Bee | Nordlys, Oslo` is one of them with her house.
+    let few = found.iter().filter(|p| full(p)).count() * 2 > found.len();
+    let others = few && found.len() > 2 && !town && !led && !mixed(body);
+    let last = |p: &people::Person| found.last().is_some_and(|l| std::ptr::eq(l, p));
+    let own = |p: &people::Person| {
+        let mail = p.author.email.as_deref().and_then(|m| m.split('@').next());
+        mail.is_some_and(|m| people::fits_mail(&p.author.name, m) > 0.6)
+    };
     let good = |p: &people::Person| {
         let name = &p.author.name;
         let count = name.split_whitespace().count();
@@ -932,7 +983,7 @@ fn name_share(body: &[Inline]) -> f64 {
             false if found.len() > 2 && words::is_group(name) => 1.0,
             true if count >= 2 || !p.marks.is_empty() => 1.0,
             // Nobody hangs a note on a town.
-            true if others || p.author.note.is_some() || p.author.email.is_some() => 1.0,
+            true if others && !last(p) || p.author.note.is_some() || own(p) => 1.0,
             true if name.contains(['.', '-']) || found.len() > 2 => 0.7,
             true => 0.4,
             false => 0.0,

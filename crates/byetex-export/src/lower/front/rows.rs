@@ -17,6 +17,9 @@ struct Row {
     rest: Vec<Inlines>,
     full: bool,
     sure: bool,
+    /// Its second part could be somebody, too: `(Section Geodesy, …)`. The
+    /// lines around it have to tell.
+    weak: bool,
 }
 
 /// Turns such lines into cells with the name in one and the address in the
@@ -82,6 +85,9 @@ fn alike(a: &Item, b: &Item) -> bool {
 /// Whether so many lines of this form can only be people.
 fn fits(rows: &[Row], by: &str) -> bool {
     let sure = rows.iter().any(|r| r.sure);
+    if rows.iter().filter(|r| r.weak).count() * 2 >= rows.len() {
+        return false;
+    }
     match by {
         // Not `Editor: Eve Fox, North College`
         ": " => {
@@ -128,7 +134,12 @@ fn row(item: &Item, by: &str, usual: f64) -> Option<Row> {
     let told = if by == ": " { !home } else { !sure };
     let two = person(start) && start.contains(' ') && told;
     let small = about.starts_with(char::is_lowercase);
-    if !person(&bare) || two || small || about.is_empty() || about.split(' ').count() > 30 {
+    if !person(&bare)
+        || two && !bracket
+        || small
+        || about.is_empty()
+        || about.split(' ').count() > 30
+    {
         return None;
     }
     let full = bare.contains(' ');
@@ -171,5 +182,6 @@ fn row(item: &Item, by: &str, usual: f64) -> Option<Row> {
         rest: rest.filter(|p| !text::is_blank(p)).collect(),
         full,
         sure,
+        weak: two,
     })
 }

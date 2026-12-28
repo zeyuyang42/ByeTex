@@ -2427,7 +2427,15 @@ fn reach(
             }
         }
     }
-    let bare = rest.trim_matches(|c: char| !c.is_alphanumeric());
+    let mut bare = rest.trim_matches(|c: char| !c.is_alphanumeric());
+    // `Bee Precision K.K.` keeps its last dot.
+    let from = rest.find(bare).unwrap_or(0);
+    let short = bare.rsplit(' ').next().is_some_and(|w| w.contains('.'));
+    if let Some(whole) = rest.get(from..from + bare.len() + 1) {
+        if short && whole.ends_with('.') {
+            bare = whole;
+        }
+    }
     // Whoever wrote alone needs no word on whom to write to.
     let contact = matches!(look.head, Some((words::Head::Contact, false)))
         && people.persons.len() > 1
