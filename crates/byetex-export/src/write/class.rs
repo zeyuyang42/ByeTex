@@ -130,6 +130,8 @@ impl Writer<'_> {
             _ if self.journal.class == "llncs" => [10.0, 9.25, 9.25, 8.0],
             _ if self.journal.class == "mnras" => [9.25, 8.5, 8.5, 7.4],
             _ if self.journal.class == "oup-authoring-template" => [8.6, 8.0, 8.5, 8.0],
+            // Palatino, which is wider.
+            10 if has("compsoc") => [10.6, 9.6, 8.6, 7.5],
             10 if times => [10.0, 9.0, 8.0, 7.0],
             9 => [9.3, 8.5, 8.0, 7.4],
             11 => [10.9, 10.0, 9.25, 8.5],
