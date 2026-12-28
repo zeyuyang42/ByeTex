@@ -574,6 +574,45 @@ fn extras(
     out
 }
 
+/// Links of the pages whose address is nowhere in the finished LaTeX.
+pub fn lost_links(paper: &Paper, tex: &str) -> Vec<(String, String)> {
+    if paper.printed.links.is_empty() {
+        return Vec::new();
+    }
+    let bare = |text: &str| -> String {
+        let text = text
+            .replace("\\textasciitilde", "")
+            .replace("\\allowbreak", "");
+        text.to_lowercase()
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect()
+    };
+    let mut all = bare(tex);
+    for text in paper.bib.iter().map(|b| &b.text).chain(&paper.warnings) {
+        all.push('\n');
+        all.push_str(&bare(text));
+    }
+    let is_there = |url: &str| {
+        let place = url.split_once(':').map_or(url, |(_, rest)| rest);
+        let place = place.trim_start_matches('/').trim_start_matches("www.");
+        // Classes want the identifier alone.
+        let place = ["orcid.org/", "doi.org/", "dx.doi.org/", "arxiv.org/abs/"]
+            .iter()
+            .find_map(|host| place.strip_prefix(host))
+            .unwrap_or(place);
+        let place = place.split('?').next().unwrap_or(place);
+        // An ORCID or arXiv number says it all.
+        let last = place.trim_end_matches('/').rsplit('/').next();
+        let last = last.filter(|l| l.chars().filter(char::is_ascii_digit).count() >= 8);
+        let place = bare(last.unwrap_or(place));
+        place.is_empty() || all.contains(&place)
+    };
+    let mut lost = paper.printed.links.clone();
+    lost.retain(|(_, url)| !is_there(url));
+    lost
+}
+
 /// What the paper's pages print and the finished LaTeX lacks, comments
 /// included.
 pub fn missing(paper: &Paper, tex: &str) -> Vec<Lost> {

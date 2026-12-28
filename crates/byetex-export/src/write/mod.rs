@@ -117,6 +117,7 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
     let mut w = Writer::new(paper, journal, known);
     let mut tex = w.document();
     tell_missing(&mut w, &mut tex);
+    tell_links(&mut w, &mut tex);
 
     let mut assets: Vec<Asset> = w
         .used_assets
@@ -152,6 +153,29 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
         assets,
         warnings: w.warnings,
     }
+}
+
+/// Says which addresses went with a link that has no place in the class.
+fn tell_links(w: &mut Writer, tex: &mut String) {
+    let lost = crate::net::lost_links(w.paper, tex);
+    if lost.is_empty() {
+        return;
+    }
+    let one = |(words, url): &(String, String)| match words.as_str() {
+        words if words.is_empty() || words == url => url.clone(),
+        words => format!("{words}: {url}"),
+    };
+    let lost: Vec<String> = lost.iter().map(one).collect();
+    let lines: String = lost
+        .iter()
+        .map(|l| format!("% A link of the original: {l}\n"))
+        .collect();
+    w.warn(format!(
+        "These links have no place in the LaTeX; their addresses are in a comment at the top of \
+         the .tex: {}.",
+        lost.join("; ")
+    ));
+    tex.insert_str(0, &lines);
 }
 
 /// Says which words of the paper's pages did not get into the LaTeX.
