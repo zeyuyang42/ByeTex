@@ -3735,3 +3735,12 @@ fn a_country_with_a_dot_of_its_own() {
     assert!(tex.contains("Hove, U.K. (e-mail"), "{tex}");
     assert!(tex.contains("Peru (e-mail"), "{tex}");
 }
+
+#[test]
+fn the_word_before_a_line_of_addresses_is_told() {
+    let p = one(&format!("#align(center)[#text(17pt)[*Fog Lamps*]\n\nAnn Bee-Hill#super[1], Cid Dee#super[1]\n\n#super[1] North College, Hove, Denmark\n\nE-mails: ann.bee\\@north.example.org (A.B.-H.), cid.dee\\@north.example.org (C.D.)]\n\n{TEXT}"));
+    for name in ["ieee", "acm-sigconf", "prl", "elsevier", "lncs"] {
+        let tex = tex_of(&p, name);
+        assert!(tex.contains("E-mails"), "{name}: {tex}");
+    }
+}

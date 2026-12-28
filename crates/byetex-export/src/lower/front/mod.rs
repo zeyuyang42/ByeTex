@@ -1986,7 +1986,8 @@ fn said_with_label(body: &Inlines, printed: &[Vec<String>]) -> bool {
         return false;
     };
     let rest = tokens(rest);
-    tokens(label).len() <= 3 && rest.len() >= 12 && coverage(&rest, printed) >= rest.len()
+    // In one piece: `E-mails: ann@x.org (A.B.), …` only repeats scattered words.
+    tokens(label).len() <= 3 && rest.len() >= 12 && printed.iter().any(|t| contains(t, &rest))
 }
 
 /// `Code: https://…` for a line that only says `Code` and leads there: on paper,

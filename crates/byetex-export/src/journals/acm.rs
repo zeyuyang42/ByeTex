@@ -450,7 +450,7 @@ fn affiliation(w: &mut Writer, a: &crate::ir::Affiliation) -> String {
     if let Some((town, _)) = city.and_then(|c| c.split_once(", ")) {
         city = Some(town);
     }
-    // `Speech Group, Fernhill Audio, Leeds`: a house that is no street
+    // `Speech Group, Fernhill Audio, Leeds`: a house, or a street without number
     let house = a
         .address
         .as_deref()
