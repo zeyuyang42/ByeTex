@@ -2801,9 +2801,8 @@ fn a_draft_is_no_conference() {
             &format!("#import \"template.typ\": *\n#show: paper.with(title: [Slow Snails], event: [{event}])\n\n*Abstract.* Snails are slow.\n\n= One\nText."),
         );
         let tex = tex_of(&p, "acm-sigconf");
-        assert_eq!(
-            tex.contains("[Draft") || tex.contains("[Preprint"),
-            false,
+        assert!(
+            !tex.contains("[Draft") && !tex.contains("[Preprint"),
             "{tex}"
         );
         assert_eq!(

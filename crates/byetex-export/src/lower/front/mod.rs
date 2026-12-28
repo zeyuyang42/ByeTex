@@ -642,7 +642,7 @@ fn dates_as_lists(blocks: &mut [Block]) {
                 };
                 let text = format!("{number}. {}", plain(line));
                 let dated = tokens(&text).len() <= 4 && words::date(&text).is_some();
-                let day = (1..=31).contains(&number) && line.first().is_some();
+                let day = (1..=31).contains(&number) && !line.is_empty();
                 if dated && day && !plain(line).starts_with(|c: char| c.is_ascii_digit()) {
                     let mut line = std::mem::take(line);
                     line.insert(0, Inline::Text(format!("{number}. ")));
