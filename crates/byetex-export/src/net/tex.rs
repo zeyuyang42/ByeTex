@@ -28,6 +28,8 @@ const SILENT: &[&str] = &[
     "cline",
     "rule",
     "raisebox",
+    "parbox",
+    "adjustbox",
     "resizebox",
     "input",
     "hypertarget",
@@ -49,6 +51,9 @@ const JOINS: &[&str] = &[
     "overline",
     "enquote",
 ];
+
+/// Environments whose option is a place, not a title.
+const FLOATS: &[&str] = &["figure", "table", "listing", "algorithm", "wrapfigure"];
 
 /// Environments that hold one formula.
 const FORMULAS: &[&str] = &[
@@ -222,7 +227,7 @@ fn command<'t>(rest: &'t str, out: &mut Words) -> &'t str {
             // Columns, widths and the like, also after `[t]`.
             let mut body = body;
             if let Some((option, rest)) = body.strip_prefix('[').and_then(|b| b.split_once(']')) {
-                if name == "begin" && rest.starts_with('{') {
+                if name == "begin" && (rest.starts_with('{') || FLOATS.contains(&plain)) {
                     out.aside.push_str(option);
                     out.aside.push('\n');
                     body = rest;
@@ -260,6 +265,7 @@ fn command<'t>(rest: &'t str, out: &mut Words) -> &'t str {
             }
             after
         }
+        "accentover" => argument(after).1,
         // Read aloud, not printed.
         "Description" => {
             let (spoken, after) = argument(after);
@@ -303,7 +309,13 @@ fn command<'t>(rest: &'t str, out: &mut Words) -> &'t str {
             if !(joins && after.starts_with('{')) {
                 out.text.push(' ');
             }
-            after
+            // `\lineskip=8pt`
+            match after.strip_prefix('=') {
+                Some(value) => {
+                    value.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '.')
+                }
+                None => after,
+            }
         }
     }
 }
@@ -360,6 +372,11 @@ mod tests {
             "a 北見 b"
         );
         assert_eq!(text("\\begin{lemma}[Zorn] c\\end{lemma}"), "Zorn c");
+        assert_eq!(
+            text("\\begin{figure}[htbp]\\fbox{\\parbox{\\dimexpr\\linewidth-2\\fboxsep}{\\lineskip=8pt a}}\\end{figure}"),
+            "a"
+        );
+        assert_eq!(text("\\adjustbox{max width=\\linewidth}{$x$} b"), "b");
         assert_eq!(
             text("\\begin{tabular}[t]{@{}l@{}}Punu\\\\ Puno\\end{tabular}"),
             "Punu Puno"

@@ -14,8 +14,8 @@ use unicode_normalization::UnicodeNormalization;
 /// Non-ASCII characters that LaTeX sets on its own in the T1 encoding.
 const KNOWN: &str = "\u{a0}¡¢£¤¥¦§¨©ª«¬\u{ad}®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞß\
 àáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿĀāĂăĄąĆćĈĉĊċČčĎďĐđĒēĔĕĖėĘęĚěĜĝĞğĠġĢģĤĥĨĩĪīĬĭĮįİıĲĳĴĵĶķĹĺĻļĽľŁłŃń\
-ŅņŇňŊŋŌōŎŏŐőŒœŔŕŖŗŘřŚśŜŝŞşŠšŢţŤťŨũŪūŬŭŮůŰűŲųŴŵŶŷŸŹźŻżŽžƒǍǎǏǐǑǒǓǔǢǣǦǧǨǩǪǫǰǴǵȘșȚțȲȳȷ\
-ḂḃḍḞḟḠḡḥḰḱḷṃṅṇṛṣṭẎẏẐẑẞỲỳ\u{200c}\u{2010}\u{2011}\u{2012}–—―‖‘’‚“”„†‡•‰‱‹›※‽⁄⁎⁒₡₤₦₩₫€₱℃№℗℞℠™℧℮←↑→↓␢␣◦◯♪⟨⟩\
+ŅņŇňŊŋŌōŎŏŐőŒœŔŕŖŗŘřŚśŜŝŞşŠšŢţŤťŨũŪūŬŭŮůŰűŲųŴŵŶŷŸŹźŻżŽžƒǍǎǏǐǑǒǓǔǢǣǦǧǨǩǪǫǰǴǵȘșȚțȲȳ\
+ḂḃḍḞḟḠḡḥḰḱḷṃṅṇṛṣṭẎẏẐẑẞỲỳ\u{200c}\u{2010}\u{2011}\u{2012}–—―‖‘’‚“”„†‡•‰‱‹›※⁄⁎⁒₡₤₦₩₫€₱℃№℗℞℠™℧℮←↑→↓␢␣◦◯♪⟨⟩\
 ﬀﬁﬂﬃﬄﬅﬆ";
 
 /// The hyphen at which no line ends.
@@ -183,8 +183,9 @@ const SYMBOLS: &[(char, &str)] = &[
     ('✔', "\\checkmark"),
     ('♠', "\\spadesuit"),
     ('♣', "\\clubsuit"),
-    ('♥', "\\heartsuit"),
-    ('♦', "\\diamondsuit"),
+    ('♡', "\\heartsuit"),
+    ('♢', "\\diamondsuit"),
+    ('ȷ', "\\jmath"),
     ('♯', "\\sharp"),
     ('♭', "\\flat"),
     ('♮', "\\natural"),
@@ -215,9 +216,11 @@ const SYMBOLS: &[(char, &str)] = &[
     ('ℒ', "\\mathcal{L}"),
     ('ℳ', "\\mathcal{M}"),
     ('ℛ', "\\mathcal{R}"),
-    ('ℊ', "\\mathcal{g}"),
-    ('ℯ', "e"),
-    ('ℴ', "o"),
+    ('ℊ', "\\mathpzc{g}"),
+    ('ℯ', "\\mathpzc{e}"),
+    ('ℴ', "\\mathpzc{o}"),
+    ('∛', "\\sqrt[3]{\\,}"),
+    ('∜', "\\sqrt[4]{\\,}"),
     ('⅓', "\\tfrac{1}{3}"),
     ('⅔', "\\tfrac{2}{3}"),
     ('⅕', "\\tfrac{1}{5}"),
@@ -254,6 +257,8 @@ const COMMANDS: &[(char, &str)] = &[
     ('\u{2028}', " "),
     ('\u{2029}', " "),
     ('⸺', "------"),
+    ('♥', "\\ding{170}"),
+    ('♦', "\\ding{169}"),
     ('✗', "\\ding{55}"),
     ('✘', "\\ding{56}"),
     ('✕', "\\ding{53}"),
@@ -796,7 +801,8 @@ fn math_letter(c: char) -> Option<String> {
     if !(0x1d400..=0x1d7ff).contains(&code) {
         return None;
     }
-    let base = c.to_string().nfkc().next()?;
+    // `𝜙` and `𝜑` are not the same.
+    let base = crate::lower::math::symbols::plain(c).or_else(|| c.to_string().nfkc().next())?;
     let base = match lookup(GREEK, base) {
         Some(command) => command.to_string(),
         None if base.is_ascii() => base.to_string(),
@@ -812,13 +818,16 @@ fn math_letter(c: char) -> Option<String> {
         0x1d5a0..=0x1d66f | 0x1d7e2..=0x1d7f5 => "\\mathsf",
         _ => "\\mathtt",
     };
+    if font == "\\mathbb" && base == "k" {
+        return Some("\\Bbbk".into());
+    }
     // These fonts have capitals only; a small letter prints some sign.
     let capital = base.starts_with(|c: char| c.is_ascii_uppercase());
     let font = match font {
         "\\mathcal" if !capital => "\\mathpzc",
         // Of the figures, it has the one alone.
         "\\mathbb" if base != "1" && base.starts_with(|c: char| c.is_ascii_digit()) => return None,
-        "\\mathbb" if !capital && base != "k" => "\\mathbbm",
+        "\\mathbb" if !capital => "\\mathbbm",
         font => font,
     };
     Some(if font.is_empty() {
@@ -853,6 +862,7 @@ pub fn has_stacked_accents(tex: &str) -> bool {
     if ["\\tfrac{", "\\underset{", "\\overset{", "\\boldsymbol{"]
         .iter()
         .any(|c| plain.contains(c))
+        || plain.contains(ACCENT_OVER)
     {
         return true;
     }
@@ -867,11 +877,20 @@ pub fn has_stacked_accents(tex: &str) -> bool {
         .any(|(_, a)| tex.split(&format!("{a}{{")).skip(1).any(accent))
 }
 
+/// Our command for an accent on top of another one.
+const ACCENT_OVER: &str = "\\accentover";
+
+/// Letters that the T1 fonts have with their accent.
+const ACCENTED: &str = "ÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜÝàáâãäåçèéêëìíîïñòóôõöùúûüýÿĂăĄąĆćČčĎďĘęĚěĞğĹĺĽľ\
+    ŃńŇňŐőŔŕŘřŚśŞşŠšŢţŤťŮůŰűŸŹźŻżŽžİ";
+
 /// Puts combining marks on a letter; the ones below go outermost.
 fn accents(base: String, marks: &[char]) -> Option<String> {
     if base.starts_with('$') {
         return None;
     }
+    let bare = base.clone();
+    let mut letter = base.clone();
     let mut out = base;
     let below = |m: &char| matches!(m, '\u{323}' | '\u{327}' | '\u{328}' | '\u{331}' | '\u{332}');
     for mark in marks
@@ -879,7 +898,15 @@ fn accents(base: String, marks: &[char]) -> Option<String> {
         .filter(|m| !below(m))
         .chain(marks.iter().filter(|m| below(m)))
     {
-        out = format!("{}{{{out}}}", lookup(ACCENTS, *mark)?);
+        let accent = lookup(ACCENTS, *mark)?;
+        // TeX puts an accent beside a letter that is no single one of the font.
+        let single = letter == bare || letter.chars().all(|c| ACCENTED.contains(c));
+        out = match single || below(mark) {
+            true => format!("{accent}{{{out}}}"),
+            false => format!("{ACCENT_OVER}{{{accent}}}{{{out}}}"),
+        };
+        letter.push(*mark);
+        letter = letter.nfc().collect();
     }
     Some(out)
 }
@@ -953,9 +980,27 @@ impl Text {
     }
 }
 
+/// Letters and their accents as one character, where there is one.
+fn composed_chars(text: &str) -> Vec<char> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut run = String::new();
+    for c in text.chars() {
+        // NFC takes the stems off musical notes.
+        if matches!(c, '\u{1d15e}'..='\u{1d164}' | '\u{1d1bb}'..='\u{1d1c0}') {
+            out.extend(run.nfc());
+            run.clear();
+            out.push(c);
+        } else {
+            run.push(c);
+        }
+    }
+    out.extend(run.nfc());
+    out
+}
+
 /// Escapes plain text for running LaTeX text.
 pub fn escape(text: &str) -> String {
-    let chars: Vec<char> = text.nfc().collect();
+    let chars = composed_chars(text);
     let mut t = Text::default();
     let mut i = 0;
     while i < chars.len() {
@@ -1412,7 +1457,7 @@ pub fn composed(debug: &str) -> String {
         }
     }
     out.push_str(rest);
-    out.nfc().collect()
+    composed_chars(&out).into_iter().collect()
 }
 
 /// Letters that LaTeX knows in the encoding T1 alone.
@@ -1583,6 +1628,14 @@ pub fn extras(
              \\makeatother % characters that no Chinese or Japanese font has"
                 .into(),
         );
+    }
+    if texts.iter().any(|t| t.contains(ACCENT_OVER)) {
+        extras.lines.push(format!(
+            "% An accent on a letter that has one already.\n\
+             \\DeclareRobustCommand{{{ACCENT_OVER}}}[2]{{\\leavevmode\\begingroup\\sbox0{{#2}}\\dimen0=\\ht0 \
+             \\advance\\dimen0-1ex\n  \
+             \\ooalign{{\\hidewidth\\raise\\dimen0\\hbox{{#1{{}}}}\\hidewidth\\cr\\box0\\cr}}\\endgroup}}"
+        ));
     }
     let pifont = |t: &&str| t.contains("\\ding{");
     if texts.iter().any(pifont) || extras.lines.iter().any(|l| l.contains("\\ding{")) {

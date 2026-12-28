@@ -115,11 +115,28 @@ static STYLED: LazyLock<HashMap<char, (char, MathStyle)>> = LazyLock::new(|| {
     map
 });
 
+/// The letter behind a styled one.
+pub fn plain(c: char) -> Option<char> {
+    STYLED.get(&c).map(|(base, _)| *base)
+}
+
 pub fn glyph(c: char, style: MathStyle) -> Glyph {
     let (c, style) = match STYLED.get(&c) {
         Some(&(base, own)) if base != c => (base, own),
         _ => (c, style),
     };
+    let double = matches!(
+        style,
+        MathStyle::DoubleStruck | MathStyle::DoubleStruckItalic
+    );
+    if double
+        && (c.is_numeric() && c != '1'
+            || to_style(c, style)
+                .next()
+                .is_some_and(|s| s != c && !c.is_ascii()))
+    {
+        return Glyph::Unknown;
+    }
     if let Some(letter) = letter(c, style) {
         return Glyph::Letter(letter);
     }
@@ -606,14 +623,8 @@ const SYMBOLS: &[(char, &str)] = &[
     ('⟦', "\\llbracket"),
     ('⟧', "\\rrbracket"),
     (' ', "\\ "),
-    ('⎰', "\\lmoustache"),
-    ('⎱', "\\rmoustache"),
     ('⟅', "\\mathopen{\\lbag}"),
     ('⟆', "\\mathclose{\\rbag}"),
-    ('❲', "\\lgroup"),
-    ('❳', "\\rgroup"),
-    ('⟬', "\\lgroup\\!\\lgroup"),
-    ('⟭', "\\rgroup\\!\\rgroup"),
     ('⦅', "(\\!("),
     ('⦆', ")\\!)"),
     ('⦃', "\\{\\!|"),

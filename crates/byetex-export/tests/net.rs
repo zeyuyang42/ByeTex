@@ -808,3 +808,19 @@ fn passages_beside_references_are_still_missed() {
         assert!(told.iter().any(|t| t.contains(part)), "{part}: {told:?}");
     }
 }
+
+#[test]
+fn letters_that_latex_writes_as_commands_are_not_missed() {
+    let source = format!(
+        "{HEAD}{BODY}\n#table(columns: 2, [*qʼalmaʁ-li-s=qʼa*], [two], [siːnuː tʰapʼa kʷʼi], [three])\n"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("paper.typ");
+    std::fs::write(&path, source).unwrap();
+    let export = export(&path, &Options::default()).unwrap();
+    assert!(
+        !export.tex.contains("On the paper's pages"),
+        "{}",
+        &export.tex[..300]
+    );
+}

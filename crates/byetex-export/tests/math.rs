@@ -1471,3 +1471,134 @@ fn a_line_that_stays_too_wide_after_breaking_is_made_smaller() {
     let out = tex("too-wide", "= One\n$ a_1 + a_2 + a_3 + a_4 + a_5 + a_6 + a_7 + a_8 + a_9 + a_10 + a_11 + a_12 + a_13 + a_14 = b_1 + b_2 $");
     assert!(!out.contains("adjustbox") && out.contains("\\\\"), "{out}");
 }
+
+/// The ways in which packages and authors draw inference rules.
+const TREES: &str = "\
+    #let rule(name: none, ..prem, concl) = box(baseline: 30%, context {\n\
+      let top = stack(dir: ltr, spacing: 1em, ..prem.pos())\n\
+      let w = calc.max(measure(top).width, measure(concl).width)\n\
+      let mark = if name == none { [] } else { name }\n\
+      stack(dir: ttb, spacing: 3pt, box(width: w, align(center, top)),\n\
+        box(width: w, height: 0pt, { place(line(length: w, stroke: .4pt)); place(dx: w + 3pt, dy: -4pt, mark) }),\n\
+        box(width: w, align(center, concl)))\n\
+    })\n\
+    #let infer(name: none, ..prem, concl) = box(baseline: 40%, grid(columns: (auto, auto), align: horizon,\n\
+      table(columns: 1, stroke: none, align: center, prem.pos().join(h(1.2em)), table.hline(stroke: .5pt), concl),\n\
+      if name != none { text(.8em, smallcaps(name)) }))\n";
+
+#[test]
+fn a_bar_and_a_name_at_positions_of_their_own_make_a_rule() {
+    let tex = body(
+        "placed-bar",
+        &format!(
+            "{TREES}$ #rule(name: $sans(\"mix\")$, $A tack B$, $B tack C$, $A tack C$) $\n\n\
+             $ #rule(name: $sans(\"cut\")$, rule(name: $sans(\"L\")$, $D$, $A$), $B$, $C$) quad \"if\" A in B $\n\n\
+             In a line #rule($A$, $B$) stands one."
+        ),
+    );
+    assert!(
+        tex.contains("\\dfrac{A \\vdash B \\quad B \\vdash C}{A \\vdash C} \\; \\mathsf{mix}"),
+        "{tex}"
+    );
+    assert!(
+        tex.contains(
+            "\\dfrac{\\dfrac{D}{A} \\; \\mathsf{L} \\quad B}{C} \\; \\mathsf{cut} \\quad \\text{if } A \\in B"
+        ),
+        "{tex}"
+    );
+    assert!(
+        tex.contains("In a line $\\dfrac{A}{B}$ stands one."),
+        "{tex}"
+    );
+    assert!(!tex.contains("includegraphics"), "{tex}");
+}
+
+#[test]
+fn a_table_of_one_column_with_a_line_is_a_rule() {
+    let tex = body(
+        "table-rule",
+        &format!(
+            "{TREES}= One\n\n#align(center, block({{ box(infer(name: \"T-Gen\", $A$, $B$, $C$)); h(1.8em); box(infer($D$, $E$)) }}))\n\n\
+             #figure({{ infer(name: \"T-One\", $A$, $B$); linebreak(); infer(name: \"T-Two\", $C$, $D$) }}, kind: image, caption: [Rules.])"
+        ),
+    );
+    for rule in [
+        "\\dfrac{A \\quad B}{C} \\; \\textsc{T-Gen}$\\qquad\n$\\dfrac{D}{E}$",
+        "\\dfrac{A}{B} \\; \\textsc{T-One}$ \\\\\n$\\dfrac{C}{D} \\; \\textsc{T-Two}$",
+    ] {
+        assert!(tex.contains(rule), "{rule}: {tex}");
+    }
+    assert!(!tex.contains("tabular"), "{tex}");
+}
+
+#[test]
+fn a_framed_figure_of_rules_stays_text() {
+    let rule = |name: &str| {
+        format!("#box(math.equation(block: false, math.display[$frac(A tack B quad B tack C, A tack C)$] + h(.3em) + smallcaps[{name}]))")
+    };
+    let tex = body(
+        "framed-rules",
+        &format!(
+            "= One\n\n#figure(block(width: 100%, stroke: .4pt, inset: 8pt)[#set align(center)\n{} #h(2em) {}\n#linebreak()\n{}], caption: [Rules.])",
+            rule("One"),
+            rule("Two"),
+            rule("Three")
+        ),
+    );
+    assert_eq!(tex.matches("frac{A \\vdash B").count(), 3, "{tex}");
+    assert!(
+        tex.contains("{\\centering\n") && !tex.contains("includegraphics"),
+        "{tex}"
+    );
+}
+
+#[test]
+fn what_is_placed_in_a_box_in_a_formula_is_drawn() {
+    let tex = body(
+        "placed-in-box",
+        "$ x = #box(context { box(width: 2em, height: 1em, { place(line(length: 2em)); place(dy: 4pt, circle(radius: 2pt)); place(dx: 1em, dy: 5pt)[a] }) }) $",
+    );
+    assert!(tex.contains("includegraphics"), "{tex}");
+}
+
+#[test]
+fn text_in_two_styles_keeps_both() {
+    check(
+        "two-styles",
+        &[
+            (
+                "x sans(\"in\") bold(sans(\"each\")) y",
+                "x \\text{ \\textsf{in} \\textbf{\\textsf{each}} } y",
+            ),
+            (
+                "x bold(sans(\"T-App 2\")) y",
+                "x \\textbf{\\textsf{ T-App 2 }} y",
+            ),
+            (
+                "x bold(italic(\"of a\")) y",
+                "x \\textbf{\\textit{ of a }} y",
+            ),
+            ("x_bold(italic(\"up\"))", "x_{\\boldsymbol{\\mathit{up}}}"),
+        ],
+    );
+}
+
+#[test]
+fn letters_that_latex_has_not_in_an_alphabet_are_drawn() {
+    for letter in ["bb(2)", "bb(gamma)", "bb(Pi)"] {
+        let tex = body("rare-letters", &format!("$ x + {letter} $"));
+        assert!(tex.contains("includegraphics"), "{letter}: {tex}");
+    }
+    let tex = body("rare-letters", "$ bb(1) + bb(k) + bb(R) $");
+    assert!(!tex.contains("includegraphics"), "{tex}");
+}
+
+#[test]
+fn brackets_that_latex_has_only_tall_are_drawn_when_small() {
+    let tex = body("small-brackets", "$ ⟬x⟭ + ❲y❳ + ⎰ z ⎱ $");
+    assert!(
+        !tex.contains("group") && !tex.contains("moustache"),
+        "{tex}"
+    );
+    assert!(tex.contains("includegraphics"), "{tex}");
+}

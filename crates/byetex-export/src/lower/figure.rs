@@ -562,7 +562,7 @@ fn body_or_drawing(
     let (said, formulas) = (words(&blocks), formulas(&blocks));
     let drawn = seen.is_figure(said, formulas)
         || seen.text == 0 && said <= 2 * formulas && are_rules(&blocks);
-    if drawn && !has_drawn_cells(&blocks) {
+    if drawn && !has_drawn_cells(&blocks) && !live_rules(&blocks) {
         mark.undo(ctx);
         if let Some(graphic) = graphic::draw(ctx, content, styles, locator)? {
             ctx.seen.shapes += 1;
@@ -623,6 +623,16 @@ fn formulas(blocks: &[Block]) -> usize {
         count += line.iter().filter(|i| matches!(i, Inline::Math(_))).count();
     });
     count
+}
+
+/// Inference rules that are fractions already, perhaps in a frame.
+fn live_rules(blocks: &[Block]) -> bool {
+    let live = |block: &Block| match block {
+        Block::Par(body) => super::math::rules::are_rules(body),
+        Block::Align(_, inner) | Block::Boxed(inner) => live_rules(inner),
+        _ => false,
+    };
+    !blocks.is_empty() && blocks.iter().all(live)
 }
 
 /// Fractions with their names beside them: typing rules that only their places
