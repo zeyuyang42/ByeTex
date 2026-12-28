@@ -3064,6 +3064,8 @@ const PLACES: &[&str] = &[
     "klinik",
     "clinic",
     "museum",
+    "fachbereich",
+    "fachgebiet",
     "museo",
     "museu",
     "musée",

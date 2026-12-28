@@ -3182,6 +3182,13 @@ fn an_address_over_the_title_is_that_of_the_authors() {
     let p = page("Kestrel Student Team, North College");
     assert_eq!(p.front.affiliations.len(), 1, "{:?}", p.front);
     assert_eq!(p.front.authors[0].affiliations, [0]);
+    let p = page("Universität Grünau \\\n#text(11pt)[Fachbereich Mathematik und Informatik]");
+    let home = &p.front.affiliations[0];
+    let all = format!("{home:?}");
+    assert!(
+        all.contains("Grünau") && all.contains("Fachbereich"),
+        "{all}"
+    );
     // What kind of paper it is, is no address.
     for over in ["RESEARCH ARTICLE", "Technical Report"] {
         let p = page(over);
