@@ -3496,6 +3496,9 @@ fn a_second_title_that_only_the_page_shows_over_its_abstract() {
                 "{name}: {tex}"
             );
             assert_eq!(count(&tex, "nobody has counted"), 1, "{name}: {tex}");
+            if name == "lncs" {
+                assert!(tex.contains("\\textbf{Lamps in the rain"), "{tex}");
+            }
             let at = |t: &str| tex.find(t).unwrap();
             assert!(
                 at("Lamps in the rain of") < at("nobody has counted"),
