@@ -1883,10 +1883,13 @@ fn hidden_link(body: &Inlines) -> Option<Inlines> {
     let line = line.trim_matches(|c: char| !c.is_alphanumeric() && !"()".contains(c));
     let bare = url.split("://").nth(1)?.trim_end_matches('/');
     let host = bare.split('/').next()?;
+    // `arXiv: 2503.01234` says where to look.
+    let last = bare.rsplit('/').next()?;
     let known = ["doi.org", "orcid.org", "creativecommons.org", "crossmark"];
     if line.is_empty()
         || tokens(line).len() > 8
         || line.contains(host)
+        || line.contains(last)
         || known.iter().any(|k| host.contains(k))
         || words::is_licence(line)
     {
