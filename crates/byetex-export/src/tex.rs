@@ -431,32 +431,59 @@ impl Script {
 pub fn foreign_words(text: &str, main: Option<Script>) -> (String, Vec<&'static str>) {
     let mut out = String::with_capacity(text.len());
     let mut used = Vec::new();
-    let mut rest = text;
-    while let Some(start) = rest.find(|c| Script::of(c).is_some_and(|s| Some(s) != main)) {
-        let script = rest[start..].chars().next().and_then(Script::of);
-        let mut end = start;
-        for (i, c) in rest[start..].char_indices() {
-            if Script::of(c) == script {
-                end = start + i + c.len_utf8();
-            } else if !matches!(c, ' ' | '-' | ',' | '.') {
-                break;
+    // Up to where the text is copied already.
+    let mut done = 0;
+    let mut at = 0;
+    while let Some(c) = text[at..].chars().next() {
+        let Some((script, len)) = letter(&text[at..]).filter(|(s, _)| Some(*s) != main) else {
+            at += c.len_utf8();
+            continue;
+        };
+        let mut end = at + len;
+        let mut next = end;
+        while let Some(c) = text[next..].chars().next() {
+            match letter(&text[next..]) {
+                Some((same, len)) if same == script => {
+                    next += len;
+                    end = next;
+                }
+                _ if matches!(c, ' ' | '-' | ',' | '.') => next += 1,
+                _ => break,
             }
         }
-        let words = &rest[start..end];
+        let words = &text[at..end];
         let language = match script {
-            Some(Script::Greek) => "greek",
+            Script::Greek => "greek",
             _ if words.contains(['і', 'ї', 'є', 'ґ', 'І', 'Ї', 'Є', 'Ґ']) => "ukrainian",
             _ => "russian",
         };
         if !used.contains(&language) {
             used.push(language);
         }
-        out.push_str(&rest[..start]);
-        out.push_str(&format!("\\foreignlanguage{{{language}}}{{{words}}}"));
-        rest = &rest[end..];
+        out.push_str(&text[done..at]);
+        out.push_str(&format!("{FOREIGN}{language}}}{{{words}}}"));
+        (at, done) = (end, end);
     }
-    out.push_str(rest);
+    out.push_str(&text[done..]);
     (out, used)
+}
+
+/// The letter of another script that `text` begins with, together with the
+/// accents around it (`\'{я}`), and its length.
+fn letter(text: &str) -> Option<(Script, usize)> {
+    let first = text.chars().next()?;
+    if first != '\\' {
+        return Some((Script::of(first)?, first.len_utf8()));
+    }
+    let (_, command) = ACCENTS.iter().find(|(_, command)| {
+        text.strip_prefix(command)
+            .is_some_and(|rest| rest.starts_with('{'))
+    })?;
+    let inside = &text[command.len() + 1..];
+    let (script, len) = letter(inside)?;
+    inside[len..]
+        .starts_with('}')
+        .then_some((script, command.len() + len + 2))
 }
 
 const FOREIGN: &str = "\\foreignlanguage{";
@@ -465,9 +492,23 @@ const FOREIGN: &str = "\\foreignlanguage{";
 pub fn count_foreign(text: &str) -> usize {
     text.split(FOREIGN)
         .skip(1)
-        .filter_map(|part| part.split_once("}{")?.1.split_once('}'))
-        .map(|(words, _)| words.split_whitespace().count())
+        .filter_map(|part| part.split_once("}{"))
+        .map(|(_, rest)| rest[..closing(rest)].split_whitespace().count())
         .sum()
+}
+
+/// Where the bracket closes that is open at the start.
+fn closing(text: &str) -> usize {
+    let mut depth = 0;
+    for (i, c) in text.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' if depth == 0 => return i,
+            '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    text.len()
 }
 
 /// `\foreignlanguage` as a mere change of the font's encoding.
@@ -580,9 +621,9 @@ pub fn scoped_cjk(text: &str, family: &str) -> Option<String> {
 fn strays(texts: &[&str]) -> BTreeSet<char> {
     let mut out = BTreeSet::new();
     for text in texts {
-        for (i, part) in text.split("\\foreignlanguage{").enumerate() {
-            let part = match part.split_once('}') {
-                Some((_, rest)) if i > 0 => rest.split_once('}').map_or("", |(_, rest)| rest),
+        for (i, part) in text.split(FOREIGN).enumerate() {
+            let part = match part.split_once("}{") {
+                Some((_, rest)) if i > 0 => &rest[closing(rest)..],
                 _ => part,
             };
             out.extend(part.chars().filter(|c| Script::of(*c).is_some()));

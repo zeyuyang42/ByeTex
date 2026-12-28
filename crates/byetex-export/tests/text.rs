@@ -1527,3 +1527,35 @@ fn a_typed_appendix_is_not_doubled_by_the_class() {
         &["It is in appendix~\\ref{app} and in section~\\ref{one}"],
     );
 }
+
+#[test]
+fn accents_stay_inside_the_words_of_another_script() {
+    let few = text("arxiv", "The word ня́ня, а́ and го́ра, with d́ after it.");
+    has(
+        &few,
+        &[
+            "{\\fontencoding{T2A}\\selectfont н\\'{я}ня, \\'{а}}",
+            "{\\fontencoding{T2A}\\selectfont г\\'{о}ра}",
+        ],
+    );
+    let cell = text(
+        "ieee",
+        "#figure(table(columns: 2)[я́][ӣ́], caption: [Го́ра.])\n",
+    );
+    has(
+        &cell,
+        &[
+            "{\\fontencoding{T2A}\\selectfont \\'{я}}",
+            "{\\fontencoding{T2A}\\selectfont Г\\'{о}ра}",
+        ],
+    );
+    assert!(!cell.contains("\\'{{"), "{cell}");
+    let german = text("arxiv", "#set text(lang: \"de\")\nDas Wort ня́ня (і́).");
+    has(
+        &german,
+        &[
+            "\\foreignlanguage{russian}{н\\'{я}ня}",
+            "\\foreignlanguage{ukrainian}{\\'{і}}",
+        ],
+    );
+}

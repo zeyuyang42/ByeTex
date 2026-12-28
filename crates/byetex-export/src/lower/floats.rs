@@ -79,6 +79,7 @@ impl Sort {
 
 /// `printed`: the numbers of the figures in the author's PDF by their captions.
 pub fn finish(paper: &mut ir::Paper, printed: &HashMap<String, String>) {
+    notes_inside(&mut paper.body);
     let failed = captions(&mut paper.body);
     notes(&mut paper.body);
     link(paper, printed, &failed);
@@ -132,6 +133,44 @@ fn is_note(line: &Inlines, figure: &Figure) -> bool {
     let first = words[..end].to_lowercase();
     // `Notes. The authors declare no competing interest.` ends a paper.
     NOTES.contains(&first.as_str()) && !words.to_lowercase().contains("author")
+}
+
+/// "_Note._ Standard errors in …" inside a float reads like a statement of
+/// the text, but it only explains the table.
+fn notes_inside(body: &mut [Block]) {
+    for block in body {
+        match block {
+            Block::Figure(figure) => {
+                notes_inside(&mut figure.body);
+                let blocks = figure.body.iter_mut().flat_map(|block| match block {
+                    Block::Align(_, inner) | Block::Boxed(inner) => inner.iter_mut(),
+                    other => std::slice::from_mut(other).iter_mut(),
+                });
+                for block in blocks {
+                    let note = match block {
+                        Block::Theorem(t) if !t.numbered && t.name.is_none() => t,
+                        _ => continue,
+                    };
+                    let word = note.word.to_lowercase();
+                    let Some(Block::Par(line)) = note.body.first_mut() else {
+                        continue;
+                    };
+                    if !NOTES.contains(&word.as_str()) {
+                        continue;
+                    }
+                    let head = Inline::Emph(vec![Inline::Text(format!("{}.", note.word))]);
+                    line.splice(0..0, [head, Inline::Text(" ".into())]);
+                    let body = std::mem::take(&mut note.body);
+                    *block = match <[Block; 1]>::try_from(body) {
+                        Ok([only]) => only,
+                        Err(several) => Block::Align(crate::ir::Align::Left, several),
+                    };
+                }
+            }
+            Block::Align(_, inner) | Block::Boxed(inner) => notes_inside(inner),
+            _ => {}
+        }
+    }
 }
 
 /// A note typed below a float goes with it: the float will move.

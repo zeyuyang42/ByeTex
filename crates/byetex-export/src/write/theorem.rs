@@ -49,6 +49,8 @@ struct Env {
 #[derive(Debug, Clone, Default)]
 struct Use {
     env: usize,
+    /// The word and number that the reader sees.
+    shown: (String, Option<String>),
     fix: Fix,
 }
 
@@ -262,6 +264,7 @@ impl Plan {
                     });
                     self.uses.push(Use {
                         env,
+                        shown: (t.word.clone(), t.number.clone()),
                         fix: Fix::None,
                     });
                     if events.iter().any(|e| matches!(e, Event::Appendix)) {
@@ -271,6 +274,17 @@ impl Plan {
                 }
                 Block::Align(_, inner) | Block::Boxed(inner) => self.collect(inner, events),
                 Block::Quote { body, .. } => self.collect(body, events),
+                Block::Figure(figure) => {
+                    self.collect(&figure.body, events);
+                    for panel in &figure.panels {
+                        self.collect(&panel.body, events);
+                    }
+                }
+                Block::Grid(grid) => {
+                    for cell in &grid.cells {
+                        self.collect(&cell.body, events);
+                    }
+                }
                 Block::List(list) => {
                     for item in &list.items {
                         self.collect(&item.body, events);
@@ -597,7 +611,37 @@ impl Writer<'_> {
             .collect()
     }
 
+    /// A statement where no environment can stand.
+    fn typed_theorem(&mut self, theorem: &Theorem, out: &mut String) {
+        let mut head = theorem.word.clone();
+        if let Some(number) = theorem.number.as_ref().filter(|_| theorem.numbered) {
+            head = format!("{head} {number}");
+        }
+        let mut head = self.text(head.trim());
+        if let Some(name) = &theorem.name {
+            head = format!("{head} ({})", self.inlines(name));
+        }
+        let command = match theorem.kind.as_str() {
+            "proof" => "textit",
+            _ => "textbf",
+        };
+        let body = self.blocks(&theorem.body);
+        out.push_str(&format!("\\{command}{{{head}.}} {}\n\n", body.trim()));
+    }
+
     pub(super) fn theorem(&mut self, theorem: &Theorem, out: &mut String) {
+        if self.in_table || self.in_argument {
+            return self.typed_theorem(theorem, out);
+        }
+        // One that the plan has not met has no environment.
+        let shown = (theorem.word.clone(), theorem.number.clone());
+        let plan = &self.theorem_plan;
+        let same = |u: &&Use| u.shown == shown;
+        let ahead = plan.uses.iter().skip(plan.next).position(|u| same(&u));
+        let planned = ahead.map(|i| i + plan.next).or_else(|| plan.uses.iter().position(|u| same(&u)));
+        if theorem.kind != "proof" && planned.is_none() {
+            return self.typed_theorem(theorem, out);
+        }
         let ams = self.takes_amsthm();
         if ams {
             self.need("amsthm");
@@ -633,8 +677,9 @@ impl Writer<'_> {
             ("proof".to_string(), Fix::None)
         } else {
             let plan = &mut self.theorem_plan;
-            let used = plan.uses.get(plan.next).cloned().unwrap_or_default();
-            plan.next += 1;
+            let at = planned.unwrap_or_default();
+            let used = plan.uses.get(at).cloned().unwrap_or_default();
+            plan.next = at + 1;
             match plan.envs.get(used.env) {
                 Some(env) => {
                     looks = env.style;
