@@ -764,7 +764,7 @@ fn with_breaks(text: &str) -> String {
         } else if long && word.contains('·') && !word.contains('{') {
             // `25.1/(1·230000·0.167)` and `0.41·√(25.1/…)`, typed as text.
             for (i, part) in word.split('·').enumerate() {
-                let inside = out[start..].matches('$').count() % 2 > 0;
+                let inside = !out[start..].matches('$').count().is_multiple_of(2);
                 out.push_str(match (i, inside) {
                     (0, _) => "",
                     (_, true) => "·",
