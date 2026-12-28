@@ -68,6 +68,8 @@ pub struct Writer<'a> {
     in_heading: bool,
     /// Inside an argument that ends with its paragraph.
     one_paragraph: bool,
+    /// Notes here only leave their mark; their text follows.
+    marks_only: bool,
     /// Some reference prints a section number.
     refers_to_sections: bool,
     /// The lowest level of heading among them.
@@ -338,6 +340,7 @@ impl<'a> Writer<'a> {
             roman: false,
             in_heading: false,
             one_paragraph: false,
+            marks_only: false,
             refers_to_sections: false,
             deepest_section: 0,
             counts: [0; 3],

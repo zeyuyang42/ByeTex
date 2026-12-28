@@ -142,6 +142,10 @@ impl Writer<'_> {
                 if let Some(label) = label {
                     out.push_str(&format!("\n\\label{{{}}}", self.label(label)));
                 }
+                let notes = self.release_notes();
+                if !notes.is_empty() {
+                    out.push_str(&format!("\n{}", notes.trim_end()));
+                }
                 out.push_str("\n\n");
             }
             Block::AppendixStart => {

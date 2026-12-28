@@ -745,8 +745,23 @@ fn accented(c: char) -> Option<String> {
     accents(base.to_string(), marks)
 }
 
-/// Whether an accent stands on an accent, which no bookmark can show.
+/// Whether an accent stands on an accent, or a sign is built from maths, which
+/// no bookmark can show.
 pub fn has_stacked_accents(tex: &str) -> bool {
+    let plain: String = tex
+        .split("\\texorpdfstring{")
+        .enumerate()
+        .map(|(i, part)| match i {
+            0 => part,
+            _ => part.get(closing(part)..).unwrap_or_default(),
+        })
+        .collect();
+    if ["\\tfrac{", "\\underset{", "\\overset{"]
+        .iter()
+        .any(|c| plain.contains(c))
+    {
+        return true;
+    }
     let accent = |text: &str| {
         ACCENTS
             .iter()

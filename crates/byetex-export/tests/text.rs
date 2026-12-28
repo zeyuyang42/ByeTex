@@ -1588,7 +1588,7 @@ fn notes_deep_inside_a_heading_stay_out_of_the_running_head() {
         &out,
         &[
             "\\subsection[{A \\href{https://x.org}{place} and}]{A",
-            "\\subsection[{B}]{B\\footnote{First.",
+            "\\subsection[{B}]{B\\protect\\footnote{First.",
             "\\endgraf",
             "\\subsection[{C \\textsuperscript{\\emph{b}}}]{C",
         ],
@@ -1814,4 +1814,37 @@ fn a_heading_ends_with_one_sign() {
         &["\\subsubsection{Three.}", "\\paragraph*{Four}"],
     );
     has(&text("lncs", paper), &["\\paragraph*{Four.}"]);
+}
+
+#[test]
+fn a_note_with_a_list_leaves_only_its_mark_in_the_heading() {
+    let out = text(
+        "ams",
+        "#set heading(numbering: \"1.1\")\n= Zero\n= One\n== A#footnote[- one\n - two] b#footnote[Two.]\nText.\n\n\
+         == B#footnote[Three.]\nText.",
+    );
+    has(
+        &out,
+        &[
+            "{A\\protect\\footnotemark{} b\\protect\\footnotemark{}}",
+            "\\addtocounter{footnote}{-1}\n\\footnotetext{\\begin{itemize}",
+            "\\stepcounter{footnote}\\footnotetext{Two.}",
+            "{B\\protect\\footnote{Three.}}",
+        ],
+    );
+}
+
+#[test]
+fn formulas_deep_inside_a_heading_have_a_plain_twin() {
+    let out = text(
+        "jmlr",
+        "#set heading(numbering: \"1.1\")\n= Zero\n= One\n== A _big $x_1$_ jump\nText.\n\n== About ⅔ of it\nText.",
+    );
+    has(
+        &out,
+        &[
+            "\\emph{big \\texorpdfstring{$x_1$}{x1}}",
+            "\\subsection{\\texorpdfstring{About $\\tfrac{2}{3}$ of it}{About ⅔ of it}}",
+        ],
+    );
 }

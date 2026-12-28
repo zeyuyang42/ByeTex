@@ -216,10 +216,16 @@ impl Writer<'_> {
     pub fn heading(&mut self, body: &[Inline]) -> (String, String) {
         let body = crate::journals::parts::uncolored(body);
         let mut bare = body.to_vec();
-        let mut notes = false;
+        let (mut notes, mut long) = (false, false);
         crate::lower::front::text::visit_inlines(&mut bare, &mut |line| {
             let all = line.len();
-            line.retain(|i| !matches!(i, Inline::Footnote { .. } | Inline::FootnoteRef(_)));
+            line.retain(|i| match i {
+                Inline::Footnote { body, .. } => {
+                    long |= !body.iter().all(|b| matches!(b, crate::ir::Block::Par(_)));
+                    false
+                }
+                i => !matches!(i, Inline::FootnoteRef(_)),
+            });
             notes |= line.len() < all;
         });
         let option = if notes {
@@ -227,7 +233,10 @@ impl Writer<'_> {
         } else {
             String::new()
         };
-        (option, self.heading_text(&body))
+        self.marks_only = long;
+        let text = self.heading_text(&body);
+        self.marks_only = false;
+        (option, text)
     }
 
     fn heading_text(&mut self, body: &[Inline]) -> String {
@@ -238,10 +247,6 @@ impl Writer<'_> {
         for inline in body {
             let part = match inline {
                 Inline::Break => " ".to_string(),
-                Inline::Math(math) if self.known.hyperref => {
-                    let math = self.math(math);
-                    format!("\\texorpdfstring{{${math}$}}{{{}}}", tex::plain_math(&math))
-                }
                 _ => {
                     let mut part = String::new();
                     self.inline(inline, &text.clone(), &mut part);
@@ -503,6 +508,12 @@ impl Writer<'_> {
             }
             // `$$` would open a display.
             Inline::Math(tex) if tex.trim().is_empty() => {}
+            // The bookmarks need it in plain letters.
+            Inline::Math(math) if self.in_heading && self.known.hyperref => {
+                let math = self.math(math);
+                let plain = tex::plain_math(&math);
+                out.push_str(&format!("\\texorpdfstring{{${math}$}}{{{plain}}}"));
+            }
             Inline::Math(math) => {
                 let math = &self.inline_math(math);
                 if !math.is_empty() {
@@ -539,7 +550,10 @@ impl Writer<'_> {
                 }
                 let outer = std::mem::replace(&mut self.in_argument, true);
                 let held = std::mem::take(&mut self.held_notes);
+                let marks_only = std::mem::take(&mut self.marks_only);
+                let protect = if self.in_heading { "\\protect" } else { "" };
                 let body = self.blocks(body);
+                self.marks_only = marks_only;
                 self.held_notes = held;
                 self.in_argument = outer;
                 let body = if self.notes_take_paragraphs() && !self.one_paragraph {
@@ -547,12 +561,12 @@ impl Writer<'_> {
                 } else {
                     tex::one_paragraph(&body)
                 };
-                if self.in_float || self.in_table {
+                if self.in_float || self.in_table || marks_only {
                     // LaTeX loses the text of notes in floats and tables.
                     let label = label.as_ref().map(|l| self.label(l));
                     let label = label.map(|l| format!("\\label{{{l}}}")).unwrap_or_default();
                     self.held_notes.push(format!("{}{label}", body.trim()));
-                    out.push_str("\\footnotemark{}");
+                    out.push_str(&format!("{protect}\\footnotemark{{}}"));
                     return;
                 }
                 let label = match label {
@@ -565,7 +579,7 @@ impl Writer<'_> {
                     true if written => format!("\\unexpanded{{{body}}}"),
                     _ => body,
                 };
-                out.push_str(&format!("\\footnote{{{label}{}}}", body.trim()));
+                out.push_str(&format!("{protect}\\footnote{{{label}{}}}", body.trim()));
             }
             Inline::FootnoteRef(label) => {
                 out.push_str(&format!(
