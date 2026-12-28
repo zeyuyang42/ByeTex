@@ -1848,3 +1848,65 @@ fn formulas_deep_inside_a_heading_have_a_plain_twin() {
         ],
     );
 }
+
+#[test]
+fn what_no_capital_letter_can_stand_for_stays_out_of_their_way() {
+    let body = "#set heading(numbering: \"1.1\")\n= Zero\n= Films of 5 µm and #box(image(\"a.svg\", width: 9pt))\nOf 5 µm.";
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("paper.typ");
+    fs::write(&file, body).unwrap();
+    fs::write(
+        dir.path().join("a.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"9\" height=\"9\"><rect width=\"9\" height=\"9\"/></svg>",
+    )
+    .unwrap();
+    for (journal, shouts) in [
+        ("prl", true),
+        ("aas", true),
+        ("mnras", true),
+        ("ieee", false),
+    ] {
+        let options = Options {
+            journal: journal.into(),
+            ..Options::default()
+        };
+        let tex = export(&file, &options).unwrap().tex;
+        let heading = tex.lines().find(|l| l.contains("Films of")).unwrap();
+        assert_eq!(
+            heading.contains("5 \\caselessa{} and \\caselessb{}}"),
+            shouts,
+            "{journal}: {heading}"
+        );
+        assert_eq!(
+            heading.contains("includegraphics"),
+            !shouts,
+            "{journal}: {heading}"
+        );
+        assert_eq!(
+            tex.contains("\\DeclareRobustCommand{\\caselessa}{µm}"),
+            shouts,
+            "{journal}"
+        );
+        has(&tex, &["Of 5 µm."]);
+    }
+}
+
+#[test]
+fn rare_letters_stay_small_in_headings_in_capitals() {
+    let out = text(
+        "prl",
+        "#set heading(numbering: \"1.1\")\n= Zero\n= The vowel ɛ of Muḥammad and ⓐ in Straße\nText.",
+    );
+    has(
+        &out,
+        &["{The vowel \\caselessa{} of Muḥammad and \\caselessb{} in Straße}"],
+    );
+    let out = run("prl", "= Zero\n= The vowel ɛ of Muḥammad\nText.").tex;
+    has(
+        &out,
+        &[
+            "\\DeclareRobustCommand{\\caselessa}{ɛ}",
+            "\\DeclareUnicodeCharacter{1E24}{\\d{H}}",
+        ],
+    );
+}

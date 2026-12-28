@@ -70,6 +70,8 @@ pub struct Writer<'a> {
     one_paragraph: bool,
     /// Notes here only leave their mark; their text follows.
     marks_only: bool,
+    /// Parts of headings that no change of case may touch.
+    caseless: Vec<String>,
     /// Some reference prints a section number.
     refers_to_sections: bool,
     /// The lowest level of heading among them.
@@ -341,6 +343,7 @@ impl<'a> Writer<'a> {
             in_heading: false,
             one_paragraph: false,
             marks_only: false,
+            caseless: Vec::new(),
             refers_to_sections: false,
             deepest_section: 0,
             counts: [0; 3],
@@ -581,7 +584,11 @@ impl Writer<'_> {
     pub(crate) fn shouts(&self) -> bool {
         matches!(
             self.journal.class,
-            "acmart"
+            "aastex631"
+                | "acmart"
+                | "ascelike"
+                | "mnras"
+                | "spie"
                 | "amsart"
                 | "amsproc"
                 | "aomart"
@@ -602,10 +609,29 @@ impl Writer<'_> {
     }
 
     /// Text that the class may turn into capitals.
-    pub(crate) fn keep_case(&self, text: String) -> String {
-        match self.paper.cjk.filter(|_| self.shouts()) {
+    pub(crate) fn keep_case(&mut self, text: String) -> String {
+        if !self.shouts() {
+            return text;
+        }
+        let text = match self.paper.cjk {
             Some(family) => tex::keep_case(&text, family),
             None => text,
+        };
+        // A command by its name keeps whatever it stands for.
+        tex::caseless(&text, &mut self.caseless)
+    }
+
+    /// Defines what [`Self::keep_case`] took out.
+    fn caseless_parts(&mut self) {
+        for (i, part) in self.caseless.iter().enumerate() {
+            let why = match i {
+                0 => " % kept as it is in headings that the class sets in capitals",
+                _ => "",
+            };
+            self.setup.push(format!(
+                "\\DeclareRobustCommand{{{}}}{{{part}}}{why}",
+                tex::caseless_name(i)
+            ));
         }
     }
 

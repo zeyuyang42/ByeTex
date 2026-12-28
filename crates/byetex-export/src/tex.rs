@@ -671,6 +671,86 @@ pub fn keep_case(text: &str, family: &str) -> String {
     out
 }
 
+/// `\caselessa`, `\caselessb`, …
+pub fn caseless_name(i: usize) -> String {
+    let mut name = String::new();
+    let mut rest = i + 1;
+    while rest > 0 {
+        name.insert(0, char::from(b'a' + ((rest - 1) % 26) as u8));
+        rest = (rest - 1) / 26;
+    }
+    format!("\\caseless{name}")
+}
+
+/// Whether LaTeX cannot print the capital of a small letter.
+fn lacks_capital(c: char) -> bool {
+    if c.is_ascii() || !c.is_alphabetic() || c.to_uppercase().eq([c]) {
+        return false;
+    }
+    let printed = |c: char| {
+        c.is_ascii()
+            || KNOWN.contains(c)
+            || accented(c).is_some()
+            || vietnamese(c).is_some()
+            || is_greek(c)
+            || matches!(c, '\u{401}'..='\u{42f}')
+    };
+    !c.to_uppercase().all(printed)
+}
+
+/// Takes out what falls apart in capitals: pictures, drawn words, rare letters
+/// and units with a micro sign, whose capital is another letter. `parts`
+/// collects them.
+pub fn caseless(text: &str, parts: &mut Vec<String>) -> String {
+    const DRAWN: &[(&str, usize)] = &[
+        ("\\includegraphics", 1),
+        ("\\rtltext", 1),
+        ("\\rtlword", 2),
+        ("\\adjustbox", 2),
+        ("\\textcircled", 1),
+    ];
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(c) = text[at..].chars().next() {
+        let rest = &text[at..];
+        let drawn = DRAWN.iter().find_map(|(command, count)| {
+            let mut end = command.len();
+            let mut inside = rest.strip_prefix(command)?;
+            if inside.starts_with('[') {
+                let close = inside.find(']')? + 1;
+                (inside, end) = (&inside[close..], end + close);
+            }
+            for _ in 0..*count {
+                let close = closing(inside.strip_prefix('{')?) + 2;
+                (inside, end) = (inside.get(close..)?, end + close);
+            }
+            Some(end)
+        });
+        let unit = (c == 'µ').then(|| {
+            let letters = |c: char| c.is_alphabetic();
+            rest.find(|c: char| !letters(c)).unwrap_or(rest.len())
+        });
+        let letters = lacks_capital(c).then(|| {
+            let marks = |c: char| lacks_capital(c) || ('\u{300}'..='\u{36f}').contains(&c);
+            rest.find(|c: char| !marks(c)).unwrap_or(rest.len())
+        });
+        let Some(end) = drawn.or(unit).or(letters) else {
+            out.push(c);
+            at += c.len_utf8();
+            continue;
+        };
+        let part = rest[..end].to_string();
+        let known = parts.iter().position(|p| *p == part);
+        let i = known.unwrap_or_else(|| {
+            parts.push(part);
+            parts.len() - 1
+        });
+        out.push_str(&format!("{}{{}}", caseless_name(i)));
+        at += end;
+    }
+    out
+}
+
 /// The family that has most of these characters, if any has one.
 pub fn cjk_family(chars: &BTreeSet<char>) -> Option<&'static str> {
     let kana = chars.iter().any(|c| matches!(c, '\u{3041}'..='\u{30ff}'));
@@ -1355,6 +1435,7 @@ pub fn extras(
     cjk: Option<&str>,
     pictures: &[char],
     path: &str,
+    capitals: bool,
 ) -> Extras {
     let mut extras = Extras::default();
     let mut used: BTreeSet<char> = texts
@@ -1362,6 +1443,11 @@ pub fn extras(
         .flat_map(|t| t.chars())
         .filter(|c| !c.is_ascii() && (*c == HYPHEN || !KNOWN.contains(*c)))
         .collect();
+    if capitals {
+        let small = texts.iter().flat_map(|t| t.chars());
+        let capital = small.filter(|c| !c.is_ascii()).flat_map(char::to_uppercase);
+        used.extend(capital.filter(|c| !KNOWN.contains(*c) && accented(*c).is_some()));
+    }
     let horned: Vec<char> = used
         .iter()
         .copied()

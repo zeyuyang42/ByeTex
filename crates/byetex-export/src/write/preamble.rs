@@ -283,6 +283,7 @@ impl Writer<'_> {
             );
         }
         self.reference_heading();
+        self.caseless_parts();
         if journal.class == "llncs"
             && ["{tabular}", "{longtable}"]
                 .iter()
@@ -364,7 +365,7 @@ impl Writer<'_> {
             .and_then(|g| self.paper.assets.get(g.asset))
             .map_or("", |a| a.path.as_str());
         let script = self.script();
-        let extras = crate::tex::extras(&texts, script, self.paper.cjk, chars, path);
+        let extras = crate::tex::extras(&texts, script, self.paper.cjk, chars, path, self.shouts());
         self.languages_and_encodings(&extras.encodings);
         // Formulas for single letters, in text and in definitions.
         self.load_for(&text.replace('\n', " "));
