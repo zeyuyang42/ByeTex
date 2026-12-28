@@ -1488,7 +1488,7 @@ fn accent(
             }
         }
     }
-    let wide = base.extent.width > 0.99 * scale(styles.get(EquationElem::size));
+    let wide = base.len > 1 || base.extent.width > 0.99 * scale(styles.get(EquationElem::size));
     let is_mark = symbols::is_mark(c);
     let known = symbols::accent(c).is_some() || symbols::mark(c).is_some();
     let tex = if let (true, false) = (is_mark, known) {

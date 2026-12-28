@@ -715,7 +715,7 @@ const SYMBOLS: &[(char, &str)] = &[
     ('★', "\\bigstar"),
     ('△', "\\triangle"),
     ('▵', "\\vartriangle"),
-    ('▽', "\\bigtriangledown"),
+    ('▽', "\\triangledown"),
     ('▿', "\\triangledown"),
     ('▷', "\\triangleright"),
     ('▹', "\\triangleright"),

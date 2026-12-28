@@ -1418,3 +1418,21 @@ fn the_premises_of_an_argument_are_a_list_with_a_line_under_it() {
     );
     assert_eq!(tex.matches("\\item").count(), 3, "{tex}");
 }
+
+#[test]
+fn several_bars_with_room_around_them_separate() {
+    check(
+        "bars",
+        &[
+            ("e ::= x | e e | y", "e ::= x \\mid ee \\mid y"),
+            (
+                "t ::= n | t -> t | forall a. t",
+                "t ::= n \\mid t \\to t \\mid \\forall a.t",
+            ),
+            ("| x | = | y |", "| x | = | y |"),
+            ("|x| + |y|", "|x| + |y|"),
+            ("hat(f g)(x)", "\\widehat{fg}(x)"),
+            ("hat(x)", "\\hat{x}"),
+        ],
+    );
+}
