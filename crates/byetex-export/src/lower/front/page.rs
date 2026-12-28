@@ -1182,7 +1182,12 @@ pub fn title_above(items: &[Item], at: usize, tags: &[Tag]) -> Option<Range<usiz
     };
     let end = items[..at].iter().enumerate().rposition(|(n, i)| {
         let people = match tags.get(n) {
-            Some(Tag::Names | Tag::Place | Tag::Contact | Tag::Codes) => true,
+            // `Lampes sous la pluie`, taken for a place for want of a better.
+            Some(Tag::Place) => {
+                let text = i.text();
+                !is_title(i) || words::is_place(&text) || text.contains(',')
+            }
+            Some(Tag::Names | Tag::Contact | Tag::Codes) => true,
             Some(Tag::Label) => !is_title(i),
             _ => false,
         };

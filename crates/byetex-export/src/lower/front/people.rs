@@ -27,6 +27,8 @@ pub struct People {
     pub later: Vec<String>,
     /// What only the old page needs.
     pub asides: Vec<String>,
+    /// Notes that speak of several of them.
+    pub notes: Vec<Vec<Inline>>,
     /// Hosts at which everybody is `first.last`.
     pub patterns: Vec<String>,
     /// Affiliations that became part of another one.
@@ -433,6 +435,7 @@ impl People {
     /// Moves everything into the front matter. Returns whether every address
     /// has its authors for sure.
     pub fn finish(mut self, front: &mut ir::Front) -> bool {
+        front.thanks.append(&mut self.notes);
         let sure = self.settle();
         for i in self.unused() {
             let line = describe(&self.affiliations[i]);
@@ -536,9 +539,27 @@ pub fn byline(line: &str) -> Option<Vec<(String, String)>> {
     run_on(line).or_else(|| lodged(line))
 }
 
+/// `Ann Bee in Graz`, as old journals have it.
+pub fn in_town(line: &str) -> Option<(String, String)> {
+    let line = squeeze(line);
+    let mut by = [" in ", " aus ", " à ", " di "].into_iter();
+    let (name, town) = by.find_map(|w| line.split_once(w))?;
+    let word = |w: &str| w.starts_with(char::is_uppercase) && w.chars().all(char::is_alphabetic);
+    let fits = words::is_name(name)
+        && name.contains(' ')
+        && !name.contains([',', '&'])
+        && !words::is_place(name)
+        && (1..=2).contains(&town.split(' ').count())
+        && town.split(' ').all(word);
+    fits.then(|| (name.to_string(), town.to_string()))
+}
+
 /// `Cid Dee, South University and Roof Institute`: one person.
 fn lodged(line: &str) -> Option<Vec<(String, String)>> {
     let line = squeeze(line);
+    if let Some(found) = in_town(&line) {
+        return Some(vec![found]);
+    }
     // `Ann Bee / North College`
     let by = [" / ", " - "];
     let by = by.into_iter().find(|w| line.matches(w).count() == 1);

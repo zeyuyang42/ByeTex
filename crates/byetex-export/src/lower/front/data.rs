@@ -694,7 +694,7 @@ fn one_affiliation(people: &mut People, data: Data) -> Option<Affiliation> {
             // Its members' addresses may stand behind it.
             let (mails, line) = words::emails(&data.plain());
             people.open.extend(mails);
-            let line = line.replace("()", "");
+            let line = super::page::without_empty(&line);
             let line = line.trim_matches(|c: char| c.is_whitespace() || ";,".contains(c));
             (!line.is_empty()).then(|| words::affiliation(line))
         }
@@ -1418,6 +1418,19 @@ pub fn notes(people: &mut People) {
             }
         }
         people.share_mails(i);
+        // `Ann Bee holds the chair of …; Cid Dee is a fellow. We thank …`
+        let said = people.persons[i].author.note.as_ref();
+        let said = said.map(|n| squeeze(&plain(n))).unwrap_or_default();
+        let about = |p: &people::Person| {
+            said.contains(squeeze(&p.author.name).as_str())
+                || said.contains(words::without_title(
+                    p.author.name.split(", ").next().unwrap_or_default(),
+                ))
+        };
+        if text::count(&said) > 12 && people.persons.iter().filter(|p| about(p)).count() > 1 {
+            people.notes.extend(people.persons[i].author.note.take());
+            continue;
+        }
         let mut found = Vec::new();
         people::read_note(&mut people.persons[i], &mut found);
         for (affiliation, _) in found {

@@ -3419,3 +3419,205 @@ fn authors_who_all_work_at_one_place() {
         "{tex}"
     );
 }
+
+const LONG: &str = "Lamps fail in the rain, and nobody has counted how many of them fail in one year. We counted them in nine streets of a harbour town and found that the wick is to blame and not the rain that falls on it.";
+
+/// How often some words are printed, not told.
+fn count(tex: &str, part: &str) -> usize {
+    let lines = tex.lines().filter(|l| !l.trim_start().starts_with('%'));
+    lines.map(|l| l.matches(part).count()).sum()
+}
+
+#[test]
+fn a_text_given_in_square_brackets_is_shorter_than_its_abstract() {
+    let template = "#let paper(title: [], authors: (), places: (), date: none, abstract: [], body) = {\n  text(20pt, title)\n  v(0.4em)\n  text(11pt, authors.map(((n, a)) => [#n#super[#a]]).join(\", \", last: \" and \"))\n  v(0.2em)\n  text(8.5pt, for (i, a) in places.enumerate() [#super[#(i + 1)]#a \\ ])\n  v(0.6em)\n  text(8.5pt, date)\n  v(0.6em)\n  strong(abstract)\n  v(0.8em)\n  body\n}";
+    let text = format!("#import \"template.typ\": paper\n#paper(title: [Fog Lamps in the Rain], authors: ((\"Ann Bee\", 1), (\"Cid Dee\", 2)), places: ([North College, Oslo, Norway], [South College, Lima, Peru]), date: [23 January 2025], abstract: [{LONG}])[\n  #include \"one.typ\"\n  #include \"two.typ\"\n]");
+    let p = paper(&[
+        ("paper.typ", &text),
+        ("template.typ", template),
+        ("one.typ", "= Intro\nThe town lies by the sea."),
+        ("two.typ", "= Results\nNine streets were lit."),
+    ]);
+    assert_eq!(
+        said(&p.body),
+        "Intro\nThe town lies by the sea.\nResults\nNine streets were lit.\n"
+    );
+    let tex = tex_of(&p, "ieee");
+    assert_eq!(count(&tex, "nobody has counted"), 1, "{tex}");
+}
+
+#[test]
+fn a_title_page_drawn_by_a_call_in_the_text() {
+    let template = "#let front(title, authors, summary) = {\n  align(center)[#text(14pt, title)\n#for a in authors [#text(10pt)[By #upper(a.name)] \\\n#text(9pt, style: \"italic\")[#a.address] \\\n#text(9pt)[#a.email]\n#v(3pt)]]\n  pad(x: 1.5em)[#align(center, smallcaps[Summary])\n#summary]\n}\n#let look(doc) = { set text(10pt); doc }";
+    let p = with_template(template, &format!("#import \"template.typ\": *\n#show: look\n#front([Fog Lamps in the Rain], ((name: \"Ann Bee\", address: \"Department of Lamps, North College, Oslo, Norway\", email: \"ann@x.org\"), (name: \"Cid Dee\", address: \"School of Fog, South College, Tobermory PA75, U.K.\", email: \"cid@x.org\")), [{LONG}])\n\n{TEXT}"));
+    let tex = tex_of(&p, "ieee");
+    for once in [
+        "nobody has counted",
+        "Fog Lamps in the Rain}",
+        "North College",
+    ] {
+        assert_eq!(count(&tex, once), 1, "{once}: {tex}");
+    }
+    assert!(said(&p.body).starts_with("Intro\n"), "{}", said(&p.body));
+    // `U.K.` keeps its dot.
+    assert_eq!(p.front.affiliations[1].country.as_deref(), Some("U.K."));
+}
+
+#[test]
+fn an_abstract_headed_with_the_title_in_another_language() {
+    let p = one(&format!("#set text(lang: \"fr\", size: 11pt)\n#align(center)[#upper(text(13pt, weight: \"bold\")[Lampes et brouillard\\ dans un port])\n\n#smallcaps[Ann Bee]#footnote[Université de Lille, #raw(\"ann@x.org\").]]\n#v(1.5em)\n#[\n#set text(9.5pt)\n#set par(first-line-indent: 0pt)\n*Résumé.* Les lampes tombent en panne sous la pluie, et personne ne les a comptées. Nous les avons comptées dans neuf rues d'un port, pendant une année entière.\n\n*Abstract (Lamps in the fog of a town).* {LONG}\n]\n\n{TEXT}"));
+    for name in ["ieee", "acm-sigconf", "prl", "elsevier", "lncs"] {
+        let tex = tex_of(&p, name);
+        assert_eq!(
+            count(&tex, "Lamps in the fog of a town"),
+            1,
+            "{name}: {tex}"
+        );
+        assert_eq!(count(&tex, "nobody has counted"), 1, "{name}: {tex}");
+        assert_eq!(count(&tex, "personne ne les a"), 1, "{name}: {tex}");
+    }
+}
+
+#[test]
+fn a_second_title_that_only_the_page_shows_over_its_abstract() {
+    let template = "#let paper(title: none, title-en: none, authors: (), abstract: none, abstract-en: none, body) = {\n  align(center)[#text(17pt)[*#title*]\n\n#authors.join(\", \")]\n  [*Zusammenfassung* \\ #abstract]\n  v(1em)\n  [*#title-en*]\n  v(0.5em)\n  text(style: \"italic\", abstract-en)\n  v(1em)\n  body\n}";
+    let p = with_template(template, &format!("#set text(lang: \"de\")\n#import \"template.typ\": paper\n#show: paper.with(title: [Lampen im Regen], title-en: [Lamps in the rain of a harbour town], authors: (\"Ann Bee\",), abstract: [Lampen fallen im Regen aus, und niemand hat bisher gezählt, wie viele es in einem Jahr sind.], abstract-en: [{LONG}])\n{TEXT}"));
+    for name in ["ieee", "acm-sigconf", "prl", "elsevier", "lncs"] {
+        let tex = tex_of(&p, name);
+        assert_eq!(
+            count(&tex, "Lamps in the rain of a harbour town"),
+            1,
+            "{name}: {tex}"
+        );
+        assert_eq!(count(&tex, "nobody has counted"), 1, "{name}: {tex}");
+        let at = |t: &str| tex.find(t).unwrap();
+        assert!(
+            at("Lamps in the rain of") < at("nobody has counted"),
+            "{tex}"
+        );
+    }
+}
+
+#[test]
+fn degrees_written_with_a_space() {
+    let p = one(&format!("#align(center)[#text(17pt)[*Fog Lamps*]\n\nDr.-Ing. Ann Bee, Jörg Dee, M. Sc.\n\nNorth College, Oslo, Norway]\n\n{TEXT}"));
+    assert_eq!(names(&p.front), ["Dr.-Ing. Ann Bee", "Jörg Dee, M. Sc."]);
+    let tex = tex_of(&p, "elsevier");
+    assert!(tex.contains("Jörg Dee, M. Sc."), "{tex}");
+    let tex = tex_of(&p, "lncs");
+    assert!(!tex.contains("M. S. J."), "{tex}");
+    assert!(tex.contains("J. Dee"), "{tex}");
+}
+
+#[test]
+fn a_chapter_whose_summary_has_a_label() {
+    let template = "#let chapter(title: none, author: none, summary: none, epigraph: none, body) = {\n  align(right, text(20pt, title))\n  align(right, block(width: 60%, text(9pt, epigraph)))\n  block(inset: (left: 1em), stroke: (left: 1pt), text(9pt)[*Chapter summary.* #summary])\n  v(1em)\n  body\n}";
+    let p = with_template(template, &format!("#import \"template.typ\": chapter\n#set document(author: \"Ann Bee\")\n#show: chapter.with(title: [Fog Lamps in the Rain], author: \"Ann Bee\", epigraph: [_Light it again._ \\ --- A keeper], summary: [{LONG}])\n\n#align(right)[Ann Bee \\ #text(9pt)[Department of Sociology, North College]]\n\n{TEXT}"));
+    let tex = tex_of(&p, "ieee");
+    assert_eq!(count(&tex, "nobody has counted"), 1, "{tex}");
+    assert_eq!(count(&tex, "Light it again"), 1, "{tex}");
+    assert_eq!(count(&tex, "Department of Sociology"), 1, "{tex}");
+    assert_eq!(names(&p.front), ["Ann Bee"]);
+    assert_eq!(p.front.affiliations.len(), 1);
+    assert!(!said(&p.body).contains("Ann Bee"), "{}", said(&p.body));
+}
+
+#[test]
+fn a_funding_note_that_typst_does_not_print() {
+    let template = "#let paper(title: [], authors: (), places: (), thanks: none, abstract: [], body) = {\n  set page(columns: 2)\n  place(top, float: true, scope: \"parent\")[#align(center)[#text(16pt)[*#title*]#footnote(numbering: \"*\", thanks)\n\n#authors.map(((n, k)) => [#n#super(k)]).join[, ]\n\n#for (k, a) in places [#text(9pt)[#super(k) #a] \\ ]]\n*Abstract:* #abstract]\n  body\n}";
+    let text = |thanks: &str| {
+        format!("#import \"template.typ\": paper\n#paper(title: [Fog Lamps in the Rain], authors: ((\"Ann Bee\", \"1\"), (\"Cid Dee\", \"2\")), places: ((\"1\", [North College, Oslo, Norway (e-mail: {{ann, eve}}\\@x.org)]), (\"2\", [South College, Lima, Peru (e-mail: cid\\@x.org)])), thanks: [{thanks}], abstract: [{LONG}])[\n{TEXT}\n]")
+    };
+    let p = with_template(
+        template,
+        &text("This work was supported by the Harbour Fund, project HF-77."),
+    );
+    let tex = tex_of(&p, "ieee");
+    assert_eq!(count(&tex, "project HF-77"), 1, "{tex}");
+    assert!(!tex.contains("(e-mail: )"), "{tex}");
+    assert!(tex.contains("cid@x.org"), "{tex}");
+    // What the page hides of a person stays hidden.
+    let p = with_template(template, &text("Ann Bee, write to secret\\@y.org."));
+    assert!(!tex_of(&p, "ieee").contains("secret"));
+}
+
+#[test]
+fn two_mails_behind_one_name() {
+    let p = one(&format!("#align(center)[#text(17pt)[*Fog Lamps*]\n\nAnn Bee#footnote[North College, Oslo, Norway (#link(\"mailto:ann@x.org\")[ann\\@x.org], #link(\"mailto:office@x.org\")[office\\@x.org]).] and Cid Dee#footnote[South College, Lima, Peru (cid\\@x.org).]]\n\n{TEXT}"));
+    for name in ["ieee", "acm-sigconf", "prl", "elsevier", "lncs"] {
+        let tex = tex_of(&p, name);
+        for mail in ["ann@x.org", "office@x.org", "cid@x.org"] {
+            let printed = tex
+                .lines()
+                .any(|l| l.contains(mail) && !l.trim_start().starts_with('%'));
+            assert!(printed, "{name} {mail}: {tex}");
+        }
+    }
+}
+
+#[test]
+fn the_text_starts_below_a_small_abstract() {
+    let p = one(&format!("#set text(10.5pt)\n#align(center)[#text(19pt)[Fog Lamps]\n\n#smallcaps[Ann Bee]]\n\n#par[#text(9.5pt)[#smallcaps[Abstract:] {LONG}]]\n#v(0.8em)\n\nOn the night of 4 November the lamp on the pier went out, and the keeper had taken no oil with him. He had, he said, something better.\n\nThe joke has been repeated in every history since.\n\n= The keepers\nThere were never many of them."));
+    assert_eq!(p.front.abstract_.len(), 1, "{:?}", p.front.abstract_);
+    assert!(
+        said(&p.body).starts_with("On the night of 4 November"),
+        "{}",
+        said(&p.body)
+    );
+}
+
+#[test]
+fn a_note_that_speaks_of_both_authors() {
+    let p = one(&format!("#text(20pt)[*Silence of Lamps*]\n\nProf. Dr. Ann Bee, LL.M. #h(1em) and #h(1em) Cid Dee#footnote[Ann Bee holds the chair of lamps at the University of Oslo; Cid Dee is a keeper and a research fellow at the same university. We are grateful to Eve Fay for checking the wicks.]\n\n*Abstract.* {LONG}\n\n{TEXT}"));
+    assert!(
+        p.front.affiliations.is_empty(),
+        "{:?}",
+        p.front.affiliations
+    );
+    for name in ["ieee", "acm-sigconf", "lncs"] {
+        let tex = tex_of(&p, name);
+        assert_eq!(count(&tex, "holds the chair of lamps"), 1, "{name}: {tex}");
+        assert!(!tex.contains("with Ann Bee holds"), "{tex}");
+    }
+}
+
+#[test]
+fn an_author_with_his_town() {
+    let p = one(&format!("#set text(lang: \"de\")\n#align(center)[#text(17pt)[*Lampen im Regen*]\n\nvon\n\nFriederike Löwenhaupt in Gießhübel]\n\n{TEXT}"));
+    assert_eq!(names(&p.front), ["Friederike Löwenhaupt"]);
+    let tex = tex_of(&p, "ieee");
+    assert_eq!(count(&tex, "Gießhübel"), 1, "{tex}");
+}
+
+#[test]
+fn a_short_name_in_letters_of_its_reader() {
+    let p = one(&format!("#align(center)[#text(17pt)[*Fog Lamps*]\n\nAnn Bee#super[1], Σοφία Καραμπέτσου (Sofia Karampetsou)#super[2]\n\n#super[1] North College, Oslo, Norway \\\n#super[2] Heraklion Technical Campus, Crete, Greece]\n\n{TEXT}"));
+    let tex = tex_of(&p, "ieee");
+    let note = tex
+        .lines()
+        .find(|l| l.contains("\\thanks") && l.contains("Heraklion"));
+    assert!(
+        note.is_some_and(|l| l.contains("Sofia Karampetsou")),
+        "{tex}"
+    );
+}
+
+#[test]
+fn a_note_behind_a_title_that_the_text_itself_sets() {
+    let template = "#let front(title, authors, summary, note: none) = {\n  align(center)[#text(16pt, title)#if note != none [#footnote(numbering: \"*\", note)]\n\n#for a in authors [#text(10pt)[#a.name] \\ #text(9pt, style: \"italic\")[#a.address] \\ ]]\n  pad(x: 1.5em)[*Abstract.* #summary]\n}";
+    let p = with_template(template, &format!("#import \"template.typ\": *\n#front([Fog Lamps in the Rain], ((name: \"Ann Bee\", address: \"North College, Oslo, Norway\"), (name: \"Cid Dee\", address: \"South College, Lima, Peru\")), [{LONG}], note: [This work was supported by the Harbour Fund, project HF-77.])\n\n*Lampes sous la pluie*\n\n*Résumé.* Les lampes tombent en panne sous la pluie, et personne ne les a comptées.\n\n{TEXT}"));
+    let tex = tex_of(&p, "ieee");
+    assert_eq!(count(&tex, "project HF-77"), 1, "{tex}");
+    assert_eq!(count(&tex, "Lampes sous la pluie"), 1, "{tex}");
+    assert_eq!(count(&tex, "nobody has counted"), 1, "{tex}");
+}
+
+#[test]
+fn an_abstract_in_parts_has_no_second_title() {
+    let template = "#let paper(title: none, authors: (), abstract: (), body) = {\n  align(center)[#text(17pt)[*#title*]\n\n#authors.join(\", \")]\n  heading(numbering: none)[Abstract]\n  for (name, part) in abstract [#heading(level: 3, numbering: none, name) #part]\n  body\n}";
+    let p = with_template(template, &format!("#import \"template.typ\": paper\n#show: paper.with(title: [Fog Lamps], authors: (\"Ann Bee\",), abstract: ((\"Background\", [Lamps fail in the rain, and nobody has counted them.]), (\"Methods\", [We walked through nine streets of a harbour town for a year.]), (\"Results\", [The wick is to blame and not the rain that falls on it.])))\n{TEXT}"));
+    let tex = tex_of(&p, "ieee");
+    for part in ["nobody has counted", "nine streets", "The wick is to blame"] {
+        assert_eq!(count(&tex, part), 1, "{part}: {tex}");
+    }
+}

@@ -298,6 +298,10 @@ fn initials_with(name: &str, mail: Option<&str>) -> String {
     {
         return bare.concat();
     }
+    // `Σ. Καραμπέτσου` is hard to find for who reads `Sofia Karampetsou`.
+    if !bare.concat().contains(|c: char| c.is_ascii_alphabetic()) && name.contains(" (") {
+        return name.to_string();
+    }
     let (mut given, mut family) = split_name(name);
     let mail = mail
         .and_then(|m| m.split_once('@'))
@@ -769,6 +773,11 @@ fn is_roman(word: &str) -> bool {
 
 /// `MD`, `PhD, MPH`: no sentence.
 fn is_degree(text: &str) -> bool {
+    // `M. Sc.`
+    let short = text.split(' ').all(|w| w.ends_with('.') && w.len() <= 4);
+    if short && text.contains(' ') && names::is_degree(text) {
+        return true;
+    }
     let mut words = text.split([' ', ',']).filter(|w| !w.is_empty());
     let degree = |w: &str| {
         w.len() <= 6

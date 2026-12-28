@@ -190,13 +190,21 @@ pub fn resolve(
         ..
     } = parts;
     let mut hidden = shown::Hidden::default();
+    let mut unseen: Vec<Inlines> = Vec::new();
     // A template may set footnotes where Typst never prints them.
     for blocks in [&mut before, &mut after] {
         text::visit(blocks, &mut |line| {
             line.retain(|i| match i {
                 Inline::Footnote { body, .. } => {
-                    let seen = captured.pages.prints(&plain(&text::footnote_text(body)));
-                    hidden.notes += usize::from(!seen);
+                    let note = text::footnote_text(body);
+                    let said = plain(&note);
+                    let seen = captured.pages.prints(&said);
+                    // The page has its mark: only Typst lost the words.
+                    if !seen && words::says_thanks(&said) && !said.contains('@') {
+                        unseen.push(note);
+                    } else {
+                        hidden.notes += usize::from(!seen);
+                    }
                     seen
                 }
                 _ => true,
@@ -272,10 +280,28 @@ pub fn resolve(
         closed: end < body.len(),
         usual: usual.or(usual_size(&runs)).unwrap_or(10.0),
     };
-    // With a complete template call the author's text holds no title page.
-    let whole = by_template && !front.abstract_.is_empty();
+    // With a complete template call the author's text holds no title page,
+    // unless the call stands in it: `#show: style`, then `#frontmatter(…)`.
+    let titled = |name: &Inlines| {
+        let name = text::words(name);
+        let blocks = body[..end].iter();
+        name.len() > 1 && blocks.map(text::block_words).any(|w| contains(&w, &name))
+    };
+    let whole = by_template && !front.abstract_.is_empty() && !titled(&front.title);
     let mut lines = Lines::default();
     lines.add(&before, false, &runs);
+    // `#align(right)[Ann Bee \ North College]` as the first line of the text
+    let signed = whole
+        && front.affiliations.is_empty()
+        && body[..end]
+            .iter()
+            .position(|b| !text::block_words(b).is_empty())
+            .is_some_and(|at| {
+                let words = text::block_words(&body[at]);
+                let name = |a: &ir::Author| contains(&words, &tokens(&a.name));
+                words.len() <= 25 && front.authors.iter().any(name)
+            });
+    let whole = whole && !signed;
     if !whole {
         lines.add(&body[..end], true, &runs);
     }
@@ -411,6 +437,18 @@ pub fn resolve(
         }
     }
 
+    let open = !shown.anonymous && !front.anonymous && !hidden.any_author();
+    for note in unseen.into_iter().filter(|_| open) {
+        let words = text::words(&note);
+        if coverage(&words, &front_texts(&front)) < words.len() {
+            ctx.warn(format!(
+                "Typst does not print this footnote of the title page, but the LaTeX has it: “{}”.",
+                squeeze(&plain(&note))
+            ));
+            front.thanks.push(text::one_line(note));
+        }
+    }
+
     // Lines of a table that the page helped to read.
     let known = front_texts(&front);
     let equal = front.authors.iter().any(|a| a.equal_contribution);
@@ -451,6 +489,7 @@ pub fn resolve(
     bare_date(&mut front);
     lost(&mut front, &items[..start], &kept, &stays);
     unowned(&mut front);
+    more_mails(&mut front, &raw[..start.min(raw.len())]);
     homeless_mails(&mut front, &items[..start]);
     once(&mut front);
     asides_of_abstract(&mut front);
@@ -1042,6 +1081,10 @@ fn fall_back(front: &mut ir::Front, info: &DocumentInfo, known: &Known) {
 
 /// What stands in the name or in a field of its own needs no note.
 fn once(front: &mut ir::Front) {
+    let notes = std::mem::take(&mut front.thanks);
+    let printed = front_texts(front);
+    let new = |l: &Inlines| !said_with_label(l, &printed);
+    front.thanks = notes.into_iter().filter(new).collect();
     // `Funding: Supported by …` below the one author who has this note.
     let notes = front.authors.iter().filter_map(|a| a.note.as_ref());
     let notes: Vec<Vec<String>> = notes.map(|n| text::words(n)).collect();
@@ -1262,6 +1305,53 @@ fn homeless_mails(front: &mut ir::Front, items: &[Item]) {
                 front.asides.push(mail);
             }
         }
+    }
+}
+
+/// `(ann@x.org, office@x.org)` behind one name: the classes take one address,
+/// the others become a note on her.
+fn more_mails(front: &mut ir::Front, lines: &[Vec<Inlines>]) {
+    let own: Vec<String> = (front.authors.iter())
+        .filter_map(|a| a.email.as_ref().map(|m| m.to_lowercase()))
+        .collect();
+    for line in lines.iter().flatten() {
+        let (mut mails, _) = page::line_mails(line);
+        mails.dedup();
+        let known = |m: &String| own.contains(&m.to_lowercase());
+        let (known, more): (Vec<String>, Vec<String>) = mails.into_iter().partition(known);
+        let ([one], false) = (known.as_slice(), more.is_empty()) else {
+            continue;
+        };
+        let whose = |a: &&mut ir::Author| {
+            a.email
+                .as_ref()
+                .is_some_and(|m| m.eq_ignore_ascii_case(one))
+        };
+        let mut found = front.authors.iter_mut().filter(whose);
+        let (Some(author), None) = (found.next(), found.next()) else {
+            continue;
+        };
+        let note = author.note.get_or_insert_with(Vec::new);
+        let said = plain(note);
+        for mail in more.iter().filter(|m| !said.contains(m.as_str())) {
+            if !note.is_empty() {
+                note.push(Inline::Text("; ".into()));
+            }
+            note.push(Inline::Text(mail.clone()));
+        }
+        // Told as nobody's, or with the whole line.
+        let printed = front_texts(&ir::Front {
+            asides: Vec::new(),
+            ..front.clone()
+        });
+        front
+            .unplaced
+            .retain(|l| !more.contains(&squeeze(&plain(l))));
+        front.asides.retain(|line| {
+            let words = tokens(line);
+            !more.iter().any(|m| line.contains(m.as_str()))
+                || coverage(&words, &printed) < words.len()
+        });
     }
 }
 
@@ -1582,14 +1672,24 @@ fn lost(front: &mut ir::Front, items: &[Item], kept: &[Block], body: &[String]) 
             .map(str::trim)
             .filter(|p| words::is_phone(p));
         let calls: Vec<String> = calls.map(str::to_string).collect();
+        let mut whole = false;
         for call in &calls {
             let number = digits(call);
             if !front_texts(&seen)
                 .iter()
                 .any(|t| digits(&t.concat()).contains(&number))
             {
+                // `Corresponding author. ann@x.org, +00 555 0100`
+                if tokens(&line).len() <= 16 {
+                    aside(front, &squeeze(&line));
+                    whole = true;
+                    break;
+                }
                 aside(front, call.trim_end_matches('.'));
             }
+        }
+        if whole {
+            continue;
         }
         // Without marks and without the word in front.
         let inlines = item.line().map(|l| l.body.clone()).unwrap_or_default();
@@ -1822,6 +1922,7 @@ fn leftovers(
         at = end;
         if known && words.len() == text::words(&line.body).len()
             || words.is_empty()
+            || said_with_label(&body, &printed)
             || coverage(&words, &printed) >= words.len()
                 && !is_new_link(&squeeze(&plain(&body)), &printed)
         {
@@ -1868,6 +1969,16 @@ fn leftovers(
         }
     }
     out
+}
+
+/// `Chapter summary. We show …`: a label before what stands elsewhere.
+fn said_with_label(body: &Inlines, printed: &[Vec<String>]) -> bool {
+    let line = plain(body);
+    let Some((label, rest)) = line.split_once(['.', ':', '—']) else {
+        return false;
+    };
+    let rest = tokens(rest);
+    tokens(label).len() <= 3 && rest.len() >= 12 && coverage(&rest, printed) >= rest.len()
 }
 
 /// `Code: https://…` for a line that only says `Code` and leads there: on paper,

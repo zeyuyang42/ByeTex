@@ -224,12 +224,18 @@ fn paper_block(call: &LinkedNode, len: usize) -> Option<std::ops::Range<usize>> 
             _ => {}
         }
     }
-    let block = blocks.into_iter().max_by_key(|b| b.range().len())?;
-    let has_sections = block.children().any(|markup| {
-        markup
-            .children()
-            .any(|n| matches!(n.kind(), SyntaxKind::Heading | SyntaxKind::ModuleInclude))
-    });
+    let sections = |block: &LinkedNode| {
+        block.children().any(|markup| {
+            markup
+                .children()
+                .any(|n| matches!(n.kind(), SyntaxKind::Heading | SyntaxKind::ModuleInclude))
+        })
+    };
+    // A few lines that include the sections are shorter than the abstract.
+    let block = blocks
+        .into_iter()
+        .max_by_key(|b| (sections(b), b.range().len()))?;
+    let has_sections = sections(&block);
     // `#align(center)[= Title]` is a call around a heading, too.
     let is_layout = matches!(
         call.cast::<ast::FuncCall>()?.callee(),

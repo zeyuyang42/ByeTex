@@ -655,6 +655,29 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
         start -= 1;
         tags[start] = Tag::Body;
     }
+    // `Abstract: …` in small type, and the first words of the text below it.
+    let head = |i: usize| {
+        let rest = lead(items[i].line()?)
+            .filter(|(what, _)| *what == Lead::Abstract)?
+            .1;
+        (tokens(&plain(&rest)).len() > 15).then_some(items[i].line()?.size)
+    };
+    let last = (0..start).rev().find(|&i| looks[i].lead.is_some());
+    if let Some((last, size)) = last.and_then(|i| Some((i, head(i)?))) {
+        let larger = |i: &usize| {
+            let line = items[*i].line().filter(|_| items[*i].from_body);
+            tags[*i] == Tag::Abstract
+                && looks[*i].ordinary
+                && size > 0.0
+                && line.is_some_and(|l| l.size > size + 0.4)
+        };
+        let first = (last + 1..start).find(larger);
+        let text = |t: &Tag| matches!(t, Tag::Abstract | Tag::Extra);
+        if let Some(first) = first.filter(|&i| tags[i..start].iter().all(text)) {
+            tags[first..start].fill(Tag::Body);
+            start = first;
+        }
+    }
     let start = start;
     // No class takes a figure with a caption in its abstract.
     for (tag, item) in tags[..start].iter_mut().zip(items.iter()) {
@@ -746,6 +769,12 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
         let line = fold_words(&text::plain_no_marks(&printed));
         if !given.is_empty() && line.len() > given.len() && line.ends_with(&given) {
             front.title = printed;
+        } else if line.starts_with(&given) && !has_note(&front.title) {
+            // The template sets a note behind the title that it was given.
+            let notes = printed
+                .into_iter()
+                .filter(|i| has_note(std::slice::from_ref(i)));
+            front.title.extend(notes);
         }
     }
     let subtitle: Vec<usize> = first_run(&tags, items, Tag::Subtitle);
@@ -811,6 +840,10 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
         other_title,
         marks,
     }
+}
+
+fn has_note(body: &[Inline]) -> bool {
+    body.iter().any(|i| matches!(i, Inline::Footnote { .. }))
 }
 
 /// Whether a line speaks of the same as the second abstract, in its words,
@@ -1209,12 +1242,62 @@ fn abstracts(
             }
             front.abstract_.append(&mut blocks);
         }
+        if told {
+            title_of_given(front, &items[from..end]);
+        }
         items[at..end].iter_mut().for_each(|i| i.used = true);
         if let Some(picture) = picture {
             items[end - 1].what = What::Block(picture);
             items[end - 1].used = false;
         }
         at = end;
+    }
+}
+
+/// The title that the page prints over an abstract in a second language, which
+/// itself came from the template.
+fn title_of_given(front: &mut ir::Front, items: &[Item]) {
+    for at in 1..front.abstract_.len() {
+        let Block::Par(body) = &front.abstract_[at] else {
+            continue;
+        };
+        let headed = matches!(body.first(), Some(Inline::Strong(_)));
+        let own = text::words(body.get(usize::from(headed)..).unwrap_or_default());
+        let start = own.get(..6).unwrap_or(&own);
+        let begins = |i: &Item| !start.is_empty() && tokens(&i.text()).starts_with(start);
+        let Some(below) = items.iter().position(begins).filter(|n| *n > 0) else {
+            continue;
+        };
+        let printed = super::front_texts(front);
+        let new = |l: &&page::Line| {
+            let words = text::words(&l.body);
+            super::coverage(&words, &printed) < words.len()
+        };
+        let above = items[..below].iter().rev().filter_map(Item::line);
+        let mut title: Vec<&page::Line> = above.take_while(new).collect();
+        title.reverse();
+        let count: usize = title.iter().map(|l| text::words(&l.body).len()).sum();
+        // `Methods` is the word over a part.
+        if !(3..=40).contains(&count) {
+            continue;
+        }
+        let mut line = Inlines::new();
+        for part in title {
+            if !line.is_empty() {
+                line.push(Inline::Text(" ".into()));
+            }
+            line.extend(text::unstyled(part.body.clone()));
+        }
+        // The title stands in place of the word that nobody printed.
+        if let Block::Par(body) = &mut front.abstract_[at] {
+            if headed {
+                body.remove(0);
+                text::trim_start(body, &[]);
+            }
+        }
+        let line = vec![Inline::Strong(text::trim(line, &[]))];
+        front.abstract_.insert(at, Block::Par(line));
+        return;
     }
 }
 
@@ -1570,7 +1653,8 @@ fn crowd(
             continue;
         }
         let from = people.persons.len();
-        let towns = !tags.contains(&Tag::Place) && people::bracketed(&looks[at].text).is_some();
+        let towns = !tags.contains(&Tag::Place) && people::bracketed(&looks[at].text).is_some()
+            || people::in_town(&looks[at].text).is_some();
         if looks[at].names < 0.9 || towns {
             if let Some(found) = people::byline(&looks[at].text) {
                 bylines(&mut people, found);
@@ -2896,6 +2980,7 @@ fn merge(front: &mut ir::Front, mut people: People, linked: bool) {
             front.asides.push(line);
         }
     }
+    front.thanks.append(&mut people.notes);
     let of = |name: &str| fold_words(name);
     // In the order of the template, without what only looked like a name.
     let place = |name: &str| {

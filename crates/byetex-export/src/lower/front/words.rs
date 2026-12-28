@@ -1009,6 +1009,11 @@ fn one_lead(text: &str) -> Option<Lead> {
         text.retain(|c| c != ' ');
     }
     let text = text.trim_matches(|c: char| !c.is_alphanumeric());
+    // `Abstract (Lamps in the fog). We show …` is more than a word.
+    let whole = text.trim_end_matches(')').split_once(" (");
+    if whole.is_some_and(|(_, inside)| inside.contains([')', '.', ':', ';'])) {
+        return None;
+    }
     // `2020 Mathematics Subject Classification`, `Keywords (English)`.
     let text = text
         .trim_start_matches(|c: char| c.is_ascii_digit() || c.is_whitespace())
@@ -2542,7 +2547,9 @@ pub fn is_degree(text: &str) -> bool {
     });
     let words: Vec<String> = words.filter(|w| !w.is_empty()).collect();
     !words.is_empty()
-        && (words.iter().all(|w| DEGREES.contains(&w.as_str()))
+        // `M. Sc.`
+        && (words.len() == 2 && DEGREES.contains(&words.concat().as_str())
+            || words.iter().all(|w| DEGREES.contains(&w.as_str()))
             || words.len() >= 2 && words.iter().all(|w| MEMBERS.contains(&w.as_str())))
 }
 
@@ -3758,7 +3765,9 @@ pub fn affiliation(text: &str) -> Affiliation {
         let last = parts[parts.len() - 1];
         let bare = last.trim_end_matches('.');
         if is_country(last) || is_country(bare) {
-            out.country = Some(bare.to_string());
+            // `U.K.` ends in a dot of its own.
+            let own = bare.contains('.') && is_country(last);
+            out.country = Some(if own { last } else { bare }.to_string());
             parts.pop();
         }
     }
