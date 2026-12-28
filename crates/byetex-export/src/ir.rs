@@ -20,6 +20,9 @@ pub struct Paper {
     pub warnings: Vec<String>,
     /// Section numbers read `§ 3`.
     pub section_sign: bool,
+    /// The chapter whose number the author's numbering prints before each
+    /// heading's own: 3 in `(..n) => "3." + …`.
+    pub chapter: Option<u64>,
     /// Text-level content inside formulas. LaTeX maths in this model refers to
     /// entry `n` as [`MATH_PART`]` n `[`MATH_PART_END`].
     pub math_parts: Vec<Inlines>,

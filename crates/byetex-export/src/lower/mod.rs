@@ -62,6 +62,8 @@ pub struct Ctx<'a, 'e> {
     pub in_appendix: bool,
     /// See [`ir::Paper::section_sign`].
     pub section_sign: bool,
+    /// See [`ir::Paper::chapter`]; 0 when the headings disagree.
+    pub chapter: Option<u64>,
     /// What the section counter showed before the first appendix.
     pub before_appendix: u64,
     /// Hash of already drawn pictures → asset index.
@@ -190,6 +192,7 @@ pub fn document(
         open: Vec::new(),
         in_appendix: false,
         section_sign: false,
+        chapter: None,
         before_appendix: 0,
         drawn: HashMap::new(),
         seen: figure::Seen::default(),
@@ -243,6 +246,7 @@ pub fn document(
         warnings: std::mem::take(&mut ctx.warnings),
         math_parts: std::mem::take(&mut ctx.math_parts),
         section_sign: ctx.section_sign,
+        chapter: ctx.chapter.filter(|n| *n > 0),
         own: None,
         printed: Default::default(),
     };

@@ -1422,3 +1422,28 @@ fn titles_and_abstracts_have_no_break_commands() {
         );
     }
 }
+
+#[test]
+fn a_chapter_number_before_the_sections() {
+    // The numbering has it.
+    let tex = text("ieee", "#set heading(numbering: (..n) => \"3.\" + n.pos().map(str).join(\".\"))\n= One\nSee §3.2 and Section 3.2.1.\n= Two\n== Sub\nText.");
+    has(&tex, &["§\\ref{sec-3-2}", "Section~\\ref{sec-3-2-1}"]);
+    // Only the text has it.
+    let own = "#set heading(numbering: \"1.1\")\n= One\nSee §3.2, the data in Section 3.3, and all else in §3.1.\n= Two\n= Three\nText.";
+    has(
+        &text("ieee", own),
+        &[
+            "§\\ref{sec-3-2}",
+            "Section~\\ref{sec-3-3}",
+            "§\\ref{sec-3-1}",
+        ],
+    );
+    // The text counts in another way.
+    let out = run("ieee", "#align(center)[#text(17pt)[*A title*]\\ Ada Smith]\n#set heading(numbering: (..n) => \"3.\" + n.pos().map(str).join(\".\"))\n= One\nSee §3.1 and §3.2--3.3.\n== Sub\n== Sub\nText.");
+    has(&out.tex, &["§3.1 and §3.2--3.3"]);
+    assert!(
+        out.warnings.iter().any(|w| w.contains("(3.1, 3.2)")),
+        "{:?}",
+        out.warnings
+    );
+}
