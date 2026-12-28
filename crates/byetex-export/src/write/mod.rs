@@ -113,7 +113,8 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
         targets: first.targets,
     };
     let mut w = Writer::new(paper, journal, known);
-    let tex = w.document();
+    let mut tex = w.document();
+    tell_missing(&mut w, &mut tex);
 
     let mut assets: Vec<Asset> = w
         .used_assets
@@ -149,6 +150,38 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
         assets,
         warnings: w.warnings,
     }
+}
+
+/// Says which words of the paper's pages did not get into the LaTeX.
+fn tell_missing(w: &mut Writer, tex: &mut String) {
+    let missing = crate::net::missing(w.paper, tex);
+    if missing.is_empty() {
+        return;
+    }
+    let mut lines = String::from("% On the paper's pages, but not in this file:\n");
+    let mut told = Vec::new();
+    for lost in &missing {
+        lines.push_str(&format!("% Page {}: {}\n", lost.page, lost.text));
+        let words: Vec<&str> = lost.text.split_whitespace().collect();
+        let start = words[..words.len().min(12)].join(" ");
+        let more = if words.len() > 12 { " …" } else { "" };
+        let after = match lost.after.as_str() {
+            "" => String::new(),
+            after => format!(", after “{after}”"),
+        };
+        told.push(format!("“{start}{more}” (page {}{after})", lost.page));
+    }
+    let rest = told.len().saturating_sub(6);
+    told.truncate(6);
+    let mut told = told.join("; ");
+    if rest > 0 {
+        told.push_str(&format!("; and {rest} more"));
+    }
+    w.warn(format!(
+        "Words that the paper prints did not get into the LaTeX. Please put them in by hand; they \
+         are in a comment at the top of the .tex, too: {told}."
+    ));
+    tex.insert_str(0, &lines);
 }
 
 /// `(\eqref{a}, \eqref{b})` → `(\ref{a}, \ref{b})`, `(\eqref{a})` →

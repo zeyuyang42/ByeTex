@@ -1,0 +1,295 @@
+//! The safety net: words that the pages print and the export lacks are put
+//! back or told, and papers that came through whole are left alone.
+
+use byetex_export::ir::{Block, Inline, Paper};
+use byetex_export::{export, journals, net, read, write, Options};
+
+fn paper(source: &str) -> Paper {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("paper.typ");
+    std::fs::write(&path, source).unwrap();
+    read(&path, &Options::default()).unwrap()
+}
+
+fn tex(paper: &Paper) -> String {
+    write::write(paper, journals::find("ieee").unwrap()).tex
+}
+
+/// What the net says about a paper as it was read.
+fn alarms(source: &str) -> Vec<String> {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("paper.typ");
+    std::fs::write(&path, source).unwrap();
+    let export = export(&path, &Options::default()).unwrap();
+    let ours = |w: &String| {
+        [
+            "did not get into",
+            "put back",
+            "came out twice",
+            "stand twice",
+            "does not print",
+        ]
+        .iter()
+        .any(|part| w.contains(part))
+    };
+    export.warnings.into_iter().filter(ours).collect()
+}
+
+const HEAD: &str = "#set heading(numbering: \"1.\")
+#align(center)[#text(17pt)[*Tidal gates in shallow harbours*]
+
+Ann Bee, North University]
+
+*Abstract.* We watched forty gates over two winters and count the failures.
+
+";
+
+const BODY: &str = "= Introduction
+Harbour gates fail more often than their builders expected. Nobody has counted them.
+
+The oldest gate was built by monks who needed calm water for their eels.
+It still opens twice a day. Local children bet on the exact minute.
+
+= How we measured
+A pressure sensor sat behind every gate and wrote its readings to a card.
+
+$ p = rho g h $
+
+Later the cards were read by two students who did not know each other's results.
+
+- Mud covered three sensors in the first week.
+- Otters removed another one before Christmas.
+
+Nothing else went wrong during the second winter, which was unusually mild.
+
+== Weather
+Storm days were left out, because the harbour master closed every gate by hand.
+";
+
+/// Where the paragraph with these words stands.
+fn at(paper: &Paper, words: &str) -> usize {
+    let has = |b: &Block| match b {
+        Block::Par(body) | Block::Heading { body, .. } => format!("{body:?}").contains(words),
+        Block::List(_) => format!("{b:?}").contains(words),
+        _ => false,
+    };
+    paper.body.iter().position(has).unwrap_or(usize::MAX)
+}
+
+fn whole() -> Paper {
+    let paper = paper(&format!("{HEAD}{BODY}"));
+    assert!(!paper.printed.pieces.is_empty());
+    paper
+}
+
+/// Takes the block with these words out and lets the net look.
+fn without(words: &str) -> Paper {
+    let mut paper = whole();
+    let place = at(&paper, words);
+    paper.body.remove(place);
+    net::mend(&mut paper);
+    paper
+}
+
+#[test]
+fn a_lost_paragraph_returns_to_its_place() {
+    for words in [
+        "Harbour gates fail",
+        "oldest gate",
+        "A pressure sensor",
+        "Later the cards",
+        "Nothing else",
+        "Storm days",
+    ] {
+        let paper = without(words);
+        assert_eq!(at(&paper, words), at(&whole(), words), "{words}");
+        assert_eq!(paper.body.len(), whole().body.len(), "{words}");
+        let back = |w: &&String| w.contains("put back as plain text") && w.contains(words);
+        assert_eq!(paper.warnings.iter().filter(back).count(), 1, "{words}");
+        assert!(!tex(&paper).contains("On the paper's pages"), "{words}");
+    }
+}
+
+#[test]
+fn a_lost_heading_returns_as_a_heading() {
+    let paper = without("How we measured");
+    let place = at(&paper, "How we measured");
+    assert_eq!(place, at(&whole(), "How we measured"));
+    assert!(matches!(
+        paper.body[place],
+        Block::Heading {
+            level: 1,
+            numbered: true,
+            ..
+        }
+    ));
+    assert!(tex(&paper).contains("\\section{How we measured}"));
+}
+
+#[test]
+fn a_lost_sentence_returns_to_its_paragraph() {
+    let first =
+        "Harbour gates fail more often than their builders expected. Nobody has counted them.";
+    let second =
+        "for their eels. It still opens twice a day. Local children bet on the exact minute.";
+    for (words, with, whole) in [
+        ("Nobody has counted them.", "Harbour gates", first),
+        ("It still opens twice a day.", "oldest gate", second),
+        (
+            "Local children bet on the exact minute.",
+            "oldest gate",
+            second,
+        ),
+    ] {
+        let mut paper = paper(&format!("{HEAD}{BODY}"));
+        let blocks = paper.body.len();
+        let place = at(&paper, with);
+        let Block::Par(body) = &mut paper.body[place] else {
+            panic!();
+        };
+        for inline in body.iter_mut() {
+            if let Inline::Text(text) = inline {
+                *text = text.replace(words, "");
+            }
+        }
+        net::mend(&mut paper);
+        let text = tex(&paper).split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(text.contains(whole), "{words}: {text}");
+        assert_eq!(paper.body.len(), blocks, "{words}");
+    }
+}
+
+#[test]
+fn a_second_copy_is_dropped() {
+    let mut paper = whole();
+    let place = at(&paper, "A pressure sensor");
+    let copy = paper.body[place].clone();
+    paper.body.push(copy);
+    net::mend(&mut paper);
+    assert_eq!(paper.body.len(), whole().body.len());
+    assert_eq!(tex(&paper).matches("A pressure sensor").count(), 1);
+    assert!(paper.warnings.iter().any(|w| w.contains("came out twice")));
+}
+
+#[test]
+fn words_the_pages_do_not_print_are_told() {
+    let mut paper = whole();
+    paper.body.push(Block::Par(vec![Inline::Text(
+        "Seventeen purple elephants quietly juggled porcelain teapots yesterday.".into(),
+    )]));
+    net::mend(&mut paper);
+    assert!(paper
+        .warnings
+        .iter()
+        .any(|w| w.contains("does not print them")));
+    assert!(tex(&paper).contains("purple elephants"));
+}
+
+#[test]
+fn what_has_no_clear_place_is_told() {
+    let mut paper = whole();
+    // The net has not looked at the model here, as if the writer had lost it.
+    let place = at(&paper, "oldest gate");
+    paper.body.remove(place);
+    let export = write::write(&paper, journals::find("ieee").unwrap());
+    let head: Vec<&str> = export.tex.lines().take(2).collect();
+    assert_eq!(head[0], "% On the paper's pages, but not in this file:");
+    assert!(head[1].starts_with("% Page 1: The oldest gate was built by monks"));
+    assert!(export
+        .warnings
+        .iter()
+        .any(|w| w.contains("did not get into the LaTeX") && w.contains("page 1, after")));
+}
+
+#[test]
+fn whole_papers_are_left_alone() {
+    let long = "#lorem(400)\n\n#lorem(180)\n\n";
+    let papers: &[(&str, String)] = &[
+        ("plain", format!("{HEAD}{BODY}")),
+        (
+            "running heads and line numbers",
+            format!(
+                "#set page(header: [Bee and others: tidal gates again], footer: context [Harbour letters #counter(page).display()], numbering: \"1\")\n#set par.line(numbering: \"1\")\n{HEAD}{BODY}{long}"
+            ),
+        ),
+        (
+            "narrow columns with hyphens",
+            format!("#set page(columns: 3, width: 14cm)\n#set par(justify: true)\n#set text(hyphenate: true)\n{HEAD}{BODY}{long}"),
+        ),
+        (
+            "contents",
+            format!("{HEAD}#outline()\n{BODY}#outline(target: figure, title: [Figures])\n"),
+        ),
+        (
+            "a drawing with words",
+            format!("{HEAD}{BODY}#figure(box(width: 6cm, height: 3cm, stroke: 1pt)[#place(top + left)[upstream water level]#place(bottom + right)[downstream silt deposit]], caption: [Both sides of one gate in winter.])\n"),
+        ),
+        (
+            "notes over a page break",
+            format!("#set page(height: 9cm)\n{HEAD}{BODY}#lorem(60)#footnote[Eels were later counted by hand. #lorem(50)] #lorem(120)#footnote[The otter came back in March.]\n"),
+        ),
+        (
+            "tables with spans",
+            format!("{HEAD}{BODY}#figure(table(columns: 3, table.cell(rowspan: 2)[Gate name], table.cell(colspan: 2)[Failures in winter], [first year], [second year], [Eel gate north], [12.5], [13.75], [Monk gate south], [4.25], [8.125]), caption: [Failures of all the gates.])\n"),
+        ),
+        (
+            "formulas in the words",
+            format!("{HEAD}{BODY}The H#sub[2]SO#sub[4] bath and the CO#sub[2]-rich air gave $Delta$AIC values of $10^(-3)$ for $n$-fold covers and $\"mean pressure\"$.\n"),
+        ),
+        (
+            "pseudocode",
+            format!("{HEAD}{BODY}#figure(kind: \"algorithm\", supplement: [Algorithm], caption: [Opening one gate])[\n#set align(left)\n+ *if* water is high *then*\n  + lift the heavy wooden bar\n+ *else* wait for the evening tide\n]\n```py\ndef open_gate(level):\n    return level > 3  # metres above mud\n```\n"),
+        ),
+        (
+            "Chinese",
+            format!("{HEAD}{BODY}= 引言\n港口的闸门比建造者预期的更经常失效。没有人统计过它们。\n\n最古老的闸门由僧侣建造。\n"),
+        ),
+        (
+            "boxes and columns",
+            format!("{HEAD}#columns(2)[{BODY}]\n#rect[Keep the children away from every gate in stormy weather.]\n#grid(columns: 2, gutter: 9pt, [Left half of a grid with words.], [Right half that has others.])\n#place(bottom, float: true)[A floating remark about eels and monks.]\n"),
+        ),
+        (
+            "right to left",
+            format!("{HEAD}{BODY}#text(dir: rtl, lang: \"he\")[השערים נכשלים לעתים קרובות יותר ממה שציפו הבונים.]\n"),
+        ),
+        (
+            "typed references",
+            format!("{HEAD}{BODY}#heading(numbering: none)[References]\n+ A. Bee. _On gates_. Harbour Letters 12, 34--56, 2019.\n+ C. Dee and E. Eff. _On eels_. Monk Press, 1987.\n"),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (name, source) in papers {
+        for alarm in alarms(source) {
+            wrong.push(format!("{name}: {alarm}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_paper_without_pages_still_comes_out() {
+    // Typst cannot lay this out for pages.
+    let paper = paper(&format!(
+        "{HEAD}{BODY}#context if target() == \"paged\" {{ panic(\"no\") }}\n"
+    ));
+    assert!(paper.printed.pieces.is_empty());
+    let mut other = paper.clone();
+    net::mend(&mut other);
+    assert_eq!(paper.warnings, other.warnings);
+    assert!(tex(&paper).contains("Harbour gates fail"));
+}
+
+#[test]
+fn a_paragraph_of_well_known_words_is_missed_too() {
+    let words = "The mild winter closed every sensor behind the gates";
+    let source = format!("{HEAD}{BODY}{words}, unexpectedly.\n\n= The mild winter\nIt ended.\n");
+    for gone in [words, "The mild winter\")"] {
+        let mut paper = paper(&source);
+        let blocks = paper.body.len();
+        let place = at(&paper, gone);
+        paper.body.remove(place);
+        net::mend(&mut paper);
+        assert_eq!(paper.body.len(), blocks, "{gone}: {:?}", paper.warnings);
+        assert!(at(&paper, gone.trim_end_matches("\")")) <= place, "{gone}");
+    }
+}
