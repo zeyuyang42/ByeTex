@@ -1837,7 +1837,11 @@ fn leftovers(
         }
         printed.push(words.clone());
         if let Some(note) = hidden_link(&body).filter(|_| tag != Tag::Codes) {
-            front.thanks.push(note);
+            // Below the abstract it stands where the text begins.
+            match reading.tags[..from].contains(&Tag::Abstract) {
+                true => out.push(Block::Par(note)),
+                false => front.thanks.push(note),
+            }
             continue;
         }
         match tag {

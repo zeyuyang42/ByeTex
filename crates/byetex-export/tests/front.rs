@@ -3392,6 +3392,18 @@ fn a_link_that_shows_no_address() {
         head.contains("Code: \\url{https://example.org/lamps}"),
         "{tex}"
     );
+    // Below the abstract
+    let below = template.replace(
+        "  align(center, link",
+        "  [*Abstract.* Lamps fail, and we measured how many of them fail in a year of rain.]\n  align(center, link",
+    );
+    let p = with_template(&below, &format!("#import \"template.typ\": paper\n#show: paper.with(title: [Fog Lamps], authors: (\"Ann Bee\", \"Cid Dee\"), repo: \"https://example.org/lamps\")\n{TEXT}"));
+    assert!(p.front.thanks.is_empty(), "{:?}", p.front.thanks);
+    assert!(
+        said(&p.body).contains("Code: https://example.org/lamps"),
+        "{}",
+        said(&p.body)
+    );
     // The number says where to look.
     let template = template.replace("[Code]", "[ePrint: 2503.01234]");
     let p = with_template(&template, &format!("#import \"template.typ\": paper\n#show: paper.with(title: [Fog Lamps], authors: (\"Ann Bee\", \"Cid Dee\"), repo: \"https://example.org/abs/2503.01234\")\n{TEXT}"));
