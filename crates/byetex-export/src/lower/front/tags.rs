@@ -677,6 +677,9 @@ fn rows(items: &[Item], looks: &mut [Look]) {
         let (name, rest) = looks[at].text.split_once(by)?;
         let name = name.trim();
         let person = words::is_name(name) && name.contains(' ') && !words::is_place(name);
+        // `Ann Bee (with Cid Dee)`
+        let person =
+            person && !(looks[at].names > 0.9 && words::together(&looks[at].text).is_some());
         (person && !rest.trim().is_empty() && looks[at].count <= 30).then_some(())
     };
     // `*Ann Bee*, Red Kite`: the name has a style of its own.

@@ -1884,6 +1884,139 @@ pub fn is_stage(word: &str) -> bool {
     STAGES.iter().any(|(w, _)| *w == word)
 }
 
+/// `A shorter version was submitted for publication.`, `Accepted version, 11th
+/// Workshop on Lamps`: what became of the paper.
+fn is_fate(line: &str) -> bool {
+    const VERSIONS: &[&str] = &[
+        "version",
+        "versions",
+        "fassung",
+        "fassungen",
+        "versión",
+        "versione",
+        "versão",
+        "versie",
+        "wersja",
+        "версия",
+        "paper",
+        "article",
+        "manuscript",
+        "preprint",
+        "beitrag",
+        "aufsatz",
+        "arbeit",
+        "artikel",
+        "articolo",
+        "artículo",
+        "artigo",
+        "trabajo",
+        "travail",
+    ];
+    const SENT: &[&str] = &[
+        "submitted",
+        "accepted",
+        "appeared",
+        "published",
+        "presented",
+        "eingereicht",
+        "angenommen",
+        "akzeptiert",
+        "erschienen",
+        "veröffentlicht",
+        "soumis",
+        "soumise",
+        "accepté",
+        "acceptée",
+        "acceptées",
+        "paru",
+        "parue",
+        "publié",
+        "publiée",
+        "présentée",
+        "enviado",
+        "enviada",
+        "aceptado",
+        "aceptada",
+        "publicado",
+        "publicada",
+        "inviato",
+        "inviata",
+        "accettato",
+        "accettata",
+        "pubblicato",
+        "pubblicata",
+        "presentata",
+        "enviado",
+        "submetido",
+        "submetida",
+        "aceito",
+        "aceite",
+        "ingediend",
+        "geaccepteerd",
+    ];
+    let words = tokens(line);
+    let has = |list: &[&str], n: usize| words.iter().take(n).any(|w| list.contains(&w.as_str()));
+    (2..=25).contains(&words.len()) && has(VERSIONS, 6) && has(SENT, 25) && !line.contains('@')
+}
+
+/// Whether a line gives the date, version, number or fate of this very text,
+/// which is as true in another journal. Whom it was sent to is not.
+pub fn is_about_version(line: &str) -> bool {
+    const FIRST: &[&str] = &[
+        "preprint",
+        "eprint",
+        "arxiv",
+        "draft",
+        "entwurf",
+        "borrador",
+        "brouillon",
+        "bozza",
+        "version",
+        "fassung",
+        "versión",
+        "versione",
+        "versão",
+    ];
+    let words = tokens(line);
+    let first = words.iter().find(|w| *w != "a").map(String::as_str);
+    let whole = words.join(" ");
+    let sent = [
+        "submitted to",
+        "under review",
+        "in review",
+        "to appear in",
+        "eingereicht bei",
+        "soumis à",
+        "enviado a",
+        "inviato a",
+        "submitted by",
+        "eingereicht von",
+    ];
+    if words.len() > 30
+        || line.contains(['@', '©'])
+        || is_licence(line)
+        || is_citation(line)
+        || is_issue(line)
+        || sent.iter().any(|w| whole.contains(w))
+    {
+        return false;
+    }
+    let number = words.len() <= 10 && {
+        let two: Vec<&str> = words.iter().take(2).map(String::as_str).collect();
+        matches!(
+            two.as_slice(),
+            ["technical" | "research" | "internal", "report"] | ["working" | "discussion", "paper"]
+        )
+    };
+    let numbered = whole.contains(|c: char| c.is_ascii_digit());
+    history(line).is_some()
+        || is_version(line)
+        || is_fate(line)
+        || is_request(line)
+        || number && numbered
+        || words.len() <= 20 && first.is_some_and(|w| FIRST.contains(&w))
+}
+
 /// Whether a line only says what kind of text this is.
 pub fn is_kind_of_text(line: &str) -> bool {
     let history = matches!(
@@ -1970,6 +2103,7 @@ pub fn is_kind_of_text(line: &str) -> bool {
     let lower = line.trim().to_lowercase().replace('\'', "’");
     let degree = words.len() <= 30 && degree.iter().any(|d| lower.starts_with(d));
     if history
+        || is_fate(line)
         || jury
         || report
         || degree
@@ -2447,6 +2581,11 @@ const HEADS: &[(Head, &[&str])] = &[
             "mail",
             "e-mail address",
             "email address",
+            "electronic mail",
+            "electronic mails",
+            "electronic mail address",
+            "electronic address",
+            "electronic addresses",
             "kontakt",
             "korrespondenz",
             "korrespondenzautor",
@@ -3820,6 +3959,74 @@ pub fn is_with(text: &str) -> Option<(&str, &str)> {
     let place = place.split(" (").next().unwrap_or(place);
     let place = place.trim_matches(|c: char| c.is_whitespace() || matches!(c, '.' | ',' | '('));
     (is_place(place) && names.len() < 200).then_some((names, place))
+}
+
+/// Where a list of names goes on with `(gemeinsam mit …`, `, joint work with …`
+/// and the like, brackets and spaces included.
+pub fn together(line: &str) -> Option<std::ops::Range<usize>> {
+    const WITH: &[&str] = &[
+        "joint work with",
+        "jointly with",
+        "joint with",
+        "together with",
+        "in collaboration with",
+        "with contributions from",
+        "with contributions by",
+        "with the assistance of",
+        "with",
+        "gemeinsam mit",
+        "zusammen mit",
+        "in zusammenarbeit mit",
+        "unter mitarbeit von",
+        "unter mitwirkung von",
+        "mit",
+        "en collaboration avec",
+        "avec la collaboration de",
+        "avec la participation de",
+        "conjointement avec",
+        "avec",
+        "en colaboración con",
+        "con la colaboración de",
+        "junto con",
+        "in collaborazione con",
+        "con la collaborazione di",
+        "insieme a",
+        "con",
+        "em colaboração com",
+        "com a colaboração de",
+        "com",
+        "in samenwerking met",
+        "samen met",
+        "met",
+        "tillsammans med",
+        "i samarbete med",
+        "sammen med",
+        "i samarbeid med",
+        "i samarbejde med",
+        "med",
+        "wspólnie z",
+        "we współpracy z",
+        "совместно с",
+    ];
+    let lower = line.to_lowercase();
+    // Else the places would not fit.
+    if lower.len() != line.len() {
+        return None;
+    }
+    let found = WITH.iter().filter_map(|word| {
+        lower.match_indices(word).find_map(|(at, _)| {
+            let before = line[..at].trim_end_matches(['(', '[', ',', ';', '–', '—', ' ', '\u{a0}']);
+            let after = &line[at + word.len()..];
+            let apart = before.len() < at || at == 0;
+            let name = after.trim_start();
+            let end = line.len() - name.len();
+            let fits = apart
+                && name.len() < after.len()
+                && name.chars().next().is_some_and(|c| !c.is_lowercase());
+            fits.then_some(before.len()..end)
+        })
+    });
+    found.min_by_key(|r| (r.start, std::cmp::Reverse(r.end)))
 }
 
 /// `Professora da Universidade do Norte`: the post, and the place.

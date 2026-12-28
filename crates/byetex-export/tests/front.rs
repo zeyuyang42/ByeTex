@@ -772,14 +772,12 @@ Text."#);
     assert!(tex("ieee").contains("Manuscript received 3 June 2025; accepted 14 August 2025."));
     assert!(tex("mnras").contains("\\date{Accepted 14 August 2025. Received 3 June 2025}"));
     let out = byetex_export::write::write(&p, find("lncs").unwrap());
-    for line in [
-        "\n% From the original title page: (Received 3 June 2025; accepted 14 August 2025)\n",
-        "\n% From the original title page: Doctoral thesis, extended chapter\n",
-    ] {
-        assert!(out.tex.contains(line), "{}", out.tex);
-    }
+    let line = "\n% From the original title page: Doctoral thesis, extended chapter\n";
+    assert!(out.tex.contains(line), "{}", out.tex);
+    let line = "Received 3 June 2025; accepted 14 August 2025";
+    assert!(noted(&out.tex, line), "{}", out.tex);
     assert!(
-        out.warnings.iter().any(|w| w.contains("3 June 2025")),
+        out.warnings.iter().any(|w| w.contains("Doctoral thesis")),
         "{:?}",
         out.warnings
     );
@@ -940,8 +938,8 @@ fn comments_keep_the_papers_own_words() {
     let p = one("#set document(title: [Ein Titel])\n#set text(lang: \"de\")\n#title()\n\nAnn Lee\n\n\
          ORIGINALARBEIT #h(1fr) Eingegangen: 3. Februar 2025\n\n*Zusammenfassung.* Kurz gesagt.\n\n= Eins\nText.");
     let tex = byetex_export::write::write(&p, find("lncs").unwrap()).tex;
-    let line = "% From the original title page: ORIGINALARBEIT Eingegangen: 3. Februar 2025\n";
-    assert!(tex.contains(line), "{tex}");
+    let line = "ORIGINALARBEIT Eingegangen: 3. Februar 2025";
+    assert!(noted(&tex, line), "{tex}");
 }
 
 /// The addresses of one author.
@@ -2445,12 +2443,15 @@ fn a_line_of_the_old_layout_is_told_as_it_stood() {
     let told = |line: &str| format!("% From the original title page: {line}\n");
     let line = "Accepted 2025 March 3. Received 2025 February 21; in original form 2024 October 8";
     for journal in ["ieee", "acm", "lncs", "elsevier", "prl"] {
-        assert!(tex(line, journal).contains(&told(line)), "{journal}");
+        let tex = tex(line, journal);
+        let own = matches!(journal, "ieee" | "acm" | "prl");
+        assert_eq!(tex.contains(&told(line)), own, "{journal}");
+        assert_eq!(noted(&tex, line), !own, "{journal}");
     }
     // ACM's class says `Received`, but not `Recibido`.
     let line = "Received 3 June 2025";
     assert!(!tex(line, "acm").contains(&told(line)));
-    assert!(tex(line, "lncs").contains(&told(line)));
+    assert!(noted(&tex(line, "lncs"), line));
     let line = "Recibido: 11 de marzo de 2024";
     assert!(tex(line, "acm").contains(&told(line)));
     assert!(tex(line, "acm").contains("\\received{11 de marzo de 2024}"));
@@ -2821,18 +2822,15 @@ fn covers_of_theses_and_reports() {
         "\n\n= One\nSnails are slow, and this text says so at some length for a whole paragraph.";
     let tex = |cover: &str| tex_of(&paper(&[("main.typ", &format!("{cover}{body}"))]), "ieee");
     let german = tex("#align(center)[\n  #text(20pt)[*Schnecken im Winter*]\n  #v(1cm)\n  Masterarbeit \\ zur Erlangung des akademischen Grades \\ Master of Science\n  #v(1cm)\n  eingereicht von \\ *Jana Ohlsen* \\ geboren am 3. Mai 1998 in Husum\n  #v(1cm)\n  #grid(columns: 2, [Erstprüfer:], [Prof. Dr. Uwe Brandt], [Abgabedatum:], [12. März 2026])\n]\n#pagebreak()\n*Kurzfassung.* Schnecken ruhen im Winter, und wir haben sie dabei gezählt.");
-    assert!(german.contains("\\author{Jana Ohlsen}"), "{german}");
-    assert!(german.contains("Abgabedatum: 12. März 2026"), "{german}");
+    assert!(german.contains("\\author{Jana Ohlsen"), "{german}");
+    assert!(noted(&german, "Abgabedatum: 12. März 2026"), "{german}");
     assert!(!german.contains("begin{enumerate}"), "{german}");
     let french = tex("#align(center)[\n *THÈSE* \\ présentée par\n #text(14pt)[*Claire Dubreuil*]\n #v(1em)\n #text(18pt)[*Les marées lentes*]\n #v(1em)\n Soutenue le 4 juin 2025 devant le jury composé de : \\\n M. Jean Lefort, rapporteur \\ Mme Anne Roux, présidente\n]\n*Résumé* --- Les marées sont lentes dans les ports, et nous montrons pourquoi elles le sont.");
     assert!(french.contains("\\author{Claire Dubreuil"), "{french}");
     assert!(french.contains("Jean Lefort, rapporteur"), "{french}");
     let report = tex("#align(center)[\n  #text(18pt, weight: \"bold\")[Slow Water in Fast Pipes]\n  #v(.5em)\n  Technical Report TR-2026-014\n  #v(.5em)\n  #table(columns: 2, [Author], [Mina Okafor], [Reviewer], [Jon Bakke], [Approved], [Dr. S. Lind])\n  Hydro Lab, Bergen College, Norway\n]\n*Summary.* Water in pipes is slow at the wall, and we measured how slow it is.");
     assert!(report.contains("\\author{Mina Okafor%"), "{report}");
-    assert!(
-        report.contains("% From the original title page: Technical Report TR-2026-014"),
-        "{report}"
-    );
+    assert!(noted(&report, "Technical Report TR-2026-014"), "{report}");
     assert!(report.contains("Approved: Dr. S. Lind"), "{report}");
 }
 
@@ -2880,7 +2878,7 @@ fn lines_below_the_abstract_are_none_of_it() {
 fn a_series_in_large_type_is_no_title() {
     let p = one("#text(20pt, weight: \"bold\")[Working Paper No. 77]\n#v(1em)\n#text(17pt)[The Price of a Quiet Street]\n#v(1em)\nAnn Bee and Bo Ek\n\nNorth College, Oslo, Norway\n\n*Abstract.* Quiet streets cost more, and we estimate how much more people pay for them.\n\n= One\nSnails are slow, and this text says so at some length for a whole paragraph.");
     assert_eq!(words(&p.front.title), "The Price of a Quiet Street");
-    assert!(tex_of(&p, "ieee").contains("page: Working Paper No. 77"));
+    assert!(noted(&tex_of(&p, "ieee"), "Working Paper No. 77"));
     let p = one("#text(17pt)[*Os caracóis*]\n\nAna Lima\n\n*Resumo.* Os caracóis dormem muito, e contamos as horas do seu sono.\n\n#align(right)[Recebido em 3 maio 2025. Aprovado em 4 jun. 2025.]\n\n= Um\nOs caracóis são lentos, e este texto diz isso durante um parágrafo inteiro.");
     let tex = tex_of(&p, "lncs");
     assert_eq!(tex.matches("Recebido").count(), 1, "{tex}");
@@ -3027,9 +3025,11 @@ fn a_sentence_below_the_names_opens_the_text() {
                 "{opening} in {}",
                 said(&p.body)
             );
-            // The class prints no date.
-            let told = tex_of(&p, "ieee").matches("original title page").count();
-            assert_eq!(told, usize::from(!f.date.is_empty()), "{opening}");
+            // The class prints no date, a note does.
+            let tex = tex_of(&p, "ieee");
+            assert!(!tex.contains("original title page"), "{tex}");
+            let date = !f.date.is_empty();
+            assert_eq!(noted(&tex, "thanks{May 2026"), date, "{opening}");
         }
     }
 }
@@ -3836,4 +3836,124 @@ fn notes_with_lists_in_keywords_of_acm_stay_out_of_the_bookmarks() {
     let words = &tex[at..tex[at..].find("\\maketitle").unwrap() + at];
     assert!(words.contains("\\texorpdfstring{\\footnote{"), "{words}");
     assert!(!words.trim_end().contains("\n\n"), "{words}");
+}
+
+/// The .tex without its comments.
+fn printed(tex: &str) -> String {
+    let lines: Vec<&str> = tex.lines().filter(|l| !l.starts_with('%')).collect();
+    lines.join("\n")
+}
+
+/// Whether a note on the first page has this line of the old one.
+fn noted(tex: &str, line: &str) -> bool {
+    !tex.contains(&format!("page: {line}")) && printed(tex).replace('~', " ").contains(line)
+}
+
+const FIVE: [&str; 5] = ["ieee", "acm-sigconf", "prl", "elsevier", "lncs"];
+
+#[test]
+fn whoever_a_name_is_together_with_is_an_author() {
+    let template = "#let paper(title: none, author: none, others: (), house: none, note: none, abstract: none, body) = {\n  text(20pt)[#title]\n  block(stroke: (y: 1pt))[#strong(author)#if others.len() > 0 [ (WITH #others.join(\", \", last: \" AND \"))] \\ #house#if note != none [\\ _#(note)_]]\n  [*Abstract.* ]; abstract\n  parbreak()\n  body\n}";
+    for (with, and) in [
+        ("gemeinsam mit", "und"),
+        ("joint work with", "and"),
+        ("with", "and"),
+        ("en collaboration avec", "et"),
+        ("con", "y"),
+    ] {
+        let template = template.replace("WITH", with).replace("AND", and);
+        let p = with_template(&template, &format!("#import \"template.typ\": paper\n#show: paper.with(title: [Fog Lamps in Harbour Towns], author: \"Ann Bee\", others: (\"Cid Öztürk-Dee\", \"Eva Fox\"), house: [Institute of Lamps, North University \\ #link(\"mailto:ann@x.org\")], note: [A shorter version was submitted for publication.], abstract: [{LONG}])\n{TEXT}"));
+        assert_eq!(
+            names(&p.front),
+            ["Ann Bee", "Cid Öztürk-Dee", "Eva Fox"],
+            "{with}"
+        );
+        assert_eq!(p.front.authors[0].email.as_deref(), Some("ann@x.org"));
+        for name in FIVE {
+            let tex = printed(&tex_of(&p, name));
+            assert_eq!(count(&tex, "ann@"), 1, "{with} {name}: {tex}");
+            assert!(
+                tex.contains("shorter version was submitted"),
+                "{name}: {tex}"
+            );
+        }
+        let line = p.front.asides.iter().find(|a| a.contains("Eva Fox"));
+        assert_eq!(line, None, "{with}");
+        // Set by hand
+        let p = one(&format!("#align(center)[#text(17pt)[*Fog Lamps in Harbour Towns*]\n\nAnn Bee ({with} Cid Öztürk-Dee {and} Eva Fox)\n\nInstitute of Lamps, North University, Oslo, Norway]\n\n*Abstract.* {LONG}\n\n{TEXT}"));
+        assert_eq!(
+            names(&p.front),
+            ["Ann Bee", "Cid Öztürk-Dee", "Eva Fox"],
+            "{with}"
+        );
+    }
+}
+
+#[test]
+fn electronic_mail_is_nobody() {
+    for label in [
+        "Electronic mail:",
+        "Electronic address:",
+        "Author to whom correspondence should be addressed. Electronic mail:",
+    ] {
+        let p = one(&format!("#align(center)[*Fog Lamps in Harbour Towns*\n\nAnn Bee-Hill,#super[1,a)] Cid Dee,#super[2] and Eva Fox#super[1]\n\n#super[1]_Division of Lamps, North Institute of Technology, Hove, New York 12099, USA_\n\n#super[2]_Department of Fog, South University, 60100 Lima, Peru_\n\n(Dated: 17 August 2026)]\n\n#v(2em)\nRunning title: Fog lamps\n\n#super[a)] {label} annbeehill\\@x.org\n#pagebreak()\n\n#heading(numbering: none)[ABSTRACT]\n\n{LONG}\n\n#pagebreak()\n{TEXT}"));
+        assert_eq!(
+            names(&p.front),
+            ["Ann Bee-Hill", "Cid Dee", "Eva Fox"],
+            "{label}"
+        );
+        assert_eq!(
+            p.front.authors[0].email.as_deref(),
+            Some("annbeehill@x.org"),
+            "{label}"
+        );
+    }
+}
+
+/// Dates, versions, numbers and what became of the paper: what a class has no
+/// command for stands in a note on its first page.
+#[test]
+fn lines_about_the_paper_are_printed_in_every_class() {
+    for line in [
+        "September 2, 2025",
+        "October 2023",
+        "This version: March 2025",
+        "Version du 17 janvier 2024",
+        "(Dated: 17 August 2026)",
+        "Preprint, version 2 – September 2022",
+        "Preprint ITSM-23-07",
+        "Accepted version, 11th Workshop on Lamps in Unstructured Fog",
+        "Received 9 March 2026; accepted 30 June 2026",
+    ] {
+        let p = one(&format!("#align(center)[#text(17pt)[*Fog Lamps in Harbour Towns*]\n\nAnn Bee\n\nInstitute of Lamps, North University, Oslo, Norway\n\n{line}]\n\n*Abstract.* {LONG}\n\n{TEXT}"));
+        for name in
+            FIVE.into_iter()
+                .chain(["acm-large", "pnas", "nature", "springer-nature", "ams"])
+        {
+            let Some(journal) = find(name) else { continue };
+            let tex = byetex_export::write::write(&p, journal).tex;
+            let own = printed(&tex).to_lowercase().replace('~', " ");
+            let bare = line.trim_matches(['(', ')']).replace("Dated: ", "");
+            for word in bare
+                .to_lowercase()
+                .split([' ', ',', ';', ':'])
+                .filter(|w| w.len() > 1)
+            {
+                assert!(
+                    own.contains(word) || word == "–",
+                    "{line} in {name}, {word}: {tex}"
+                );
+            }
+            assert!(
+                !tex.contains("% From the original"),
+                "{line} in {name}: {tex}"
+            );
+            let first = bare.split(' ').next().unwrap_or_default().to_lowercase();
+            let twice = own.matches(&format!("{first} ")).count();
+            assert!(
+                first.len() < 5 || twice <= 1,
+                "{line} twice in {name}: {tex}"
+            );
+        }
+    }
 }

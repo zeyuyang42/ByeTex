@@ -85,6 +85,37 @@ pub fn stray_notes(paper: &Paper, journal: &Journal) -> Option<Paper> {
     Some(paper)
 }
 
+/// Dates, version lines and numbers that this class did not print, in a note
+/// on its first page.
+pub fn with_told(paper: &Paper, told: &[String]) -> Option<(Paper, Vec<String>)> {
+    let about = |l: &&String| words::is_about_version(l);
+    let lines: Vec<String> = told.iter().filter(about).cloned().collect();
+    if lines.is_empty() {
+        return None;
+    }
+    // `(Received 3 June 2025)` needs no brackets in a note.
+    let bare = |l: &String| {
+        let inner = l.strip_prefix('(').and_then(|l| l.strip_suffix(')'));
+        inner
+            .filter(|l| !l.contains(['(', ')']))
+            .unwrap_or(l)
+            .to_string()
+    };
+    let ended = |l: String| match l.ends_with(['.', '!', '?', ')']) || lines.len() == 1 {
+        true => l,
+        false => format!("{l}."),
+    };
+    let note = lines
+        .iter()
+        .map(bare)
+        .map(ended)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut paper = paper.clone();
+    paper.front.thanks.push(vec![crate::ir::Inline::Text(note)]);
+    Some((paper, lines))
+}
+
 /// A running title of at most `max` characters, `None` when the full one fits.
 pub fn short_title(w: &mut Writer, max: usize) -> Option<String> {
     let mut plain = String::new();
@@ -1222,6 +1253,13 @@ pub fn old_text(w: &mut Writer, printed: &str) -> String {
             lines.remove(at);
         }
     }
+    // `\received{3 de junio}` has the date, if not the word.
+    let dated = |w: &mut Writer, line: &str| {
+        let steps = words::history(line).map(|(_, steps)| steps);
+        steps.is_some_and(|s| s.iter().all(|s| printed.contains(&w.text(&s.date))))
+    };
+    w.told = lines.iter().filter(|l| !dated(w, l)).cloned().collect();
+    lines.retain(|l| !w.is_noted(l) || !shows(w, l));
     if lines.is_empty() {
         return String::new();
     }

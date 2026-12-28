@@ -1033,6 +1033,7 @@ fn contact(front: &mut ir::Front, mut mails: Vec<String>) -> bool {
         crowd.persons.push(people::Person {
             author,
             marks: Vec::new(),
+            joined: false,
         });
     }
     let one = mails.first().filter(|_| mails.len() == 1).cloned();
@@ -1393,6 +1394,7 @@ fn asides_of_abstract(front: &mut ir::Front) {
 /// Footnotes on the title are thanks; how the title looks is not our matter.
 fn settle(front: &mut ir::Front) {
     bare_date(front);
+    mails_in_places(front);
     one_long_note(front);
     // `(Received 3 June; accepted 14 August)` is no date of the paper.
     if old_text(front, &front.date.clone()) {
@@ -2483,6 +2485,57 @@ fn names_all(front: &ir::Front, names: &str) -> bool {
     let mut list = list.split(',').map(str::trim).filter(|n| !n.is_empty());
     let all = tokens(names).len() <= 4 && names.to_lowercase().contains("authors");
     all || list.all(|n| front.authors.iter().any(|a| words::mentions(n, &a.name)))
+}
+
+/// `house: [North College \\ ann@x.org]`: the e-mail is no part of the place.
+fn mails_in_places(front: &mut ir::Front) {
+    for at in 0..front.affiliations.len() {
+        let here = |a: &ir::Author| a.affiliations.contains(&at);
+        let line = people::describe(&front.affiliations[at]);
+        let (mails, _) = words::emails(&line);
+        let known: Vec<String> = front
+            .authors
+            .iter()
+            .filter_map(|a| a.email.clone())
+            .collect();
+        let mut who = front.authors.iter_mut().filter(|a| here(a));
+        let (first, second) = (who.next(), who.next());
+        let missing: Vec<&String> = mails.iter().filter(|m| !known.contains(m)).collect();
+        match (first, second, missing.as_slice()) {
+            _ if mails.is_empty() => continue,
+            (_, _, []) => {}
+            (Some(one), None, [mail]) if one.email.is_none() => one.email = Some(mail.to_string()),
+            _ => continue,
+        }
+        let place = &mut front.affiliations[at];
+        let bare = |text: &str| {
+            let rest = words::emails(text).1;
+            let rest = rest.trim_matches(|c: char| c.is_whitespace() || ",;:()<>".contains(c));
+            page::without_empty(&squeeze(rest))
+        };
+        let fields = [
+            &mut place.department,
+            &mut place.address,
+            &mut place.city,
+            &mut place.region,
+            &mut place.postcode,
+            &mut place.country,
+        ];
+        for field in fields {
+            if let Some(text) = field.take() {
+                let text = if text.contains('@') {
+                    bare(&text)
+                } else {
+                    text
+                };
+                *field = Some(text).filter(|t| !t.is_empty());
+            }
+        }
+        let house = bare(&place.institution);
+        if place.institution.contains('@') && !house.is_empty() {
+            place.institution = house;
+        }
+    }
 }
 
 /// Takes what only the old journal or layout wants to have printed: `Received

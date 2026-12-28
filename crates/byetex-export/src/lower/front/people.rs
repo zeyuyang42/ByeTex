@@ -2,7 +2,7 @@
 
 use super::text::{self, fold, squeeze, GAP};
 use super::words;
-use crate::ir::{self, Affiliation, Author, Block, Inline};
+use crate::ir::{self, Affiliation, Author, Block, Inline, Inlines};
 
 /// An author as found, before marks and affiliations are matched.
 #[derive(Debug, Clone, Default)]
@@ -10,6 +10,8 @@ pub struct Person {
     pub author: Author,
     /// Marks behind the name: `1`, `a`, `*`.
     pub marks: Vec<String>,
+    /// Named behind another one: `(gemeinsam mit Cid Dee)`.
+    pub joined: bool,
 }
 
 /// The authors and affiliations collected so far.
@@ -407,11 +409,21 @@ impl People {
             unused.clear();
         }
         self.drop_gone();
+        // `Ann Bee (with Cid Dee), North College`: the place of Ann Bee.
+        for i in 1..self.persons.len() {
+            let before = &self.persons[..i];
+            let host = before.iter().rev().find(|p| !p.joined);
+            let same =
+                host.is_some_and(|h| h.author.affiliations == self.persons[i].author.affiliations);
+            if self.persons[i].joined && self.persons[i].marks.is_empty() && same {
+                self.persons[i].author.affiliations.clear();
+            }
+        }
         sure && unused.is_empty()
             && self
                 .persons
                 .iter()
-                .all(|p| !p.author.affiliations.is_empty())
+                .all(|p| p.joined || !p.author.affiliations.is_empty())
     }
 
     /// Removes the affiliations that went into another one.
@@ -497,6 +509,10 @@ pub fn bracketed(line: &str) -> Option<Vec<(String, String)>> {
         _ => line,
     };
     let line = line.strip_prefix("By ").unwrap_or(line);
+    // `Ann Bee (with Cid Dee)` works nowhere yet.
+    if together(&[Inline::Text(line.to_string())]).is_some() {
+        return None;
+    }
     let mut out = Vec::new();
     let mut rest = line.trim().trim_end_matches('.');
     while !rest.is_empty() {
@@ -1083,7 +1099,12 @@ enum Piece {
 
 /// Reads a line of authors: names with their marks, footnotes and links.
 pub fn persons(body: &[Inline]) -> Vec<Person> {
+    let together = together(body);
+    let body = together.as_ref().map_or(body, |(list, _)| list);
     let mut all = inverted(body).unwrap_or_else(|| listed(body));
+    if let Some((_, first)) = together {
+        all.iter_mut().skip(first).for_each(|p| p.joined = true);
+    }
     // `Ann Bee (corresponding author)`
     let alone = all.len() == 1;
     for author in all.iter_mut().map(|p| &mut p.author) {
@@ -1107,6 +1128,67 @@ pub fn persons(body: &[Inline]) -> Vec<Person> {
         }
     }
     all
+}
+
+/// `Ann Bee (gemeinsam mit Cid Dee und Eva Fox)`: a list of names like any
+/// other, and how many stand before the words. `None` when nobody is told this
+/// way.
+fn together(body: &[Inline]) -> Option<(Inlines, usize)> {
+    #[derive(Default)]
+    struct State {
+        found: bool,
+        inside: bool,
+        after_text: bool,
+    }
+    fn open(body: &mut Inlines, state: &mut State) {
+        for inline in body {
+            match inline {
+                Inline::Text(t) => {
+                    if let Some(at) = words::together(t.as_str()).filter(|_| !state.found) {
+                        let first = t[..at.start].trim().is_empty() && !state.after_text;
+                        state.inside = t[at.clone()].contains('(');
+                        t.replace_range(at, if first { "" } else { ", " });
+                        state.found = true;
+                    }
+                    if let Some(at) = t.find(')').filter(|_| state.inside) {
+                        t.replace_range(at..=at, "");
+                        state.inside = false;
+                    }
+                    state.after_text |= !t.trim().is_empty();
+                }
+                Inline::Strong(b)
+                | Inline::Emph(b)
+                | Inline::SmallCaps(b)
+                | Inline::Underline(b)
+                | Inline::Colored(_, b) => open(b, state),
+                _ => {}
+            }
+        }
+    }
+    let plain = text::plain_no_marks(body);
+    let at = words::together(&plain)?;
+    let before = listed(&[Inline::Text(plain[..at.start].to_string())]).len();
+    let mut out = joined(body);
+    let mut state = State::default();
+    open(&mut out, &mut state);
+    let names = listed(&out);
+    let whole = |p: &Person| words::is_name(&p.author.name) && p.author.name.trim().contains(' ');
+    let fits = state.found && !state.inside && names.len() > before && names.iter().all(whole);
+    fits.then_some((out, before))
+}
+
+/// Texts that follow each other as one.
+fn joined(body: &[Inline]) -> Inlines {
+    let mut out = Inlines::new();
+    for inline in body {
+        match (out.last_mut(), inline) {
+            (Some(Inline::Text(a)), Inline::Text(b)) => a.push_str(b),
+            (Some(Inline::Text(a)), Inline::NoBreakSpace) => a.push(' '),
+            (_, Inline::NoBreakSpace) => out.push(Inline::Text(" ".into())),
+            _ => out.push(inline.clone()),
+        }
+    }
+    out
 }
 
 /// `Bee, Ann; Dee, Cid` and `Bee, A., Dee, C. D.`: the family name first.

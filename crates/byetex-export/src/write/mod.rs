@@ -41,6 +41,8 @@ pub struct Writer<'a> {
     labels: HashMap<String, String>,
     used_assets: BTreeSet<usize>,
     warnings: Vec<String>,
+    /// Lines of the old title page that the new one lacks.
+    pub told: Vec<String>,
     /// How deep we are in lists, floats and the like.
     in_float: bool,
     in_table: bool,
@@ -114,6 +116,8 @@ struct Known {
     numbers: Vec<Option<String>>,
     /// Sections have numbers, though the class prints none by itself.
     sections: bool,
+    /// Lines of the old title page that a note has now.
+    noted: Vec<String>,
 }
 
 pub fn write(paper: &Paper, journal: &Journal) -> Export {
@@ -121,7 +125,13 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
     let paper = own.as_ref().unwrap_or(paper);
     let mut first = Writer::new(paper, journal, Known::default());
     let text = first.document();
+    let told = crate::journals::parts::with_told(paper, &first.told);
+    let (paper, noted) = match &told {
+        Some((paper, noted)) => (paper, noted.clone()),
+        None => (paper, Vec::new()),
+    };
     let known = Known {
+        noted,
         labels: Some(
             text.split("\\label{")
                 .skip(1)
@@ -393,6 +403,7 @@ impl<'a> Writer<'a> {
             labels: HashMap::new(),
             used_assets: BTreeSet::new(),
             warnings: paper.warnings.clone(),
+            told: Vec::new(),
             in_float: false,
             in_table: false,
             on_fill: false,
@@ -723,6 +734,11 @@ impl Writer<'_> {
     /// The script of the paper's language, unless it is Latin.
     pub(crate) fn script(&self) -> Option<tex::Script> {
         tex::Script::of_language(self.lang())
+    }
+
+    /// Whether a note tells this line of the old title page.
+    pub fn is_noted(&self, line: &String) -> bool {
+        self.known.noted.contains(line)
     }
 
     pub fn warn(&mut self, message: impl Into<String>) {

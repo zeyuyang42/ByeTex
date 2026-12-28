@@ -1864,7 +1864,7 @@ fn crowd(
                 author.affiliations.clear();
                 people::Person {
                     author,
-                    marks: Vec::new(),
+                    ..Default::default()
                 }
             })
             .collect();
@@ -2413,6 +2413,7 @@ fn place(
                 ..Default::default()
             },
             marks: people::marks_of(&marks),
+            joined: false,
         });
         *open = None;
         return true;
@@ -2886,6 +2887,7 @@ pub fn marked_at_end(front: &mut ir::Front, lines: &[Inlines], marks: &[Vec<Stri
         people.persons.push(people::Person {
             author: author.clone(),
             marks: marks.clone(),
+            joined: false,
         });
     }
     let mut mails = Vec::new();
@@ -3047,6 +3049,19 @@ fn merge(front: &mut ir::Front, mut people: People, linked: bool) {
             .filter(|_| found.next().is_none())
     };
     let order: Option<Vec<usize>> = front.authors.iter().map(|a| place(&a.name)).collect();
+    // `Ann Bee (with Cid Dee)`, of whom the template tells elsewhere.
+    let order = order.map(|mut order| {
+        for (at, person) in people.persons.iter().enumerate() {
+            if person.joined && !order.contains(&at) {
+                order.push(at);
+                front.authors.push(ir::Author {
+                    name: person.author.name.clone(),
+                    ..Default::default()
+                });
+            }
+        }
+        order
+    });
     if let Some(order) = order.filter(|o| o.len() < people.persons.len()) {
         people.persons = order.iter().map(|&i| people.persons[i].clone()).collect();
     }

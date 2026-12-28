@@ -492,7 +492,9 @@ fn pieces(items: &[Item], lines: &[usize], how: Cut, hints: &Hints) -> Option<Ve
         let (mails, rest) = page::line_mails(&line.body);
         // `{ann, cid}@x.org` is not cut.
         let only = !mails.is_empty() && people::only_filler(&rest);
-        let parts = match cut(&line.body, how).filter(|_| !only) {
+        // Nor is `Ann Bee (with Cid Dee)`.
+        let joined = people::persons(&line.body).iter().any(|p| p.joined);
+        let parts = match cut(&line.body, how).filter(|_| !only && !joined) {
             Some(parts) => {
                 any = true;
                 parts
@@ -528,7 +530,7 @@ fn pieces(items: &[Item], lines: &[usize], how: Cut, hints: &Hints) -> Option<Ve
             let row = items[item].row;
             let kind = if !named {
                 Kind::Mail
-            } else if row == Some(true) && !split && !who.is_empty() {
+            } else if joined || row == Some(true) && !split && !who.is_empty() {
                 Kind::Name
             } else if row == Some(false) && !split {
                 Kind::Place
