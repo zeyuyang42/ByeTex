@@ -293,3 +293,17 @@ fn a_paragraph_of_well_known_words_is_missed_too() {
         assert!(at(&paper, gone.trim_end_matches("\")")) <= place, "{gone}");
     }
 }
+
+#[test]
+fn the_class_prints_its_own_word_above_the_abstract() {
+    let head = "#align(center)[#text(17pt)[*Tidal gates in shallow harbours*]
+
+Ann Bee, North University]
+
+#heading(numbering: none)[Executive Summary]
+We watched forty gates over two winters and count the failures.
+
+#set heading(numbering: \"1.\")
+";
+    assert_eq!(alarms(&format!("{head}{BODY}")), Vec::<String>::new());
+}

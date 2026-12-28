@@ -68,6 +68,7 @@ const MADE: &[&str] = &[
     // Heads of parts
     "abstract",
     "summary",
+    "executive",
     "zusammenfassung",
     "kurzfassung",
     "résumé",
