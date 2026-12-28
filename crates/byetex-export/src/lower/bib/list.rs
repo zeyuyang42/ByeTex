@@ -185,9 +185,10 @@ fn cite(items: Vec<(String, Option<Inlines>)>) -> Inline {
     })
 }
 
-/// `[@a, @b]` around bare numbers: the brackets come with `\cite`.
-fn join_cites(line: &mut Inlines) {
-    let is_cite = |i: Option<&Inline>| matches!(i, Some(Inline::Cite(_)));
+/// `[@a, @b]` and `[@a, p. 3]`: the brackets come with `\cite`.
+pub fn join_cites(line: &mut Inlines) {
+    let is_cite =
+        |i: Option<&Inline>| matches!(i, Some(Inline::Cite(c)) if c.form == ir::CiteForm::Normal);
     let mut at = 0;
     while at < line.len() {
         let opens = matches!(&line[at], Inline::Text(t) if t.ends_with('['));
@@ -200,6 +201,27 @@ fn join_cites(line: &mut Inlines) {
             && matches!(&line[end + 1], Inline::Text(t) if matches!(t.trim(), "," | ";" | ""))
         {
             end += 2;
+        }
+        // "[@a, p. 3]"
+        let note = match line.get(end + 1) {
+            Some(Inline::Text(t)) => t
+                .split_once(']')
+                .map(|(note, _)| note.to_string())
+                .filter(|n| n.starts_with(',') && is_place(n[1..].trim())),
+            _ => None,
+        };
+        if let (Some(note), Some(Inline::Cite(cite))) = (note, line.get_mut(end)) {
+            if let Some(
+                item @ ir::CiteItem {
+                    supplement: None, ..
+                },
+            ) = cite.items.last_mut()
+            {
+                item.supplement = Some(vec![Inline::Text(note[1..].trim().to_string())]);
+                if let Some(Inline::Text(t)) = line.get_mut(end + 1) {
+                    t.replace_range(..note.len(), "");
+                }
+            }
         }
         if matches!(line.get(end + 1), Some(Inline::Text(t)) if t.starts_with(']')) {
             let mut all = Vec::new();

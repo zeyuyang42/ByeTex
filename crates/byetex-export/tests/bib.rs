@@ -1,7 +1,7 @@
 //! Bibliography data: BibTeX has to take it, in any style.
 
 use byetex_export::ir::{Block, Inline, Paper};
-use byetex_export::{export, read, Options};
+use byetex_export::{export, journals, read, write, Options};
 
 fn dir(files: &[(&str, &str)]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
@@ -405,4 +405,18 @@ fn round_brackets_cite_a_typed_list() {
     assert!(read("Rates fall (2), as others found (1).", "1.").is_empty());
     let numbered = "#set math.equation(numbering: \"(1)\")\n$ a = b $\nThe law (1) holds, the others (2) also, thus (3).";
     assert!(read(numbered, "1.").is_empty());
+}
+
+#[test]
+fn typed_brackets_around_a_citation_are_its_own() {
+    let bib = "@article{a, author={A. Ay}, title={One}, journal={J}, year=2001}\n@article{b, author={B. Bee}, title={Two}, journal={J}, year=2002}";
+    let source = "= One\nCombs [@a] and [@a, @b], also [@b, p. 3], in $[0, 1]$ and [0, 1], see [as in @a]. (@a)\n#bibliography(\"refs.bib\", style: \"nature\")";
+    let p = paper(&[("p.typ", source), ("refs.bib", bib)]);
+    let tex = write::write(&p, journals::find("ieee").unwrap()).tex;
+    has(
+        &tex,
+        &[
+            "Combs~\\cite{a} and~\\cite{a,b}, also~\\cite[p.~3]{b}, in $[0, 1]$ and [0, 1], see [as in~\\cite{a}].",
+        ],
+    );
 }
