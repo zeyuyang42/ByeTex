@@ -278,6 +278,15 @@ impl Writer<'_> {
             );
         }
         self.reference_heading();
+        if journal.class == "llncs"
+            && ["{tabular}", "{longtable}"]
+                .iter()
+                .any(|t| text.contains(t))
+        {
+            self.setup.push(
+                "\\setlength{\\tabcolsep}{4pt} % the columns of the class nearly touch".into(),
+            );
+        }
         if journal.class == "aastex631" {
             self.mend_aastex(text);
         }
