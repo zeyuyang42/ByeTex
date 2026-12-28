@@ -1929,3 +1929,9 @@ fn a_matrix_in_a_heading_in_capitals() {
     has(&out, &["{\\caselessa{}}", "$x$"]);
     assert!(!out.contains("\\begin{pmatrix}"), "{out}");
 }
+
+#[test]
+fn a_lunate_epsilon_in_code_is_declared() {
+    let tex = run("ieee", "= Zero\n= One\n```\nα = ϵ\n```\nIn the text ϵ.").tex;
+    has(&tex, &["\\AtBeginDocument{\\DeclareUnicodeCharacter{03F5}{\\ensuremath{\\epsilon}}}"]);
+}
