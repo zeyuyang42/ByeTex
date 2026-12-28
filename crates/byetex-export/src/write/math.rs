@@ -377,7 +377,7 @@ impl Writer<'_> {
         let lines: Vec<String> = lines.iter().map(|l| l.join("\\qquad\n")).collect();
         // Rules are too tall for the usual distance of lines.
         format!(
-            "{{\\lineskiplimit=8pt \\lineskip=8pt\n{}\\par}}\n",
+            "{{\\centering\\lineskiplimit=8pt \\lineskip=8pt\n{}\\par}}\n",
             lines.join(" \\\\\n")
         )
     }

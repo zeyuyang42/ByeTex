@@ -1471,3 +1471,27 @@ fn a_line_that_stays_too_wide_after_breaking_is_made_smaller() {
     let out = tex("too-wide", "= One\n$ a_1 + a_2 + a_3 + a_4 + a_5 + a_6 + a_7 + a_8 + a_9 + a_10 + a_11 + a_12 + a_13 + a_14 = b_1 + b_2 $");
     assert!(!out.contains("adjustbox") && out.contains("\\\\"), "{out}");
 }
+
+#[test]
+fn rules_set_as_small_tables_are_fractions_too() {
+    let infer = "#let infer(name: none, ..premises, conclusion) = {\n  let ps = premises.pos()\n  box(baseline: 40%, {\n\
+                 set par(first-line-indent: 0pt)\n    grid(columns: (auto, auto), align: horizon, column-gutter: .4em,\n\
+                 table(columns: 1, stroke: none, inset: (x: .3em, y: .35em), align: center,\n\
+                 if ps.len() == 0 { [] } else { ps.join(h(1.2em)) }, table.hline(stroke: .5pt), conclusion),\n\
+                 if name != none { text(.8em, smallcaps(name)) })\n  })\n}\n\
+                 #let rules(..rs) = align(center, block(rs.pos().map(r => box(inset: (y: .5em), r)).join(h(1.8em))))\n";
+    let tex = body(
+        "table-rules",
+        &format!(
+            "{infer}= Rules\n\nThe rules are these.\n\n#rules(infer(name: \"T-Pair\", $Gamma tack e_1 : A$, $Gamma tack e_2 : B$, $Gamma tack (e_1, e_2) : A times B$), infer(name: \"T-Var\", $Gamma, x : A tack x : A$))\n\n\
+             #table(columns: 1, stroke: none, [$x$], table.hline(), [$y$], [$z$])\n"
+        ),
+    );
+    assert!(
+        tex.contains("\\dfrac{\\Gamma \\vdash e_1 : A \\quad \\Gamma \\vdash e_2 : B}{\\Gamma \\vdash (e_1, e_2) : A \\times B} \\; \\textsc{T-Pair}$\\qquad"),
+        "{tex}"
+    );
+    assert_eq!(tex.matches("\\begin{tabular}").count(), 1, "{tex}");
+    // Lines that hold two may have to be divided at any place.
+    assert!(tex.contains("{\\centering\\lineskiplimit"), "{tex}");
+}
