@@ -190,7 +190,6 @@ pub fn resolve(
         ..
     } = parts;
     let mut hidden = shown::Hidden::default();
-    let mut unseen: Vec<Inlines> = Vec::new();
     for blocks in [&mut before, &mut after] {
         text::visit(blocks, &mut text::free_notes);
     }
@@ -199,15 +198,10 @@ pub fn resolve(
         text::visit(blocks, &mut |line| {
             line.retain(|i| match i {
                 Inline::Footnote { body, .. } => {
-                    let note = text::footnote_text(body);
-                    let said = plain(&note);
+                    let said = plain(&text::footnote_text(body));
+                    // The safety net tells the words that Typst lost.
                     let seen = captured.pages.prints(&said);
-                    // The page has its mark: only Typst lost the words.
-                    if !seen && words::says_thanks(&said) && !said.contains('@') {
-                        unseen.push(note);
-                    } else {
-                        hidden.notes += usize::from(!seen);
-                    }
+                    hidden.notes += usize::from(!seen);
                     seen
                 }
                 _ => true,
@@ -441,18 +435,6 @@ pub fn resolve(
         });
         let known = known || coverage(&words, &front_texts(&front)) >= words.len();
         if on_page && !known && !own && !words.is_empty() {
-            front.thanks.push(text::one_line(note));
-        }
-    }
-
-    let open = !shown.anonymous && !front.anonymous && !hidden.any_author();
-    for note in unseen.into_iter().filter(|_| open) {
-        let words = text::words(&note);
-        if coverage(&words, &front_texts(&front)) < words.len() {
-            ctx.warn(format!(
-                "Typst does not print this footnote of the title page, but the LaTeX has it: “{}”.",
-                squeeze(&plain(&note))
-            ));
             front.thanks.push(text::one_line(note));
         }
     }

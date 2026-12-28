@@ -3543,7 +3543,17 @@ fn a_funding_note_that_typst_does_not_print() {
         &text("This work was supported by the Harbour Fund, project HF-77."),
     );
     let tex = tex_of(&p, "ieee");
-    assert_eq!(count(&tex, "project HF-77"), 1, "{tex}");
+    // The page has only its mark; `tests/net.rs` checks that the words are told.
+    assert!(
+        !tex.lines()
+            .any(|l| l.contains("HF-77") && !l.starts_with('%')),
+        "{tex}"
+    );
+    assert!(
+        p.warnings.iter().any(|w| w.contains("1 note")),
+        "{:?}",
+        p.warnings
+    );
     assert!(!tex.contains("(e-mail: )"), "{tex}");
     assert!(tex.contains("cid@x.org"), "{tex}");
     // What the page hides of a person stays hidden.
