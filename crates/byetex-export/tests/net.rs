@@ -511,6 +511,17 @@ fn an_address_that_the_class_prints_for_every_author_is_no_repeat() {
 }
 
 #[test]
+fn a_mail_in_a_note_that_typst_swallows_is_not_published() {
+    let mut paper = whole();
+    paper.printed.swallowed = vec!["Contact author: ann@north.example.org".into()];
+    let export = write::write(&paper, journals::find("ieee").unwrap());
+    let told = "% A footnote that Typst does not print: Contact author: [an e-mail address]\n";
+    assert!(export.tex.starts_with(told), "{}", export.tex);
+    let all = format!("{}{:?}", export.tex, export.warnings);
+    assert!(!all.contains("ann@"), "{all}");
+}
+
+#[test]
 fn a_mail_that_is_only_in_a_comment_is_told() {
     let source = format!(
         "#align(center)[#text(17pt)[*Tidal gates in shallow harbours*]\n\n\

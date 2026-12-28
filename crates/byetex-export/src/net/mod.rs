@@ -856,7 +856,7 @@ fn strays(text: &Text, states: &[State], unit: impl Fn(usize) -> Option<usize>) 
             }
         }
         let inside = |r: &&(Range<usize>, Range<usize>)| first <= r.0.start && r.0.end <= end;
-        if gone <= there && !runs.iter().filter(inside).any(|r| long(r)) {
+        if gone <= there && !runs.iter().filter(inside).any(long) {
             continue;
         }
         let before = runs[..n].iter().rev().find(|r| long(r));

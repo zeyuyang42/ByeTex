@@ -187,7 +187,14 @@ fn tell_notes(w: &mut Writer, tex: &mut String) {
     if lost.is_empty() {
         return;
     }
-    let one = |n: &String| n.split_whitespace().collect::<Vec<_>>().join(" ");
+    // An address that nobody can see in the paper is not ours to publish.
+    let one = |n: &String| {
+        let words = n.split_whitespace().map(|word| match word.contains('@') {
+            true => "[an e-mail address]",
+            false => word,
+        });
+        words.collect::<Vec<_>>().join(" ")
+    };
     let lost: Vec<String> = lost.iter().map(one).collect();
     w.warn(format!(
         "Typst prints the marks of these footnotes, but not their text, so they are only in a \
