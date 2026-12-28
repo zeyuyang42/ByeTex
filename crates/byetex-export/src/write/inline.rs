@@ -896,14 +896,14 @@ impl Writer<'_> {
         let typed = typed_word(&context, &supplement);
 
         let words = self.journal.words;
-        let own_series = matches!(self.numbers.place(&r.label), super::numbers::Zone::Own(_));
-        let in_letters = *self.numbers.place(&r.label) == super::numbers::Zone::Letters;
+        let own_series = matches!(self.zones.place(&r.label), super::zones::Zone::Own(_));
+        let in_letters = *self.zones.place(&r.label) == super::zones::Zone::Letters;
         let house = match &r.target {
             _ if self.lang() != "en" => None,
             // `Derivation of (3)` alone says little.
             RefTarget::Equation if self.in_heading => None,
             // `Extended Data Fig. 1`, `Appendix S1`
-            RefTarget::Figure(_) if super::numbers::is_other_series(&supplement) => None,
+            RefTarget::Figure(_) if super::zones::is_other_series(&supplement) => None,
             RefTarget::Heading { .. } | RefTarget::Appendix { .. }
                 if own_series && !supplement.eq_ignore_ascii_case("section") =>
             {

@@ -105,6 +105,7 @@ pub struct Ctx<'a, 'e> {
     pub jumps: Option<std::collections::HashSet<String>>,
     /// Formulas in the text, by their place in the source.
     pub formulas: crate::net::Translated,
+    pub numbers: math::Printed,
 }
 
 /// The visible text properties we turn into markup.
@@ -220,6 +221,7 @@ pub fn document(
         appendix: None,
         jumps: None,
         formulas: Default::default(),
+        numbers: Default::default(),
     };
     let mut info = DocumentInfo::default();
     info.populate(styles);

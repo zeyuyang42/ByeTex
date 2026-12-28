@@ -1,247 +1,307 @@
-//! Numbers of headings, statements, figures and tables are the ones that the
-//! author's PDF prints, however the author counts.
+//! Every equation has the number that the paper prints, and every reference
+//! shows the number of its equation.
+//!
+//! `fixtures/numbers/cases.txt` has the ways authors number equations,
+//! `wanted.txt` what Typst prints for them. The LaTeX is counted here the way
+//! LaTeX does; `fixtures/numbers/pages.py` looks at real pages instead.
 
-use std::fs;
+use std::collections::{BTreeMap, HashMap};
 
-use byetex_export::{export, Export, Options};
+use byetex_export::{export, Options};
 
-fn run(journal: &str, body: &str) -> Export {
+const CASES: &str = include_str!("fixtures/numbers/cases.txt");
+const WANTED: &str = include_str!("fixtures/numbers/wanted.txt");
+const JOURNALS: &[&str] = &["ieee", "acm-sigconf", "prl", "elsevier", "lncs"];
+
+fn cases() -> Vec<(String, String)> {
+    let mut parts = HashMap::new();
+    let mut out = Vec::new();
+    for chunk in CASES.split("@@ ").skip(1) {
+        let (head, text) = chunk.split_once('\n').unwrap();
+        let (kind, rest) = head.split_once(' ').unwrap();
+        let (name, uses) = rest.split_once(':').unwrap_or((rest, ""));
+        if kind == "part" {
+            parts.insert(name, text);
+            continue;
+        }
+        let (first, rest): (Vec<&str>, Vec<&str>) =
+            uses.split_whitespace().partition(|u| *u == "head");
+        let text_of = |names: Vec<&str>| names.iter().map(|n| parts[n]).collect::<String>();
+        out.push((
+            name.to_string(),
+            format!("{}{text}{}", text_of(first), text_of(rest)),
+        ));
+    }
+    out
+}
+
+/// LaTeX's counters.
+#[derive(Default)]
+struct Latex<'a> {
+    journal: &'a str,
+    section: usize,
+    subsection: usize,
+    equation: usize,
+    parent: Option<(String, usize, String)>,
+    appendix: bool,
+    /// `\theequation`
+    form: String,
+    /// The forms outside of the open environments.
+    outer: Vec<String>,
+    resets: usize,
+    numbers: BTreeMap<String, Vec<String>>,
+    labels: HashMap<String, String>,
+}
+
+impl Latex<'_> {
+    fn number(&self) -> String {
+        let letter = |n: usize, from: u8| char::from(from + n as u8 - 1).to_string();
+        let own = match (self.appendix, self.journal) {
+            (true, _) if self.section > 0 => letter(self.section, b'A'),
+            (true, _) => String::new(),
+            (false, "ieee" | "prl") => ["", "I", "II", "III", "IV", "V"][self.section].into(),
+            _ => self.section.to_string(),
+        };
+        let mut out = self
+            .form
+            .replace("\\thesubsection", &format!("{own}.{}", self.subsection))
+            .replace("\\thesection", &own)
+            .replace("\\arabic{section}", &self.section.to_string())
+            .replace("\\arabic{subsection}", &self.subsection.to_string())
+            .replace("\\arabic{equation}", &self.equation.to_string());
+        if out.contains("\\Alph{section}") {
+            out = out.replace("\\Alph{section}", &letter(self.section, b'A'));
+        }
+        if let Some((parent, ..)) = &self.parent {
+            out = out.replace("\\theparentequation", parent);
+            if out.contains("\\alph{equation}") {
+                out = out.replace("\\alph{equation}", &letter(self.equation, b'a'));
+            }
+        }
+        out
+    }
+
+    fn everywhere(&mut self, form: String) {
+        self.outer.iter_mut().for_each(|f| f.clone_from(&form));
+        self.form = form;
+    }
+
+    fn step(&mut self) -> String {
+        self.equation += 1;
+        self.number()
+    }
+
+    fn read(&mut self, tex: &str, sections_count: bool) {
+        self.form = "\\arabic{equation}".into();
+        let mut rest = tex;
+        while let Some(at) = rest.find('\\') {
+            rest = &rest[at..];
+            let argument = |command: &str| -> Option<&str> {
+                let inner = rest.strip_prefix(command)?;
+                let mut depth = 0;
+                let end = inner.find(|c| {
+                    depth += i32::from(c == '{') - i32::from(c == '}');
+                    c == '}' && depth < 0
+                })?;
+                Some(&inner[..end])
+            };
+            let environment = ["equation", "align", "gather"].into_iter().find(|e| {
+                rest.starts_with(&format!("\\begin{{{e}}}"))
+                    || rest.starts_with(&format!("\\begin{{{e}*}}"))
+            });
+            if let Some(name) = environment {
+                let end = rest.find(&format!("\\end{{{name}")).unwrap();
+                self.display(name, &rest[..end]);
+                rest = &rest[end + 1..];
+            } else if rest.starts_with("\\section{") && sections_count {
+                self.section += 1;
+                self.subsection = 0;
+                if self.resets > 0 {
+                    self.equation = 0;
+                }
+            } else if rest.starts_with("\\subsection{") && sections_count {
+                self.subsection += 1;
+                if self.resets > 1 {
+                    self.equation = 0;
+                }
+            } else if rest.starts_with("\\appendi") {
+                self.appendix = true;
+                self.section = 0;
+                if self.journal == "elsevier" {
+                    self.equation = 0;
+                    self.resets = 1;
+                    self.form = "\\Alph{section}.\\arabic{equation}".into();
+                } else if self.journal == "prl" {
+                    self.resets = 1;
+                    if self.form == "\\arabic{equation}" {
+                        self.form = "\\thesection\\arabic{equation}".into();
+                    }
+                }
+            } else if let Some(name) = argument("\\numberwithin{equation}{") {
+                self.resets = 1 + usize::from(name == "subsection");
+                self.everywhere(format!("\\the{name}.\\arabic{{equation}}"));
+            } else if argument("\\counterwithout{equation}{").is_some() {
+                self.resets = 0;
+                self.everywhere("\\arabic{equation}".into());
+            } else if let Some(form) = argument("\\gdef\\theequation{") {
+                self.everywhere(form.into());
+                rest = &rest[form.len()..];
+            } else if let Some(form) = argument("\\renewcommand{\\theequation}{") {
+                self.form = form.into();
+                rest = &rest[form.len()..];
+            } else if let Some(value) = argument("\\setcounter{equation}{") {
+                self.equation = value.parse().unwrap();
+            } else if let Some(value) = argument("\\setcounter{section}{") {
+                self.section = value.parse().unwrap();
+            } else if let Some(after) = rest.strip_prefix("\\refstepcounter{equation}") {
+                let number = self.step();
+                if let Some(label) = after.strip_prefix("\\label{") {
+                    let label = label.split('}').next().unwrap();
+                    self.labels.insert(label.into(), number.clone());
+                }
+                // The formula stands before its number.
+                let before = &tex[..tex.len() - rest.len()];
+                let marker = before.rsplit_once("\\mathrm{").unwrap().1;
+                self.numbers.insert(marker[..2].into(), vec![number]);
+            } else if rest.starts_with("\\begin{subequations}") {
+                let parent = self.step();
+                let form = "\\theparentequation\\alph{equation}".to_string();
+                let outer = std::mem::replace(&mut self.form, form);
+                self.parent = Some((parent, self.equation, outer));
+                self.equation = 0;
+            } else if rest.starts_with("\\end{subequations}") {
+                let (_, equation, form) = self.parent.take().unwrap();
+                self.equation = equation;
+                self.form = form;
+            } else if rest.starts_with("\\begin{document}") {
+                // No group.
+            } else if rest.starts_with("\\begin{") {
+                self.outer.push(self.form.clone());
+            } else if rest.starts_with("\\end{") {
+                self.form = self.outer.pop().unwrap_or(self.form.clone());
+            }
+            rest = &rest[1..];
+        }
+    }
+
+    fn display(&mut self, name: &str, text: &str) {
+        let starred = text.starts_with(&format!("\\begin{{{name}*}}"));
+        let rows: Vec<&str> = match name {
+            "equation" => vec![text],
+            _ => text.split("\\\\\n").collect(),
+        };
+        let mut numbers = Vec::new();
+        for row in rows {
+            let tag = row.split_once("\\tag{").map(|(_, t)| {
+                let end = t.find(['}', '\n']).unwrap();
+                let tag = t[..end].replace("$\\star", "*").replace("$\\ast", "*");
+                tag.replace("\\dagger", "†")
+                    .replace("\\ddagger", "‡")
+                    .replace('$', "")
+            });
+            let number = match tag {
+                Some(tag) => tag,
+                None if starred || row.contains("\\notag") => continue,
+                None => self.step(),
+            };
+            if let Some((_, label)) = row.split_once("\\label{") {
+                let label = label.split('}').next().unwrap();
+                self.labels.insert(label.into(), number.clone());
+            }
+            numbers.push(number);
+        }
+        for part in text.split("\\mathrm{").skip(1) {
+            let marker = part.split('}').next().unwrap();
+            if marker.len() == 2 {
+                self.numbers.insert(marker.into(), numbers.clone());
+            }
+        }
+    }
+
+    /// `RR1 Eq.~\eqref{a};` → the numbers in it.
+    fn references(&self, tex: &str) -> BTreeMap<String, Vec<String>> {
+        let mut text = tex.to_string();
+        for (label, number) in &self.labels {
+            for command in ["eqref", "ref"] {
+                text = text.replace(&format!("\\{command}{{{label}}}"), &format!(" ({number}) "));
+            }
+        }
+        let mut out = BTreeMap::new();
+        for mark in ["RR", "SS", "UU", "VV"] {
+            for part in text.split(mark).skip(1) {
+                let (Some(digit), Some((body, _))) = (part.chars().next(), part.split_once(';'))
+                else {
+                    continue;
+                };
+                let words = body[1..].split(|c: char| c.is_whitespace() || "(),~–".contains(c));
+                let words = words.flat_map(|w| w.split("--")).filter(|w| {
+                    w.contains(|c: char| c.is_ascii_digit())
+                        || matches!(*w, "A" | "B" | "C" | "LP" | "*" | "†" | "‡")
+                        || !w.is_empty() && w.chars().all(|c| "ivx".contains(c))
+                });
+                let words = words.map(|w| w.trim_matches(['.', '[', ']']).to_string());
+                out.insert(format!("{mark}{digit}"), words.collect());
+            }
+        }
+        out
+    }
+}
+
+fn wanted(line: &str) -> BTreeMap<String, Vec<String>> {
+    let items = line.split_whitespace().filter_map(|i| i.split_once('='));
+    items
+        .map(|(key, numbers)| {
+            let numbers = numbers.split(',').filter(|n| !n.is_empty());
+            (key.to_string(), numbers.map(String::from).collect())
+        })
+        .collect()
+}
+
+#[test]
+fn equations_have_the_numbers_of_the_paper() {
+    let wanted_lines: HashMap<&str, &str> =
+        WANTED.lines().filter_map(|l| l.split_once(": ")).collect();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("paper.typ");
-    fs::write(&path, body).unwrap();
-    let options = Options {
-        journal: journal.into(),
-        ..Default::default()
-    };
-    export(&path, &options).unwrap()
-}
-
-#[track_caller]
-fn has(tex: &str, needles: &[&str]) {
-    for needle in needles {
-        assert!(tex.contains(needle), "missing {needle}\n{tex}");
+    let (mut wrong, mut seen) = (Vec::new(), 0);
+    for (name, source) in cases() {
+        // Packages are not part of the repository.
+        if source.contains("@preview/") {
+            continue;
+        }
+        std::fs::write(&path, &source).unwrap();
+        let line = wanted_lines[name.as_str()];
+        for journal in JOURNALS {
+            let options = Options {
+                journal: (*journal).into(),
+                ..Options::default()
+            };
+            let tex = export(&path, &options).unwrap().tex;
+            let tex = tex.replace("\\text{", "\\mathrm{");
+            let mut latex = Latex {
+                journal,
+                ..Latex::default()
+            };
+            latex.read(
+                &tex,
+                *journal != "prl" || tex.contains("\\setcounter{secnumdepth}"),
+            );
+            let mut found = latex.references(&tex);
+            found.append(&mut latex.numbers.clone());
+            for (key, wanted) in wanted(line) {
+                seen += 1;
+                let found = found.get(&key).cloned().unwrap_or_default();
+                if found != wanted {
+                    wrong.push(format!("{name} {journal} {key}: {wanted:?}, not {found:?}"));
+                }
+            }
+        }
     }
-}
-
-const APPENDIX: &str = "#set heading(numbering: \"1.\")\n= One <one>\nText.\n= Two\nText.\n\
-                        #counter(heading).update(0)\n";
-
-#[track_caller]
-fn missing(tex: &str, unwanted: &[&str]) {
-    for text in unwanted {
-        assert!(!tex.contains(text), "unwanted {text}\n{tex}");
-    }
-}
-
-#[test]
-fn an_appendix_may_count_s1_s2() {
-    let source = format!(
-        "{APPENDIX}#set heading(numbering: \"S1\", supplement: [Appendix])\n= Data <data>\nText.\n\
-         = Proofs <proofs>\nSee @one, @data and Appendix S2."
-    );
-    for journal in ["ieee", "acm-sigconf", "prl", "elsevier", "lncs"] {
-        let tex = run(journal, &source).tex;
-        has(
-            &tex,
-            &[
-                "\\setcounter{section}{0}\n\\renewcommand{\\thesection}{S\\arabic{section}}",
-                "Appendix~\\ref{data}",
-            ],
-        );
-        missing(&tex, &["\\appendix", "\\appendices"]);
-        assert_eq!(tex.matches("\\setcounter{section}").count(), 1, "{tex}");
-    }
-}
-
-#[test]
-fn a_second_appendix_counts_its_own_way() {
-    let source = format!(
-        "{APPENDIX}#set heading(numbering: \"A.1\", supplement: [Appendix])\n= Data\nText.\n\
-         #counter(heading).update(0)\n#set heading(numbering: \"S1\", supplement: [Supplement])\n\
-         = Proofs <proofs>\nSee @proofs."
-    );
-    let tex = run("ieee", &source).tex;
-    has(
-        &tex,
-        &[
-            "\\appendices",
-            "\\let\\section\\@IEEEappendixsavesection",
-            "{S\\arabic{section}}",
-            "Supplement~\\ref{proofs}",
-        ],
-    );
-    let tex = run("elsevier", &source).tex;
-    has(&tex, &["\\appendix", "Supplement~\\ref{proofs}"]);
-}
-
-#[test]
-fn sections_go_on_after_the_appendix() {
-    let source = "#set heading(numbering: \"1.\")\n= One\nText.\n= Two\nText.\n\
-                  #counter(heading).update(0)\n#set heading(numbering: \"A.\", supplement: [Appendix])\n= Data\nText.\n\
-                  #counter(heading).update(2)\n#set heading(numbering: \"1.\", supplement: [Section])\n= Three <three>\nSee @three.";
-    let tex = run("acm-sigconf", source).tex;
-    has(
-        &tex,
-        &[
-            "\\let\\mainsection\\thesection",
-            "\\setcounter{section}{2}\n\\let\\thesection\\mainsection",
-            "Section~\\ref{three}",
-        ],
-    );
-}
-
-#[test]
-fn the_number_may_bring_the_word() {
-    let source = format!(
-        "{APPENDIX}#set heading(numbering: n => \"Appendix \" + numbering(\"A\", n), supplement: none)\n\
-         = Data <data>\nSee @data."
-    );
-    has(&run("ieee", &source).tex, &["See Appendix~\\ref{data}"]);
-    // The class prints it there.
-    has(&run("elsevier", &source).tex, &["See \\ref{data}"]);
-}
-
-#[test]
-fn letters_from_the_start_are_sections() {
-    let source = "#set heading(numbering: \"A.1\")\n= One <one>\nText.\n= Two\nSee @one.";
-    has(&run("elsevier", source).tex, &["See Section~\\ref{one}"]);
-}
-
-#[test]
-fn figures_of_the_supplement_count_s1() {
-    let source = "#figure(rect(), caption: [One]) <a>\n#figure(rect(), caption: [Two])\n\
-                  #counter(figure.where(kind: image)).update(0)\n#set figure(numbering: n => \"S\" + str(n))\n\
-                  #figure(rect(), caption: [Three]) <c>\nSee @c.";
-    for journal in ["ieee", "acm-sigconf", "prl", "elsevier", "lncs"] {
-        let tex = run(journal, source).tex;
-        has(
-            &tex,
-            &["\\renewcommand{\\thefigure}{S\\arabic{figure}}\n\\setcounter{figure}{0}\n"],
-        );
-    }
-}
-
-#[test]
-fn figures_may_count_by_section() {
-    let source = "#set heading(numbering: \"1.\")\n#show heading.where(level: 1): it => { counter(figure.where(kind: image)).update(0); it }\n\
-                  #set figure(numbering: n => numbering(\"1.1\", counter(heading).get().first(), n))\n\
-                  = One\n#figure(rect(), caption: [A])\n= Two\n#figure(rect(), caption: [B])";
-    let tex = run("elsevier", source).tex;
-    has(
-        &tex,
-        &[
-            "\\counterwithin{figure}{section}",
-            "\\renewcommand{\\thefigure}{\\arabic{section}.\\arabic{figure}}",
-        ],
-    );
-    missing(&tex, &["\\setcounter"]);
-}
-
-#[test]
-fn elsevier_figures_count_on_in_the_appendix() {
-    let source = format!(
-        "#figure(rect(), caption: [A])\n{APPENDIX}#set heading(numbering: \"A.1\")\n= Data\n#figure(rect(), caption: [B])"
-    );
-    let tex = run("elsevier", &source).tex;
-    has(&tex, &["\\renewcommand{\\thefigure}{\\arabic{figure}}"]);
-    let tex = run("ieee", &source).tex;
-    missing(&tex, &["\\thefigure"]);
-}
-
-#[test]
-fn numbers_that_skip_and_words_that_change() {
-    let source = "#figure(rect(), caption: [A])\n#counter(figure.where(kind: image)).update(4)\n\
-                  #figure(rect(), caption: [B])\n#counter(figure.where(kind: image)).update(0)\n\
-                  #figure(rect(), caption: [C], supplement: [Extended Data Fig.]) <c>\nSee @c.";
-    let tex = run("acm-sigconf", source).tex;
-    has(
-        &tex,
-        &[
-            "\\setcounter{figure}{4}",
-            "\\renewcommand{\\figurename}{Extended Data Fig.}",
-            "\\setcounter{figure}{0}",
-            "See Extended Data Fig.~\\ref{c}",
-        ],
-    );
-}
-
-#[test]
-fn a_restated_theorem_keeps_its_number() {
-    let make = "#let th(n: context counter(\"t\").display(), body) = { counter(\"t\").step(); block[*Theorem #n.* #emph(body)] }\n\
-                #show figure.where(kind: \"thm\"): it => it.body\n\
-                #let main = figure(kind: \"thm\", supplement: \"Theorem\", numbering: \"1\", align(left)[*Theorem 1.* _All is well._])\n";
-    let rest = "#main <main>\n\nText.\n\n*Theorem 2.* _More is well._\n\nWe restate it.\n\n";
-    for again in [
-        "*Theorem #ref(<main>, supplement: none).* _All is well._",
-        "*@main (restated).* _All is well._",
-    ] {
-        let tex = run("lncs", &format!("{make}{rest}{again}\n\nText. See @main.")).tex;
-        missing(&tex, &["\\textbf{\\ref", "\\textbf{Theorem"]);
-        assert_eq!(tex.matches("\\begin{theorem}").count(), 3, "{tex}");
-        has(
-            &tex,
-            &["{\\renewcommand{\\thetheorem}{\\ref{main}}%\n\\begin{theorem}"],
-        );
-    }
-}
-
-#[test]
-fn equations_count_on_in_the_appendix() {
-    let source = format!(
-        "#set math.equation(numbering: \"(1)\")\n$ a $\n{APPENDIX}#set heading(numbering: \"A.1\")\n= Data\n$ b $ <b>\nSee @b."
-    );
-    let on = "\\counterwithout{equation}{section}\\setcounter{equation}{1}";
-    has(&run("elsevier", &source).tex, &[on]);
-    has(&run("prl", &source).tex, &[on]);
-    missing(&run("ieee", &source).tex, &["\\counterwithout"]);
-}
-
-#[test]
-fn a_number_may_ask_for_the_chapter() {
-    let source = "#let chapter = state(\"c\", 4)\n#set figure(numbering: n => [#context chapter.get().#n])\n\
-                  #figure(rect(), caption: [A])\nText.";
-    for journal in ["ieee", "lncs"] {
-        has(
-            &run(journal, source).tex,
-            &["\\renewcommand{\\thefigure}{4.\\arabic{figure}}"],
-        );
-    }
-}
-
-#[test]
-fn springer_counts_statements_of_the_author_by_section() {
-    let source = "#set heading(numbering: \"1\")\n= One\n*Claim 1.1.* _It is so._\n\n*Claim 1.2.* _It is so._\n\n\
-                  = Two\n*Claim 2.1.* _It is so._\n\nText.";
-    let tex = run("lncs", source).tex;
-    missing(&tex, &["{arabic"]);
-    has(&tex, &["{\\thesection.\\arabic{claimenv}}"]);
-}
-
-#[test]
-fn classes_that_print_figures_in_their_own_way() {
-    let source = "#set heading(numbering: \"1.\")\n= One\n#figure(rect(), caption: [One]) <a>\n\
-                  #counter(figure.where(kind: image)).update(0)\n#set figure(numbering: n => \"S\" + str(n))\n\
-                  #figure(rect(), caption: [Two]) <b>\nSee @a and @b.";
-    // Figures of these stand at the end, and so must what changes their numbers.
-    for journal in ["apa", "asce", "worlddev"] {
-        let tex = run(journal, source).tex;
-        has(
-            &tex,
-            &["\\gdef\\thefigure{S\\arabic{figure}}\n\\setcounter{figure}{0}\n"],
-        );
-        let start = tex.rfind("\\begin{figure}").unwrap();
-        assert!(tex[start..].contains("\\gdef\\thefigure"), "{tex}");
-    }
-    let tex = run("nature", source).tex;
-    has(
-        &tex,
-        &["\\caption{\\label{a}One}", "\\caption{\\label{b}Two}"],
-    );
-    missing(&tex, &["\\thefigure"]);
-    let words = "#figure(rect(), caption: [One])\n\
-                 #figure(rect(), caption: [Two], supplement: [Supplementary Figure])";
-    has(
-        &run("mnras", words).tex,
-        &["\\def\\fnum@figure{Supplementary Figure \\thefigure}"],
+    assert!(seen > 4000, "{seen}");
+    assert!(
+        wrong.is_empty(),
+        "{} of {seen}:\n{}",
+        wrong.len(),
+        wrong.join("\n")
     );
 }

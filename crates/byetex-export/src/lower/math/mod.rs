@@ -26,7 +26,7 @@ use self::item::Env;
 use super::{label_name, Ctx};
 use crate::ir;
 
-pub use self::number::styles_inside;
+pub use self::number::{styles_inside, Printed};
 
 /// An equation in running text.
 pub fn inline(
@@ -78,6 +78,7 @@ pub fn display(
         Some(numbering) => number::shown(ctx, elem, numbering, locator, styles)?,
         None => None,
     };
+    let numbering = numbering.filter(|_| number.as_deref() != Some(""));
     let rows = walk::split(raw, env);
     let single = rows.len() == 1;
     let fills: Vec<bool> = rows
@@ -223,7 +224,8 @@ pub fn block(
         return Ok(());
     };
     if elem.block.get(styles) {
-        let eq = number::lower(ctx, elem, shown, styles, locator)?;
+        let mut eq = number::lower(ctx, elem, shown, styles, locator)?;
+        ctx.numbers.settle(elem.span().into_raw().get(), &mut eq);
         if !eq.rows.is_empty() {
             out.push(ir::Block::Equation(eq));
         }

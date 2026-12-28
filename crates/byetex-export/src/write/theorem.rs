@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use super::numbers::Zone;
+use super::zones::Zone;
 use super::Writer;
 use crate::ir::{Block, Inline, Theorem};
 
@@ -606,7 +606,7 @@ impl Writer<'_> {
         if plan.within == 0 || !plan.in_appendix {
             return String::new();
         }
-        let section = self.numbers.zone.code();
+        let section = self.zones.zone.code();
         plan.envs
             .iter()
             .enumerate()

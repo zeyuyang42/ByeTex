@@ -859,6 +859,25 @@ By $(star)$ it holds."
 }
 
 #[test]
+fn a_rule_that_numbers_the_last_line() {
+    let out = body(
+        "rule-numbers",
+        &format!(
+            "#let lines = counter(\"lines\")
+#set math.equation(numbering: n => none)
+#show math.equation.where(block: true): it => {{
+  if it.numbering == none {{ return it }}
+  grid(columns: (1fr, auto), align: horizon,
+    math.equation(it.body, block: true, numbering: none),
+    grid(row-gutter: 0.65em, [], {{ lines.step(); context lines.display(\"(1)\") }}))
+}}
+{START}$ J &= m #metadata(\"nonum\") \\ K &= 0 $"
+        ),
+    );
+    assert!(out.contains("J &= m \\notag \\\\\nK &= 0"), "{out}");
+}
+
+#[test]
 fn supplements_number_with_a_letter() {
     let out = body(
         "supplement",
@@ -876,11 +895,11 @@ $ g = h $"
         ),
     );
     let at = |s: &str| out.find(s).unwrap_or_else(|| panic!("{s}\n{out}"));
-    let start = at("\\setcounter{equation}{0}\n\\renewcommand{\\theequation}{S\\arabic{equation}}");
-    let end = at("\\setcounter{equation}{1}\n\\renewcommand{\\theequation}{\\arabic{equation}}");
+    let start = at("\\setcounter{equation}{0}\n\\gdef\\theequation{S\\arabic{equation}}");
+    let end = at("\\setcounter{equation}{1}\n\\gdef\\theequation{\\arabic{equation}}");
     assert!(at("a = b") < start && start < at("c = d"), "{out}");
     assert!(at("e = f") < end && end < at("g = h"), "{out}");
-    assert_eq!(out.matches("\\renewcommand").count(), 2, "{out}");
+    assert_eq!(out.matches("\\gdef").count(), 2, "{out}");
 }
 
 #[test]

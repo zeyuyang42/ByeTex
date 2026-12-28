@@ -37,7 +37,8 @@ impl Writer<'_> {
                 while out.ends_with("\n\n") {
                     out.pop();
                 }
-                out.push_str("\\begin{subequations}\n");
+                let whole = self.start_of_run(block);
+                out.push_str(&format!("{whole}\\begin{{subequations}}\n"));
             }
             // An equation is a part of its paragraph; other things are not.
             if out.ends_with('\n') && !out.ends_with("\n\n") && !matches!(block, Block::Par(_)) {
@@ -128,6 +129,7 @@ impl Writer<'_> {
                     let jump = self.jump(*level, count);
                     out.push_str(&start);
                     out.push_str(&jump);
+                    self.new_section(*level);
                 }
                 let commands = self.headings();
                 let command = commands[level.saturating_sub(1).min(commands.len() - 1)];

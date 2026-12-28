@@ -1,474 +1,352 @@
-//! Numbers of sections, figures and tables that the class would not give them
-//! by itself: `S1`, `A.1`, `2.3`, or `1` once more in the supplement.
+//! Equation numbers: what LaTeX will count, held against what the paper prints.
+//!
+//! The class counts by itself wherever it comes to the same number. Where it
+//! does not, the counter is set, its form is changed, or, for a number that
+//! stands alone, a `\tag` is given.
 
-use std::collections::{BTreeMap, HashMap};
-
+use super::zones::Zone;
 use super::Writer;
-use crate::ir::{Block, Figure, FigureKind, Numerals, Series};
 
-/// How the sections here are counted.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) enum Zone {
-    #[default]
-    Main,
-    /// After `\appendix`.
-    Letters,
-    Own(Series),
-}
-
-impl Zone {
-    /// The number of a section as the author's PDF prints it.
-    pub(super) fn label(&self, section: u64) -> String {
-        let (prefix, numerals) = match self {
-            Self::Main => ("", Numerals::Arabic),
-            Self::Letters => ("", Numerals::Letters),
-            Self::Own(series) => (series.prefix.as_str(), series.numerals),
-        };
-        let number = match numerals {
-            Numerals::Letters if (1..=26).contains(&section) => {
-                char::from(b'A' + section as u8 - 1).to_string()
-            }
-            Numerals::Roman => super::block::roman(section),
-            _ => section.to_string(),
-        };
-        format!("{prefix}{number}")
-    }
-
-    /// The same as LaTeX code.
-    pub(super) fn code(&self) -> String {
-        match self {
-            Self::Main => "\\arabic{section}".into(),
-            Self::Letters => "\\Alph{section}".into(),
-            Self::Own(series) => {
-                format!(
-                    "{}\\{}{{section}}",
-                    series.prefix,
-                    series.numerals.command()
-                )
-            }
-        }
-    }
-}
-
-/// What stands between the number of the section and that of a float, where
-/// floats are counted by section.
-#[derive(Debug, Clone, Copy, Default)]
-struct Bound {
-    main: Option<&'static str>,
-    after: Option<&'static str>,
-}
-
-/// Where a counter of LaTeX's stands.
-#[derive(Debug, Clone, Default)]
-struct Count {
-    last: u64,
-    /// The look of its number where that is not the class's own.
-    look: Option<String>,
-    /// The class has changed it meanwhile.
-    changed: bool,
-    /// Starts anew in each section.
-    within: bool,
-    /// The section that it was last used in.
-    section: usize,
-    word: String,
-}
-
+/// The state of LaTeX's equation counter, as the file so far leaves it.
 #[derive(Debug, Default)]
-pub(super) struct Numbers {
-    pub(super) zone: Zone,
-    /// A new way of counting for the section that is next.
-    next: Option<Series>,
-    /// Sections of the main part, and all of them.
-    main: u64,
-    all: usize,
-    /// The class's own `\appendix` has been called.
-    appendix: bool,
-    /// Something in the paper goes back to the first way of counting.
-    returns: bool,
-    bounds: BTreeMap<String, Bound>,
-    counts: BTreeMap<String, Count>,
-    /// Labels of sections that stand behind the main part.
-    places: HashMap<String, Zone>,
+pub(super) struct Counter {
+    value: usize,
+    lead: Lead,
+    /// Starts again with every section (1) or subsection (2).
+    resets: usize,
+    /// All numbers in the order of the file, for [`super::Known`].
+    pub(super) wanted: Vec<Option<String>>,
 }
 
-/// The counter of a figure, before LaTeX's name for it is known.
-fn key(figure: &Figure) -> String {
-    match &figure.kind {
-        FigureKind::Table => "table".into(),
-        FigureKind::Image => "figure".into(),
-        FigureKind::Code => figure.word.to_lowercase(),
-        FigureKind::Other(word) => word.to_lowercase(),
+/// What stands before the count in `\theequation`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+enum Lead {
+    #[default]
+    None,
+    /// `2.` or `2.1.`, and how it is written.
+    Sections {
+        level: usize,
+        sep: String,
+        style: Style,
+    },
+    /// `S`
+    Letters(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Style {
+    /// `\thesection`: digits, and letters in the appendix.
+    Own,
+    Digits,
+    Letters,
+}
+
+/// How an equation comes to its number.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Way {
+    /// After these lines, by counting.
+    Counted(String),
+    Tagged,
+}
+
+impl Counter {
+    fn next(&self, at: &Sections) -> Option<String> {
+        Some(format!("{}{}", at.printed(&self.lead)?, self.value + 1))
     }
 }
 
-/// `Supplementary Figure`, `Extended Data Fig.`: another series.
-pub(super) fn is_other_series(word: &str) -> bool {
-    let word = word.to_lowercase();
-    [
-        "suppl",
-        "extended",
-        "online",
-        "additional",
-        "append",
-        "anhang",
-        "annex",
-    ]
-    .iter()
-    .any(|w| word.contains(w))
+/// The section counters.
+struct Sections {
+    counts: [u64; 3],
+    zone: Zone,
 }
 
-type Shown = (Zone, u64, String);
+impl Sections {
+    fn letter(&self) -> Option<String> {
+        let at = u8::try_from(self.counts[0].checked_sub(1)?).ok()?;
+        (at < 26).then(|| char::from(b'A' + at).to_string())
+    }
 
-fn walk(
-    blocks: &[Block],
-    zone: &mut Zone,
-    section: &mut u64,
-    found: &mut BTreeMap<String, Vec<Shown>>,
-    places: &mut HashMap<String, Zone>,
-) {
-    for block in blocks {
-        match block {
-            Block::AppendixStart => (*zone, *section) = (Zone::Letters, 0),
-            Block::Series(series) => (*zone, *section) = (Zone::Own(series.clone()), 0),
-            Block::Heading {
+    fn printed(&self, lead: &Lead) -> Option<String> {
+        let Lead::Sections { level, sep, style } = lead else {
+            return Some(match lead {
+                Lead::Letters(letters) => letters.clone(),
+                _ => String::new(),
+            });
+        };
+        let mut out = match style {
+            Style::Own => self.zone.label(self.counts[0]),
+            Style::Digits => self.counts[0].to_string(),
+            Style::Letters => self.letter()?,
+        };
+        if *level == 2 {
+            out.push_str(&format!(".{}", self.counts[1]));
+        }
+        Some(out + sep)
+    }
+
+    /// The form of a number that has the number of this section in it.
+    fn lead_of(&self, number: &str) -> Option<Lead> {
+        let own = matches!(self.zone, Zone::Own(_));
+        let styles = match own {
+            // `S1.2`
+            true => [(Style::Own, 1), (Style::Own, 2), (Style::Digits, 1)],
+            false => [(Style::Letters, 1), (Style::Digits, 1), (Style::Digits, 2)],
+        };
+        styles.into_iter().find_map(|(style, level)| {
+            if self.counts[0] == 0 || style == Style::Letters && self.zone != Zone::Letters {
+                return None;
+            }
+            let bare = Lead::Sections {
                 level,
-                numbered: true,
-                count,
-                label,
-                ..
-            } => {
-                if *level == 1 {
-                    *section = count.first().copied().unwrap_or(*section + 1);
-                }
-                if let (Some(label), false) = (label, *zone == Zone::Main) {
-                    places.insert(label.clone(), zone.clone());
-                }
-            }
-            Block::Figure(figure) => {
-                if let Some(number) = figure.number.clone().filter(|_| has_number(figure)) {
-                    let shown = (zone.clone(), *section, number);
-                    found.entry(key(figure)).or_default().push(shown);
-                }
-            }
-            Block::Align(_, inner) | Block::Boxed(inner) | Block::Quote { body: inner, .. } => {
-                walk(inner, zone, section, found, places);
-            }
-            Block::Theorem(t) => walk(&t.body, zone, section, found, places),
-            Block::List(list) => {
-                for item in &list.items {
-                    walk(&item.body, zone, section, found, places);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-/// Whether LaTeX counts it.
-fn has_number(figure: &Figure) -> bool {
-    figure.numbered && (figure.caption.is_some() || figure.label.is_some())
-}
-
-fn is_digits(text: &str) -> bool {
-    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
-}
-
-fn bound(shown: &[Shown], main: bool) -> Option<&'static str> {
-    let mut of = shown.iter().filter(|s| (s.0 == Zone::Main) == main);
-    let first = of.next()?;
-    let other = of.clone().any(|s| (&s.0, s.1) != (&first.0, first.1));
-    [".", "-", "–", ""].into_iter().find(|sign| {
-        // `A1` in the only appendix may just as well be a sign before a number.
-        let sure = !sign.is_empty() || (!main && other && first.0 == Zone::Letters);
-        sure && std::iter::once(first)
-            .chain(of.clone())
-            .all(|(zone, at, number)| {
-                let rest = number.strip_prefix(&zone.label(*at));
-                rest.and_then(|r| r.strip_prefix(sign))
-                    .is_some_and(is_digits)
-            })
-    })
-}
-
-impl Numbers {
-    pub(super) fn new(body: &[Block]) -> Self {
-        let mut found = BTreeMap::new();
-        let mut places = HashMap::new();
-        walk(body, &mut Zone::Main, &mut 0, &mut found, &mut places);
-        let bounds = found.iter().map(|(key, shown)| {
-            let bound = Bound {
-                main: bound(shown, true),
-                after: bound(shown, false),
+                sep: String::new(),
+                style,
             };
-            (key.clone(), bound)
-        });
-        let plain = |b: &Block| matches!(b, Block::Series(s) if s.prefix.is_empty());
-        Self {
-            bounds: bounds.collect(),
-            places,
-            returns: body.iter().any(plain),
-            ..Self::default()
-        }
+            let rest = number.strip_prefix(&self.printed(&bare)?)?;
+            let count = rest.trim_start_matches(['.', '-', '–']);
+            let sep = rest[..rest.len() - count.len()].to_string();
+            let fits = is_count(count)
+                && sep.chars().count() <= 1
+                && (style == Style::Letters || !sep.is_empty());
+            fits.then_some(Lead::Sections { level, sep, style })
+        })
     }
+}
 
-    /// Where the section with this label stands.
-    pub(super) fn place(&self, label: &str) -> &Zone {
-        self.places.get(label).unwrap_or(&Zone::Main)
-    }
+fn is_count(text: &str) -> bool {
+    !text.is_empty() && text.len() < 6 && text.chars().all(|c| c.is_ascii_digit())
+}
 
-    fn has_own(&self) -> bool {
-        self.places.values().any(|z| matches!(z, Zone::Own(_)))
+/// `(Eq. 3)`, `[3]`, `3.` → `3`.
+pub(super) fn bare(number: &str) -> &str {
+    let bare = number.trim().trim_matches(|c| "()[]".contains(c));
+    let last = bare.rsplit([' ', '\u{a0}']).next().unwrap_or(bare);
+    let bare = match last.starts_with(|c: char| c.is_ascii_digit()) {
+        true => last,
+        false => bare,
+    };
+    match bare.strip_suffix('.') {
+        Some(count) if is_count(count) => count,
+        _ => bare,
     }
 }
 
 impl Writer<'_> {
-    /// The class's own numbers, to come back to.
-    fn keep_main(&mut self) -> String {
-        let mut out = String::new();
-        if self.numbers.zone != Zone::Main {
-            return out;
+    fn sections(&self) -> Sections {
+        Sections {
+            counts: self.counts,
+            zone: self.zones.zone.clone(),
         }
-        self.numbers.main = self.counts[0];
-        if self.numbers.returns {
-            out.push_str("\\let\\mainsection\\thesection\\let\\mainsubsection\\thesubsection\n");
-        }
-        if self.journal.class == "revtex4-2" && self.numbers.has_own() {
-            out.push_str(
-                "\\makeatletter\\let\\mainhang\\@hangfrom@section\\let\\mainformat\\@sectioncntformat\\makeatother\n",
-            );
-        }
-        out
     }
 
-    pub(super) fn start_appendix(&mut self) -> String {
-        let mut out = self.keep_main();
-        self.counts = [0; 3];
-        self.numbers.zone = Zone::Letters;
-        self.numbers.appendix = true;
-        out.push_str(self.journal.appendix);
-        out.push('\n');
-        if self.journal.class == "elsarticle" {
-            for env in ["figure", "table"] {
-                self.numbers.counts.entry(env.into()).or_default().changed = true;
-            }
-        }
-        out.push_str(&self.theorems_in_appendix());
-        out.push_str(&self.equations_go_on());
-        out.push_str(self.appendix_numbers().trim_end());
-        out
+    /// Whether `\section` steps its counter; some classes have no numbers there.
+    fn counts_sections(&self) -> bool {
+        self.journal.section_numbers.is_none() || self.refers_to_sections || self.known.sections
     }
 
-    pub(super) fn start_series_of_sections(&mut self, series: &Series) {
-        self.numbers.next = Some(series.clone());
+    pub(super) fn new_section(&mut self, level: usize) {
+        if level <= self.numbers.resets && self.counts_sections() {
+            self.numbers.value = 0;
+        }
     }
 
-    /// Changes the way of counting before the heading that needs it.
-    pub(super) fn count_section(&mut self, level: usize, count: &[u64]) -> String {
-        if level != 1 {
-            return String::new();
+    /// Whether `\thesection` is a Roman number.
+    fn roman_sections(&self) -> bool {
+        matches!(self.journal.class, "IEEEtran" | "revtex4-2")
+    }
+
+    /// The lines that make equations count within sections.
+    fn within(&mut self, level: usize, sep: &str, style: Style) -> String {
+        let name = ["section", "subsection"][level - 1];
+        let mut out = format!("\\numberwithin{{equation}}{{{name}}}\n");
+        if style != Style::Own || sep != "." {
+            out.push_str(&form(level, sep, style));
         }
-        self.numbers.all += 1;
-        let Some(series) = self.numbers.next.take() else {
-            return String::new();
+        self.numbers.resets = level;
+        self.numbers.lead = Lead::Sections {
+            level,
+            sep: sep.to_string(),
+            style,
         };
-        let mut out = self.keep_main();
-        self.counts = [0; 3];
-        self.refers_to_sections = true;
-        let main = self.numbers.main;
-        let first = count.first().copied().unwrap_or(1);
-        let back = series.prefix.is_empty()
-            && series.numerals != Numerals::Letters
-            && main > 0
-            && first > main;
-        let class = self.journal.class;
-        if self.numbers.appendix && class == "IEEEtran" {
-            out.push_str("\\makeatletter\\let\\section\\@IEEEappendixsavesection\\makeatother\n");
+        out
+    }
+
+    /// In the preamble, where the paper counts by section.
+    pub(super) fn numbers_by_section(&mut self, level: usize, sep: &str) -> String {
+        if self.journal.section_numbers.is_some() {
+            // The headings have to show what the equations are counted by.
+            self.refers_to_sections = true;
+            self.deepest_section = self.deepest_section.max(level);
         }
-        if self.numbers.appendix && class == "revtex4-2" {
-            out.push_str(
-                "\\makeatletter\\let\\@hangfrom@section\\mainhang\\let\\@sectioncntformat\\mainformat\\makeatother\n",
-            );
-        }
-        if back {
-            self.counts[0] = first - 1;
-            self.numbers.zone = Zone::Main;
-            out.push_str(&format!(
-                "\\setcounter{{section}}{{{}}}\n\
-                 \\let\\thesection\\mainsection\\let\\thesubsection\\mainsubsection\n",
-                first - 1
-            ));
-            if class == "IEEEtran" {
-                out.push_str("\\def\\thesectiondis{\\thesection.}\n");
+        let style = match self.roman_sections() {
+            true => Style::Digits,
+            false => Style::Own,
+        };
+        self.within(level, sep, style)
+    }
+
+    /// Goes right after `\appendix`; `sep` is what stands behind its letter.
+    pub(super) fn numbers_in_appendix(&mut self, sep: Option<&str>) -> String {
+        let by_letter = |sep: &str| Lead::Sections {
+            level: 1,
+            sep: sep.to_string(),
+            style: Style::Letters,
+        };
+        match self.journal.class {
+            "elsarticle" => {
+                self.numbers.lead = by_letter(".");
+                self.numbers.resets = 1;
+                self.numbers.value = 0;
+                return String::new();
             }
-            out.push_str(&self.theorems_in_appendix());
-            return out;
-        }
-        self.numbers.zone = Zone::Own(series);
-        let code = self.numbers.zone.code();
-        out.push_str(&format!(
-            "\\setcounter{{section}}{{0}}\n\\renewcommand{{\\thesection}}{{{code}}}\n"
-        ));
-        if self.known.hyperref {
-            out.push_str(&format!("\\def\\theHsection{{appendix.{code}}}\n"));
-        }
-        let subs = "\\renewcommand{\\thesubsection}{\\thesection.\\arabic{subsection}}\n\
-                    \\renewcommand{\\thesubsubsection}{\\thesubsection.\\arabic{subsubsection}}\n";
-        match class {
-            "IEEEtran" => {
-                out.push_str(subs);
-                out.push_str(
-                    "\\def\\thesectiondis{\\thesection.}\\def\\thesubsectiondis{\\thesubsection.}\
-                     \\def\\thesubsubsectiondis{\\thesubsubsection.}\n",
-                );
+            "aastex631" | "mnras" => {
+                self.numbers.lead = by_letter("");
+                self.numbers.value = 0;
+                if self.journal.class == "mnras" {
+                    self.numbers.resets = 1;
+                }
+                return String::new();
             }
-            "worlddev" => out.push_str(
-                "\\titleformat{\\section}[block]{\\normalfont\\filcenter}{\\thesection. }{0pt}{\\secformat}\n",
-            ),
             "revtex4-2" => {
-                out.push_str(subs);
-                out.push_str(
-                    "\\makeatletter\\let\\p@subsection\\@empty\\let\\p@subsubsection\\@empty\\makeatother\n",
-                );
+                if self.counts_sections() {
+                    self.numbers.resets = self.numbers.resets.max(1);
+                    if self.numbers.lead == Lead::None {
+                        // It prints `\thesection`.
+                        self.numbers.lead = Lead::Sections {
+                            level: 1,
+                            sep: String::new(),
+                            style: Style::Own,
+                        };
+                    }
+                }
+                return String::new();
             }
             _ => {}
         }
-        out.push_str(&self.theorems_in_appendix());
-        out
-    }
-
-    /// These classes print figures and tables after the text.
-    pub(super) fn floats_last(&self) -> bool {
-        matches!(self.journal.class, "apa7" | "ascelike" | "worlddev")
-    }
-
-    /// Gives a command another meaning, also from inside a float.
-    fn set(&self, name: &str, meaning: &str) -> String {
-        match self.floats_last() {
-            true => format!("\\gdef\\{name}{{{meaning}}}\n"),
-            false => format!("\\renewcommand{{\\{name}}}{{{meaning}}}\n"),
+        match sep {
+            Some(sep) if self.numbers.lead == Lead::None && self.counts_sections() => {
+                self.within(1, sep, Style::Own)
+            }
+            _ => String::new(),
         }
     }
 
-    /// Brings the counter of a float to the number that the paper prints.
-    pub(super) fn count_float(&mut self, env: &str, figure: &Figure) -> String {
+    /// Takes the next number of the paper and says how LaTeX gets there.
+    pub(super) fn number(&mut self, number: Option<&str>, may_set: bool) -> Way {
+        let number = number.map(bare);
+        let at = self.numbers.wanted.len();
+        self.numbers.wanted.push(number.map(str::to_string));
+        let counted = |w: &mut Self| {
+            w.numbers.value += 1;
+            Way::Counted(String::new())
+        };
+        let Some(number) = number else {
+            return counted(self);
+        };
+        let sections = self.sections();
+        let due = self.numbers.next(&sections);
+        if due.as_deref() == Some(number) {
+            return counted(self);
+        }
+        // Said again, or a stranger among the others.
+        let later = self.known.numbers.get(at + 1).cloned().flatten();
+        if !may_set || later.is_some() && later == due {
+            return Way::Tagged;
+        }
+        let digits = number.trim_end_matches(|c: char| c.is_ascii_digit());
+        let count = &number[digits.len()..];
+        let Some(value) = count.parse::<usize>().ok().filter(|_| is_count(count)) else {
+            return Way::Tagged;
+        };
         let mut out = String::new();
-        let class = self.journal.class;
-        // nature.cls counts its figures all by itself.
-        let by_class = env == "algorithm" || class == "nature" && env == "figure";
-        if by_class || !has_number(figure) {
-            return out;
-        }
-        let always = super::preamble::float_word(&self.paper.body, env).unwrap_or_default();
-        let bounds = self.numbers.bounds.get(&key(figure)).copied();
-        let bounds = bounds.unwrap_or_default();
-        let zone = self.numbers.zone.clone();
-        let new = !self.numbers.counts.contains_key(env);
-        let all = self.numbers.all;
-        let mut count = self.numbers.counts.remove(env).unwrap_or_default();
-        if new {
-            count.word = always;
-        }
-        if count.within && count.section != all {
-            count.last = 0;
-        }
-        count.section = all;
-        let word = figure.word.trim();
-        if !word.is_empty()
-            && word != count.word
-            && (is_other_series(word) || is_other_series(&count.word))
-            && matches!(env, "figure" | "table")
-        {
-            let name = self.text(word);
-            // The words of this class are not in a command.
-            out.push_str(&match class {
-                "mnras" => {
-                    format!("\\makeatletter\\def\\fnum@{env}{{{name} \\the{env}}}\\makeatother\n")
+        let now = sections.printed(&self.numbers.lead);
+        if now.as_deref() != Some(digits) {
+            let mut lead = sections.lead_of(number).filter(|_| self.counts_sections());
+            if let Some(Lead::Sections { style, .. }) = &mut lead {
+                if *style == Style::Digits
+                    && self.zones.zone == Zone::Main
+                    && !self.roman_sections()
+                {
+                    *style = Style::Own;
                 }
-                _ => self.set(&format!("{env}name"), &name),
+            }
+            let lead = lead.unwrap_or_else(|| match digits {
+                "" => Lead::None,
+                letters => Lead::Letters(letters.to_string()),
             });
-            count.word = word.to_string();
+            if later.is_none() && matches!(lead, Lead::Letters(_)) {
+                return Way::Tagged;
+            }
+            out = self.change(lead);
+            if at == 0 && self.zones.zone == Zone::Main {
+                // All numbers are like that, so it belongs in the preamble.
+                std::mem::take(&mut out)
+                    .lines()
+                    .for_each(|l| self.define(l));
+            }
         }
-        let Some(number) = figure.number.clone() else {
-            count.last += 1;
-            self.numbers.counts.insert(env.into(), count);
-            return out;
-        };
-        let main = zone == Zone::Main;
-        let sign = if main { bounds.main } else { bounds.after };
-        // Printed at the end of the paper, where sections are over.
-        let sign = sign.filter(|_| !self.floats_last());
-        let digits = number.trim_end_matches(|c: char| c.is_ascii_digit()).len();
-        let (prefix, digits) = number.split_at(digits);
-        let due = count.last + 1;
-        let counter = |numerals: Numerals| format!("\\{}{{{env}}}", numerals.command());
-        let letter = number.bytes().next().filter(|_| number.len() == 1);
-        let letter = letter
-            .filter(u8::is_ascii_uppercase)
-            .map(|b| u64::from(b - b'A') + 1);
-        let letters = Some(counter(Numerals::Letters));
-        let (look, n) = match digits.parse::<u64>() {
-            Ok(n) if sign.is_some() => {
-                let sign = sign.unwrap_or_default();
-                let look = format!("{}{sign}{}", zone.code(), counter(Numerals::Arabic));
-                (Some(look), n)
-            }
-            Ok(n) if prefix.is_empty() => (None, n),
-            Ok(n) => {
-                let prefix = self.text(prefix);
-                (Some(format!("{prefix}{}", counter(Numerals::Arabic))), n)
-            }
-            // Tables in Roman numbers are a matter of the class.
-            Err(_) if number == super::block::roman(due) && count.look != letters => (None, due),
-            Err(_) if letter.is_some_and(|n| n == 1 || n == due) => {
-                (letters, letter.unwrap_or(due))
-            }
-            Err(_) if number.chars().all(|c| "IVXL".contains(c)) => {
-                let n = crate::lower::block::count_of(&number);
-                (None, n.first().copied().unwrap_or(due))
-            }
-            Err(_) => (Some(self.text(&number)), due),
-        };
-        if sign.is_some() && !count.within {
-            let line = format!("\\counterwithin{{{env}}}{{section}}");
-            match main {
-                true => self.define(&line),
-                false => out.push_str(&format!("{line}\n")),
-            }
-            count.within = true;
-            count.changed = true;
-        } else if sign.is_none() && count.within {
-            out.push_str(&format!("\\counterwithout{{{env}}}{{section}}\n"));
-            count.within = false;
-            count.changed = true;
+        if self.numbers.value + 1 != value {
+            let before = value.saturating_sub(1);
+            out.insert_str(0, &format!("\\setcounter{{equation}}{{{before}}}\n"));
         }
-        self.refers_to_sections |= sign.is_some();
-        let again = n < due && n != due;
-        if look != count.look || count.changed {
-            let own = match (&look, self.journal.class) {
-                (Some(look), _) => look.clone(),
-                (None, "IEEEtran" | "revtex4-2") if env == "table" => counter(Numerals::Roman),
-                (None, _) => counter(Numerals::Arabic),
+        self.numbers.value = value;
+        Way::Counted(out)
+    }
+
+    /// Gives the numbers another form from here on.
+    fn change(&mut self, lead: Lead) -> String {
+        let mut out = String::new();
+        if let Lead::Sections { level, sep, style } = &lead {
+            if self.numbers.resets != *level {
+                return self.within(*level, sep, *style);
+            }
+            out = form(*level, sep, *style);
+        } else {
+            let within = match self.numbers.resets {
+                0 => None,
+                1 => Some("section"),
+                _ => Some("subsection"),
             };
-            let line = self.set(&format!("the{env}"), &own);
-            match main && sign.is_some() {
-                true => self.define(line.trim_end()),
-                false => out.push_str(&line),
+            if let Some(within) = within {
+                out.push_str(&format!("\\counterwithout{{equation}}{{{within}}}\n"));
+                self.numbers.resets = 0;
+            }
+            if out.is_empty() || lead != Lead::None {
+                let letters = match &lead {
+                    Lead::Letters(letters) => self.text(letters),
+                    _ => String::new(),
+                };
+                out.push_str(&format!(
+                    "\\gdef\\theequation{{{letters}\\arabic{{equation}}}}\n"
+                ));
             }
         }
-        if n != due {
-            out.push_str(&format!(
-                "\\setcounter{{{env}}}{{{}}}\n",
-                n.saturating_sub(1)
-            ));
-        }
-        if again && !count.within && self.known.hyperref {
-            // Links go by these names, each of which has to be there once.
-            out.push_str(&format!("\\gdef\\theH{env}{{{all}.\\arabic{{{env}}}}}\n"));
-        }
-        count.changed = false;
-        count.look = look;
-        count.last = n;
-        self.numbers.counts.insert(env.into(), count);
+        self.numbers.lead = lead;
         out
     }
+}
+
+/// Global, since the first equation of its kind may stand in a theorem.
+fn form(level: usize, sep: &str, style: Style) -> String {
+    let section = match style {
+        Style::Own => "\\thesection",
+        Style::Digits => "\\arabic{section}",
+        Style::Letters => "\\Alph{section}",
+    };
+    let below = match (level, style) {
+        (2, Style::Own) => {
+            return format!(
+                "\\gdef\\theequation{{\\thesubsection{}\\arabic{{equation}}}}\n",
+                dash(sep)
+            )
+        }
+        (2, _) => ".\\arabic{subsection}",
+        _ => "",
+    };
+    let sep = dash(sep);
+    format!("\\gdef\\theequation{{{section}{below}{sep}\\arabic{{equation}}}}\n")
+}
+
+fn dash(sep: &str) -> String {
+    sep.replace('–', "--")
 }

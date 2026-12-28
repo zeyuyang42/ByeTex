@@ -1,5 +1,7 @@
 //! Equation numbers, and what a paper's own show rules did to them.
 
+use std::collections::HashMap;
+
 use typst::diag::SourceResult;
 use typst::foundations::{NativeElement, Packed, StyleChain};
 use typst::introspection::{Counter, SplitLocator, TagElem};
@@ -14,7 +16,8 @@ use super::walk::Row;
 use crate::ir::{self, Block, Inline};
 use crate::lower::Ctx;
 
-/// The number Typst prints next to the equation.
+/// The number Typst prints next to the equation; empty if the author's function
+/// gives none.
 pub fn shown(
     ctx: &mut Ctx,
     elem: &Packed<EquationElem>,
@@ -32,10 +35,44 @@ pub fn shown(
         numbering,
         elem.span(),
     )?;
-    let text = text_of(&ctx.inlines(&content, locator, styles)?);
+    let body = ctx.inlines(&content, locator, styles)?;
+    if body.is_empty() {
+        return Ok(Some(String::new()));
+    }
+    let text = text_of(&body);
     // `（1）`
     let text = text.replace('（', "(").replace('）', ")");
     Ok(Some(text.trim().to_string()).filter(|t| !t.is_empty()))
+}
+
+/// The numbers of equations that the template has printed, by their place in the
+/// source. An argument of the template that is read on its own, such as the
+/// abstract, does not know the rules that hold where it is printed.
+#[derive(Debug, Default)]
+pub struct Printed {
+    known: HashMap<u64, ir::Equation>,
+    /// An argument is being read.
+    pub again: bool,
+}
+
+impl Printed {
+    pub fn settle(&mut self, place: u64, eq: &mut ir::Equation) {
+        if !self.again {
+            self.known.insert(place, eq.clone());
+            return;
+        }
+        let known = self.known.get(&place);
+        let Some(known) = known.filter(|k| k.rows.len() == eq.rows.len()) else {
+            return;
+        };
+        eq.numbered = known.numbered;
+        eq.number.clone_from(&known.number);
+        eq.per_row = known.per_row;
+        for (row, known) in eq.rows.iter_mut().zip(&known.rows) {
+            row.numbered = known.numbered;
+            row.number.clone_from(&known.number);
+        }
+    }
 }
 
 /// Break points of a row, shifted by the cells before them. Only the cell after
@@ -111,6 +148,7 @@ pub fn lower(
     // A show rule put something of its own here. Read it for the numbers.
     let mut eq = super::display(ctx, elem, locator, styles_inside(shown).unwrap_or(styles))?;
     let blocks = crate::lower::block::blocks(ctx, shown, locator)?;
+    let bare = eq.numbered && only_maths(&blocks);
     let mut inner = Vec::new();
     let mut words = Vec::new();
     collect(blocks, &mut inner, &mut words);
@@ -125,6 +163,10 @@ pub fn lower(
             one.alias = eq.alias.take();
             return Ok(std::mem::take(one));
         }
+    }
+    // The author's function prints nothing, as the rule sets the numbers.
+    if eq.number.take_if(|n| n.is_empty()).is_some() {
+        eq.numbered = !numbers.is_empty();
     }
     // The rule sets the formula without numbers and those beside it.
     if !eq.numbered
@@ -149,6 +191,8 @@ pub fn lower(
         if let [one] = inner.as_slice() {
             eq.numbered = one.numbered;
             eq.number = one.number.clone();
+        } else if inner.is_empty() {
+            eq.numbered &= !bare;
         } else if inner.len() == eq.rows.len() {
             // Row by row.
             eq.numbered = inner.iter().any(|one| one.numbered);
@@ -184,6 +228,20 @@ pub fn lower(
         }
     }
     Ok(eq)
+}
+
+/// Whether the rule left the formula as one in the text, without a number.
+fn only_maths(blocks: &[Block]) -> bool {
+    !blocks.is_empty()
+        && blocks.iter().all(|block| match block {
+            Block::Par(body) => body.iter().all(|inline| match inline {
+                Inline::Math(tex) => !super::typed::ends_in_number(tex),
+                Inline::Text(text) => text.trim().is_empty(),
+                other => matches!(other, Inline::NoBreakSpace | Inline::Break),
+            }),
+            Block::Align(_, body) | Block::Boxed(body) => only_maths(body),
+            _ => false,
+        })
 }
 
 fn labelled(eq: &ir::Equation) -> usize {

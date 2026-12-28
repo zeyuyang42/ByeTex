@@ -14,6 +14,7 @@ mod place;
 mod preamble;
 mod table;
 mod theorem;
+mod zones;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -60,7 +61,9 @@ pub struct Writer<'a> {
     panel: Option<f64>,
     /// Footnotes waiting for the end of the float or table they stand in.
     held_notes: Vec<String>,
-    equation_numbers: math::Numbering,
+    numbers: numbers::Counter,
+    /// Equations of the appendix count by its letter, followed by this.
+    appendix_sep: Option<String>,
     series: math::Series,
     /// The text around is in italics, as in most theorems.
     italic: bool,
@@ -80,7 +83,7 @@ pub struct Writer<'a> {
     deepest_section: usize,
     /// Section numbers as LaTeX will count them.
     counts: [u64; 3],
-    numbers: numbers::Numbers,
+    zones: zones::Zones,
     /// Some text has a long part that cannot be broken.
     stiff: bool,
     /// Labels that running text points at.
@@ -107,6 +110,10 @@ struct Known {
     labels: Option<HashSet<String>>,
     targets: HashSet<String>,
     hyperref: bool,
+    /// The numbers of the equations.
+    numbers: Vec<Option<String>>,
+    /// Sections have numbers, though the class prints none by itself.
+    sections: bool,
 }
 
 pub fn write(paper: &Paper, journal: &Journal) -> Export {
@@ -124,6 +131,8 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
         ),
         hyperref: first.packages.contains_key("hyperref") || journal.provides.contains(&"hyperref"),
         targets: first.targets,
+        numbers: first.numbers.wanted,
+        sections: first.refers_to_sections,
     };
     let mut w = Writer::new(paper, journal, known);
     let mut tex = w.document();
@@ -395,7 +404,8 @@ impl<'a> Writer<'a> {
             shrink: 1.0,
             panel: None,
             held_notes: Vec::new(),
-            equation_numbers: Default::default(),
+            numbers: Default::default(),
+            appendix_sep: None,
             series: Default::default(),
             italic: false,
             roman: false,
@@ -406,7 +416,7 @@ impl<'a> Writer<'a> {
             refers_to_sections: false,
             deepest_section: 0,
             counts: [0; 3],
-            numbers: numbers::Numbers::new(&paper.body),
+            zones: zones::Zones::new(&paper.body),
             stiff: false,
             targets: HashSet::new(),
             before: None,

@@ -2634,7 +2634,9 @@ fn lower_inlines(
     styles: StyleChain,
 ) -> SourceResult<Inlines> {
     let (nodes, open) = (ctx.nodes.len(), std::mem::take(&mut ctx.open));
+    let again = std::mem::replace(&mut ctx.numbers.again, true);
     let out = ctx.plain_inlines(content, locator, styles);
+    ctx.numbers.again = again;
     ctx.nodes.truncate(nodes);
     ctx.open = open;
     out
@@ -2647,7 +2649,9 @@ fn lower_blocks(
     styles: StyleChain,
 ) -> SourceResult<Vec<Block>> {
     let (nodes, open) = (ctx.nodes.len(), std::mem::take(&mut ctx.open));
+    let again = std::mem::replace(&mut ctx.numbers.again, true);
     let out = ctx.blocks(content, locator, styles);
+    ctx.numbers.again = again;
     ctx.nodes.truncate(nodes);
     ctx.open = open;
     out
