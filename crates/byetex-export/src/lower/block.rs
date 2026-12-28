@@ -175,6 +175,11 @@ pub fn blocks(
                                 let shown =
                                     pairs[i + 1..end].iter().find(|(c, _)| !c.is::<TagElem>());
                                 ctx.place = shown.map(|(_, s)| s.get(AlignElem::alignment));
+                                let on = styles.get_ref(EquationElem::numbering).is_some();
+                                ctx.uncounted = on
+                                    && shown.is_some_and(|(_, s)| {
+                                        s.get_ref(EquationElem::numbering).is_none()
+                                    });
                             }
                             block(ctx, elem, styles, locator, &mut out)?;
                             if let (Some(elem), Some(Block::Theorem(t))) =

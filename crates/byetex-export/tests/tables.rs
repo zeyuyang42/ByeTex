@@ -438,3 +438,20 @@ fn an_algorithm_in_a_cell_is_no_float() {
     );
     lacks(&out, &["\\captionof", "\\begin{algorithm}"]);
 }
+
+#[test]
+fn a_mark_beside_a_sentence_stays_on_its_line() {
+    let body = "#let premise(n, body) = block(inset: (left: 2em), grid(columns: (2.6em, 1fr), [(#n)], body))\n\
+        = One\nThe argument is this.\n\n#premise[P1][To trust _x_ is to rely on _x_.]\n#premise[C\\*][Betrayal is fitting only to agents.]\n\n\
+        So it goes.\n\n#grid(columns: 2, [Q1.], [The first question that the study asked its readers.], [Q2.], [The second question that it asked them later.])\n\nThe end.";
+    for journal in ["ieee", "lncs"] {
+        let tex = run_for(body, journal).tex;
+        for needle in [
+            "\n\n(P1) To trust \\emph{x} is",
+            "\n\n(C*) Betrayal",
+            "\n\nQ1. The first question that the study asked its readers.\n\nQ2. The second",
+        ] {
+            assert!(tex.contains(needle), "missing {needle}\n{tex}");
+        }
+    }
+}

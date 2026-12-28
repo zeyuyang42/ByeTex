@@ -1131,3 +1131,21 @@ fn roman_numbers_typed_in_the_text_lead_to_the_table() {
     has(&out, &["\\ref{tab-1} shows", "\\ref{tab-2}"]);
     lacks(&out, &["Table I"]);
 }
+
+#[test]
+fn a_formula_in_a_figure_has_no_number_when_a_rule_says_so() {
+    let paper = |rule: &str| {
+        run_for(
+            &format!(
+                "#set math.equation(numbering: \"(1)\")\n{rule}\n= One\n\
+                 #figure($ a &::= b \\ c &::= d $, caption: [Syntax.], kind: image)\n\
+                 Then $ x = 1 $ <x> as @x says."
+            ),
+            "lncs",
+        )
+    };
+    let without = paper("#show figure.where(kind: image): set math.equation(numbering: none)");
+    has(&without, &["\\begin{equation}\\label{x}"]);
+    assert_eq!(without.tex.matches("\\begin{equation}").count(), 1, "{}", without.tex);
+    assert_eq!(paper("").tex.matches("\\begin{equation}").count(), 2);
+}
