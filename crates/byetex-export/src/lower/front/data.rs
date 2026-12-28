@@ -573,11 +573,53 @@ fn field(key: &str) -> Option<Field> {
     Some(match key.as_str() {
         "department" | "dept" | "departments" | "division" | "group" | "lab" | "laboratory"
         | "faculty" | "fakultät" | "abteilung" | "département" | "departamento"
-        | "subdepartment" | "institut" | "unit" | "section" => Field::Department,
-        "institution" | "organization" | "organisation" | "org" | "name" | "university"
-        | "company" | "institute" | "affiliation" | "school" | "universität" | "université"
-        | "universidad" | "institución" | "organizations" | "employer" | "full" | "text"
-        | "body" | "value" | "inst" => Field::Institution,
+        | "subdepartment" | "institut" | "unit" | "section" | "fachbereich" | "faculté"
+        | "faculdade" | "facultad" | "dipartimento" | "wydział" | "katedra" | "кафедра"
+        | "факультет" | "avdeling" | "institutt" => Field::Department,
+        "institution"
+        | "organization"
+        | "organisation"
+        | "org"
+        | "name"
+        | "university"
+        | "company"
+        | "institute"
+        | "affiliation"
+        | "school"
+        | "universität"
+        | "université"
+        | "universidad"
+        | "institución"
+        | "organizations"
+        | "employer"
+        | "full"
+        | "text"
+        | "body"
+        | "value"
+        | "inst"
+        | "uni"
+        | "univ"
+        | "college"
+        | "hochschule"
+        | "hospital"
+        | "firm"
+        | "workplace"
+        | "einrichtung"
+        | "établissement"
+        | "etablissement"
+        | "università"
+        | "universita"
+        | "universidade"
+        | "universiteit"
+        | "universitet"
+        | "uniwersytet"
+        | "istituzione"
+        | "instituição"
+        | "instituicao"
+        | "institucion"
+        | "университет"
+        | "организация"
+        | "вуз" => Field::Institution,
         "address" | "addr" | "street" | "streetaddress" | "adresse" | "addressline"
         | "dirección" => Field::Address,
         "city" | "town" | "location" | "place" | "stadt" | "ville" | "ciudad" | "ort" => {
@@ -619,6 +661,12 @@ fn one_affiliation(people: &mut People, data: Data) -> Option<Affiliation> {
                     None if text.contains('@') || text.starts_with("http") => {}
                     None if text.chars().count() > 3 => spare.push(text),
                     None => {}
+                }
+            }
+            // `(dept: "Fruit Lab", house: "North College")`
+            if out.institution.is_empty() && out.department.is_some() {
+                if let Some(at) = spare.iter().position(|s| words::is_place(s)) {
+                    out.institution = spare.remove(at);
                 }
             }
             if out.institution.is_empty() {
@@ -1033,6 +1081,7 @@ fn person(people: &mut People, mut fields: Vec<(String, Data)>) {
     }
     let mut who = Person::default();
     let (mut whole, mut given, mut family) = (Vec::new(), String::new(), String::new());
+    let mut house = None;
     let mut parts = Vec::new();
     let mut places = Vec::new();
     for (key, value) in fields {
@@ -1137,8 +1186,28 @@ fn person(people: &mut People, mut fields: Vec<(String, Data)>) {
             {
                 who.marks.push(value.plain());
             }
+            // `house: "North College"`, whatever the template calls it.
+            _ if !matches!(value, Data::Map(_) | Data::List(_)) && {
+                let text = value.plain();
+                words::is_place(&text)
+                    && !words::is_status(&text)
+                    && !words::says_thanks(&text)
+                    && super::text::tokens(&text).len() <= 12
+            } =>
+            {
+                house.get_or_insert(value);
+            }
             _ => {}
         }
+    }
+    let has = |parts: &[(String, Data)], one: fn(&Field) -> bool| {
+        parts.iter().any(|(k, _)| field(k).is_some_and(|f| one(&f)))
+    };
+    // Alone, the page shows it better.
+    let unit = has(&parts, |f| matches!(f, Field::Department))
+        && !has(&parts, |f| matches!(f, Field::Institution));
+    if let Some(house) = house.filter(|_| unit) {
+        parts.push(("institution".into(), house));
     }
     // The name may carry marks or a footnote of its own.
     let named = if whole.is_empty() {

@@ -2946,3 +2946,25 @@ fn countries_in_their_own_language() {
         assert_eq!(a.city.as_deref(), Some(town), "{a:?}");
     }
 }
+
+#[test]
+fn a_house_under_any_name() {
+    for key in ["uni", "house", "établissement"] {
+        let p = with_template(
+            &format!("#let paper(title: none, authors: (), body) = {{\n  align(center)[#text(17pt, title)\n\n #grid(columns: authors.len(), ..authors.map(a => [#a.name \\ #a.dept \\ #a.at(\"{key}\") \\ #a.email]))]\n  body\n}}\n"),
+            &format!("#import \"template.typ\": *\n#show: paper.with(title: [Pears in Autumn], authors: ((name: \"Ann Bee\", dept: \"Fruit Lab\", \"{key}\": \"North College\", email: \"bee@north.example\"), (name: \"Bo Ek\", dept: \"Dept. of Trees\", \"{key}\": \"Garden University\", email: \"ek@garden.example\")))\n\n*Abstract.* Pears fall in autumn, and we measured how fast.\n\n= One\nSnails are slow, and this text says so at some length for a whole paragraph."),
+        );
+        assert_eq!(names(&p.front), ["Ann Bee", "Bo Ek"]);
+        let places: Vec<&str> = p
+            .front
+            .affiliations
+            .iter()
+            .map(|a| a.institution.as_str())
+            .collect();
+        assert_eq!(places, ["North College", "Garden University"], "{key}");
+        assert_eq!(
+            p.front.affiliations[0].department.as_deref(),
+            Some("Fruit Lab")
+        );
+    }
+}
