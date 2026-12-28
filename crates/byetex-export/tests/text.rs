@@ -1735,3 +1735,17 @@ fn signs_that_packages_or_verbatim_text_redefine() {
         ],
     );
 }
+
+#[test]
+fn signs_in_code_are_declared_once() {
+    let out = run("lncs", "= One\n```\n➀ ′ ϑ\n```\n").tex;
+    has(
+        &out,
+        &["\\usepackage{pifont}", "{2032}{\\ensuremath{^{\\prime}}}"],
+    );
+    assert_eq!(
+        out.matches("\\DeclareUnicodeCharacter{2032}").count(),
+        1,
+        "{out}"
+    );
+}

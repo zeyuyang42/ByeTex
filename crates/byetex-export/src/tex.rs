@@ -386,7 +386,7 @@ fn script(table: &str, c: char) -> Option<char> {
 fn is_greek(c: char) -> bool {
     // The rest of the block (archaic letters, Coptic) has no place in LGR.
     let lacking = matches!(c, '\u{370}'..='\u{373}' | '\u{376}' | '\u{377}'
-        | '\u{37b}'..='\u{37d}' | '\u{37f}' | '\u{3cf}' | '\u{3d0}' | '\u{3d2}' | '\u{3d3}' | '\u{3d4}'
+        | '\u{37b}'..='\u{37d}' | '\u{37f}' | '\u{3cf}' | '\u{3d0}'..='\u{3d2}' | '\u{3d3}' | '\u{3d4}'
         | '\u{3d5}'..='\u{3d7}' | '\u{3e2}'..='\u{3f4}' | '\u{3f6}'..='\u{3ff}');
     matches!(c, '\u{370}'..='\u{3ff}' | '\u{1f00}'..='\u{1fff}') && !lacking
 }
@@ -1407,7 +1407,7 @@ pub fn extras(
             format!("\\ensuremath{{^{s}}}")
         } else if let Some(s) = script(SUBSCRIPTS, c) {
             format!("\\ensuremath{{_{s}}}")
-        } else if let Some(done) = accented(c) {
+        } else if let Some(done) = accented(c).or_else(|| circled(c)) {
             done
         } else if let Some(at) = vietnamese(c) {
             format!("\\vnletter{{{at}}}")
