@@ -110,6 +110,10 @@ fn entry(key: String, work: &Mapping) -> Entry {
         out.offer("series", series);
     }
     out.offer("editor", people(editors));
+    out.offer(
+        "translator",
+        people(levels.iter().find_map(|l| affiliated(l, "translator"))),
+    );
 
     let publisher = levels.iter().find_map(|l| l.get("publisher"));
     let publisher_place = publisher
