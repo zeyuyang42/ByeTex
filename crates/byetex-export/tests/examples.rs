@@ -188,3 +188,22 @@ fn verse_set_in_from_the_margin_keeps_its_lines_and_gaps() {
         }
     }
 }
+
+#[test]
+fn a_rule_that_shows_the_figure_itself_ends() {
+    let source = "= Introduction\n#show figure.where(kind: \"ex\"): it => block(inset: 3pt, [#it])\n\
+                  #figure(kind: \"ex\", supplement: [Ex.], numbering: \"(1)\", [Some words here.]) <a>\nSee @a.";
+    has(&run("ieee", source).tex, &["Some words here"]);
+}
+
+#[test]
+fn a_formula_after_words_in_a_numbered_statement_ends() {
+    let source = "#show figure.where(kind: \"env\"): it => it.body\n\
+        #figure(kind: \"env\", supplement: [Definition], align(left, block(width: 100%)[\n\
+        #text(fill: gray)[▶] #text(weight: \"bold\")[Definition #context {}].\nWe have $ x = y $ here.\n]))";
+    let tex = run("ieee", source).tex;
+    has(
+        &tex,
+        &["We have\n\\begin{equation*}\nx = y\n\\end{equation*}\nhere."],
+    );
+}

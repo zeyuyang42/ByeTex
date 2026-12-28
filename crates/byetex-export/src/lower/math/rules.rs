@@ -203,6 +203,9 @@ fn part(ctx: &mut Ctx, content: &Content, styles: StyleChain, locator: &mut Spli
             return Ok(None);
         }
         return match elem.body.get_ref(styles) {
+            // A formula whose tag stands in the paragraph before: its show
+            // rule would give this block again and again.
+            Some(BlockBody::Content(body)) if is_shown(body) => Ok(None),
             Some(BlockBody::Content(body)) => {
                 let edge = edge(&elem.stroke.get_cloned(styles));
                 Ok(inside(ctx, body, styles, locator)?.map(|p| with_edge(p, edge)))
@@ -241,6 +244,10 @@ fn part(ctx: &mut Ctx, content: &Content, styles: StyleChain, locator: &mut Spli
         || content.is::<SpaceElem>()
         || content.is::<ParbreakElem>();
     Ok(blank.then_some(Part::Nothing))
+}
+
+fn is_shown(body: &Content) -> bool {
+    body.is::<EquationElem>() && body.location().is_some()
 }
 
 /// A table of one column, with a line in it.
