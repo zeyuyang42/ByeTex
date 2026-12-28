@@ -36,6 +36,7 @@ pub static JOURNALS: &[Journal] = &[
         citations: Citations::Natbib { author_year: true },
         natbib: "round",
         provides: &["lineno", "setspace"],
+        section_numbers: Some("\\setboolean{SectionNumbers}{true}\\setcounter{secnumdepth}{2}"),
         words: WORDS,
         front: asce,
         ..BASE

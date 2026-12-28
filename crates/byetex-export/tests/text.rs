@@ -1963,3 +1963,22 @@ fn links_in_headings_in_capitals_keep_their_names() {
         has(&tex, &["{\\ref{a}}", "\\href{https://a.b/cd}{"]);
     }
 }
+
+#[test]
+fn references_to_sections_at_the_asce() {
+    let on = "\\setboolean{SectionNumbers}{true}\\setcounter{secnumdepth}{2}";
+    let body = "#set heading(numbering: \"1\")\n= Zero\nText.\n= One <a>\n";
+    let plain = run("asce", body).tex;
+    assert!(!plain.contains(on), "{plain}");
+    let linked = run("asce", &format!("{body}See @a.")).tex;
+    // The class counts the abstract as a section.
+    assert!(
+        linked.contains(on) && linked.contains("\\setcounter{section}{0}"),
+        "{linked}"
+    );
+    let linked = run("asce", &format!("*Abstract.* We do.\n{body}See @a.")).tex;
+    assert!(
+        linked.contains(on) && !linked.contains("\\setcounter{section}{0}"),
+        "{linked}"
+    );
+}

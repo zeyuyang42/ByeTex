@@ -256,6 +256,11 @@ impl Writer<'_> {
         if let (Some(line), true) = (journal.section_numbers, self.refers_to_sections) {
             self.setup
                 .push(format!("{line} % the text refers to sections by number"));
+            if journal.class == "ascelike" && !uses("\\begin{abstract}") {
+                self.setup.push(
+                    "\\setcounter{section}{0} % the class counts the abstract as a section".into(),
+                );
+            }
         }
         // Without a number of its own, a heading would show its parent's.
         let numbered = match journal.class {
