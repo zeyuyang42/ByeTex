@@ -260,6 +260,14 @@ fn command<'t>(rest: &'t str, out: &mut Words) -> &'t str {
             }
             after
         }
+        // Read aloud, not printed.
+        "Description" => {
+            let (spoken, after) = argument(after);
+            out.aside.push_str(&words(spoken).text);
+            out.aside.push('\n');
+            out.text.push(' ');
+            after
+        }
         "verb" | "lstinline" => {
             let mark = after.chars().next().filter(|c| !c.is_whitespace());
             let inner = mark.and_then(|m| {
@@ -322,6 +330,7 @@ mod tests {
             text("see~\\cite[p.~3]{knuth} and \\ref{fig} \\& 5\\,\\%"),
             "see and & 5%"
         );
+        assert_eq!(text("a \\Description{of b} c"), "a c");
         assert_eq!(text("caf\\'e \\o re na\\\"{\\i}ve"), "cafe øre naive");
         assert_eq!(text("H$_2$O and $_{x}$ \\ce{CO2}"), "H_2O and _x CO2");
         assert_eq!(

@@ -519,8 +519,12 @@ fn a_mail_that_is_only_in_a_comment_is_told() {
     let paper = paper(&source);
     let tex = "\\begin{document}\n% ann@north.example.org\nText.\n\\end{document}\n";
     assert_eq!(net::lost_mails(&paper, tex), ["ann@north.example.org"]);
-    let tex = "\\email{ann@north.example.org}";
-    assert!(net::lost_mails(&paper, tex).is_empty());
+    for tex in [
+        "\\email{ann@north.example.org}",
+        "\\texttt{ann@\\allowbreak{}north.\\allowbreak{}example.org}",
+    ] {
+        assert!(net::lost_mails(&paper, tex).is_empty(), "{tex}");
+    }
 }
 
 #[test]
@@ -570,4 +574,33 @@ fn keywords_of_the_file_alone_are_not_printed() {
     let body = tex.lines().filter(|l| !l.contains("corrosion"));
     let tex = format!("{head}\n{}", body.collect::<Vec<_>>().join("\n"));
     assert!(!net::missing(&paper, &tex).is_empty());
+}
+
+#[test]
+fn what_acm_reads_aloud_is_no_second_copy() {
+    let paper = paper(
+        "= Gates\nThe gates close at night.\n\n#figure(rect(width: 3cm, height: 1cm), caption: \
+         [Measured height of the water behind the old gates in the first winter after the storm])",
+    );
+    let export = write::write(&paper, journals::find("acm-sigconf").unwrap());
+    assert!(export.tex.contains("\\Description{"));
+    assert!(
+        !export.warnings.iter().any(|w| w.contains("twice")),
+        "{:?}",
+        export.warnings
+    );
+}
+
+#[test]
+fn addresses_below_the_text_may_be_torn_apart() {
+    let source = format!(
+        "#align(center)[#text(17pt)[*Tidal gates in shallow harbours*]\n\n\
+         Ann Bee#super[1] and Cleo Dee#super[2]\n\n\
+         #super[1]North Institute for Tides, 8820 Port Lister, Norway\n\n\
+         #super[2]South Institute for Gates, 2900 Port Ellen, Norway]\n\n{BODY}"
+    );
+    let paper = paper(&source);
+    let export = write::write(&paper, journals::find("acm-sigconf").unwrap());
+    let told = export.warnings.iter().find(|w| w.contains("did not get"));
+    assert_eq!(told, None);
 }

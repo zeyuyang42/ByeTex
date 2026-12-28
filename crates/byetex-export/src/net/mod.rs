@@ -769,6 +769,8 @@ pub fn lost_mails(paper: &Paper, tex: &str) -> Vec<String> {
         .chain(paper.bib.iter().map(|b| b.text.as_str()))
         .collect::<Vec<_>>()
         .join("\n")
+        .replace("\\allowbreak{}", "")
+        .replace("\\allowbreak ", "")
         .replace("\\_", "_")
         .to_lowercase();
     let mut out: Vec<String> = Vec::new();
@@ -923,6 +925,9 @@ pub fn missing(paper: &Paper, tex: &str) -> Vec<Lost> {
         .iter()
         .filter(|l| l.split_whitespace().count() <= 3);
     let mut known: HashSet<String> = labels.flat_map(|l| words_of(l)).collect();
+    let labels = front.page.iter().filter_map(|l| l.split_once(':'));
+    let labels = labels.filter(|(l, _)| l.split_whitespace().count() <= 3);
+    known.extend(labels.flat_map(|(l, _)| words_of(l)));
     for author in &front.authors {
         known.extend(words_of(&author.name));
         known.extend(author.email.iter().flat_map(|m| words_of(m)));
@@ -949,9 +954,11 @@ pub fn missing(paper: &Paper, tex: &str) -> Vec<Lost> {
     lost.retain(|l| {
         let words = words_of(&l.text);
         // Numbers of notes, and an `of the` that has nothing to join any more.
-        let small = |w: &String| w.chars().count() <= 2;
+        let small = |w: &str| w.chars().count() <= 2;
         let torn = |w: &String| {
-            MADE.contains(&w.as_str()) || small(w) || known.contains(w) && there.contains(w)
+            // `2University`
+            let w = w.trim_start_matches(|c: char| c.is_ascii_digit());
+            MADE.contains(&w) || small(w) || known.contains(w) && there.contains(w)
         };
         l.page > 1 || words.len() > TORN || !words.iter().all(torn)
     });
