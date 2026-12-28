@@ -59,6 +59,26 @@ struct Compared {
     /// Letters of the other text that the page has.
     used: Vec<bool>,
     other: Vec<char>,
+    /// The same without numbers.
+    unnumbered: Vec<char>,
+}
+
+/// The letters of a text, by their places, but those of numbers: `(2)`, `2a` and
+/// `[7]` on the page may be references in the LaTeX.
+fn unnumbered(text: &Text) -> Vec<usize> {
+    let words = text.words.iter().map(|w| w.at.clone());
+    words
+        .flat_map(|at| {
+            let digit = |i: &usize| text.letters[*i].is_numeric();
+            let digits = at.clone().filter(digit).count();
+            let number = digits > 0 && at.len() <= digits + 1;
+            at.filter(move |i| !number && !digit(i))
+        })
+        .collect()
+}
+
+fn letters_at(text: &Text, places: &[usize]) -> Vec<char> {
+    places.iter().map(|i| text.letters[*i]).collect()
 }
 
 /// Passages with fewer lost words than this are not told, unless nothing else
@@ -394,6 +414,7 @@ impl Printed {
             states,
             used: found.model,
             other: other.letters.clone(),
+            unnumbered: letters_at(other, &unnumbered(other)),
         }
     }
 
@@ -523,6 +544,7 @@ impl Printed {
             claimed,
             other,
             used,
+            ..
         } = compared;
         let stray = strays(text, states, |word| self.unit(text, word));
         // Letters that strays have taken from where they are missed.
@@ -534,6 +556,7 @@ impl Printed {
             }
         }
         let is_at = |i: &usize| matches!(states[*i], State::At(_)) && !stray[*i];
+        let own = unnumbered(text);
         let mut out = Vec::new();
         let mut last: Option<usize> = None;
         let mut at = 0;
@@ -639,8 +662,14 @@ impl Printed {
                     && opens
                     && (stops(to - 1) || self.apart(text, to - 1))
                     && {
-                        let said = &text.letters[words[0].at.start..words[words.len() - 1].at.end];
-                        !other.windows(said.len().max(1)).any(|w| w == said)
+                        let all = words[0].at.start..words[words.len() - 1].at.end;
+                        let own: Vec<usize> =
+                            own.iter().copied().filter(|i| all.contains(i)).collect();
+                        let bare = letters_at(text, &own);
+                        let is_in = |said: &[char], other: &[char]| {
+                            !said.is_empty() && other.windows(said.len()).any(|w| w == said)
+                        };
+                        !is_in(&text.letters[all], other) && !is_in(&bare, &compared.unnumbered)
                     }
             };
             if gap || words - known.min(words) >= GAP.0 && alone(&range) || whole(&range) {
@@ -656,18 +685,23 @@ impl Printed {
         const STRETCH: usize = 12;
         // Algorithm packages print them.
         const STEPS: &[&str] = &["if", "then", "else", "for", "while", "do", "return", "end"];
-        let Compared { text, other, .. } = compared;
-        let said: HashSet<&[char]> = other.windows(STRETCH).collect();
+        let text = &compared.text;
+        let own = unnumbered(text);
+        let letters = letters_at(text, &own);
+        let said: HashSet<&[char]> = compared.unnumbered.windows(STRETCH).collect();
+        let mut numbers = vec![true; text.letters.len()];
+        own.iter().for_each(|i| numbers[*i] = false);
         let mut there = vec![false; text.letters.len()];
-        for (at, part) in text.letters.windows(STRETCH).enumerate() {
+        for (at, part) in letters.windows(STRETCH).enumerate() {
             if said.contains(part) {
-                there[at..at + STRETCH].fill(true);
+                own[at..at + STRETCH].iter().for_each(|i| there[*i] = true);
             }
         }
         let is_new = |i: usize| {
             let at = text.words[i].at.clone();
             let new = there[at.clone()].iter().filter(|t| !**t).count();
-            at.is_empty() || new * 2 > at.len()
+            // Numbers belong to what is around them.
+            numbers[at.clone()].iter().all(|n| *n) || new * 2 > at.len()
         };
         // Behind a formula, whose neighbours are often short.
         let made = |i: usize| {

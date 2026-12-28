@@ -41,7 +41,8 @@ pub enum Part {
     Code,
     /// Formulas, references and citations: printed another way on purpose.
     Made,
-    /// Tables of contents, and reference lists the compiler makes.
+    /// Tables of contents, and lists and notes of references that the compiler
+    /// makes.
     List,
     /// Running heads, page and line numbers.
     Edge,
@@ -93,6 +94,8 @@ struct Open {
     flow: usize,
     /// Its number, if it is a formula in the text.
     formula: Option<usize>,
+    /// It is a citation.
+    cites: bool,
 }
 
 /// How an element stands on the page.
@@ -114,6 +117,8 @@ struct Reader {
     /// Notes whose marks have been met, and those that have been printed.
     notes: Vec<(Location, String)>,
     entries: Vec<Location>,
+    /// Notes that a citation has made.
+    cited: Vec<Location>,
 }
 
 impl Printed {
@@ -170,7 +175,10 @@ impl Reader {
                 }
                 FrameItem::Tag(Tag::Start(elem, _)) => {
                     self.link(elem);
-                    let part = part_of(elem);
+                    let mut part = part_of(elem);
+                    if self.is_cited(elem) {
+                        part = Some((Part::List, Stands::Afloat));
+                    }
                     if elem.elem().name() == "equation" && is_block(elem) {
                         self.out.displays.push(self.out.pieces.len());
                     }
@@ -192,6 +200,7 @@ impl Reader {
                             cells: matches!(elem.elem().name(), "table" | "grid"),
                             flow,
                             formula,
+                            cites: matches!(elem.elem().name(), "cite" | "citegroup"),
                         });
                     }
                 }
@@ -231,10 +240,20 @@ impl Reader {
         if let Some(entry) = elem.to_packed::<FootnoteEntry>() {
             self.entries.extend(entry.note.location());
         } else if let (Some(note), Some(at)) = (elem.to_packed::<FootnoteElem>(), elem.location()) {
-            if let FootnoteBody::Content(body) = &note.body {
+            if self.open.iter().any(|o| o.cites) {
+                self.cited.push(at);
+                self.entries.push(at);
+            } else if let FootnoteBody::Content(body) = &note.body {
                 self.notes.push((at, body.plain_text().to_string()));
             }
         }
+    }
+
+    /// Whether this is the text of a note that the style of citations asks for.
+    fn is_cited(&self, elem: &Content) -> bool {
+        let entry = elem.to_packed::<FootnoteEntry>();
+        let note = entry.and_then(|e| e.note.location());
+        note.is_some_and(|n| self.cited.contains(&n))
     }
 
     /// The notes that should have been printed.

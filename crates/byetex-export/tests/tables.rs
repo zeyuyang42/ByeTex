@@ -447,8 +447,8 @@ fn a_mark_beside_a_sentence_stays_on_its_line() {
     for journal in ["ieee", "lncs"] {
         let tex = run_for(body, journal).tex;
         for needle in [
-            "\n\n(P1) To trust \\emph{x} is",
-            "\n\n(C*) Betrayal",
+            "\\item[{(P1)}] To trust \\emph{x} is",
+            "\\item[{(C*)}] Betrayal",
             "\n\nQ1. The first question that the study asked its readers.\n\nQ2. The second",
         ] {
             assert!(tex.contains(needle), "missing {needle}\n{tex}");

@@ -273,6 +273,8 @@ pub struct EquationRow {
     /// Only meaningful when rows are numbered one by one.
     pub numbered: bool,
     pub number: Option<String>,
+    /// The author typed the number as `[1]`.
+    pub square: bool,
     /// Estimated width in thousandths of an em.
     pub width: u32,
     /// What stands between the `&`s.

@@ -442,7 +442,18 @@ fn a_work_cited_behind_the_word_formula_is_no_equation() {
     ] {
         assert!(tex.contains(needle), "missing {needle}\n{tex}");
     }
-    // Without such a list, the brackets are those of the equations.
+    // Without such a list they stay: the equations have round brackets.
     let tex = print(body);
-    assert!(tex.contains("formula~\\eqref{eq:2}"), "{tex}");
+    for needle in ["formula [2] and the wave equation [1]", "Eq. [2] it holds"] {
+        assert!(tex.contains(needle), "missing {needle}\n{tex}");
+    }
+    // Unless the author has typed square ones beside the equations.
+    let tex = print(&body.replace("(1) $", "[1] $").replace("(2) $", "[2] $"));
+    for needle in [
+        "formula~\\eqref{eq:2}",
+        "equation~\\eqref{eq:1}",
+        "Eq.~\\eqref{eq:2}",
+    ] {
+        assert!(tex.contains(needle), "missing {needle}\n{tex}");
+    }
 }
