@@ -281,6 +281,7 @@ fn draw_as(
                 number: 1,
             };
             let doc = PagedDocument::new(ecow::eco_vec![page], DocumentInfo::default());
+            let words = crate::net::Printed::read(&doc).words();
             let data = typst_pdf::pdf(&doc, &typst_pdf::PdfOptions::default())?;
             let path = match name {
                 Some(stem) => format!("figures/{}.pdf", stem.replace('.', "-")),
@@ -288,6 +289,7 @@ fn draw_as(
             };
             let index = add_asset(ctx, &path, data, Some(width));
             ctx.assets[index].ratio = Some(height / width.max(1e-6));
+            ctx.assets[index].words = words;
             ctx.drawn.insert(key, index);
             index
         }
@@ -498,6 +500,7 @@ fn add_asset(ctx: &mut Ctx, path: &str, data: Vec<u8>, width_pt: Option<f64>) ->
         data,
         width_pt,
         ratio: None,
+        words: String::new(),
     });
     ctx.assets.len() - 1
 }

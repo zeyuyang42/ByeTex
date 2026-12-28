@@ -19,6 +19,7 @@ pub mod engine;
 pub mod ir;
 pub mod journals;
 pub mod lower;
+pub mod net;
 mod own;
 pub mod rtl;
 pub mod tex;
@@ -128,6 +129,7 @@ fn read_world(world: &world::ExportWorld) -> Result<ir::Paper, Error> {
     with_deep_stack(|| {
         let mut paper = engine::evaluate(world)?;
         lower::bib::finish(&mut paper);
+        net::mend(&mut paper);
         Ok(paper)
     })
 }

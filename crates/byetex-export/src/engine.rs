@@ -375,16 +375,16 @@ fn compile(world: &dyn World) -> SourceResult<ir::Paper> {
             sink: sink.track_mut(),
             route: Route::default(),
         };
-        let (paper, nodes) = lower::document(&mut engine, &content, styles, &captured)?;
+        let (mut paper, nodes) = lower::document(&mut engine, &content, styles, &captured)?;
         let next = PaperIntrospector(HtmlIntrospector::new(&nodes));
         let stable = constraint.validate(&next as &dyn Introspector);
         let delayed = sink.delayed();
         if stable {
-            return if delayed.is_empty() {
-                Ok(paper)
-            } else {
-                Err(delayed)
-            };
+            if !delayed.is_empty() {
+                return Err(delayed);
+            }
+            paper.printed = captured.pages.print();
+            return Ok(paper);
         }
         previous = Some(next);
         last = Some((paper, delayed));
@@ -392,7 +392,10 @@ fn compile(world: &dyn World) -> SourceResult<ir::Paper> {
     // Some papers never settle; Typst prints those with a warning, and so do we.
     match last {
         Some((_, delayed)) if !delayed.is_empty() => Err(delayed),
-        Some((paper, _)) => Ok(paper),
+        Some((mut paper, _)) => {
+            paper.printed = captured.pages.print();
+            Ok(paper)
+        }
         None => Ok(ir::Paper::default()),
     }
 }

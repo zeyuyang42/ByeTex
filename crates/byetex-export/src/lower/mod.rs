@@ -236,6 +236,7 @@ pub fn document(
         math_parts: std::mem::take(&mut ctx.math_parts),
         section_sign: ctx.section_sign,
         own: None,
+        printed: Default::default(),
     };
     Ok((paper, ctx.nodes))
 }

@@ -25,6 +25,8 @@ pub struct Paper {
     pub math_parts: Vec<Inlines>,
     /// The class this paper had in LaTeX.
     pub own: Option<crate::Own>,
+    /// What the author's own pages say, to find out what is missing.
+    pub printed: crate::net::Printed,
 }
 
 /// See [`Paper::math_parts`].
@@ -460,6 +462,8 @@ pub struct Asset {
     pub width_pt: Option<f64>,
     /// Height over width, when known.
     pub ratio: Option<f64>,
+    /// The text in a drawn one.
+    pub words: String,
 }
 
 #[derive(Debug, Clone)]
