@@ -28,6 +28,8 @@ pub struct Item {
     pub boxes: Vec<usize>,
     /// Grid cell it sits in.
     pub cell: Option<usize>,
+    /// The form of a line for each person tells a name, or an address.
+    pub row: Option<bool>,
     pub centered: bool,
     /// Where it stands on paper.
     pub spot: Option<Spot>,
@@ -120,6 +122,7 @@ impl Lines {
             glued: false,
             boxes: self.boxes.clone(),
             cell: self.cell,
+            row: None,
             centered,
             spot: None,
             set_off: false,

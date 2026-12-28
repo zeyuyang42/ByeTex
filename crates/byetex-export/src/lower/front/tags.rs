@@ -1210,6 +1210,7 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 - flag(known.template, 2.0)
         }
         Names => {
+            flag(item.row == Some(true), 5.0) - flag(item.row == Some(false), 5.0) +
             look.names * 6.0 - 3.0 + flag(look.signed, 4.0)
                 + flag(look.known_names, 7.0)
                 + flag(look.twin, 4.0)
@@ -1266,6 +1267,8 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 + flag(look.orcid, 6.0)
                 - flag(!look.mail && !look.orcid && !calls(look), 5.0)
                 - flag(look.known_names && look.names > 0.5, 2.0)
+                // `Cid Dee²(✉)[0000-…]` on a line of its own
+                - flag(look.orcid && !look.mail && look.names > 0.9 && look.count > 1, 5.0)
                 - flag(look.old || look.reference, 4.0)
                 - flag(look.prose && words > 45.0, 5.0)
                 - flag(look.licence, 3.0)
@@ -1330,6 +1333,8 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 - flag(look.largest && size > 0.5, 6.0)
                 - flag(contact, 2.0)
                 - flag(look.known_names && words < 40.0, 4.0)
+                // `Ann Bee, Cid Dee`: no words of a summary
+                - flag(look.names > 0.9 && !look.prose && !look.part && look.text.contains(','), 4.0)
                 - flag(look.licence, 4.0)
                 - flag(look.date && words < 12.0, 4.0)
                 - flag(look.thanks && words < 60.0, 1.0)

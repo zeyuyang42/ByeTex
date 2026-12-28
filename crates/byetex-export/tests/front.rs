@@ -3173,3 +3173,35 @@ fn text_near_the_edge_of_the_page_is_no_line_of_the_title_page() {
     let tex = tex_of(&p, "prb");
     assert!(!tex.contains("original title page"), "{tex}");
 }
+
+#[test]
+fn an_address_over_the_title_is_that_of_the_authors() {
+    let page = |over: &str| {
+        one(&format!("#text(12pt)[{over}]\n\n#text(26pt)[*Balance Test of the KITE Satellite*]\n\nPrepared by: Ann Bee\n\n9 March 2026\n\n= Executive Summary\nThe satellite stays inside its limits in all of the cases that we have tested.\n\n= Intro\nThe town lies on a river."))
+    };
+    let p = page("Kestrel Student Team, North College");
+    assert_eq!(p.front.affiliations.len(), 1, "{:?}", p.front);
+    assert_eq!(p.front.authors[0].affiliations, [0]);
+    // What kind of paper it is, is no address.
+    for over in ["RESEARCH ARTICLE", "Technical Report"] {
+        let p = page(over);
+        assert!(p.front.affiliations.is_empty(), "{over} {:?}", p.front);
+    }
+}
+
+#[test]
+fn a_note_of_the_authors_over_the_abstract_is_no_part_of_it() {
+    let p = one("#align(center)[#text(17pt)[*Tags of Gates*]\n\nAnn Bee#super[1] and Cid Dee#super[2]\n\n#super[1]Department of Physics, North College\\\n#super[2]School of Music, South College\n\n*Author Note*]\n\nAll of the data are available from the archive of the college. Study 2 was registered before it began, and we have no interests to declare. Correspondence concerning this article should be addressed to Cid Dee, School of Music, South College. Email: c.dee\\@south.example.org\n\n#align(center)[*Abstract*]\n\nGates fail, and we measured how many of them fail in a year.\n\n*Keywords:* gates, tags\n\n= Intro\nThe town lies on a river.");
+    assert_eq!(p.front.abstract_.len(), 1, "{:?}", p.front.abstract_);
+    let dee = &p.front.authors[1];
+    assert_eq!(dee.email.as_deref(), Some("c.dee@south.example.org"));
+    assert!(dee.corresponding);
+}
+
+#[test]
+fn a_title_in_a_box_and_as_a_heading() {
+    let p = one("#set heading(numbering: \"1.\")\n#block(width: 100%, inset: 8pt, fill: luma(240))[#align(center)[3 May 2026\n\n#heading(numbering: none, outlined: false)[Gates: A Short History]\n\nAnn Bee – North College\n\nCid Dee – South College]]\n\nGates fail.\n\n= Intro\nThe town lies on a river.");
+    assert_eq!(words(&p.front.title), "Gates: A Short History");
+    assert_eq!(names(&p.front), ["Ann Bee", "Cid Dee"]);
+    assert_eq!(words(&p.front.date), "3 May 2026");
+}

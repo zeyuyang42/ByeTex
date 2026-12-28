@@ -1441,9 +1441,13 @@ fn cut_text(text: &str, out: &mut Vec<Piece>) {
         // These also stand inside names, as in `Ortega y Gasset`.
         let at = format!(" {word} ");
         if let Some((before, after)) = text.clone().split_once(&at) {
-            let left = before.rsplit([',', ';', GAP]).next().unwrap_or_default();
+            let left = before
+                .rsplit([',', ';', '·', '•', '|', '\n', GAP])
+                .next()
+                .unwrap_or_default();
+            let right = after.split([',', ';', '·', '•', '|', '\n', GAP]).next();
             let words = |s: &str| s.split_whitespace().count();
-            if words(left) != 1 && words(after) != 1 {
+            if words(left) != 1 && words(right.unwrap_or_default()) != 1 {
                 text = format!("{before} {GAP} {after}");
             }
         }
@@ -1652,7 +1656,7 @@ pub fn read_note(person: &mut Person, people_affiliations: &mut Vec<(Affiliation
         if let Some((post, _)) = post {
             left.push(post.to_string());
         }
-        let lodged = words::is_place(sentence)
+        let lodged = words::is_place(sentence) && !words::says_thanks(sentence)
             || words::is_firm(sentence)
             || person.author.email.is_some() && words::is_address(sentence);
         if lodged

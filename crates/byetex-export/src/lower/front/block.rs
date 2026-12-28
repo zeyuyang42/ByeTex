@@ -525,8 +525,13 @@ fn pieces(items: &[Item], lines: &[usize], how: Cut, hints: &Hints) -> Option<Ve
                 continue;
             }
             // In brackets there is no name.
+            let row = items[item].row;
             let kind = if !named {
                 Kind::Mail
+            } else if row == Some(true) && !split && !who.is_empty() {
+                Kind::Name
+            } else if row == Some(false) && !split {
+                Kind::Place
             } else if words::is_post(rest) && !words::is_place(rest) {
                 Kind::Post
             } else if how == Cut::Brackets && any && n % 2 == 1 {
@@ -1209,17 +1214,23 @@ pub fn faults(people: &People, left: &[String], hints: &Hints) -> f64 {
 pub fn outcome(people: &People) -> Vec<(String, Vec<String>, String)> {
     let mut people = people.clone();
     people.settle();
+    // `North College (Peru)` and `North College, Peru` say the same.
+    let bare = |s: &str| {
+        let words = tokens(&fold(s));
+        words
+            .strip_prefix(&["by".to_string()])
+            .unwrap_or(&words)
+            .join(" ")
+    };
     let home = |i: &usize| {
-        people
-            .affiliations
-            .get(*i)
-            .map(|a| fold(&people::describe(a)))
+        let a = people.affiliations.get(*i)?;
+        Some(bare(&people::describe(a)))
     };
     let persons = people.persons.iter().map(|p| {
         let mut homes: Vec<String> = p.author.affiliations.iter().filter_map(home).collect();
         homes.sort();
         let mail = p.author.email.clone().unwrap_or_default();
-        (fold(&p.author.name), homes, mail)
+        (bare(&p.author.name), homes, mail)
     });
     persons.collect()
 }

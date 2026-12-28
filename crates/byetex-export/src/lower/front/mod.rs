@@ -208,6 +208,7 @@ pub fn resolve(
     highlights_page(&mut body);
     dates_as_lists(&mut before);
     dates_as_lists(&mut body);
+    title_in_box(&mut body);
     let end = front_end(&body);
     let first = !by_template
         && match (&info.title, body.get(end)) {
@@ -753,6 +754,26 @@ fn front_end(blocks: &[Block]) -> usize {
     blocks.iter().position(is_section).unwrap_or(blocks.len())
 }
 
+/// A box over the text that holds the title as a heading, with the names below
+/// it, is the head of the page and no section in a box.
+fn title_in_box(body: &mut Vec<Block>) {
+    let Some(at) = body.iter().position(|b| !tokens(&all_text(b)).is_empty()) else {
+        return;
+    };
+    let Block::Boxed(inner) = &body[at] else {
+        return;
+    };
+    if front_end(inner) == inner.len() {
+        return;
+    }
+    let mut open = body.clone();
+    open.splice(at..=at, inner.iter().cloned());
+    let end = front_end(&open);
+    if heads_paper(&open, end) || lone_heading(&open, end) {
+        *body = open;
+    }
+}
+
 /// Whether the first heading is the title: `= My paper` above `== Section`s.
 fn lone_heading(body: &[Block], at: usize) -> bool {
     let levels: Vec<usize> = body
@@ -787,6 +808,7 @@ fn heads_paper(body: &[Block], at: usize) -> bool {
     let aside = |text: &str| {
         words::is_version(text)
             || words::history(text).is_some()
+            || words::date(text).is_some() && tokens(text).len() < 6
             || words::is_kind_of_text(text)
             || text.starts_with('(') && text.ends_with(')') && tokens(text).len() < 8
     };
@@ -1162,6 +1184,30 @@ fn homeless_mails(front: &mut ir::Front, items: &[Item]) {
         let mut mails = told.flat_map(|l| words::emails(&plain(l)).0);
         if let (None, Some(mail), None) = (&author.email, mails.next(), mails.next()) {
             author.email = Some(mail);
+        }
+    }
+    // `Correspondence … to Ann Bee, North College. Email: ann@x.org`
+    for note in &front.thanks {
+        let note = plain(note);
+        let parts = words::sentences(&note);
+        let Some(from) = parts.iter().rposition(|s| words::says_corresponding(s)) else {
+            continue;
+        };
+        let part = parts[from..].join(" ");
+        let mails = words::emails(&part).0;
+        let [mail] = mails.as_slice() else {
+            continue;
+        };
+        let part = part.to_lowercase();
+        let mut named = front
+            .authors
+            .iter_mut()
+            .filter(|a| part.contains(&a.name.to_lowercase()));
+        if let (Some(author), None) = (named.next(), named.next()) {
+            if author.email.is_none() {
+                author.email = Some(mail.clone());
+                author.corresponding = true;
+            }
         }
     }
     let mut known: Vec<String> = front.asides.clone();

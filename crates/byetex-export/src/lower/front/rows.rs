@@ -60,8 +60,9 @@ pub fn split(items: &mut Vec<Item>, usual: f64) {
         more += 2;
         item.cell = Some(cell);
         item.glued = false;
-        for body in std::iter::once(row.name).chain(row.rest) {
+        for (n, body) in std::iter::once(row.name).chain(row.rest).enumerate() {
             let mut part = item.clone();
+            part.row = Some(n == 0);
             if let What::Line(line) = &mut part.what {
                 line.body = body;
             }

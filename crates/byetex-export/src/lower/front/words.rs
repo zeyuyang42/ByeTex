@@ -951,6 +951,15 @@ pub fn says_thanks(text: &str) -> bool {
         "finanziert",
         "danken",
         "dankt",
+        "ich danke",
+        "ringrazi",
+        "finanziato",
+        "agraïm",
+        "dziękuj",
+        "děkuj",
+        "teşekkür",
+        "感谢",
+        "感謝",
         "financé",
         "remerci",
         "soutenu",
@@ -3053,6 +3062,18 @@ const PLACES: &[&str] = &[
     "klinik",
     "clinic",
     "museum",
+    "museo",
+    "museu",
+    "musée",
+    "muzeum",
+    "müze",
+    "biblioth",
+    "bibliote",
+    "archive",
+    "archivo",
+    "archivio",
+    "archief",
+    "arkiv",
     "collège",
     "lycée",
     "observator",
@@ -3109,6 +3130,7 @@ const PLACES: &[&str] = &[
     "chair",
     "section",
     "unit",
+    "service",
     "services",
     "technolog",
     "sciences",
@@ -3257,7 +3279,6 @@ pub fn is_status(text: &str) -> bool {
         "visiting",
         "retired",
         "emeritus",
-        "freelance",
     ]
     .iter()
     .any(|w| lower.starts_with(w))
@@ -3410,6 +3431,8 @@ pub fn is_independent(text: &str) -> bool {
         "independiente",
         "indépendant",
         "indépendante",
+        "freelance",
+        "freelancer",
     ];
     let first = text
         .split(',')
@@ -3426,6 +3449,11 @@ pub fn is_independent(text: &str) -> bool {
         "scientist",
         "forscher",
         "forscherin",
+        "writer",
+        "author",
+        "journalist",
+        "consultant",
+        "engineer",
     ];
     let role = |w: &&str| role.contains(w);
     one && text.starts_with(char::is_uppercase)
@@ -3945,13 +3973,19 @@ pub fn is_firm(text: &str) -> bool {
     // `Bee e Figli S.r.l.`
     let form = |w: &str| {
         let form = w.to_lowercase().replace('.', "");
-        w.contains('.')
+        // `Bee A/S`, `Bee AB`: these are no initials.
+        matches!(
+            w,
+            "A/S" | "AB" | "AS" | "ASA" | "Oy" | "Oyj" | "BV" | "NV" | "SA" | "SpA"
+        ) || w.contains('.')
             && matches!(
                 &*form,
                 "srl" | "sa" | "kk" | "bv" | "nv" | "sl" | "spa" | "ev" | "co"
             )
     };
-    let short = text.trim().rsplit_once(' ').is_some_and(|(_, w)| form(w));
+    let start = text.split(',').next().unwrap_or_default().trim();
+    let last = |t: &str| t.rsplit_once(' ').is_some_and(|(_, w)| form(w));
+    let short = last(text.trim()) || last(start);
     let words = tokens(text);
     words.len() > 1 && (short || words.iter().any(|w| FIRMS.contains(&w.as_str())))
 }

@@ -673,7 +673,12 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
         let plain = run
             .clone()
             .all(|i| tags[i] == Tag::Abstract && !looks[i].part);
-        if words < 40 && plain {
+        let writes = run
+            .clone()
+            .any(|i| words::says_corresponding(&looks[i].text));
+        if plain && writes {
+            tags[run].fill(Tag::Note);
+        } else if words < 40 && plain {
             tags[run].fill(Tag::Label);
         }
     }
@@ -1397,6 +1402,22 @@ fn authors(
     (people, doubt)
 }
 
+/// `Kestrel Student Team, North College` over the title: whose house the paper
+/// comes from, not what kind of paper it is.
+fn is_house(look: &tags::Look) -> bool {
+    let text = &look.text;
+    look.place
+        && look.lead.is_none()
+        && (2..=12).contains(&look.count)
+        && !text.contains([':', '(', '/'])
+        && !text.contains(|c: char| c.is_ascii_digit())
+        && !words::is_kind_of_text(text)
+        && !words::is_about_text(text)
+        && text
+            .split([',', '·', '|'])
+            .all(|p| !words::is_kind_of_text(p.trim()))
+}
+
 /// Footnotes on an address are thanks, and may hold an e-mail.
 fn notes_on_places(front: &mut ir::Front, items: &[Item], tags: &[Tag]) {
     for (item, tag) in items.iter().zip(tags) {
@@ -1663,6 +1684,7 @@ fn crowd(
     let marked_names = people.persons.iter().any(|p| !p.marks.is_empty());
     let title = tags.iter().position(|t| *t == Tag::Title).unwrap_or(0);
     let mut letterhead: Vec<usize> = Vec::new();
+    let mut house: Vec<usize> = Vec::new();
     for at in 0..items.len() {
         let tag = tags[at];
         let item = &items[at];
@@ -1687,6 +1709,10 @@ fn crowd(
         if tag == Tag::Place && at < title && !named && !own {
             // The head of the letter: whose place it is shows at the end.
             letterhead.push(at);
+            continue;
+        }
+        if tag == Tag::Label && at < title && !named && is_house(&looks[at]) {
+            house.push(at);
             continue;
         }
         if !matches!(tag, Tag::Place | Tag::Contact | Tag::Note) {
@@ -1777,7 +1803,13 @@ fn crowd(
     // Nor does a collaboration work in one house.
     let group = |p: &people::Person| words::is_group(&p.author.name);
     let homeless = homeless && !people.persons.iter().all(group);
+    if letterhead.is_empty() {
+        letterhead = house;
+    }
     if homeless && !letterhead.is_empty() && front.affiliations.is_empty() {
+        // `NC-2026-031` is no part of the address.
+        let number = |t: &str| !t.contains(' ') && t.contains(|c: char| c.is_ascii_digit());
+        letterhead.retain(|&i| !number(&items[i].text()));
         let text: Vec<String> = letterhead.iter().map(|&i| items[i].text()).collect();
         let a = people.affiliation(words::affiliation(&text.join(", ")), Vec::new());
         people.groups.push((0..people.persons.len(), a));
@@ -2429,7 +2461,8 @@ fn reach(
         }
     }
     let mut bare = bare.to_string();
-    if who.len() == 1 && !corr && words::is_place(&bare) {
+    let place = words::is_place(&bare) && !words::says_thanks(&bare);
+    if who.len() == 1 && !corr && place {
         if works_at(people, who, &bare) {
             mails.push(Mails {
                 who: who.clone(),
@@ -2457,7 +2490,8 @@ fn reach(
             bare = more;
         }
     }
-    let place = words::is_place(bare) && !corr && who.len() == 1;
+    let thanks = words::says_thanks(bare);
+    let place = words::is_place(bare) && !thanks && !corr && who.len() == 1;
     mails.push(Mails {
         who: who.clone(),
         list: found,
