@@ -2402,14 +2402,72 @@ fn old_text(front: &mut ir::Front, line: &Inlines) -> bool {
 
 /// Drops lines drawn between paragraphs: they are part of the old layout.
 fn without_rules(blocks: &mut Vec<Block>) {
-    blocks.retain_mut(|block| match block {
-        Block::Rule => false,
-        Block::Align(_, inner) => {
-            without_rules(inner);
-            !inner.is_empty()
+    // Except the one between the premises of an argument and its conclusion.
+    let kept = lines_of_arguments(blocks);
+    let mut at = 0;
+    blocks.retain_mut(|block| {
+        at += 1;
+        match block {
+            Block::Rule => kept.contains(&(at - 1)),
+            Block::Align(_, inner) => {
+                without_rules(inner);
+                !inner.is_empty()
+            }
+            _ => true,
         }
-        _ => true,
     });
+}
+
+/// Makes one list of premises that stand in a box each, and finds the lines
+/// under them.
+fn lines_of_arguments(blocks: &mut [Block]) -> Vec<usize> {
+    let is_mark = |b: &Block| match b {
+        Block::Par(p) => p
+            .iter()
+            .all(|i| matches!(i, Inline::Anchor(name) if name.starts_with("byetex-"))),
+        _ => false,
+    };
+    let is_argument = |b: &Block| match b {
+        Block::List(l) => {
+            !l.items.is_empty()
+                && l.items.iter().all(|i| {
+                    let mark = i.mark.as_deref().unwrap_or_default();
+                    mark.starts_with('(') && mark.contains(|c: char| c.is_ascii_uppercase())
+                })
+        }
+        _ => false,
+    };
+    let mut lines = Vec::new();
+    let mut last: Option<usize> = None;
+    let mut line = None;
+    for at in 0..blocks.len() {
+        if is_mark(&blocks[at]) {
+            continue;
+        }
+        if matches!(blocks[at], Block::Rule) {
+            line = Some(at);
+            continue;
+        }
+        let argument = is_argument(&blocks[at]);
+        match (last, line) {
+            (_, Some(line)) if argument => lines.push(line),
+            (Some(first), None) if argument => {
+                if let Block::List(more) = &mut blocks[at] {
+                    let more = std::mem::take(&mut more.items);
+                    if let Block::List(list) = &mut blocks[first] {
+                        list.items.extend(more);
+                    }
+                }
+                // An empty paragraph goes with the marks.
+                blocks[at] = Block::Par(vec![Inline::Anchor("byetex-list".into())]);
+                continue;
+            }
+            _ => {}
+        }
+        last = argument.then_some(at);
+        line = None;
+    }
+    lines
 }
 
 /// Takes the marks of the title page out again.

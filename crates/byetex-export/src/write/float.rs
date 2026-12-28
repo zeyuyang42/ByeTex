@@ -97,8 +97,9 @@ impl Writer<'_> {
             body.push_str(&panels);
         }
         let mut fits = fits.into_iter();
-        for (i, block) in figure.body.iter().enumerate() {
-            let after = i.checked_sub(1).map(|i| &figure.body[i]);
+        let blocks = join_rules(&figure.body);
+        for (i, block) in blocks.iter().enumerate() {
+            let after = i.checked_sub(1).map(|i| &blocks[i]);
             let part = match block {
                 // Small ones would share a line.
                 Block::Graphic(g) if matches!(after, Some(Block::Graphic(_))) => {
@@ -113,6 +114,10 @@ impl Writer<'_> {
                     self.table(t, &fit)
                 }
                 Block::Grid(grid) => self.side_by_side(grid),
+                Block::Par(body) if crate::lower::math::rules::are_rules(body) => self.rules(body),
+                Block::Align(crate::ir::Align::Center, inner) if matches!(inner.as_slice(), [Block::Par(p)] if crate::lower::math::rules::are_rules(p)) => {
+                    self.blocks(inner).trim_end().to_string() + "\n"
+                }
                 // Words under a table or a picture are notes on it.
                 Block::Par(text) if !has_picture(text) => {
                     let under_picture = matches!(after, Some(Block::Graphic(_)));
@@ -945,6 +950,24 @@ fn own_lettering(kind: &str) -> String {
          \\refstepcounter{{{kind}part}}\\addtocounter{{{kind}}}{{-1}}%\n  \
          {{\\footnotesize(\\{kind}partletter) #1\\par}}}}"
     )
+}
+
+/// Rows of inference rules are set as one paragraph, with room between them.
+fn join_rules(body: &[Block]) -> Vec<Block> {
+    use crate::lower::math::rules::are_rules;
+    let mut out: Vec<Block> = Vec::new();
+    for block in body {
+        match (out.last_mut(), block) {
+            (Some(Block::Par(before)), Block::Par(more))
+                if are_rules(before) && are_rules(more) =>
+            {
+                before.push(Inline::Break);
+                before.extend(more.iter().cloned());
+            }
+            _ => out.push(block.clone()),
+        }
+    }
+    out
 }
 
 fn minipage(width: f64, body: &str) -> String {

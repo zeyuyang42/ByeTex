@@ -15,7 +15,7 @@ use typst::text::{SpaceElem, TextElem};
 use typst::visualize::{Color, Paint};
 
 use super::{algorithm, figure, Ctx};
-use crate::ir::{self, Block, Inline};
+use crate::ir::{self, Block, Inline, Inlines};
 use crate::write::has_graphic;
 
 pub fn table(
@@ -196,6 +196,21 @@ fn cells(
             .or_else(|| common_align(&table.rows, x));
     }
     Ok(table)
+}
+
+/// The cells of a grid, and whether a line goes across before each row and
+/// after the last.
+pub fn rows_and_lines(grid: &CellGrid) -> (Vec<Vec<Content>>, Vec<bool>) {
+    let step = step(grid);
+    let columns = grid.cols.len().div_ceil(step);
+    let count = grid.rows.len().div_ceil(step);
+    let cell = |y: usize, x: usize| match grid.entries.get(y * columns + x) {
+        Some(Entry::Cell(cell)) => Some(cell_body(cell)),
+        _ => None,
+    };
+    let rows = (0..count).map(|y| (0..columns).filter_map(|x| cell(y, x)).collect());
+    let line = |y| row_rule(grid, y, columns, count) != ir::RowRule::None;
+    (rows.collect(), (0..=count).map(line).collect())
 }
 
 /// How far, in ems, a cell's text starts from the edge.
@@ -448,6 +463,13 @@ pub fn grid(
     }
     if let Some(eq) = super::math::typed::rows_of(&table).filter(|_| ctx.figures == 0) {
         out.push(Block::Equation(eq));
+        return Ok(());
+    }
+    if let Some(rules) = inference_rules(&table) {
+        ctx.seen = seen;
+        ctx.seen.text += 1;
+        let centred = Block::Par(rules);
+        out.push(Block::Align(ir::Align::Center, vec![centred]));
         return Ok(());
     }
     if let Some(list) = numbered_rows(&table) {
@@ -729,7 +751,47 @@ fn is_mark(body: &[Block]) -> Option<String> {
             || core.len() < text.len()
                 && (core.len() == 1 && core.chars().all(|c| c.is_ascii_alphabetic())
                     || core.chars().all(|c| "ivx".contains(c))));
-    fits.then_some(text)
+    // `(P2)`, `(C*)`: the premises and the conclusion of an argument.
+    let part = |c: &str| {
+        let rest = c.trim_start_matches(|c: char| c.is_ascii_uppercase());
+        let digits = rest.trim_end_matches(['*', '′', '\'']);
+        (1..=2).contains(&(c.len() - rest.len())) && digits.chars().all(|c| c.is_ascii_digit())
+    };
+    let named = text.starts_with('(') && text.ends_with(')') && core.chars().count() <= 4;
+    (fits || named && !core.is_empty() && part(core)).then_some(text)
+}
+
+/// A figure of inference rules: every cell has one. They stand side by side
+/// as far as the column has room.
+fn inference_rules(table: &ir::Table) -> Option<Inlines> {
+    let mut out = Inlines::new();
+    let mut count = 0;
+    for row in &table.rows {
+        let before = count;
+        for cell in row.cells.iter().filter(|c| !c.body.is_empty()) {
+            let mut body = cell.body.as_slice();
+            while let [Block::Align(_, inner)] = body {
+                body = inner;
+            }
+            for block in body {
+                let Block::Par(p) = block else { return None };
+                if !super::math::rules::are_rules(p) {
+                    return None;
+                }
+                let rules = p.iter().filter(|i| matches!(i, Inline::Math(_)));
+                for rule in rules {
+                    if count > before {
+                        out.push(Inline::Text(" ".into()));
+                    } else if count > 0 {
+                        out.push(Inline::Break);
+                    }
+                    out.push(rule.clone());
+                    count += 1;
+                }
+            }
+        }
+    }
+    (count > 1).then_some(out)
 }
 
 /// Rows of "(1) | text" are a numbered list set by hand.

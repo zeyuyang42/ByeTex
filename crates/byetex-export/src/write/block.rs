@@ -147,6 +147,11 @@ impl Writer<'_> {
                 out.truncate(out.trim_end().len());
                 out.push_str("\n\n");
             }
+            Block::Par(body) if crate::lower::math::rules::are_rules(body) => {
+                let rules = self.rules(body);
+                out.push_str(&rules);
+                out.push('\n');
+            }
             Block::Par(body) => {
                 let mark = self.end_mark(body);
                 let body = self.inlines(&body[..body.len() - usize::from(mark.is_some())]);
@@ -397,6 +402,13 @@ impl Writer<'_> {
     fn enumeration(&mut self, list: &List) -> Option<String> {
         let counter = counter(self.in_enum);
         let first = list.items.first();
+        // The conclusion `(C)` of an argument is not the third of anything.
+        if let ([one], Some(mark)) = (list.items.as_slice(), first.and_then(|i| i.mark.as_deref()))
+        {
+            if one.number.is_none() && mark.contains(|c: char| c.is_ascii_uppercase()) {
+                return None;
+            }
+        }
         let start = first.and_then(|i| i.number).unwrap_or(list.start);
         // Typst's own default gives way to the class's.
         let pattern = if matches!(list.pattern.as_deref(), Some("1.")) {

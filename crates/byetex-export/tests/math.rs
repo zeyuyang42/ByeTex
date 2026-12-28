@@ -1260,3 +1260,161 @@ fn a_unit_after_a_power_stands_apart() {
         "{tex}"
     );
 }
+
+#[test]
+fn a_citation_behind_a_formula_is_no_equation() {
+    let tex = body(
+        "cited-formula",
+        "$ a = b quad quad quad (6) $\n\nThe rate follows from Kramers' formula [6] and Eq. (6).",
+    );
+    assert!(tex.contains("formula [6] and Eq.~\\eqref{eq:6}"), "{tex}");
+}
+
+#[test]
+fn a_hyphen_in_a_formula_is_no_minus() {
+    let tex = body("hyphen", "$D: cal(J) -> T\"-\"sans(\"Alg\")$ and $a - b$");
+    assert!(tex.contains("T\\text{-}\\mathsf{Alg}"), "{tex}");
+    assert!(tex.contains("$a - b$"), "{tex}");
+}
+
+#[test]
+fn figures_may_have_equations_without_numbers() {
+    let tex = body(
+        "figure-numbers",
+        "#show figure.where(kind: image): set math.equation(numbering: none)\n\
+         #set math.equation(numbering: \"(1)\")\n\
+         #figure($ a ::= b $, kind: image, supplement: [Figure], caption: [Syntax.])\n\
+         $ c = d $",
+    );
+    let figure = tex.split("\\end{figure}").next().unwrap_or_default();
+    assert!(!figure.contains("begin{equation}"), "{tex}");
+    assert_eq!(tex.matches("\\begin{equation}").count(), 1, "{tex}");
+}
+
+const RULES: &str = "#let stacked(name, prem, concl) = box(stack(dir: ttb, spacing: 3pt,\n\
+      align(left, smallcaps(name)), stack(dir: ltr, spacing: 1em, ..prem),\n\
+      line(length: 100%, stroke: .4pt), concl))\n\
+    #let tree(name, concl, ..prem) = context {\n\
+      let top = grid(columns: prem.pos().len(), column-gutter: 1em, align: bottom, ..prem.pos())\n\
+      let w = calc.max(measure(top).width, measure(concl).width)\n\
+      box(baseline: 40%, grid(columns: 2, align: horizon,\n\
+        stack(dir: ttb, spacing: 2pt, box(width: w, align(center, top)), line(length: w), \n\
+          box(width: w, align(center, concl))),\n\
+        pad(left: 3pt, text(.75em, name))))\n\
+    }\n\
+    #let lined(name, concl, ..prem) = box(grid(columns: 2, align: horizon,\n\
+      grid(align: center, row-gutter: 4pt, $#prem.pos().join($quad$)$, grid.hline(stroke: .5pt), concl),\n\
+      text(8pt, smallcaps(name))))\n\
+    #let edge(concl, prem) = box(stack(dir: ttb, box(stroke: (bottom: .5pt), inset: 3pt, prem), concl))\n";
+
+#[test]
+fn rules_drawn_with_a_line_are_fractions() {
+    let tex = body(
+        "drawn-rules",
+        &format!(
+            "{RULES}= Rules\n\nThe rules are these.\n\n#align(center, stacked(\"Abs\", ($Gamma, x : A tack e : B$, [$x$ fresh]), $Gamma tack lambda x. e : A -> B$))\n\n\
+             #lined(\"App\", $Gamma tack e f : B$, $Gamma tack e : A -> B$, $Gamma tack f : A$)\n\n\
+             Here #edge($B$, $A$) is short.\n"
+        ),
+    );
+    assert!(
+        tex.contains("\\textsc{Abs} \\\\ \\dfrac{\\Gamma, x : A \\vdash e : B \\quad x\\ \\text{fresh}}{\\Gamma \\vdash \\lambda x.e : A \\to B}"),
+        "{tex}"
+    );
+    assert!(
+        tex.contains("\\dfrac{\\Gamma \\vdash e : A \\to B \\quad \\Gamma \\vdash f : A}{\\Gamma \\vdash ef : B} \\; \\textsc{App}"),
+        "{tex}"
+    );
+    assert!(tex.contains("Here $\\dfrac{A}{B}$ is short"), "{tex}");
+}
+
+#[test]
+fn derivations_drawn_with_lines_are_nested_fractions() {
+    let tex = body(
+        "drawn-tree",
+        &format!("{RULES}#align(center, tree([R], $C$, tree([L], $A$, $D$), $B$))\n"),
+    );
+    assert!(
+        tex.contains("\\dfrac{\\dfrac{D}{A} \\; \\text{L} \\quad B}{C} \\; \\text{R}"),
+        "{tex}"
+    );
+}
+
+#[test]
+fn a_box_with_a_line_is_not_always_a_rule() {
+    let tex = body(
+        "no-rule",
+        "#block(width: 100%)[*Head* #line(length: 100%) Some words with $x$ and more words.]\n\n\
+         #stack(dir: ttb, spacing: 4pt, [First], line(length: 100%), [Second])",
+    );
+    assert!(!tex.contains("frac"), "{tex}");
+}
+
+#[test]
+fn a_protocol_with_a_line_is_no_rule() {
+    let tex = body(
+        "protocol-line",
+        "#figure(grid(columns: 2, gutter: 6pt, [*Server* $s$], [*Client* $x$], grid.hline(stroke: .5pt), \
+         $h <- H(x)$, $h <- H(x)$, $y <- h^s$, $Y <- y^2$), caption: [A protocol.])",
+    );
+    assert!(!tex.contains("frac"), "{tex}");
+}
+
+#[test]
+fn a_derivation_with_a_placed_name_leaves_its_proof_alone() {
+    let tex = body(
+        "placed-name",
+        "#let rule(label, concl, ..prem) = context {\n\
+           let top = grid(columns: prem.pos().len(), column-gutter: 1em, align: bottom, ..prem.pos())\n\
+           let w = calc.max(measure(top).width, measure(concl).width)\n\
+           box(grid(columns: (w, auto), row-gutter: 3pt, align: (center + bottom, left), top, [],\n\
+             grid.cell(line(length: w, stroke: .5pt)), box(height: 0pt, place(dy: -4pt, text(8pt, label))), concl, []))\n\
+         }\n\
+         = Cuts\n\n_Proof._ The critical case is a cut against the second rule:\n\
+         #align(center, scale(92%, rule([cut], $Gamma$, rule($square$, $Gamma, A$, $B$), $Delta, A$)))\n\
+         The left premise yields the claim.\n",
+    );
+    assert!(
+        tex.contains("\\dfrac{\\dfrac{B}{\\Gamma, A} \\; \\square \\quad \\Delta, A}{\\Gamma} \\; \\text{cut}"),
+        "{tex}"
+    );
+    assert!(tex.contains("The left premise yields the claim."), "{tex}");
+}
+
+#[test]
+fn a_figure_of_rules_puts_them_side_by_side() {
+    let tex = body(
+        "rules-figure",
+        &format!(
+            "{RULES}= Typing\n\n#figure(block(stroke: .5pt, grid(columns: 2, column-gutter: 1fr, row-gutter: 8pt,\n\
+             stacked(\"Var\", ($x : A in Gamma$,), $Gamma tack x : A$), stacked(\"Abs\", ($Gamma, x : A tack e : B$,), $Gamma tack lambda x. e : A -> B$),\n\
+             stacked(\"App\", ($Gamma tack e : A -> B$, $Gamma tack f : A$), $Gamma tack e f : B$), [])), caption: [Rules.])"
+        ),
+    );
+    assert_eq!(tex.matches("\\dfrac").count(), 3, "{tex}");
+    assert_eq!(tex.matches("\\qquad").count(), 1, "{tex}");
+    assert!(
+        !tex.contains("tabular") && !tex.contains("minipage"),
+        "{tex}"
+    );
+}
+
+#[test]
+fn the_premises_of_an_argument_are_a_list_with_a_line_under_it() {
+    let tex = body(
+        "argument",
+        "#let part(name, body) = block(inset: (left: 2em), grid(columns: (2.6em, 1fr), [(#name)], body))\n\
+         = Trust\n\nThe view can be set out as an argument.\n\n\
+         #part[P1][To trust somebody is to rely on them to do what they said they would.]\n\
+         #part[P2][Betrayal is a fitting response only to agents, and to nobody else at all.]\n\
+         #block(inset: (left: 2em), { line(length: 60%, stroke: .4pt); grid(columns: (2.6em, 1fr), [(C)], [There is no fitting trust in instruments, whatever people say.]) })\n\n\
+         I shall not dispute any of the premises.\n",
+    );
+    let at = |s: &str| tex.find(s).unwrap_or_else(|| panic!("{s} in {tex}"));
+    assert!(at("(P\\arabic{enumi})") < at("\\hrulefill"), "{tex}");
+    assert!(
+        at("\\hrulefill") < at("[{(C)}] There is no fitting"),
+        "{tex}"
+    );
+    assert_eq!(tex.matches("\\item").count(), 3, "{tex}");
+}

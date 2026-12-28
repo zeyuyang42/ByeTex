@@ -305,6 +305,18 @@ fn marked(
     Ok(())
 }
 
+fn rule(
+    ctx: &mut Ctx,
+    child: &Content,
+    styles: StyleChain,
+    locator: &mut SplitLocator,
+) -> SourceResult<Option<String>> {
+    if !child.is::<BoxElem>() {
+        return Ok(None);
+    }
+    super::math::rules::read(ctx, child, styles, locator)
+}
+
 /// Lowers one inline element.
 pub fn element(
     ctx: &mut Ctx,
@@ -357,6 +369,8 @@ pub fn element(
         }
     } else if let Some(c) = in_circle(child, styles) {
         out.push(Inline::Text(c.into()));
+    } else if let Some(rule) = rule(ctx, child, styles, locator)? {
+        out.push(Inline::Math(rule));
     } else if let Some(elem) = child.to_packed::<BoxElem>() {
         let framed = elem.fill.get_ref(styles).is_some()
             || elem

@@ -1115,7 +1115,9 @@ impl Mentions {
                 }
                 // `Eq. 2`, `Eqs. [1] and [2]`
                 (_, Some(Kind::Count)) => {
-                    joined && self.bare || word.as_deref().is_some_and(is_equation)
+                    // `Kramers' formula [6]` cites a paper.
+                    let fits = |w: &str| is_equation(w) && (close.is_none() || w.len() < 5);
+                    joined && self.bare || word.as_deref().is_some_and(fits)
                 }
                 _ => false,
             };

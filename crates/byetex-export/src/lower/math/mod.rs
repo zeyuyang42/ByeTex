@@ -8,6 +8,7 @@
 mod item;
 mod matrix;
 mod number;
+pub mod rules;
 pub mod symbols;
 pub mod typed;
 mod units;

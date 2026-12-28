@@ -342,6 +342,40 @@ impl Writer<'_> {
         }
     }
 
+    /// Inference rules side by side, as many as the line has room for.
+    pub(super) fn rules(&mut self, body: &[Inline]) -> String {
+        let room = self.line_width() / 10.0;
+        let mut lines: Vec<Vec<String>> = vec![Vec::new()];
+        for inline in body {
+            match inline {
+                Inline::Math(tex) => {
+                    let mut rule = format!("${}$", self.math(tex));
+                    if rule_width(tex) > room * 0.9 {
+                        self.need("adjustbox");
+                        rule = format!("\\adjustbox{{max width=\\linewidth}}{{{rule}}}");
+                    }
+                    if let Some(line) = lines.last_mut() {
+                        line.push(rule);
+                    }
+                }
+                Inline::Break => lines.push(Vec::new()),
+                _ => {}
+            }
+        }
+        lines.retain(|l| !l.is_empty());
+        if let [line] = lines.as_slice() {
+            if let [rule] = line.as_slice() {
+                return format!("{rule}\n");
+            }
+        }
+        let lines: Vec<String> = lines.iter().map(|l| l.join("\\qquad\n")).collect();
+        // Rules are too tall for the usual distance of lines.
+        format!(
+            "{{\\lineskiplimit=8pt \\lineskip=8pt\n{}\\par}}\n",
+            lines.join(" \\\\\n")
+        )
+    }
+
     pub(super) fn equation(&mut self, eq: &Equation, out: &mut String) {
         if eq.rows.is_empty() {
             return;
@@ -658,6 +692,27 @@ const COLUMN: u32 = 24_400;
 const PAGE: u32 = 34_000;
 /// Room for the number next to it.
 const NUMBER: u32 = 2_500;
+
+/// How wide a formula with fractions is, in em.
+fn rule_width(tex: &str) -> f64 {
+    let Some((before, rest)) = tex.split_once("\\dfrac{") else {
+        return super::measure::math(tex);
+    };
+    let parts = closing(rest).and_then(|end| {
+        let below = rest[end + 1..].strip_prefix('{')?;
+        let last = closing(below)?;
+        Some((&rest[..end], &below[..last], &below[last + 1..]))
+    });
+    let Some((above, below, after)) = parts else {
+        return super::measure::math(tex);
+    };
+    // A name above the rule takes no room beside it.
+    let before = match before.starts_with("\\begin{array}") {
+        true => 0.0,
+        false => super::measure::math(before),
+    };
+    before + rule_width(above).max(rule_width(below)) + rule_width(after)
+}
 
 /// The last resort for a formula that is too wide and has no place to break.
 fn shrunk(tex: &str, numbered: bool) -> String {

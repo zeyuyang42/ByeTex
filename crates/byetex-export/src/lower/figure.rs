@@ -494,6 +494,23 @@ impl Mark {
     }
 }
 
+/// Lowers something that may turn out to be something else.
+pub fn attempt<T>(
+    ctx: &mut Ctx,
+    lower: impl FnOnce(&mut Ctx) -> SourceResult<Option<T>>,
+) -> SourceResult<Option<T>> {
+    let mark = Mark::set(ctx);
+    let open = std::mem::take(&mut ctx.open);
+    let out = lower(ctx)?;
+    match out {
+        // What it is drawn with no longer counts.
+        Some(_) => ctx.seen = mark.seen,
+        None => mark.undo(ctx),
+    }
+    ctx.open = open;
+    Ok(out)
+}
+
 /// Lowers something only to look at it.
 pub fn aside<T>(ctx: &mut Ctx, lower: impl FnOnce(&mut Ctx) -> SourceResult<T>) -> SourceResult<T> {
     let mark = Mark::set(ctx);

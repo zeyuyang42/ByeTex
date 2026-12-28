@@ -1,0 +1,606 @@
+//! Inference rules and derivations that authors draw with a line between
+//! boxes. In LaTeX they are fractions.
+
+use typst::diag::SourceResult;
+use typst::foundations::{Content, StyleChain};
+use typst::introspection::{SplitLocator, TagElem};
+use typst::layout::{
+    AlignElem, Axis, BlockBody, BlockElem, BoxElem, GridElem, HElem, HideElem, MoveElem, PadElem,
+    PlaceElem, ScaleElem, Sides, StackChild, StackElem, VElem,
+};
+use typst::math::EquationElem;
+use typst::model::{ParElem, ParbreakElem};
+use typst::routines::Pair;
+use typst::text::SpaceElem;
+use typst::visualize::LineElem;
+
+use crate::ir::Inline;
+use crate::lower::{end_of, figure, started, Ctx, Kind};
+
+/// What a drawing of a rule is made of.
+#[derive(Debug, Clone)]
+enum Part {
+    Nothing,
+    /// The line between premises and conclusion.
+    Line,
+    Leaf(Leaf),
+    /// One under the other.
+    Column(Vec<Part>),
+    /// Side by side.
+    Row(Vec<Part>),
+}
+
+#[derive(Debug, Clone, Default)]
+struct Leaf {
+    tex: String,
+    /// It has a formula, and is no name alone.
+    maths: bool,
+    fraction: bool,
+    /// Words of its text that are no name, and formulas.
+    words: usize,
+    formulas: usize,
+}
+
+/// Reads a box, stack or grid as an inference rule. `None` when it is
+/// something else.
+pub fn read(
+    ctx: &mut Ctx,
+    child: &Content,
+    styles: StyleChain,
+    locator: &mut SplitLocator,
+) -> SourceResult<Option<String>> {
+    if ctx.words_only || !has_line(child, styles, 0) {
+        return Ok(None);
+    }
+    figure::attempt(ctx, |ctx| {
+        let part = part(ctx, child, styles, locator)?;
+        let rule = part.and_then(compile).filter(|l| l.fraction && l.maths);
+        // Not a heading over a line and a sentence.
+        let rule = rule.filter(|l| l.words <= 3 * l.formulas);
+        Ok(rule.map(|l| l.tex))
+    })
+}
+
+/// Whether a paragraph has nothing but inference rules.
+pub fn are_rules(body: &[Inline]) -> bool {
+    let is_rule = |tex: &str| {
+        tex.starts_with("\\dfrac{")
+            || tex.starts_with("\\begin{array}{@{}l@{}} ") && tex.contains("\\dfrac{")
+    };
+    body.iter().any(|i| matches!(i, Inline::Math(_)))
+        && body.iter().all(|i| match i {
+            Inline::Math(tex) => is_rule(tex),
+            Inline::Text(t) => t.trim().is_empty(),
+            Inline::Break | Inline::NoBreakSpace => true,
+            _ => false,
+        })
+}
+
+/// Whether a line stands somewhere in it, so that a closer look pays.
+fn has_line(content: &Content, styles: StyleChain, depth: usize) -> bool {
+    if depth > 24 {
+        return false;
+    }
+    let next = |c: &Content| has_line(c, styles, depth + 1);
+    if content.is::<LineElem>() {
+        true
+    } else if let Some(elem) = content.to_packed::<StackElem>() {
+        let blocks = elem.children.iter().filter_map(|c| match c {
+            StackChild::Block(body) => Some(body),
+            StackChild::Spacing(_) => None,
+        });
+        blocks.into_iter().any(next)
+    } else if let Some(elem) = content.to_packed::<GridElem>() {
+        // Its rows are only known once it is realized.
+        elem.grid.as_ref().is_none_or(|grid| {
+            let (rows, lines) = crate::lower::table::rows_and_lines(grid);
+            lines.contains(&true) || rows.iter().flatten().any(next)
+        })
+    } else if let Some(elem) = content.to_packed::<BoxElem>() {
+        edge(&elem.stroke.get_cloned(styles)).is_some()
+            || elem.body.get_ref(styles).as_ref().is_some_and(next)
+    } else if let Some(elem) = content.to_packed::<BlockElem>() {
+        edge(&elem.stroke.get_cloned(styles)).is_some()
+            || matches!(elem.body.get_ref(styles), Some(BlockBody::Content(body)) if next(body))
+    } else if let Some(sequence) = content.to_packed::<typst::foundations::SequenceElem>() {
+        sequence.children.iter().any(next)
+    } else if let Some(styled) = content.to_packed::<typst::foundations::StyledElem>() {
+        next(&styled.child)
+    } else if let Some(elem) = content.to_packed::<AlignElem>() {
+        next(&elem.body)
+    } else if let Some(elem) = content.to_packed::<PadElem>() {
+        next(&elem.body)
+    } else if let Some(elem) = content.to_packed::<MoveElem>() {
+        next(&elem.body)
+    } else {
+        // What it is comes out later.
+        content.is::<typst::foundations::ContextElem>() || content.is::<typst::layout::LayoutElem>()
+    }
+}
+
+/// What a protocol or an algorithm has all around it is no part of a rule.
+fn framed<T>(stroke: &Sides<Option<Option<T>>>) -> bool {
+    let drawn = |side: &Option<Option<T>>| matches!(side, Some(Some(_)));
+    drawn(&stroke.left) || drawn(&stroke.right) || drawn(&stroke.top) && drawn(&stroke.bottom)
+}
+
+/// A box may have the line as its lower or upper edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Edge {
+    Top,
+    Bottom,
+}
+
+fn edge<T>(stroke: &Sides<Option<Option<T>>>) -> Option<Edge> {
+    let drawn = |side: &Option<Option<T>>| matches!(side, Some(Some(_)));
+    match (drawn(&stroke.top), drawn(&stroke.bottom)) {
+        _ if drawn(&stroke.left) || drawn(&stroke.right) => None,
+        (true, false) => Some(Edge::Top),
+        (false, true) => Some(Edge::Bottom),
+        _ => None,
+    }
+}
+
+fn with_edge(part: Part, edge: Option<Edge>) -> Part {
+    match edge {
+        Some(Edge::Top) => Part::Column(vec![Part::Line, part]),
+        Some(Edge::Bottom) => Part::Column(vec![part, Part::Line]),
+        None => part,
+    }
+}
+
+type Read = SourceResult<Option<Part>>;
+
+/// Reads one element. `None` when no rule has such a thing.
+fn part(ctx: &mut Ctx, content: &Content, styles: StyleChain, locator: &mut SplitLocator) -> Read {
+    if let Some(elem) = content.to_packed::<StackElem>() {
+        let mut parts = Vec::new();
+        for child in &elem.children {
+            if let StackChild::Block(body) = child {
+                let Some(part) = inside(ctx, body, styles, locator)? else {
+                    return Ok(None);
+                };
+                parts.push(part);
+            }
+        }
+        let dir = elem.dir.get(styles);
+        if !dir.is_positive() {
+            parts.reverse();
+        }
+        return Ok(Some(match dir.axis() {
+            Axis::X => Part::Row(parts),
+            Axis::Y => Part::Column(parts),
+        }));
+    }
+    if let Some(elem) = content.to_packed::<GridElem>() {
+        let Some(grid) = &elem.grid else {
+            return Ok(None);
+        };
+        let (rows, lines) = crate::lower::table::rows_and_lines(grid);
+        let mut parts = Vec::new();
+        for (y, row) in rows.iter().enumerate() {
+            if lines.get(y) == Some(&true) {
+                parts.push(Part::Line);
+            }
+            let mut cells = Vec::new();
+            for cell in row {
+                let Some(part) = inside(ctx, cell, styles, locator)? else {
+                    return Ok(None);
+                };
+                cells.push(part);
+            }
+            parts.push(Part::Row(cells));
+        }
+        if lines.get(rows.len()) == Some(&true) {
+            parts.push(Part::Line);
+        }
+        return Ok(Some(Part::Column(parts)));
+    }
+    if let Some(elem) = content.to_packed::<LineElem>() {
+        let level = elem.end.get(styles).is_none()
+            && elem.angle.get(styles).to_deg().rem_euclid(180.0).abs() < 0.5;
+        return Ok(level.then_some(Part::Line));
+    }
+    if let Some(elem) = content.to_packed::<BoxElem>() {
+        if framed(&elem.stroke.get_cloned(styles)) {
+            return Ok(None);
+        }
+        return match elem.body.get_ref(styles) {
+            Some(body) => {
+                let edge = edge(&elem.stroke.get_cloned(styles));
+                Ok(inside(ctx, body, styles, locator)?.map(|p| with_edge(p, edge)))
+            }
+            None => Ok(Some(Part::Nothing)),
+        };
+    }
+    if let Some(elem) = content.to_packed::<BlockElem>() {
+        if framed(&elem.stroke.get_cloned(styles)) {
+            return Ok(None);
+        }
+        return match elem.body.get_ref(styles) {
+            Some(BlockBody::Content(body)) => {
+                let edge = edge(&elem.stroke.get_cloned(styles));
+                Ok(inside(ctx, body, styles, locator)?.map(|p| with_edge(p, edge)))
+            }
+            Some(_) => Ok(None),
+            None => Ok(Some(Part::Nothing)),
+        };
+    }
+    if let Some(elem) = content.to_packed::<AlignElem>() {
+        return inside(ctx, &elem.body, styles, locator);
+    }
+    if let Some(elem) = content.to_packed::<PadElem>() {
+        return inside(ctx, &elem.body, styles, locator);
+    }
+    if let Some(elem) = content.to_packed::<MoveElem>() {
+        return inside(ctx, &elem.body, styles, locator);
+    }
+    if let Some(elem) = content.to_packed::<PlaceElem>() {
+        return inside(ctx, &elem.body, styles, locator);
+    }
+    if let Some(elem) = content.to_packed::<ScaleElem>() {
+        return inside(ctx, &elem.body, styles, locator);
+    }
+    if let Some(elem) = content.to_packed::<ParElem>() {
+        return ctx.realize(
+            Kind::Par,
+            &elem.body,
+            locator.next(&content.span()),
+            styles,
+            |ctx, pairs, _, locator| run(ctx, pairs, locator),
+        );
+    }
+    let blank = content.is::<HideElem>()
+        || content.is::<HElem>()
+        || content.is::<VElem>()
+        || content.is::<SpaceElem>()
+        || content.is::<ParbreakElem>();
+    Ok(blank.then_some(Part::Nothing))
+}
+
+/// Reads what a container holds.
+fn inside(ctx: &mut Ctx, body: &Content, styles: StyleChain, locator: &mut SplitLocator) -> Read {
+    let locator = locator.next(&body.span());
+    ctx.realize(
+        Kind::Flow,
+        body,
+        locator,
+        styles,
+        |ctx, pairs, inline, locator| {
+            if inline {
+                return run(ctx, pairs, locator);
+            }
+            let mut parts = Vec::new();
+            let mut at = 0;
+            while at < pairs.len() {
+                let (child, styles) = pairs[at];
+                if let Some((leaf, end)) = equation(ctx, pairs, at, locator)? {
+                    parts.push(leaf);
+                    at = end + 1;
+                    continue;
+                }
+                at += 1;
+                if let Some(tag) = child.to_packed::<TagElem>() {
+                    ctx.tag(&tag.tag);
+                    continue;
+                }
+                let Some(part) = part(ctx, child, styles, locator)? else {
+                    return Ok(None);
+                };
+                parts.push(part);
+            }
+            Ok(Some(Part::Column(parts)))
+        },
+    )
+}
+
+/// The formula that begins at a place, and where it ends.
+fn equation(
+    ctx: &mut Ctx,
+    pairs: &[Pair],
+    at: usize,
+    locator: &mut SplitLocator,
+) -> SourceResult<Option<(Part, usize)>> {
+    let (child, styles) = pairs[at];
+    let Some(elem) = started(child).and_then(|e| e.to_packed::<EquationElem>()) else {
+        return Ok(None);
+    };
+    let end = elem.location().and_then(|l| end_of(pairs, at + 1, l));
+    let Some(end) = end else {
+        return Ok(None);
+    };
+    let styles = super::styles_inside(&pairs[at + 1..end]).unwrap_or(styles);
+    let from = ctx.nodes.len();
+    let tex = super::inline(ctx, elem, locator, styles)?;
+    ctx.tags_once(from, &pairs[at..=end]);
+    let part = match tex.trim() {
+        "" => Part::Nothing,
+        tex => Part::Leaf(Leaf {
+            tex: tex.replace(" \\allowbreak", ""),
+            maths: true,
+            fraction: false,
+            words: 0,
+            formulas: 1,
+        }),
+    };
+    Ok(Some((part, end)))
+}
+
+/// Reads a line of text and formulas, with boxes among them.
+fn run(ctx: &mut Ctx, pairs: &[Pair], locator: &mut SplitLocator) -> Read {
+    let mut parts = Vec::new();
+    // Words with their spaces, which end where something else starts.
+    let mut words: Vec<Inline> = Vec::new();
+    let mut at = 0;
+    while at < pairs.len() {
+        let (child, styles) = pairs[at];
+        if let Some((leaf, end)) = equation(ctx, pairs, at, locator)? {
+            parts.extend(name(&mut words));
+            parts.push(leaf);
+            at = end + 1;
+            continue;
+        }
+        at += 1;
+        if let Some(tag) = child.to_packed::<TagElem>() {
+            ctx.tag(&tag.tag);
+        } else if let Some(part) = part(ctx, child, styles, locator)? {
+            if matches!(part, Part::Nothing) && !words.is_empty() {
+                words.push(Inline::Text(" ".into()));
+                continue;
+            }
+            parts.extend(name(&mut words));
+            parts.push(part);
+        } else if crate::lower::inline::handles(child) {
+            crate::lower::inline::element(ctx, child, styles, locator, &mut words)?;
+        } else {
+            return Ok(None);
+        }
+    }
+    parts.extend(name(&mut words));
+    Ok(Some(Part::Row(parts)))
+}
+
+/// Words as they stand in a formula.
+fn name(words: &mut Vec<Inline>) -> Option<Part> {
+    fn tex(words: &[Inline]) -> Option<String> {
+        let mut out = String::new();
+        for inline in words {
+            out.push_str(&match inline {
+                Inline::Text(t) => crate::tex::escape(t),
+                Inline::NoBreakSpace => "~".into(),
+                Inline::Strong(b) => format!("\\textbf{{{}}}", tex(b)?),
+                Inline::Emph(b) => format!("\\textit{{{}}}", tex(b)?),
+                Inline::SmallCaps(b) => format!("\\textsc{{{}}}", tex(b)?),
+                Inline::Colored(_, b) => tex(b)?,
+                Inline::Math(t) => format!("${t}$"),
+                _ => return None,
+            });
+        }
+        Some(out)
+    }
+    let words = std::mem::take(words);
+    let tex = match words.as_slice() {
+        [Inline::Math(t)] => t.clone(),
+        [Inline::SmallCaps(_) | Inline::Strong(_) | Inline::Emph(_)] => tex(&words)?,
+        words => match tex(words)?.trim() {
+            "" => return None,
+            tex => format!("\\text{{{tex}}}"),
+        },
+    };
+    Some(Part::Leaf(Leaf {
+        words: tex.split_whitespace().count(),
+        tex,
+        maths: false,
+        fraction: false,
+        formulas: 0,
+    }))
+}
+
+/// Puts the parts together; `None` when they make no sense.
+fn compile(part: Part) -> Option<Leaf> {
+    let empty = Leaf::default();
+    match part {
+        Part::Nothing => Some(empty),
+        Part::Line => None,
+        Part::Leaf(leaf) => Some(leaf),
+        Part::Row(parts) => {
+            let leaves: Option<Vec<Leaf>> = parts.into_iter().map(compile).collect();
+            let mut leaves = leaves?;
+            leaves.retain(|l| !l.tex.is_empty());
+            match leaves.len() {
+                0 => Some(empty),
+                1 => leaves.pop(),
+                _ => Some(beside(&leaves)),
+            }
+        }
+        Part::Column(parts) => column(parts),
+    }
+}
+
+/// Things in one line: a rule and its name, or premises.
+fn beside(leaves: &[Leaf]) -> Leaf {
+    let fractions = leaves.iter().filter(|l| l.fraction).count();
+    let named = fractions == 1
+        && leaves
+            .iter()
+            .all(|l| l.fraction || !l.maths || is_name(&l.tex));
+    let mut tex = String::new();
+    for (i, leaf) in leaves.iter().enumerate() {
+        if i > 0 {
+            // `x is fresh` is one premise.
+            let words = !leaf.fraction && !leaves[i - 1].fraction;
+            let joined = words && leaf.maths != leaves[i - 1].maths;
+            tex.push_str(match (named, joined) {
+                (true, _) => " \\; ",
+                (_, true) => "\\ ",
+                _ => " \\quad ",
+            });
+        }
+        tex.push_str(&leaf.tex);
+    }
+    Leaf {
+        tex,
+        maths: leaves.iter().any(|l| l.maths),
+        fraction: named,
+        words: match named {
+            true => leaves.iter().filter(|l| l.fraction).map(|l| l.words).sum(),
+            false => leaves.iter().map(|l| l.words).sum(),
+        },
+        formulas: leaves.iter().map(|l| l.formulas).sum(),
+    }
+}
+
+/// `(\to I)`, `\wedge_L`: the name of a rule rather than a premise.
+fn is_name(tex: &str) -> bool {
+    let tex = tex.trim().trim_start_matches("\\scriptstyle ");
+    let related = ["\\vdash", "\\Rightarrow", "\\vDash", "\\in", "=", ":"]
+        .iter()
+        .any(|s| tex.contains(s));
+    if related {
+        return false;
+    }
+    if tex.starts_with(['(', '[']) && tex.ends_with([')', ']']) {
+        return tex.len() < 40;
+    }
+    // A connective and its side.
+    let Some(command) = tex.strip_prefix('\\') else {
+        return false;
+    };
+    let rest = command.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+    let rest = rest.replace("\\mathrm", "").replace("\\text", "");
+    let rest: String = rest.chars().filter(|c| c.is_alphanumeric()).collect();
+    (1..4).contains(&rest.len()) && rest.chars().all(|c| "LRIEilre0123456789".contains(c))
+}
+
+fn column(parts: Vec<Part>) -> Option<Leaf> {
+    // `────── (name)` in a row of its own.
+    fn line(part: &Part) -> Option<Option<Leaf>> {
+        match part {
+            Part::Line => Some(None),
+            Part::Column(parts) | Part::Row(parts) => {
+                let mut rest = parts.iter().filter(|p| !is_blank(p));
+                let (first, second) = (rest.next()?, rest.next());
+                if rest.next().is_some() {
+                    return None;
+                }
+                match (line(first), second) {
+                    (Some(None), None) => Some(None),
+                    (Some(None), Some(name)) if matches!(part, Part::Row(_)) => {
+                        Some(Some(compile(name.clone())?))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+    let mut flat = Vec::new();
+    for part in parts {
+        match alone(part) {
+            // The line is the edge of a box.
+            Part::Column(inner)
+                if matches!(inner.first(), Some(Part::Line))
+                    || matches!(inner.last(), Some(Part::Line)) =>
+            {
+                flat.extend(inner);
+            }
+            part => flat.push(part),
+        }
+    }
+    let mut groups: Vec<Vec<Leaf>> = vec![Vec::new()];
+    let mut names: Vec<Option<Leaf>> = Vec::new();
+    for part in flat {
+        if let Some(name) = line(&part) {
+            groups.push(Vec::new());
+            names.push(name);
+            continue;
+        }
+        let leaf = compile(part)?;
+        if !leaf.tex.is_empty() {
+            groups.last_mut()?.push(leaf);
+        }
+    }
+    let mut groups = groups.into_iter();
+    let mut first = groups.next()?;
+    // The name above the premises.
+    let above = match first.as_slice() {
+        [name, _, ..] if !name.maths && !names.is_empty() => Some(first.remove(0)),
+        _ => None,
+    };
+    let mut out = under(first);
+    for (group, name) in groups.zip(names) {
+        // Below the line of a protocol or an algorithm come its steps.
+        if group.len() != 1 {
+            return None;
+        }
+        let below = under(group);
+        if !below.maths || below.fraction {
+            return None;
+        }
+        // `x is a sentence` is no conclusion.
+        if below.words > 3 * below.formulas {
+            return None;
+        }
+        let mut tex = format!("\\dfrac{{{}}}{{{}}}", out.tex, below.tex);
+        if let Some(name) = name {
+            tex.push_str(" \\; ");
+            tex.push_str(&name.tex);
+        }
+        out = Leaf {
+            tex,
+            maths: true,
+            fraction: true,
+            words: out.words + below.words,
+            formulas: out.formulas + below.formulas,
+        };
+    }
+    if let Some(name) = above {
+        out.tex = format!(
+            "\\begin{{array}}{{@{{}}l@{{}}}} {} \\\\ {} \\end{{array}}",
+            name.tex, out.tex
+        );
+    }
+    Some(out)
+}
+
+/// What is alone in its rows and columns.
+fn alone(part: Part) -> Part {
+    match part {
+        Part::Row(mut parts) | Part::Column(mut parts)
+            if parts.iter().filter(|p| !is_blank(p)).count() == 1 =>
+        {
+            parts.retain(|p| !is_blank(p));
+            parts.pop().map_or(Part::Nothing, alone)
+        }
+        part => part,
+    }
+}
+
+fn is_blank(part: &Part) -> bool {
+    match part {
+        Part::Nothing => true,
+        Part::Row(parts) | Part::Column(parts) => parts.iter().all(is_blank),
+        _ => false,
+    }
+}
+
+/// Lines under each other without a rule between them.
+fn under(mut leaves: Vec<Leaf>) -> Leaf {
+    match leaves.len() {
+        0 => Leaf::default(),
+        1 => leaves.remove(0),
+        _ => {
+            let lines: Vec<&str> = leaves.iter().map(|l| l.tex.as_str()).collect();
+            Leaf {
+                tex: format!(
+                    "\\begin{{gathered}} {} \\end{{gathered}}",
+                    lines.join(" \\\\ ")
+                ),
+                maths: leaves.iter().any(|l| l.maths),
+                fraction: false,
+                words: leaves.iter().map(|l| l.words).sum(),
+                formulas: leaves.iter().map(|l| l.formulas).sum(),
+            }
+        }
+    }
+}

@@ -1012,6 +1012,18 @@ fn text(ctx: &mut Ctx, content: &str, styles: StyleChain, out: &mut Out) {
         out.push(Raw::Item(Box::new(item)));
         return;
     }
+    // `T"-"algebra`: no minus.
+    if content == "-" {
+        let mut item = Item::new(
+            Body::Tex("\\text{-}".into()),
+            MathClass::Alphabetic,
+            size,
+            color,
+        );
+        item.extent = Extent::new(0.33 * unit, 0.3 * unit, 0.0);
+        out.push(Raw::Item(Box::new(item)));
+        return;
+    }
     let variant = styles.get(EquationElem::variant);
 
     let number = content.chars().any(|c| c.is_ascii_digit())
