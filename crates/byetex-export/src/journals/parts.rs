@@ -1205,8 +1205,6 @@ pub fn old_text(w: &mut Writer, printed: &str) -> String {
         let words = text::tokens(&w.text(line));
         words.iter().all(|t| there.contains(t))
     };
-    // The address it stood before went to its author.
-    lines.retain(|l| words::head(l) != Some(words::Head::Contact));
     // `$star$ a@x.org`: a mark is no word.
     for at in (0..lines.len()).rev() {
         let sign = lines[at].strip_prefix('\\');
@@ -1320,6 +1318,8 @@ pub fn old_text(w: &mut Writer, printed: &str) -> String {
             }
         }
     }
+    // The address it stood before went to its author.
+    lines.retain(|l| words::head(l) != Some(words::Head::Contact));
     // What a longer line says too.
     for at in (0..lines.len()).rev() {
         let line = lines[at].trim_end_matches('.').to_string();
