@@ -2020,3 +2020,16 @@ fn a_centred_word_in_a_box_does_not_split_the_sentence() {
     );
     assert!(!tex.contains("{center}"), "{tex}");
 }
+
+#[test]
+fn drawings_keep_their_width_beside_small_letters() {
+    let tex = journal(
+        "drawings-small-text",
+        "acm-sigconf",
+        "#set page(width: 16cm)\n#set math.equation(numbering: \"(1)\")\n= One\n\
+         #let d = box(width: 3.2cm, height: 1cm, { place(line(start: (0pt, 0pt), end: (3.2cm, 1cm))); place(circle(radius: 4mm)) })\n\
+         $ #d wide <--> wide #d $",
+    );
+    assert!(tex.contains("width=0.3"), "{tex}");
+    assert!(tex.contains("\\begin{split}"), "{tex}");
+}

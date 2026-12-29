@@ -2580,7 +2580,8 @@ fn draw(
     let content = equation.as_ref().unwrap_or(elem);
     if let Some(graphic) = crate::lower::graphic::draw(ctx, content, styles, locator)? {
         let width = match graphic.width {
-            Some(ir::Size::Points(pt)) => pt / styles.resolve(TextElem::size).to_pt().max(0.1),
+            // It keeps its size, whatever that of the letters is in LaTeX.
+            Some(ir::Size::Points(pt)) => pt / 10.0,
             _ => 2.0,
         };
         let height = 1.0;

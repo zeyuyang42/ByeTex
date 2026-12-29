@@ -444,7 +444,15 @@ impl Writer<'_> {
             return;
         }
         let page = self.page();
-        let limit = ((page.line / page.base - 0.2) * 1000.0) as u32;
+        // Drawings do not get smaller with the letters.
+        let drawing = format!("\\hbox{{{MATH_PART}");
+        let drawn = eq.rows.iter().any(|r| r.tex.contains(&drawing));
+        let em = if drawn {
+            page.base.max(10.0)
+        } else {
+            page.base
+        };
+        let limit = ((page.line / em - 0.2) * 1000.0) as u32;
         if eq.per_row && eq.numbered && eq.rows.len() > 1 {
             self.numbered_rows(eq, limit, out);
             return;
