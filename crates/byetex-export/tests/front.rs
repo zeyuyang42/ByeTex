@@ -4038,6 +4038,7 @@ fn lines_about_the_paper_are_printed_in_every_class() {
         "Preprint ITSM-23-07",
         "Work in progress. Comments welcome!",
         "Report no. 2025-03",
+        "Discussion Paper 2024/11",
         "This version: 3 October. First draft: February of the previous year.",
         "This chapter is based on a manuscript submitted for publication.",
         "Registered at the national trial registry, NCT-00000000, 4 February 2021",
@@ -4139,10 +4140,15 @@ fn running_text_of_the_author_is_never_only_told() {
             "#quote(block: true)[?]",
         ] {
             let text = shape.replace('?', text);
-            let p = one(&format!("#align(center)[#text(16pt)[*Fog Lamps*]\n\nAnn Bee]\n\n{text}\n\n*Abstract.* {LONG}\n\n= One\n{TEXT}"));
-            for journal in FIVE {
-                let tex = tex_of(&p, journal);
-                assert!(!tex.contains("From the original title page"), "{tex}");
+            let above = one(&format!("#align(center)[#text(16pt)[*Fog Lamps*]\n\nAnn Bee]\n\n{text}\n\n*Abstract.* {LONG}\n\n= One\n{TEXT}"));
+            let template = "#let paper(summary: none, motto: none, body) = [#align(center)[#text(16pt)[*Fog Lamps*]\n\nAnn Bee]\n\n*Abstract.* #summary\n\n#motto\n\n#body]";
+            let below = with_template(template, &format!("#import \"template.typ\": *\n#show: paper.with(summary: [{LONG}], motto: [{text}])\n\n= One\n{TEXT}"));
+            for p in [above, below] {
+                for journal in FIVE {
+                    let tex = tex_of(&p, journal);
+                    assert!(!tex.contains("From the original title page"), "{tex}");
+                    assert!(!tex.contains("not in this file"), "{tex}");
+                }
             }
         }
     }

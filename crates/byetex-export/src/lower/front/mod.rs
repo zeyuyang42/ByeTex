@@ -1969,7 +1969,8 @@ fn leftovers(
                 }
             }
             Tag::Note | Tag::Abstract | Tag::Title | Tag::Subtitle
-                if !words::is_licence(&plain(&body)) =>
+                if !words::is_licence(&plain(&body))
+                    && !(tag == Tag::Abstract && words::is_prose(&line)) =>
             {
                 front.thanks.push(text::one_line(body));
             }

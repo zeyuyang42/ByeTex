@@ -2040,6 +2040,19 @@ fn is_fate(line: &str) -> bool {
     (2..=25).contains(&words.len()) && has(VERSIONS, 8) && has(SENT, 25) && !line.contains('@')
 }
 
+/// `Technical Report 2024-03`, `Discussion Paper No. 11`
+pub fn is_paper_number(line: &str) -> bool {
+    let words = tokens(line);
+    let two: Vec<&str> = words.iter().take(2).map(String::as_str).collect();
+    let kind = matches!(
+        two.as_slice(),
+        ["technical" | "research" | "internal", "report"]
+            | ["working" | "discussion", "paper"]
+            | ["report", "no" | "number"]
+    );
+    kind && words.len() <= 10 && line.contains(|c: char| c.is_ascii_digit())
+}
+
 /// Whether a line gives the date, version, number or fate of this very text,
 /// which is as true in another journal. Whom it was sent to is not.
 pub fn is_about_version(line: &str) -> bool {
@@ -2090,21 +2103,11 @@ pub fn is_about_version(line: &str) -> bool {
     {
         return false;
     }
-    let number = words.len() <= 10 && {
-        let two: Vec<&str> = words.iter().take(2).map(String::as_str).collect();
-        matches!(
-            two.as_slice(),
-            ["technical" | "research" | "internal", "report"]
-                | ["working" | "discussion", "paper"]
-                | ["report", "no" | "number"]
-        )
-    };
-    let numbered = whole.contains(|c: char| c.is_ascii_digit());
     history(line).is_some()
         || is_version(line)
         || is_fate(line)
         || is_request(line)
-        || number && numbered
+        || is_paper_number(line)
         || [
             "this version",
             "first draft",

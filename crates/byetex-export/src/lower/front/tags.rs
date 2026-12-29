@@ -346,6 +346,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                     || text.contains('年') && text.chars().count() < 16 && words::date(&text).is_some(),
                 old: words::is_kind_of_text(&text)
                     || words::submission(&text).is_some()
+                    || words::is_paper_number(&text)
                     || words::is_request(&text) && (!ordinary(item) || {
                         // Over the abstract no text has begun.
                         let mut below = items[at + 1..].iter().filter_map(Item::line);

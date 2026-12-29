@@ -1275,6 +1275,15 @@ fn abstracts(
                 .cloned()
                 .collect();
             front.abstract_.extend(gather(&new, 0, Vec::new()));
+            // Verses below it are none of it.
+            for item in &mut items[from..end] {
+                let words = tokens(&item.text());
+                if (3..8).contains(&words.len())
+                    && super::coverage(&words, &printed) * 4 < words.len()
+                {
+                    item.used = false;
+                }
+            }
         }
         if let Some(picture) = picture {
             items[end - 1].what = What::Block(picture);
