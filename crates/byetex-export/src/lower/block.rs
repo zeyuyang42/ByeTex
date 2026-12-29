@@ -570,7 +570,8 @@ pub fn block(
                     }
                     let inset = side(sides.left).min(side(sides.right)) >= 0.5;
                     if !framed
-                        && (inset && is_quotation(ctx, &inner) || set_in && is_verse(ctx, &inner))
+                        && (inset && is_quotation(ctx, &inner, out)
+                            || set_in && is_verse(ctx, &inner, out))
                     {
                         out.push(Block::Quote {
                             body: inner,
@@ -625,8 +626,8 @@ pub fn block(
             algorithm::shift(&mut inner, em(elem.left.get(styles), styles));
         }
         ctx.mark(out, BOX_OPEN);
-        let quoted = left.min(right) >= 0.5 && is_quotation(ctx, &inner)
-            || left >= 1.0 && is_verse(ctx, &inner);
+        let quoted = left.min(right) >= 0.5 && is_quotation(ctx, &inner, out)
+            || left >= 1.0 && is_verse(ctx, &inner, out);
         match quoted {
             true => out.push(Block::Quote {
                 body: inner,
@@ -810,8 +811,20 @@ fn has_gaps(body: &Content) -> bool {
     breaks && gaps
 }
 
+/// Whether the title page is over: also behind a heading of any name and two
+/// real paragraphs.
+fn in_text(ctx: &Ctx, before: &[Block]) -> bool {
+    let long = |b: &&Block| matches!(b, Block::Par(p) if super::front::text::plain(p).len() > 200);
+    let heading = before
+        .iter()
+        .rposition(|b| matches!(b, Block::Heading { .. }));
+    ctx.sections > 0
+        || ctx.watch.in_text()
+        || heading.is_some_and(|at| before[at..].iter().filter(long).count() > 1)
+}
+
 /// Short lines divided by the author, as in a poem.
-fn is_verse(ctx: &Ctx, inner: &[Block]) -> bool {
+fn is_verse(ctx: &Ctx, inner: &[Block], before: &[Block]) -> bool {
     use ir::Inline;
     let is_break = |i: &Inline| matches!(i, Inline::Break);
     let short = |line: &[Inline]| {
@@ -824,7 +837,7 @@ fn is_verse(ctx: &Ctx, inner: &[Block]) -> bool {
     };
     !ctx.pseudocode
         && !ctx.words_only
-        && (ctx.sections > 0 || ctx.watch.in_text())
+        && in_text(ctx, before)
         && inner.iter().all(|b| matches!(b, Block::Par(p) if verse(p)))
         && inner
             .iter()
@@ -834,7 +847,7 @@ fn is_verse(ctx: &Ctx, inner: &[Block]) -> bool {
 /// What a block holds: a theorem, a box, or just its content.
 /// Whether text set in from both sides is a quotation: whole sentences without
 /// a head such as `Proof.`, and not on the title page.
-fn is_quotation(ctx: &Ctx, inner: &[Block]) -> bool {
+fn is_quotation(ctx: &Ctx, inner: &[Block], before: &[Block]) -> bool {
     use ir::Inline;
     let said: String = inner
         .iter()
@@ -865,7 +878,7 @@ fn is_quotation(ctx: &Ctx, inner: &[Block]) -> bool {
     };
     !ctx.pseudocode
         && !ctx.words_only
-        && (ctx.sections > 0 || ctx.watch.in_text())
+        && in_text(ctx, before)
         && match inner {
             // Who said it stands at the right.
             [text @ .., Block::Align(ir::Align::Right, who)] => [text, who],

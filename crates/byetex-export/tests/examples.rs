@@ -187,6 +187,10 @@ fn verse_set_in_from_the_margin_keeps_its_lines_and_gaps() {
             );
         }
     }
+    // Behind a heading that could still be the title.
+    let prose = "Words that make a paragraph of the text and no line of a title page. ".repeat(4);
+    let source = format!("= Un malentendu\n{prose}\n\n{prose}\n\n#pad(left: 2em)[{lines}]\n\n{prose}\n\n= Deux\n{prose}");
+    has(&run("ieee", &source).tex, &["\\begin{quote}\nla barque"]);
 }
 
 #[test]
