@@ -1288,11 +1288,28 @@ pub fn old_text(w: &mut Writer, printed: &str) -> String {
         // The class prints its own.
         more.retain(|l| !words::is_permission(l));
     }
+    // `LAMP '26, March 2–3, Tromsø, Norway` below the permission, though the way
+    // to cite the paper says it too
+    let meets = |l: &&String| {
+        let head: Vec<&str> = l.split(' ').take(3).collect();
+        words::names_meeting(&head.join(" ")) && l.split(' ').count() <= 20
+    };
+    for line in front.page.iter().filter(meets) {
+        let line = straight(line.trim_end_matches('.'));
+        let other = |l: &&String| !words::is_citation(l);
+        let own = lines.iter().chain(&more).filter(other);
+        if !own.map(|l| straight(l)).any(|l| l.contains(&line)) {
+            more.push(line);
+        }
+    }
     for line in more {
         if shows(w, &line) {
             continue;
         }
-        lines.retain(|l| !line.contains(l.as_str()));
+        // The page had both the way to cite it and the line on the meeting.
+        lines.retain(|l| {
+            !line.contains(l.as_str()) || words::names_meeting(l) && words::is_citation(&line)
+        });
         lines.push(line);
     }
     // ACM has given up `\streetaddress`.
@@ -1308,7 +1325,10 @@ pub fn old_text(w: &mut Writer, printed: &str) -> String {
     // What a longer line says too.
     for at in (0..lines.len()).rev() {
         let line = lines[at].trim_end_matches('.').to_string();
-        let said = |(n, l): (usize, &String)| n != at && l.contains(&line);
+        let own = words::names_meeting(&line);
+        let said = |(n, l): (usize, &String)| {
+            n != at && l.contains(&line) && !(own && words::is_citation(l))
+        };
         if lines[at].chars().count() > 6 && lines.iter().enumerate().any(said) {
             lines.remove(at);
         }

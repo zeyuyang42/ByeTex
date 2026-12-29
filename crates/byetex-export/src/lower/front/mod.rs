@@ -1980,6 +1980,12 @@ fn leftovers(
                 }
                 out.append(&mut blocks);
             }
+            // The meeting and the holder of the rights stand below it.
+            _ if words::is_permission(&line) => {
+                for line in body.split(|i| matches!(i, Inline::Break)) {
+                    aside(front, &squeeze(&plain(line)));
+                }
+            }
             _ => aside(front, &squeeze(&plain(&named_cites(body)))),
         }
     }

@@ -336,7 +336,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 head,
                 known_names: known_names.iter().any(|n| folded.contains(n.as_str())),
                 place: words::is_place(&rest) && !is_web(&text),
-                country: ends_in_country(&rest),
+                country: ends_in_country(&rest) && !words::names_meeting(&text),
                 mail: !mails.is_empty(),
                 only_mail: !mails.is_empty() && people::only_filler(&names_out(&rest)),
                 date: words::is_version(&text)
@@ -347,6 +347,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 old: words::is_kind_of_text(&text)
                     || words::submission(&text).is_some()
                     || words::is_paper_number(&text)
+                    || count <= 20 && words::names_meeting(&text)
                     || words::is_request(&text) && (!ordinary(item) || {
                         // Over the abstract no text has begun.
                         let mut below = items[at + 1..].iter().filter_map(Item::line);

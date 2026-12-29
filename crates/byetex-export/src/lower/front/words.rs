@@ -2040,6 +2040,15 @@ fn is_fate(line: &str) -> bool {
     (2..=25).contains(&words.len()) && has(VERSIONS, 8) && has(SENT, 25) && !line.contains('@')
 }
 
+/// `LAMP '26, March 2–3, Tromsø, Norway`
+pub fn names_meeting(line: &str) -> bool {
+    line.split_whitespace().skip(1).any(|w| {
+        let year = w.strip_prefix(['\'', '‘', '’']).unwrap_or_default();
+        let year = year.trim_matches(|c: char| !c.is_alphanumeric());
+        year.len() == 2 && year.chars().all(|c| c.is_ascii_digit())
+    })
+}
+
 /// `Technical Report 2024-03`, `Discussion Paper No. 11`
 pub fn is_paper_number(line: &str) -> bool {
     let words = tokens(line);
@@ -2086,15 +2095,8 @@ pub fn is_about_version(line: &str) -> bool {
         "submitted by",
         "eingereicht von",
     ];
-    // `LAMP '26, March 2–3, Tromsø, Norway`
-    let mut at = line.split_whitespace().skip(1);
-    let meeting = at.any(|w| {
-        let year = w.strip_prefix(['\'', '‘', '’']).unwrap_or_default();
-        let year = year.trim_matches(|c: char| !c.is_alphanumeric());
-        year.len() == 2 && year.chars().all(|c| c.is_ascii_digit())
-    });
     if words.len() > 30
-        || meeting
+        || names_meeting(line)
         || line.contains(['@', '©'])
         || is_licence(line)
         || is_citation(line)
@@ -3866,6 +3868,10 @@ pub fn is_independent(text: &str) -> bool {
 
 /// Whether some text names an organisation.
 pub fn is_place(text: &str) -> bool {
+    // `LAMP '26, March 2–3, Tromsø, Norway`
+    if names_meeting(text) && text.split(' ').count() <= 20 {
+        return false;
+    }
     const HAN: &[&str] = &[
         "大学",
         "学院",
