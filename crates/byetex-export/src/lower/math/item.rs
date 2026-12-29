@@ -845,6 +845,13 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                 };
                 let infix = match item.class {
                     MathClass::Relation if prev.is_some() => Some(BreakKind::Relation),
+                    // A sum breaks before its terms do.
+                    MathClass::Binary
+                        if prev.is_some()
+                            && matches!(item.symbol, Some('×' | '⋅' | '·' | '∗' | '∘' | '⊗')) =>
+                    {
+                        Some(BreakKind::Factor)
+                    }
                     MathClass::Binary if prev.is_some() => Some(BreakKind::Binary),
                     _ => None,
                 };

@@ -1980,3 +1980,15 @@ fn formulas_of_their_own_start_together() {
     );
     assert!(tex.contains("& E") && !tex.contains("&\\quad"), "{tex}");
 }
+
+#[test]
+fn breaks_stand_before_terms_and_outside_brackets() {
+    let tex = body(
+        "breaks-terms",
+        "$ b_(i t) = beta_0 + beta_1 v_(i t) + beta_2 v_(i t) times n_i + beta_3 v_(i t) times \"feedback\"_i + u_i + u_(g(i)) + epsilon_(i t) $",
+    );
+    assert!(
+        tex.contains("\\\\") && !tex.contains("&\\quad \\times"),
+        "{tex}"
+    );
+}

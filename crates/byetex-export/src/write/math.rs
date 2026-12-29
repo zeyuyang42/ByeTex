@@ -1053,27 +1053,42 @@ fn broken(row: &EquationRow, limit: u32) -> Option<Broken> {
         .filter(|r| r.width <= limit * 9 / 20 && clause.is_none_or(|c| c.at > r.at))
         .copied();
     let (lines, anchor) = {
-        let plain = || fold(row, 0, 0, limit.saturating_sub(1000));
+        // A line that is a little too wide shrinks, which is better than a
+        // break inside brackets.
+        let most = |room: u32| room * 23 / 20;
         let cost = |lines: &[Line], room: u32| {
             let ends = lines.iter().skip(1).map(|l| l.before).chain([row.width]);
             lines
                 .iter()
                 .zip(ends)
                 .map(|(l, end)| {
-                    let wide = end.saturating_sub(l.before) > room;
+                    let wide = match end.saturating_sub(l.before) {
+                        w if w > most(room) => 4,
+                        w if w > room => 2,
+                        _ => 0,
+                    };
                     let kind = match l.kind {
-                        BreakKind::Inner => 2,
+                        BreakKind::Inner => 3,
                         BreakKind::Factor => 1,
                         _ => 0,
                     };
-                    1 + u32::from(wide) * 4 + kind
+                    1 + wide + kind
                 })
                 .sum::<u32>()
         };
+        let best = |start: usize, offset: u32, room: u32| {
+            let lines = fold(row, start, offset, room);
+            let loose = fold(row, start, offset, most(room));
+            match cost(&loose, room) < cost(&lines, room) {
+                true => loose,
+                false => lines,
+            }
+        };
+        let plain = || best(0, 0, limit.saturating_sub(1000));
         match anchor {
             Some(first) => {
                 let room = limit - first.width;
-                let lines = fold(row, first.at, first.width, room);
+                let lines = best(first.at, first.width, room);
                 let other = plain();
                 if cost(&other, limit - 1000) < cost(&lines, room) {
                     (other, None)
