@@ -2370,6 +2370,10 @@ fn aside(front: &mut ir::Front, line: &str) {
     if sign && line.ends_with([']', ')']) {
         return;
     }
+    // `Electronic mail` alone, whose address went to its author
+    if matches!(words::head(line), Some(words::Head::Contact)) {
+        return;
+    }
     if !front.asides.iter().any(|a| a == line) {
         front.asides.push(line.to_string());
     }

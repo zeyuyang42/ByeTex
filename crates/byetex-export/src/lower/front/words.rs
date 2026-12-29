@@ -2037,7 +2037,7 @@ fn is_fate(line: &str) -> bool {
     ];
     let words = tokens(line);
     let has = |list: &[&str], n: usize| words.iter().take(n).any(|w| list.contains(&w.as_str()));
-    (2..=25).contains(&words.len()) && has(VERSIONS, 6) && has(SENT, 25) && !line.contains('@')
+    (2..=25).contains(&words.len()) && has(VERSIONS, 8) && has(SENT, 25) && !line.contains('@')
 }
 
 /// Whether a line gives the date, version, number or fate of this very text,
@@ -2105,6 +2105,14 @@ pub fn is_about_version(line: &str) -> bool {
         || is_fate(line)
         || is_request(line)
         || number && numbered
+        || [
+            "this version",
+            "first draft",
+            "trial registry",
+            "trial registration",
+        ]
+        .iter()
+        .any(|w| whole.contains(w))
         || words.len() <= 20 && first.is_some_and(|w| FIRST.contains(&w))
 }
 

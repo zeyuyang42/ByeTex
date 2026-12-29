@@ -1023,9 +1023,12 @@ pub fn missing(paper: &Paper, tex: &str) -> Vec<Lost> {
         let own = crate::lower::front::words::running(l);
         own.is_some_and(|t| tex.contains(&format!("{{{t}}}")))
     };
-    // Nor ACM's text about the rights, which its class prints.
+    // Nor ACM's texts on rights and on how to cite, which its class prints.
     let acm = tex.contains("{acmart}");
-    let rights = |l: &&String| acm && crate::lower::front::words::is_permission(l);
+    let rights = |l: &&String| {
+        use crate::lower::front::words;
+        acm && (words::is_permission(l) || words::is_citation(l))
+    };
     let asides = paper.front.asides.iter();
     let heads: Vec<&String> = asides.filter(|l| told(l) || rights(l)).collect();
     // What only the file's data say is not printed.
