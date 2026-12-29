@@ -88,7 +88,7 @@ pub fn stray_notes(paper: &Paper, journal: &Journal) -> Option<Paper> {
 /// Dates, version lines and numbers that this class did not print, in a note
 /// on its first page.
 pub fn with_told(paper: &Paper, told: &[String]) -> Option<(Paper, Vec<String>)> {
-    let about = |l: &&String| words::is_about_version(l);
+    let about = |l: &&String| words::is_about_version(l) && !has_page(l);
     let lines: Vec<String> = told.iter().filter(about).cloned().collect();
     if lines.is_empty() {
         return None;
@@ -123,7 +123,7 @@ pub fn with_told(paper: &Paper, told: &[String]) -> Option<(Paper, Vec<String>)>
         .iter()
         .enumerate()
         .filter(|(at, line)| !said_by(*at, line))
-        .map(|(_, line)| ended(without_page(bare(line))))
+        .map(|(_, line)| ended(bare(line)))
         .collect::<Vec<_>>()
         .join(" ");
     let mut paper = paper.clone();
@@ -132,19 +132,15 @@ pub fn with_told(paper: &Paper, told: &[String]) -> Option<(Paper, Vec<String>)>
     Some((paper, lines))
 }
 
-/// `draft 4, 2026-07-30 1/3` was the foot of the first of three pages.
-fn without_page(line: String) -> String {
-    let Some((before, last)) = line.trim_end().rsplit_once(' ') else {
-        return line;
-    };
-    let page = last.split_once('/').is_some_and(|(at, of)| {
-        let number = |t: &str| t.parse::<u32>().ok().filter(|_| t.len() <= 3);
-        at == "1" && number(of).is_some()
-    });
-    match page && before.contains(|c: char| c.is_ascii_digit()) {
-        true => before.trim_end().to_string(),
-        false => line,
-    }
+/// `draft 4, 2026-07-30 1/3` runs through all pages with their numbers.
+fn has_page(line: &str) -> bool {
+    line.trim_end()
+        .rsplit_once(' ')
+        .is_some_and(|(before, last)| {
+            let of = last.strip_prefix("1/").unwrap_or_default();
+            let page = !of.is_empty() && of.len() <= 3 && of.chars().all(|c| c.is_ascii_digit());
+            page && before.contains(|c: char| c.is_ascii_digit())
+        })
 }
 
 /// A text with the links that the pages have on its words.
