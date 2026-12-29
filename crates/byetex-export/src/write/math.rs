@@ -113,6 +113,25 @@ const DEFINITIONS: &[(&str, &str)] = &[
          \\SetMathAlphabet{\\mathsfit}{bold}{T1}{cmss}{bx}{sl}",
     ),
     (
+        "xlongequal",
+        "\\makeatletter\\providecommand{\\xlongequal}[2][]\
+         {\\ext@arrow 0099{\\arrowfill@\\Relbar\\Relbar\\Relbar}{#1}{#2}}\\makeatother",
+    ),
+    // Curved brackets out of the pieces of a brace.
+    (
+        "overparen",
+        "\\providecommand{\\overparen}[1]{\\mathop{\\vbox{\\ialign{##\\crcr\\noalign{\\kern3pt}\
+         $\\setbox0\\hbox{$\\braceld$}\\braceld\\leaders\\vrule height\\ht0 depth0pt\\hfill\\bracerd$\\crcr\
+         \\noalign{\\kern3pt\\nointerlineskip}$\\hfil\\displaystyle{#1}\\hfil$\\crcr}}}\\limits}",
+    ),
+    (
+        "underparen",
+        "\\providecommand{\\underparen}[1]{\\mathop{\\vtop{\\ialign{##\\crcr\
+         $\\hfil\\displaystyle{#1}\\hfil$\\crcr\\noalign{\\kern3pt\\nointerlineskip}\
+         $\\setbox0\\hbox{$\\braceld$}\\bracelu\\leaders\\vrule height\\ht0 depth0pt\\hfill\\braceru$\
+         \\crcr\\noalign{\\kern3pt}}}}\\limits}",
+    ),
+    (
         "bigtimes",
         "\\DeclareMathOperator*{\\bigtimes}{\\scalerel*{\\times}{\\textstyle\\sum}}",
     ),
@@ -302,6 +321,34 @@ impl Writer<'_> {
         }
     }
 
+    /// TeX has room for sixteen maths fonts; with many alphabets some letters
+    /// have to come from the fonts for text.
+    pub(super) fn share_alphabets(&mut self, texts: &[&str]) {
+        const ALPHABETS: &[&str] = &[
+            "mathbf", "mathit", "mathsf", "mathtt", "mathbb", "mathfrak", "mathscr", "mathbbm",
+            "mathpzc", "mathsfit",
+        ];
+        const FROM_TEXT: &[(&str, &str)] = &[
+            ("mathtt", "\\usefont{OT1}{cmtt}{m}{n}"),
+            ("mathsf", "\\usefont{OT1}{cmss}{m}{n}"),
+            ("mathfrak", "\\usefont{U}{euf}{m}{n}"),
+            ("mathsfit", "\\usefont{T1}{cmss}{m}{sl}"),
+        ];
+        let used = |name: &&&str| {
+            let command = format!("\\{name}{{");
+            texts.iter().any(|t| t.contains(&command))
+        };
+        let mut count = ALPHABETS.iter().filter(used).count();
+        for (name, font) in FROM_TEXT {
+            if count > 4 && used(&name) && texts.iter().all(|t| plain_letters(t, name)) {
+                self.define(&format!(
+                    "\\renewcommand{{\\{name}}}[1]{{\\text{{{font}#1}}}} % saves a maths font"
+                ));
+                count -= 1;
+            }
+        }
+    }
+
     pub(super) fn load_for(&mut self, tex: &str) {
         for name in commands(tex) {
             for (package, options, names) in PACKAGES {
@@ -396,11 +443,16 @@ impl Writer<'_> {
             out.push_str(&format!("${tex}${number}\n"));
             return;
         }
-        let limit = if self.journal.columns > 1 {
-            COLUMN
+        let page = self.page();
+        // Drawings do not get smaller with the letters.
+        let drawing = format!("\\hbox{{{MATH_PART}");
+        let drawn = eq.rows.iter().any(|r| r.tex.contains(&drawing));
+        let em = if drawn {
+            page.base.max(10.0)
         } else {
-            PAGE
+            page.base
         };
+        let limit = ((page.line / em - 0.2) * 1000.0) as u32;
         if eq.per_row && eq.numbered && eq.rows.len() > 1 {
             self.numbered_rows(eq, limit, out);
             return;
@@ -437,11 +489,20 @@ impl Writer<'_> {
             [row] => {
                 let room = if numbered { limit - NUMBER } else { limit };
                 match broken(row, room) {
-                    // One of the pieces has no place to break.
-                    Some((lines, true)) => {
-                        (shrunk(&surround("aligned", &lines), numbered), "equation")
+                    // Nearly all of it stands on one line, or it breaks inside
+                    // brackets: rather a little smaller.
+                    Some(b)
+                        if row.width <= b.widest * 23 / 20
+                            && (b.wide || row.width <= room * 23 / 20)
+                            || b.inner && row.width <= room * 23 / 20 =>
+                    {
+                        (shrunk(&row.tex, numbered), "equation")
                     }
-                    Some((lines, false)) => (surround("split", &lines), "equation"),
+                    // One of the pieces has no place to break.
+                    Some(Broken {
+                        lines, wide: true, ..
+                    }) => (shrunk(&surround("aligned", &lines), numbered), "equation"),
+                    Some(Broken { lines, .. }) => (surround("split", &lines), "equation"),
                     None if row.width > room => (shrunk(&row.tex, numbered), "equation"),
                     None => (row.tex.clone(), "equation"),
                 }
@@ -468,8 +529,13 @@ impl Writer<'_> {
                 } else if numbered {
                     (surround(inner, &lines), "equation")
                 } else {
-                    let env = if columns == 0 { "gather" } else { "align" };
-                    (lines.join(" \\\\\n"), env)
+                    // `align` would push remarks out to the margin.
+                    match columns {
+                        0 => (lines.join(" \\\\\n"), "gather"),
+                        1 => (lines.join(" \\\\\n"), "align"),
+                        _ if lines.len() > 9 => (lines.join(" \\\\\n"), "align"),
+                        _ => (surround(inner, &lines), "equation"),
+                    }
                 }
             }
         };
@@ -721,14 +787,11 @@ fn closing(tex: &str) -> Option<usize> {
 /// From this width on, in em, a formula in running text may not fit the line.
 const LONG: f64 = 6.0;
 
-/// Room for a formula, in thousandths of an em.
-const COLUMN: u32 = 24_400;
-const PAGE: u32 = 34_000;
 /// Room for the number next to it.
 const NUMBER: u32 = 2_500;
 
 /// How wide a formula with fractions is, in em.
-fn rule_width(tex: &str) -> f64 {
+pub fn rule_width(tex: &str) -> f64 {
     let Some((before, rest)) = tex.split_once("\\dfrac{") else {
         return super::measure::math(tex);
     };
@@ -753,6 +816,15 @@ fn shrunk(tex: &str, numbered: bool) -> String {
     // The number stays on the line.
     let share = if numbered { "0.88" } else { "0.92" };
     format!("\\adjustbox{{max width={share}\\columnwidth}}{{%\n$\\displaystyle {tex}$}}")
+}
+
+/// Whether an alphabet sets only letters and digits, and none of them bold.
+fn plain_letters(text: &str, name: &str) -> bool {
+    let command = format!("\\{name}{{");
+    text.split(&command).skip(1).all(|rest| {
+        let inner = rest.split('}').next().unwrap_or("").replace("\\_", "");
+        inner.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ')
+    }) && !text.contains(&format!("\\boldsymbol{{{command}"))
 }
 
 /// Names of the commands in a piece of LaTeX.
@@ -898,7 +970,7 @@ fn stiff(rows: &[EquationRow], limit: u32) -> bool {
             [point] => widest_line(&fold(r, point + 1, left(r), room), r),
             _ => return false,
         };
-        widest + rest > limit * 21 / 20
+        widest + rest > limit * 51 / 50
     })
 }
 
@@ -967,9 +1039,18 @@ fn widest_line(lines: &[Line], row: &EquationRow) -> u32 {
     widths.max().unwrap_or(0)
 }
 
-/// Breaks a long one-line formula, for `split`, and says whether a line is
-/// still too wide.
-fn broken(row: &EquationRow, limit: u32) -> Option<(Vec<String>, bool)> {
+/// A formula on several lines.
+struct Broken {
+    lines: Vec<String>,
+    widest: u32,
+    /// Whether a line is still too wide.
+    wide: bool,
+    /// Whether it breaks inside brackets.
+    inner: bool,
+}
+
+/// Breaks a long one-line formula, for `split`.
+fn broken(row: &EquationRow, limit: u32) -> Option<Broken> {
     if row.width <= limit || row.breaks.is_empty() {
         return None;
     }
@@ -980,27 +1061,42 @@ fn broken(row: &EquationRow, limit: u32) -> Option<(Vec<String>, bool)> {
         .filter(|r| r.width <= limit * 9 / 20 && clause.is_none_or(|c| c.at > r.at))
         .copied();
     let (lines, anchor) = {
-        let plain = || fold(row, 0, 0, limit.saturating_sub(1000));
+        // A line that is a little too wide shrinks, which is better than a
+        // break inside brackets.
+        let most = |room: u32| room * 23 / 20;
         let cost = |lines: &[Line], room: u32| {
             let ends = lines.iter().skip(1).map(|l| l.before).chain([row.width]);
             lines
                 .iter()
                 .zip(ends)
                 .map(|(l, end)| {
-                    let wide = end.saturating_sub(l.before) > room;
+                    let wide = match end.saturating_sub(l.before) {
+                        w if w > most(room) => 4,
+                        w if w > room => 2,
+                        _ => 0,
+                    };
                     let kind = match l.kind {
-                        BreakKind::Inner => 2,
+                        BreakKind::Inner => 3,
                         BreakKind::Factor => 1,
                         _ => 0,
                     };
-                    1 + u32::from(wide) * 4 + kind
+                    1 + wide + kind
                 })
                 .sum::<u32>()
         };
+        let best = |start: usize, offset: u32, room: u32| {
+            let lines = fold(row, start, offset, room);
+            let loose = fold(row, start, offset, most(room));
+            match cost(&loose, room) < cost(&lines, room) {
+                true => loose,
+                false => lines,
+            }
+        };
+        let plain = || best(0, 0, limit.saturating_sub(1000));
         match anchor {
             Some(first) => {
                 let room = limit - first.width;
-                let lines = fold(row, first.at, first.width, room);
+                let lines = best(first.at, first.width, room);
                 let other = plain();
                 if cost(&other, limit - 1000) < cost(&lines, room) {
                     (other, None)
@@ -1014,8 +1110,18 @@ fn broken(row: &EquationRow, limit: u32) -> Option<(Vec<String>, bool)> {
     if lines.len() < 2 {
         return None;
     }
+    // Formulas of their own that cannot line up at their relations start
+    // together, rather than one inside the other.
+    let own = lines.iter().skip(1).all(|l| l.kind == BreakKind::Clause)
+        && lines
+            .iter()
+            .skip(1)
+            .any(|l| l.aligned(row, limit).starts_with("&\\quad"));
+    let anchor = anchor.filter(|_| !own);
     let indent = anchor.map_or(0, |a| a.width);
-    let wide = indent + widest_line(&lines, row) > limit * 21 / 20;
+    let widest = indent + widest_line(&lines, row);
+    let wide = widest > limit * 51 / 50;
+    let inner = lines.iter().any(|l| l.kind == BreakKind::Inner);
     let lines = lines
         .iter()
         .enumerate()
@@ -1035,7 +1141,12 @@ fn broken(row: &EquationRow, limit: u32) -> Option<(Vec<String>, bool)> {
             },
         })
         .collect();
-    Some((lines, wide))
+    Some(Broken {
+        lines,
+        widest,
+        wide,
+        inner,
+    })
 }
 
 /// One line of a broken formula.
@@ -1064,6 +1175,13 @@ impl Line {
                     .iter()
                     .find(|b| b.kind == BreakKind::Relation && b.at > self.from && b.at < self.to);
                 match own {
+                    // `∀ x ∈ X` is a condition of the statement before.
+                    _ if ["\\forall", "\\exists"]
+                        .iter()
+                        .any(|q| unspaced(text).starts_with(q)) =>
+                    {
+                        format!("&\\quad {}", unspaced(text))
+                    }
                     Some(b) if b.width.saturating_sub(self.before) < limit / 3 => format!(
                         "{} &{}",
                         unspaced(&row.tex[self.from..b.at]),

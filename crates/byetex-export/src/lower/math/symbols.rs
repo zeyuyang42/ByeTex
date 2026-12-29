@@ -115,6 +115,23 @@ static STYLED: LazyLock<HashMap<char, (char, MathStyle)>> = LazyLock::new(|| {
     map
 });
 
+/// Whether a command prints a letter, such as `\varphi`.
+pub fn is_letter(command: &str) -> bool {
+    let named = |tex: &str| tex.strip_prefix('\\') == Some(command);
+    GREEK_UPPER
+        .iter()
+        .chain(GREEK_LOWER)
+        .any(|(_, tex, up)| named(tex) || named(up))
+}
+
+/// Signs that the fonts of Typst tell apart, though LaTeX has one for both.
+pub fn is_shape(c: char) -> bool {
+    matches!(c, '•' | '\u{2190}'..='\u{21ff}' | '\u{2200}'..='\u{22ff}' | '\u{2300}'..='\u{23ff}'
+        | '\u{25a0}'..='\u{2bff}')
+        // Too close for that.
+        && !"∗∕∶∼⋅−∎".contains(c)
+}
+
 /// The letter behind a styled one.
 pub fn plain(c: char) -> Option<char> {
     STYLED.get(&c).map(|(base, _)| *base)
@@ -746,7 +763,7 @@ const SYMBOLS: &[(char, &str)] = &[
     ('◦', "\\circ"),
     ('⬡', "\\varhexagon"),
     ('⬠', "\\pentagon"),
-    ('◆', "\\blacklozenge"),
+    ('◆', "\\text{\\ding{117}}"),
     ('⬥', "\\blacklozenge"),
     ('⬧', "\\blacklozenge"),
     ('⬩', "{\\scriptstyle\\blacklozenge}"),
@@ -1070,7 +1087,6 @@ const SYMBOLS: &[(char, &str)] = &[
     ('⟵', "\\longleftarrow"),
     ('⟷', "\\longleftrightarrow"),
     // LaTeX has no long one.
-    ('⟿', "\\rightsquigarrow"),
     ('⟹', "\\Longrightarrow"),
     ('⟸', "\\Longleftarrow"),
     ('⟺', "\\Longleftrightarrow"),

@@ -834,6 +834,30 @@ fn a_picture_first_in_a_statement_stands_below_its_heading() {
 }
 
 #[test]
+fn any_sign_alone_after_the_last_sentence_ends_the_proof() {
+    for sign in ["square.filled.tiny", "star.op", "diamond.filled"] {
+        let source = format!("_Proof._ By induction on $n$. #h(1fr) ${sign}$\n\nText.");
+        let out = run(&source);
+        has(&out, &["\\begin{proof}", "on $n$.\n\\end{proof}"]);
+        lacks(&out, &["includegraphics", "blacksquare", "star", "ding"]);
+    }
+    // The class has nothing like this one.
+    has(
+        &run("_Proof._ By induction on $n$. #h(1fr) $tack.l$\n\nText."),
+        &["$\\dashv$"],
+    );
+    has(
+        &run("_Proof._ By induction on $n$. #h(1fr) $triangle.stroked.t$\n\nText."),
+        &["$\\triangle$"],
+    );
+    // A result is no end mark.
+    has(
+        &run("_Proof._ We show $A$. So $A = infinity$.\n\nText."),
+        &["\\infty"],
+    );
+}
+
+#[test]
 fn a_statement_with_a_typed_number_keeps_it() {
     let out = run(
         "#let thm(body, num: auto) = figure(kind: \"thm\", supplement: \"Theorem\",\n\

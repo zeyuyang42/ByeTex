@@ -216,6 +216,7 @@ impl Writer<'_> {
         self.load_symbols(&block);
         self.complete_times(text);
         self.complete_times(&block);
+        self.share_alphabets(&[text, &block]);
         if uses("\\includegraphics") {
             self.need("graphicx");
         }

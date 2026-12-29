@@ -942,6 +942,8 @@ fn inference_rules(table: &ir::Table) -> Option<Inlines> {
             }
             for block in body {
                 let Block::Par(p) = block else { return None };
+                let fraction = super::math::rules::from_fraction(p);
+                let p = fraction.as_ref().unwrap_or(p);
                 if !super::math::rules::are_rules(p) {
                     return None;
                 }

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use codex::styling::{to_style, MathStyle, MathVariant};
 use typst::diag::SourceResult;
-use typst::foundations::{Content, NativeElement, Packed, Resolve, StyleChain, SymbolElem};
+use typst::foundations::{Content, NativeElement, Packed, Resolve, Smart, StyleChain, SymbolElem};
 use typst::introspection::{MetadataElem, SplitLocator, TagElem};
 use typst::layout::grid::resolve::CellGrid;
 use typst::layout::{BoxElem, Em, GridElem, HElem, HideElem, Rel, Spacing};
@@ -540,7 +540,19 @@ fn element(
         } else {
             "\\cancel"
         };
+        let paint = elem.stroke.get_cloned(styles).paint;
+        let color = match paint {
+            Smart::Custom(Paint::Solid(color)) => Some(crate::lower::rgb(&color)),
+            _ => None,
+        };
         wrap(ctx, command, &elem.body, locator, styles, out)?;
+        if let (Some(c), Some(Raw::Item(item))) = (color, out.last_mut()) {
+            if color != env(styles).color {
+                let own = format!("\\color[HTML]{{{:02X}{:02X}{:02X}}}", c.r, c.g, c.b);
+                let tex = item.tex();
+                item.body = Body::Tex(format!("{{\\renewcommand{{\\CancelColor}}{{{own}}}{tex}}}"));
+            }
+        }
     } else if let Some(elem) = elem.to_packed::<LimitsElem>() {
         let mut item = single(ctx, &elem.body, locator, styles)?;
         item.limits = if elem.inline.get(styles) {
@@ -557,9 +569,12 @@ fn element(
         let mut item = single(ctx, &elem.body, locator, styles)?;
         item.stretched = true;
         let size = elem.size.get(styles);
-        if size.rel.get() > 1.2 || size.abs.resolve(styles).to_pt() > 14.0 {
+        let em = styles.resolve(TextElem::size).to_pt();
+        let abs = size.abs.resolve(styles).to_pt() / em.max(1.0);
+        item.length = size.rel.get() as f32 * item.extent.width + abs as f32;
+        if item.length > 1.2 * item.extent.width {
             if let Some(command) = item.symbol.and_then(extensible) {
-                item.body = Body::Tex(format!("{command}{{\\hspace{{1em}}}}"));
+                item.body = Body::Tex(format!("{command}{{{}}}", padded("", 0.0, item.length)));
             }
         }
         out.push(Raw::Item(Box::new(item)));
@@ -652,6 +667,10 @@ fn wrapped(
     if let Some(elem) = body.to_packed::<SmallcapsElem>() {
         return walk(ctx, &elem.body, locator, styles, out);
     }
+    // Typst decorates and raises words, but no signs of a formula.
+    if let Some(inner) = decorated(body).filter(|inner| only_signs(inner)) {
+        return walk(ctx, inner, locator, styles, out);
+    }
     if body.is::<RawElem>() {
         let raw = crate::lower::raw_text(body);
         if let Some(name) = raw.strip_prefix('<').and_then(|r| r.strip_suffix('>')) {
@@ -701,6 +720,34 @@ fn wrapped(
         return Ok(());
     }
     walk(ctx, body, locator, styles, out)
+}
+
+/// What a line, a mark or a raised position applies to.
+fn decorated(body: &Content) -> Option<&Content> {
+    use typst::text::{HighlightElem, OverlineElem, StrikeElem, SubElem, SuperElem, UnderlineElem};
+    if let Some(elem) = body.to_packed::<UnderlineElem>() {
+        return Some(&elem.body);
+    }
+    if let Some(elem) = body.to_packed::<HighlightElem>() {
+        return Some(&elem.body);
+    }
+    if let Some(elem) = body.to_packed::<OverlineElem>() {
+        return Some(&elem.body);
+    }
+    if let Some(elem) = body.to_packed::<StrikeElem>() {
+        return Some(&elem.body);
+    }
+    if let Some(elem) = body.to_packed::<SuperElem>() {
+        return Some(&elem.body);
+    }
+    Some(&body.to_packed::<SubElem>()?.body)
+}
+
+fn only_signs(content: &Content) -> bool {
+    match content.to_packed::<TextElem>() {
+        Some(text) => text.text.chars().all(|c| c.is_ascii_digit()),
+        None => content.is::<EquationElem>() || content.is::<SymbolElem>(),
+    }
 }
 
 /// Puts text-level content into the formula.
@@ -813,7 +860,9 @@ fn symbol(
             continue;
         }
         let marked = rest.iter().any(|c| symbols::is_mark(*c));
-        match character(c, &rest, styles) {
+        // Two kinds of dots must not become one.
+        let item = character(c, &rest, styles).filter(|_| !taken(ctx, c));
+        match item {
             // Letters of other scripts, as running text has them.
             None if c.is_alphabetic()
                 && !marked
@@ -852,6 +901,14 @@ fn symbol(
         }
     }
     Ok(())
+}
+
+/// Whether another sign of this paper has the command for this one.
+fn taken(ctx: &mut Ctx, c: char) -> bool {
+    match symbols::symbol(c).filter(|_| symbols::is_shape(c)) {
+        Some(tex) => *ctx.signs.entry(tex).or_insert(c) != c,
+        None => false,
+    }
 }
 
 /// Sets a combining mark on the last piece, if there is one right here.
@@ -929,6 +986,9 @@ fn character(c: char, rest: &[char], styles: StyleChain) -> Option<Item> {
     }
     classify(&mut item, c, class);
     item.extent = letter_extent(c, &item, unit);
+    if styles.get(EquationElem::bold) && c.is_alphabetic() {
+        item.extent.width *= 1.13;
+    }
     Some(item)
 }
 
@@ -942,7 +1002,32 @@ fn classify(item: &mut Item, c: char, class: MathClass) {
     }
 }
 
-/// Widths of Computer Modern letters, roughly.
+/// Widths of the letters of Computer Modern, in em.
+fn letter_width(c: char) -> Option<f32> {
+    const WIDTHS: &[(&str, f32)] = &[
+        ("l", 0.280),
+        ("itι", 0.360),
+        ("jϵℓ", 0.400),
+        ("bcqrIδζξτ", 0.440),
+        ("egosvyzηθνε", 0.480),
+        ("adkpγρ∂", 0.520),
+        ("fhuxJβκπσυ", 0.560),
+        ("nSTVYλμϕ", 0.600),
+        ("FPαφχψωΓ", 0.640),
+        ("LUZΛΞ", 0.680),
+        ("wCEΣΦΩ", 0.720),
+        ("ABORΘΠΨ", 0.760),
+        ("GNQ", 0.800),
+        ("DHKXΔ∇", 0.840),
+        ("m", 0.880),
+        ("MW", 0.960),
+        ("()⟨⟩", 0.380),
+        ("∞", 1.0),
+    ];
+    WIDTHS.iter().find(|(set, _)| set.contains(c)).map(|w| w.1)
+}
+
+/// The size of a sign, roughly.
 fn letter_extent(c: char, item: &Item, unit: f32) -> Extent {
     if item.class == MathClass::Large {
         let big = if item.size == MathSize::Display {
@@ -952,7 +1037,7 @@ fn letter_extent(c: char, item: &Item, unit: f32) -> Extent {
         };
         let integral = matches!(item.limits, Limits::Never);
         let half = if integral { 0.8 * big } else { 0.5 * big };
-        let width = if integral { 0.5 } else { 0.95 };
+        let width = if integral { 0.6 } else { 1.0 };
         return Extent::new(
             width * big * unit,
             (AXIS + half) * unit,
@@ -976,10 +1061,17 @@ fn letter_extent(c: char, item: &Item, unit: f32) -> Extent {
         ) =>
         {
             let long = matches!(c, '⟵'..='⟿');
-            (if long { 1.6 } else { 0.8 }, 0.6, 0.1)
+            let arrow = matches!(c, '←'..='⇿');
+            let width = match (long, arrow) {
+                (true, _) => 1.6,
+                (_, true) => 1.0,
+                _ => 0.8,
+            };
+            (width, 0.6, 0.1)
         }
         _ => (0.55, 0.7, 0.2),
     };
+    let width = letter_width(c).unwrap_or(width);
     Extent::new(width * unit, up * unit, down * unit)
 }
 
@@ -1076,7 +1168,13 @@ fn text(ctx: &mut Ctx, content: &str, styles: StyleChain, out: &mut Out) {
             return;
         }
     }
-    let width = content.chars().count() as f32 * 0.5 * unit;
+    let letter = |c: char| match c {
+        'i' | 'l' | 't' | 'j' | 'f' | 'I' | '.' | ',' | ' ' => 0.32,
+        'm' | 'w' | 'M' | 'W' => 0.85,
+        _ if c.is_uppercase() => 0.72,
+        _ => 0.5,
+    };
+    let width = content.chars().map(letter).sum::<f32>() * unit;
     let extent = Extent::new(width, 0.7 * unit, 0.2 * unit);
     if number {
         let plain = !bold && variant.is_none();
@@ -1111,7 +1209,8 @@ fn text(ctx: &mut Ctx, content: &str, styles: StyleChain, out: &mut Out) {
         bold,
         italic: italic == Some(true),
         sans: variant == Some(MathVariant::SansSerif),
-        mono: variant == Some(MathVariant::Monospace),
+        mono: variant == Some(MathVariant::Monospace)
+            || text_font(styles) && Look::of(styles).mono && !ctx.base.mono,
     };
     let tex = words(ctx, content);
     let mut item = Item::new(
@@ -1376,7 +1475,7 @@ fn stacked(num: &Group, den: &[Group], unit: f32) -> Extent {
     }
     let shift = if unit < 1.0 { 0.4 } else { 0.55 } * unit;
     Extent::new(
-        num.extent.width.max(below.width) + 0.3 * unit,
+        num.extent.width.max(below.width) + 0.2 * unit,
         shift + num.extent.down + num.extent.up,
         shift + below.up + below.down - 0.1,
     )
@@ -1548,10 +1647,7 @@ fn spread(
 ) -> SourceResult<()> {
     let body = group(ctx, body, locator, styles, env(styles))?;
     let mut tex = match command {
-        "\\overparen" if body.extent.width > 3.0 => format!("\\overbrace{{{}}}", body.tex),
-        "\\underparen" if body.extent.width > 1.2 => format!("\\underbrace{{{}}}", body.tex),
-        "\\overparen" => format!("\\wideparen{{{}}}", body.tex),
-        "\\underparen" => format!("\\underset{{\\smile}}{{{}}}", body.tex),
+        "\\overparen" if body.extent.width <= 3.0 => format!("\\wideparen{{{}}}", body.tex),
         // The nearest shape LaTeX draws.
         "\\undershell" => format!("\\underbracket{{{}}}", body.tex),
         "\\overshell" => format!("\\overbracket{{{}}}", body.tex),
@@ -1569,7 +1665,9 @@ fn spread(
         let note = group(ctx, note, locator, small, env(small))?;
         extent.width = extent.width.max(note.extent.width);
         let room = note.extent.up + note.extent.down + 0.1;
-        let stacks = tex.starts_with("\\overbr") || tex.starts_with("\\underbr");
+        let stacks = ["\\overbr", "\\underbr", "\\overparen", "\\underparen"]
+            .iter()
+            .any(|c| tex.starts_with(c));
         tex = match (stacks, below) {
             (true, true) => format!("{tex}_{}", note.script()),
             (true, false) => format!("{tex}^{}", note.script()),
@@ -1603,8 +1701,23 @@ fn extensible(c: char) -> Option<&'static str> {
         '↩' => "\\xhookleftarrow",
         '⇌' => "\\xrightleftharpoons",
         '⇋' => "\\xleftrightharpoons",
+        '=' => "\\xlongequal",
         _ => return None,
     })
+}
+
+/// A note over an arrow, with the room that makes the arrow `length` em long.
+fn padded(note: &str, width: f32, length: f32) -> String {
+    // The arrow is a little longer than its note, which is set small.
+    let rest = (length - 0.9 - width) / 0.7;
+    match (rest > 0.1, note.is_empty()) {
+        (false, _) => note.to_string(),
+        (true, true) => format!("\\hspace{{{rest:.1}em}}"),
+        (true, false) => {
+            let half = rest / 2.0;
+            format!("\\hspace{{{half:.1}em}}{note}\\hspace{{{half:.1}em}}")
+        }
+    }
 }
 
 /// The six places around a base, in Typst's order.
@@ -1742,7 +1855,12 @@ fn scripts(
     let mut item = base;
     if item.color != env(styles).color {
         // The colour is that of the base alone.
-        item.body = Body::Tex(coloured(&item.tex(), item.color));
+        let tex = coloured(&item.tex(), item.color);
+        item.body = Body::Tex(match item.native {
+            Native::Operator(true) => format!("\\mathop{{{tex}}}"),
+            Native::Operator(false) => format!("\\mathop{{{tex}}}\\nolimits"),
+            _ => tex,
+        });
         item.color = env(styles).color;
         item.symbol = None;
     }
@@ -1764,13 +1882,14 @@ fn scripts(
         extent.down += room(&b);
         extent.width = extent.width.max(wide(&t)).max(wide(&b));
         if let Some(arrow) = arrow {
-            extent.width += 0.6;
+            extent.width = (extent.width + 0.6).max(item.length);
             tex = arrow.to_string();
             if let Some(b) = b.take() {
                 tex.push_str(&format!("[{}]", bracketed(&b.tex)));
             }
+            let width = wide(&t);
             let t = t.take().map(|t| t.tex).unwrap_or_default();
-            tex.push_str(&format!("{{{t}}}"));
+            tex.push_str(&format!("{{{}}}", padded(&t, width, item.length)));
         } else if item.native == Native::Stacked && !(item.scripts.0 || item.scripts.1) {
             for (g, sign) in [(b.take(), '_'), (t.take(), '^')] {
                 if let Some(g) = g {
@@ -1856,7 +1975,14 @@ fn scripts(
             tex = format!("\\operatorname*{{{name}}}");
         }
         // `x^2` cannot take another superscript as it is.
-        if (sup && item.scripts.0) || (sub && item.scripts.1) || item.native == Native::Stacked {
+        if tex.is_empty() {
+            // `T_a ""^b`: the indices do not stand above each other.
+            tex.push_str("{}");
+            item.bare = true;
+        } else if (sup && item.scripts.0)
+            || (sub && item.scripts.1)
+            || item.native == Native::Stacked
+        {
             tex = format!("{{{tex}}}");
             item.scripts = (false, false);
         }
@@ -1893,7 +2019,7 @@ fn scripts(
             extent.up = extent.up.max(shift + g.extent.up);
         }
         let wide = |g: &Option<Group>| g.as_ref().map_or(0.0, |g| g.extent.width);
-        extent.width += wide(&tr).max(wide(&br)) + 0.05;
+        extent.width += wide(&tr).max(wide(&br)) + 0.1;
     }
     item.scripts = (item.scripts.0 || sup, item.scripts.1 || sub);
 
@@ -2001,7 +2127,12 @@ pub fn fenced(
         raw.remove(0);
         let body = finish(raw, here);
         let extent = Extent::new(body.extent.width + 3.5, 0.75, 0.25);
-        let tex = format!("\\pmod{{{}}}", body.tex);
+        // It leaves the wide gap of a display in an index, too.
+        let small = matches!(env(styles).size, MathSize::Script | MathSize::ScriptScript);
+        let tex = match small {
+            true => format!("\\;(\\operatorname{{mod}} {})", body.tex),
+            false => format!("\\pmod{{{}}}", body.tex),
+        };
         // It brings its own space.
         while matches!(out.last(), Some(Raw::Space | Raw::Skip { .. })) {
             out.pop();
@@ -2236,6 +2367,11 @@ fn boxed(
     out: &mut Out,
 ) -> SourceResult<()> {
     let Some(body) = elem.body.get_ref(styles) else {
+        // A small empty square, such as an end mark.
+        let sides = elem.stroke.get_cloned(styles);
+        if elem.fill.get_ref(styles).is_some() || sides.iter().any(|s| matches!(s, Some(Some(_)))) {
+            return draw(ctx, elem.pack_ref(), locator, styles, out);
+        }
         if let typst::layout::Sizing::Rel(rel) = elem.width.get(styles) {
             let em = rel.abs.resolve(styles).to_pt() / styles.resolve(TextElem::size).to_pt();
             if em != 0.0 {
@@ -2248,13 +2384,9 @@ fn boxed(
         return Ok(());
     };
     if let Some(tex) = super::rules::read(ctx, elem.pack_ref(), styles, locator)? {
-        push(
-            out,
-            tex,
-            MathClass::Normal,
-            styles,
-            Extent::new(8.0, 1.6, 1.0),
-        );
+        let width = crate::write::rule_width(&tex) as f32;
+        let extent = Extent::new(width.max(3.0), 1.6, 1.0);
+        push(out, tex, MathClass::Normal, styles, extent);
         return Ok(());
     }
     // Things put at a position make one picture, such as a diagram.
@@ -2448,7 +2580,8 @@ fn draw(
     let content = equation.as_ref().unwrap_or(elem);
     if let Some(graphic) = crate::lower::graphic::draw(ctx, content, styles, locator)? {
         let width = match graphic.width {
-            Some(ir::Size::Points(pt)) => pt / styles.resolve(TextElem::size).to_pt().max(0.1),
+            // It keeps its size, whatever that of the letters is in LaTeX.
+            Some(ir::Size::Points(pt)) => pt / 10.0,
             _ => 2.0,
         };
         let height = 1.0;
