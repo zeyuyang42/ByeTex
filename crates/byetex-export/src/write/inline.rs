@@ -899,6 +899,7 @@ impl Writer<'_> {
         let words = self.journal.words;
         let own_series = matches!(self.zones.place(&r.label), super::zones::Zone::Own(_));
         let in_letters = *self.zones.place(&r.label) == super::zones::Zone::Letters;
+        let said = crate::lower::front::text::plain(&r.supplement);
         let house = match &r.target {
             _ if self.lang() != "en" => None,
             // `Derivation of (3)` alone says little.
@@ -906,10 +907,8 @@ impl Writer<'_> {
             // `Extended Data Fig. 1`, `Appendix S1`
             RefTarget::Figure(_) if super::zones::is_other_series(&supplement) => None,
             // `Map 1`
-            RefTarget::Figure(FigureKind::Image) if is_own_word(&supplement, "en", "figure") => {
-                None
-            }
-            RefTarget::Figure(FigureKind::Table) if is_own_word(&supplement, "en", "table") => None,
+            RefTarget::Figure(FigureKind::Image) if is_own_word(&said, "en", "figure") => None,
+            RefTarget::Figure(FigureKind::Table) if is_own_word(&said, "en", "table") => None,
             RefTarget::Heading { .. } | RefTarget::Appendix { .. }
                 if own_series && !supplement.eq_ignore_ascii_case("section") =>
             {

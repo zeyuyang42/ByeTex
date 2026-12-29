@@ -339,3 +339,10 @@ fn a_note_below_panels_goes_with_them() {
     assert!(note < tex.find("\\end{figure}").unwrap(), "{tex}");
     assert!(note > tex.find("Exit rate").unwrap(), "{tex}");
 }
+
+#[test]
+fn the_plain_word_in_small_capitals_is_still_the_plain_word() {
+    let source = "= Introduction\nWe see it in @a.\n#show ref: smallcaps\n\
+                  #figure(rect(), supplement: smallcaps[Fig.], caption: [One.]) <a>";
+    has(&run("ieee", source).tex, &["We see it in Fig.~\\ref{a}"]);
+}
