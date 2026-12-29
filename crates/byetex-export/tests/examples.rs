@@ -295,3 +295,33 @@ fn eng_comes_from_a_font_that_has_it() {
         missing(&tex, &["{014A}"]);
     }
 }
+
+#[test]
+fn line_breaks_work_in_every_kind_of_cell() {
+    let cells = "[#link(\"https://a.org\")[Link one \\ two]], [#strike[Strike one \\ two]], [#highlight[High one \\ two]],\n\
+                 [#super[Up one \\ two]], [#quote[Said one \\ two]], [*Str #emph[in one \\ two] end*]";
+    let tex = run(
+        "lncs",
+        &format!("= Introduction\n#table(columns: 3, align: center, {cells})"),
+    )
+    .tex;
+    has(
+        &tex,
+        &[
+            "\\makecell[c]{\\href{https://a.org}{Link one} \\\\ \\href{https://a.org}{two}}",
+            "\\makecell[c]{\\sout{Strike one} \\\\ \\sout{two}}",
+            "High one} \\\\ \\",
+            "\\makecell[c]{\\textsuperscript{Up one} \\\\ \\textsuperscript{two}}",
+            "\\makecell[c]{``Said one \\\\ two''}",
+        ],
+    );
+    missing(&tex, &["\\newline"]);
+    // In a column with a width of its own, `\newline` is not centred.
+    let long = "Many words that need a column of their own because they are far too long for a line of the page";
+    let tex = run(
+        "ieee",
+        &format!("= Introduction\n#table(columns: (1fr, 1fr), align: (center, left), [{long} \\ end], [{long} \\ end])"),
+    )
+    .tex;
+    has(&tex, &["page \\linebreak{} end &", "page \\newline end"]);
+}
