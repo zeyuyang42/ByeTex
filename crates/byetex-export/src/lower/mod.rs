@@ -270,6 +270,7 @@ pub fn document(
         warnings: std::mem::take(&mut ctx.warnings),
         math_parts: std::mem::take(&mut ctx.math_parts),
         section_sign: ctx.section_sign,
+        counts_notes: false,
         chapter: ctx.chapter.filter(|n| *n > 0),
         own: None,
         printed: Default::default(),
@@ -277,6 +278,7 @@ pub fn document(
     };
     floats::finish(&mut paper, &ctx.float_numbers);
     theorem::finish(&mut paper);
+    steps::notes(&mut paper);
     Ok((paper, ctx.nodes, ctx.strays))
 }
 

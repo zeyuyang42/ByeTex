@@ -932,7 +932,10 @@ fn pairs(table: &ir::Table) -> Option<Vec<Vec<Inlines>>> {
 /// A footnote that hangs on nothing and says who works where.
 fn hanging(line: &Inlines) -> Option<Vec<Inlines>> {
     let line = text::trim(line.clone(), &[]);
-    let [Inline::Footnote { body, label: None }] = line.as_slice() else {
+    let [Inline::Footnote {
+        body, label: None, ..
+    }] = line.as_slice()
+    else {
         return None;
     };
     let note = text::footnote_text(body);

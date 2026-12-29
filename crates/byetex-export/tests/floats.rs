@@ -1251,3 +1251,37 @@ fn left_and_right_stay_left_and_right() {
     let out = journal(pair("What is left of the error."));
     has(&out, &["\\begin{figure}"]);
 }
+
+#[test]
+fn notes_that_the_text_counts_keep_their_numbers() {
+    let paper = |cited: &str| {
+        format!(
+            "#align(center)[#text(17pt)[*On Lost Oxen*]\n\n Ada Smith#footnote(numbering: \"*\")[Associate Professor of Law. I am indebted to many friends for their help.]\n\n University of Hill]\n\
+             #counter(footnote).update(0)\n\n= One\nAn ox is lost.#footnote[A. Miller, _Oxen_ 12 (1990).] It is found.#footnote[B. Baker, _Yaks_ 5 (1991).]\n\n\
+             It goes.#footnote[Miller, {cited}, at 14.]"
+        )
+    };
+    let out = run_for(&paper("_supra_ note 1"), "elsevier");
+    assert!(
+        out.tex
+            .contains("\\setcounter{footnote}{0}\\footnote{A. Miller"),
+        "{}",
+        out.tex
+    );
+    assert!(out.tex.contains("found.\\footnote{B. Baker"), "{}", out.tex);
+    assert!(out.tex.contains("reversenotenum"), "{}", out.tex);
+    let out = run_for(&paper("_ibid._"), "elsevier");
+    assert!(!out.tex.contains("setcounter{footnote}"), "{}", out.tex);
+
+    // The first note of the text is not number 1.
+    let out = run_for(
+        "= One\n#counter(footnote).update(4)\nAn ox.#footnote[Miller.] A yak.#footnote[Baker, siehe Fn. 5.]",
+        "ieee",
+    );
+    assert!(
+        out.tex
+            .contains("ox.\\setcounter{footnote}{4}\\footnote{Miller.}"),
+        "{}",
+        out.tex
+    );
+}

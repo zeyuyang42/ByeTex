@@ -20,6 +20,8 @@ pub struct Paper {
     pub warnings: Vec<String>,
     /// Section numbers read `§ 3`.
     pub section_sign: bool,
+    /// The text names its footnotes by their numbers: "supra note 4".
+    pub counts_notes: bool,
     /// The chapter whose number the author's numbering prints before each
     /// heading's own: 3 in `(..n) => "3." + …`.
     pub chapter: Option<u64>,
@@ -634,6 +636,8 @@ pub enum Inline {
     Footnote {
         body: Vec<Block>,
         label: Option<String>,
+        /// As the author's PDF counts it.
+        number: Option<u64>,
     },
     /// A second mark for an earlier footnote.
     FootnoteRef(String),

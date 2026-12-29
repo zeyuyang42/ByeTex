@@ -81,6 +81,8 @@ pub struct Writer<'a> {
     one_paragraph: bool,
     /// Notes here only leave their mark; their text follows.
     marks_only: bool,
+    /// The number that LaTeX gives the next footnote, where that counts.
+    next_note: Option<u64>,
     /// Parts of headings that no change of case may touch.
     caseless: Vec<String>,
     /// Some reference prints a section number.
@@ -429,6 +431,7 @@ impl<'a> Writer<'a> {
             in_heading: false,
             one_paragraph: false,
             marks_only: false,
+            next_note: None,
             caseless: Vec::new(),
             refers_to_sections: false,
             deepest_section: 0,

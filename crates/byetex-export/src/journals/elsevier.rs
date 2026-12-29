@@ -196,6 +196,10 @@ fn elsarticle(w: &mut Writer) -> String {
         let word = parts::corresponding(w);
         out.push_str(&format!("\\cortext[cor1]{{{word}}}\n"));
     }
+    if !notes.is_empty() && w.paper.counts_notes {
+        // Letters for these, as the numbers belong to the text.
+        w.option("reversenotenum");
+    }
     out.push_str(&notes);
     out.push('\n');
     for (i, a) in front.affiliations.iter().enumerate() {

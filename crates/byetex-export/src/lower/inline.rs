@@ -1,13 +1,15 @@
 //! Text-level lowering.
 
 use typst::diag::SourceResult;
-use typst::foundations::{Content, Resolve, Smart, StyleChain, StyledElem, SymbolElem};
-use typst::introspection::{SplitLocator, TagElem};
+use typst::foundations::{
+    Content, NativeElement, Packed, Resolve, Smart, StyleChain, StyledElem, SymbolElem,
+};
+use typst::introspection::{Counter, SplitLocator, TagElem};
 use typst::layout::{BoxElem, HElem, InlineElem, Sizing, Spacing};
 use typst::math::EquationElem;
 use typst::model::{
     CiteElem, CiteGroup, DirectLinkElem, EmphElem, FigureElem, FootnoteBody, FootnoteElem,
-    HeadingElem, LinkElem, ParElem, ParbreakElem, QuoteElem, RefElem, StrongElem,
+    HeadingElem, LinkElem, Numbering, ParElem, ParbreakElem, QuoteElem, RefElem, StrongElem,
 };
 use typst::routines::Pair;
 use typst::text::{
@@ -144,6 +146,14 @@ fn is_slot(child: &Content, styles: StyleChain) -> bool {
     fixed
         && text
             .is_some_and(|t| (1..=4).contains(&t.len()) && t.contains(|c: char| c.is_ascii_digit()))
+}
+
+fn note_number(ctx: &mut Ctx, elem: &Packed<FootnoteElem>, styles: StyleChain) -> Option<u64> {
+    let at = elem.location()?;
+    let plain = Numbering::Pattern("1".parse().ok()?);
+    let count = Counter::of(FootnoteElem::ELEM);
+    let count = count.display_at(ctx.engine, at, styles, &plain, elem.span());
+    count.ok()?.plain_text().parse().ok()
 }
 
 fn has_break(body: &[Inline]) -> bool {
@@ -573,9 +583,11 @@ pub fn element(
         match &elem.body {
             FootnoteBody::Content(body) => {
                 let body = ctx.blocks(body, locator, styles)?;
+                let number = note_number(ctx, elem, styles);
                 out.push(Inline::Footnote {
                     body,
                     label: elem.label().map(label_name),
+                    number,
                 });
             }
             FootnoteBody::Reference(label) => {

@@ -51,10 +51,39 @@ fn algorithms(blocks: &mut [Block], f: &mut dyn FnMut(&mut Algorithm)) {
     }
 }
 
+/// See [`crate::ir::Paper::counts_notes`].
+pub fn notes(paper: &mut crate::ir::Paper) {
+    const NOTE: &[&str] = &[
+        "note",
+        "notes",
+        "footnote",
+        "footnotes",
+        "fn",
+        "fn.",
+        "n.",
+        "nn.",
+        "fußnote",
+        "fußnoten",
+        "anm.",
+        "nota",
+        "notas",
+        "note de bas de page",
+    ];
+    let mut counts = false;
+    visit(&mut paper.body, &mut |body| {
+        counts |= cites(&plain(body), NOTE);
+    });
+    paper.counts_notes = counts;
+}
+
 /// "line 4", "Lines 3–5".
 fn cites_line(text: &str) -> bool {
+    cites(text, &["line", "lines", "zeile", "zeilen"])
+}
+
+fn cites(text: &str, words: &[&str]) -> bool {
     let text = text.to_lowercase();
-    ["line", "lines", "zeile", "zeilen"].iter().any(|word| {
+    words.iter().any(|word| {
         text.match_indices(word).any(|(at, _)| {
             let before = text[..at].chars().next_back();
             let rest = text[at + word.len()..].trim_start_matches([' ', '\u{a0}']);
