@@ -985,6 +985,8 @@ pub fn says_thanks(text: &str) -> bool {
         "soutenu",
         "financiad",
         "agradec",
+        "agradeç",
+        "podzięk",
         "dedicated to",
         "in memory of",
         "gewidmet",
@@ -3279,6 +3281,377 @@ pub fn is_talk(text: &str) -> bool {
     small.len() > 2 * large.len() && ends > 1 && stop && is_with(text).is_none()
 }
 
+/// Whether a sentence in a note on somebody tells something: whom he thanks,
+/// who helped, whose the mistakes are. It may name any number of houses and is
+/// no address.
+pub fn tells(text: &str) -> bool {
+    /// Thanks, mistakes and opinions.
+    const ABOUT: &[&str] = &[
+        "thanks",
+        "indebted",
+        "error",
+        "errors",
+        "mistake",
+        "mistakes",
+        "views",
+        "opinions",
+        "disclaimer",
+        "dank",
+        "fehler",
+        "ansichten",
+        "meinung",
+        "meinungen",
+        "merci",
+        "erreur",
+        "erreurs",
+        "opinions",
+        "gracias",
+        "errores",
+        "opiniones",
+        "grazie",
+        "errori",
+        "errore",
+        "opinioni",
+        "obrigado",
+        "obrigada",
+        "erro",
+        "erros",
+        "opiniões",
+        "fout",
+        "fouten",
+        "mening",
+        "meningen",
+        "tack",
+        "takk",
+        "tak",
+        "fel",
+        "åsikter",
+        "åsikterna",
+        "feil",
+        "fejl",
+        "podziękowania",
+        "błędy",
+        "poglądy",
+        "opinie",
+        "díky",
+        "chyby",
+        "спасибо",
+        "ошибки",
+        "kiitos",
+        "virheet",
+        "hatalar",
+    ];
+    /// Words that only a sentence has, small.
+    const VERBS: &[&str] = &[
+        // English
+        "is",
+        "was",
+        "are",
+        "were",
+        "has",
+        "have",
+        "had",
+        "does",
+        "did",
+        "will",
+        "would",
+        "may",
+        "must",
+        "gave",
+        "read",
+        "made",
+        "drew",
+        "wrote",
+        "found",
+        "helped",
+        "checked",
+        "provided",
+        "assisted",
+        "offered",
+        "suggested",
+        "commented",
+        "contributed",
+        "served",
+        "remain",
+        "remains",
+        "belong",
+        "belongs",
+        "reflect",
+        "reflects",
+        "represent",
+        "represents",
+        "applies",
+        "apply",
+        "bind",
+        "binds",
+        "owe",
+        "owes",
+        "my",
+        "me",
+        "mine",
+        "our",
+        "we", // German
+        "ist",
+        "sind",
+        "war",
+        "waren",
+        "hat",
+        "haben",
+        "habe",
+        "wurde",
+        "wurden",
+        "half",
+        "halfen",
+        "gab",
+        "gaben",
+        "gibt",
+        "geben",
+        "lasen",
+        "danke",
+        "danken",
+        "dankt",
+        "gilt",
+        "gehen",
+        "geht",
+        "spiegeln",
+        "spiegelt",
+        "stammen",
+        "stammt",
+        "verantwortet",
+        "ich",
+        "wir",
+        "meine",
+        "meinen",
+        "meiner",
+        "mein",
+        "nicht", // French
+        "est",
+        "sont",
+        "ont",
+        "était",
+        "fut",
+        "sera",
+        "relu",
+        "dessiné",
+        "aidé",
+        "fourni",
+        "fournit",
+        "remercie",
+        "remercient",
+        "engagent",
+        "engage",
+        "reflètent",
+        "reflète",
+        "appartiennent",
+        "miennes",
+        "miens",
+        "mes",
+        "mon",
+        "je",
+        "nous",
+        "ne",
+        "que",
+        "qui",
+        // Spanish and Portuguese
+        "es",
+        "son",
+        "fue",
+        "fueron",
+        "ha",
+        "han",
+        "he",
+        "agradezco",
+        "agradece",
+        "ayudó",
+        "prestó",
+        "leyó",
+        "revisó",
+        "reflejan",
+        "representan",
+        "quedan",
+        "mis",
+        "míos",
+        "mío",
+        "é",
+        "são",
+        "foi",
+        "foram",
+        "tem",
+        "têm",
+        "agradeço",
+        "agradece",
+        "prestou",
+        "ajudou",
+        "leu",
+        "refletem",
+        "vinculam",
+        "meus",
+        "minha",
+        "não",
+        "que", // Italian
+        "è",
+        "sono",
+        "hanno",
+        "ho",
+        "ringrazio",
+        "ringrazia",
+        "fornì",
+        "lesse",
+        "impegnano",
+        "riflettono",
+        "resta",
+        "restano",
+        "miei",
+        "mio",
+        "mia",
+        "che", // Dutch
+        "zijn",
+        "heeft",
+        "hebben",
+        "werd",
+        "hielp",
+        "gaf",
+        "komen",
+        "komt",
+        "binden",
+        "mijn",
+        "mijne",
+        "ik",
+        "niet", // Scandinavian
+        "är",
+        "var",
+        "har",
+        "hjälpte",
+        "läste",
+        "tackar",
+        "takker",
+        "mina",
+        "mine",
+        "jag",
+        "jeg",
+        "inte",
+        "ikke", // Slavic
+        "jest",
+        "są",
+        "był",
+        "była",
+        "pomógł",
+        "pomogła",
+        "dziękuję",
+        "obciążają",
+        "moje",
+        "nie",
+        "jsou",
+        "děkuji",
+        "это",
+        "благодарю",
+        "помог",
+        "помогла",
+        "мои",
+        "не",
+    ];
+    let words: Vec<&str> = text
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|w| !w.is_empty())
+        .collect();
+    if says_thanks(text) || tokens(text).iter().any(|w| ABOUT.contains(&w.as_str())) {
+        return true;
+    }
+    let small = |w: &&str| w.chars().all(char::is_lowercase);
+    let opens = words[..words.len().min(1)].iter().map(|w| w.to_lowercase());
+    // `Agradezco a …`, but not `Es` or `Van`
+    if opens
+        .clone()
+        .any(|w| w.chars().count() > 4 && VERBS.contains(&w.as_str()))
+    {
+        return true;
+    }
+    // `n’engagent`, `m'appartient`
+    let bare = |w: &str| w.rsplit(['\'', '’']).next().unwrap_or(w).to_string();
+    if words.iter().filter(|w| small(w)).any(|w| VERBS.contains(w))
+        || words.iter().any(|w| {
+            let own = bare(w);
+            let cut = own.len() < w.len();
+            cut && small(&own.as_str()) && VERBS.contains(&own.as_str())
+                || ["n’", "m’", "n'", "m'", "j’", "j'", "J’", "J'"]
+                    .iter()
+                    .any(|p| w.starts_with(p))
+        })
+    {
+        return true;
+    }
+    // `My colleagues at the School of Law`, `Research assistance by Cid Dee`
+    let first = words.first().copied().unwrap_or_default();
+    let helps = |w: &&str| {
+        let w = w.to_lowercase();
+        [
+            "assistance",
+            "assistant",
+            "assistants",
+            "colleagues",
+            "comments",
+        ]
+        .contains(&w.as_str())
+    };
+    if [
+        "I", "My", "We", "Our", "Ich", "Mein", "Meine", "Je", "Mes", "Mon", "Ik", "Jag", "Io",
+    ]
+    .contains(&first)
+        || words.len() > 4 && words.iter().any(|w| helps(w))
+    {
+        return true;
+    }
+    let joins = |w: &str| PARTICLES.contains(&w) || SMALL.contains(&w);
+    // `This paper gained much from the library`: it begins with no house, and
+    // no part of it is one.
+    let own = |part: &str| {
+        let first = part.split_whitespace().next().unwrap_or_default();
+        let few = part.split_whitespace().filter(|w| small(w) && !joins(w));
+        first.starts_with(char::is_uppercase) && is_place(first) && few.count() < 4
+    };
+    let told = words.iter().filter(|w| small(w) && !joins(w));
+    if told.count() >= 3 && !text.split(", ").any(own) {
+        return true;
+    }
+    // `Cid Dee and Eve Fay drew the maps at the archive`: people, then a verb.
+    let mut from = 0;
+    loop {
+        let person = words[from..].iter();
+        let person = person.take_while(|w| w.starts_with(char::is_uppercase));
+        let to = from + person.count();
+        if to < from + 2 || !is_name(&words[from..to].join(" ")) {
+            return false;
+        }
+        let next = |at: usize| words.get(at).filter(|w| small(w));
+        let Some(verb) = next(to) else {
+            return false;
+        };
+        if [
+            "and", "und", "et", "y", "e", "en", "och", "og", "i", "a", "и",
+        ]
+        .contains(verb)
+            && words
+                .get(to + 1)
+                .is_some_and(|w| w.starts_with(char::is_uppercase))
+        {
+            from = to + 1;
+            continue;
+        }
+        // `a dessiné`
+        let past = *verb == "a" && next(to + 1).is_some_and(|w| !joins(w));
+        return (past || !joins(verb)) && !is_place(verb);
+    }
+}
+
+/// Small words that join the parts of an address.
+const SMALL: &[&str] = &[
+    "of", "and", "the", "for", "in", "at", "to", "on", "by", "with", "from", "des", "et", "en",
+    "à", "au", "aux", "pour", "sur", "für", "und", "die", "am", "an", "im", "bei", "het", "voor",
+    "te", "och", "og", "i", "w", "we", "z", "na", "a", "per", "para", "por", "pela", "delle",
+    "degli", "dei", "e", "y", "u", "och", "för", "vid", "på", "ve", "и", "в", "ja",
+];
+
 /// Whether a line is a sentence and no address or list of names: it ends like
 /// one, and a word in it is small that only joins nothing.
 pub fn is_sentence(text: &str) -> bool {
@@ -3481,6 +3854,7 @@ const PLACES: &[&str] = &[
     "univerz",
     "uniwersy",
     "institut",
+    "instytut",
     "instituut",
     "istitut",
     "ústav",
@@ -4604,6 +4978,9 @@ pub fn is_one_name(text: &str) -> bool {
 /// Whether a note may say where somebody works, for all that its form
 /// tells: `Kestrel & Daughters`, but not `Corresponding author`.
 pub fn is_lodging(text: &str) -> bool {
+    if sentences(text).into_iter().any(tells) {
+        return false;
+    }
     let text = text.trim().trim_end_matches('.');
     // The second part makes one word long enough.
     let shape = || is_address(text) || text.contains(' ') && is_address(&format!("{text}, X"));
@@ -4625,6 +5002,37 @@ pub fn is_given(name: &str) -> bool {
     const GIVEN: &str = "aaron abdul adam adrian agnes ahmed aiko akira alan albert alejandro alessandro alex alexander alexandra ali alice alicia alina amal amanda amelia amina amir amy ana anastasia anders andrea andreas andrew andrzej angela anita anja ann anna anne annette anthony antoine anton antonio arjun arthur astrid barbara beatrice ben benjamin bernard bettina bianca björn boris brian bruno camille carl carla carlos carmen caroline catherine cecilia charles charlotte chen chiara chloé chris christian christina christine christoph christopher claire clara claudia colin cristina dag daniel daniela david deborah denis diana diego dieter dimitri dmitri dominik dora doris dorothea eduardo edward elena eleanor elias elisa elisabeth elizabeth ella emil emilia emily emma emmanuel enrique eric erik erika esther eva evelyn fabian fatima federico felix fernando fiona florian francesca francesco francis francisco franz frederik friedrich gabriel gabriela george georg gerard giovanni giulia giuseppe gloria grace greta guillaume gustav hana hanna hannah hans harald harriet hassan heather hector heidi heinrich helen helena helga henri henrik henry hiroshi hugo ian ibrahim ida ignacio igor ines ingrid irene iris isaac isabel isabella ivan jack jacob jacques jakob james jan jana jane janet javier jean jennifer jens jessica jesús joan johan johann johanna johannes john jon jonas jonathan jordan jorge josé josef joseph joshua juan judith julia julian julie jürgen kai karen karin karl katarina katharina katherine kathryn katrin keiko kenji kevin klaus kofi kristina lars laura laurent lena leo leon lidia lily linda lisa liu louis louise lucas lucia luis luisa lukas magdalena manuel marc marcel marcin marco marcus margaret maria maría marie marina mario mark marta martha martin martina mary mateo matthew matthias maurice max maya mehmet mei michael michel michelle miguel mihail mikhail milan mina miriam mohamed mohammed monika nadia naomi natalia natasha nathan nicholas nicolas nicole nikolai nils nina noah nora olaf ole olga oliver olivia omar oscar otto pablo paolo patricia patrick paul paula pavel pedro peter petra philip philipp pierre piotr priya rachel rafael raj ralf ramón raphael rebecca ricardo richard rita robert roberto roger roland rosa rose ruth ryan sabine sadia samir samuel sandra sara sarah sean sebastian sergei sergio silvia simon simone sofia sonja sophia sophie stefan stefano stella stephen steven sunita susan susanne sven sylvia tamara tanja tatiana theodor theresa thomas tim tobias tom tomás tomáš ulrich ulrike ursula valentina vera verena veronika victor victoria viktor vincent vladimir walter wei werner wilhelm william wolfgang yan yasmin yuki yusuf yves zoe";
     let first = tokens(name).into_iter().next().unwrap_or_default();
     GIVEN.split(' ').any(|g| g == first)
+}
+
+/// Whether a name between the first and the last is one more given name. Many
+/// words are both; then it may be the first half of `Martin Lens`.
+pub fn is_middle(name: &str) -> bool {
+    const BOTH: &str = "bernard chen francis franz gabriel george gerard henry jordan leo leon liu lucas martin oliver pablo peter raj rose sandra simon thomas vincent wei yan";
+    const MORE: &str = "abigail adele agathe agnieszka alba albrecht alfred aline alison allen alma alois amadeus amalie ana anastasija andré andrés angelica ann-marie annabel anneliese annika antoinette antonia antonina armand arne astrid august augusta auguste augustin axel barbro beate benedict benedikt benjamín bernadette bertha beth birgit birgitta björg blanche bodil brigitte britta britt bruce candice carina carol carolina caroline carsten cathy catalina cecília cedric celeste charlie christa christel christer clemens constance conrad corinna corinne cornelia craig cynthia cyril dagmar damian danielle david dawn dean debra denise dennis derek dietrich dirk dolores donald dorothée dorothy douglas eberhard edgar edith edmund edna edwin eileen eleonora eleonore elisabet élisabeth elise elke ellen elliot elsa else emanuel émile émilie erich erna ernest ernst erwin estelle ethan étienne eugene eugen eugène eugenia fabio fernanda filip filippo florence frances françois françoise fred frederic frédéric frederick friederike fritz gabriele genevieve geoffrey gerald gerda gerhard gérard gerhart gertrude gilbert gilles giacomo gisela gottfried graham gregory gudrun günter günther guy gwen hannelore harold harry hedwig heike heiko heinz hélène helene helmut hélio henriette herbert hermann hilda hilde holger horst howard hubert hugh ignace ilona ilse immanuel ines inge ingeborg inger ingeborg isabela isabelle jacqueline jaime jan jane janine jason jean-luc jeanne jeffrey jeremy jill joachim joanna joanne joão jochen joe joel jörg josefina josefine joséphine josephine josip jost joyce juana juliana juliane juliette jutta karina karl-heinz karsten kate katarzyna kathleen kathrin katja keith kenneth kerstin kimberly kirsten kirstin klara konrad konstantin krzysztof kurt larry lea leah lee leila lennart leona leonard leonie leonor leopold lisbeth liselotte lore lorenz lorenzo lothar lotte louisa ludovic ludwig luigi luise luiza luís luiz lydia lynn lynne madeleine maike malcolm małgorzata manfred manuela marcela marcelo margareta margarete margarethe margarida margarita margot marguerite marianne marika marion marjorie marlene martine mathieu mathilde matilda matteo maureen mauricio maurizio maximilian megan melanie melissa mercedes merete michaela michał mikael mildred mireille moira mona morten moritz muriel nadine nancy natalie nathalie neil nelson niels nikolaus norbert norman odile oskar ottilie ottokar pamela pascal patrice paulina pauline paulo peggy percy pia pilar rainer ralph raymond regina reinhard renate renata renée ricarda rolf ronald rosalie rosalind rosario roswitha roy rudolf rudolph rupert russell ruth sally samantha samuele sebastián sébastien selma sharon sheila sibylle siegfried sigrid silke silvester solveig sonia soren søren stanisław stefania stefanie stéphane stephanie steffen stuart sue susana susanna suzanne sybille sylvain sylvie tatjana terence teresa teresia thea theodora theodore theo thérèse therese thilo thomasina thorsten tilman till timothy tina torsten trevor uwe ute valérie valerie vanessa vera vibeke virginia vivian viviane waldemar walther wanda wendy wenche wilfred wilfried wilhelmina wilhelmine willem willy winifred xavier yolanda yvette yvonne";
+    let whole = name
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase();
+    // `Anna Petrovna Bee`, `Иван Петрович Сидоров`
+    const FATHERS: &[&str] = &[
+        "ovich",
+        "evich",
+        "ovna",
+        "evna",
+        "ович",
+        "евич",
+        "овна",
+        "евна",
+        "ична",
+        "івна",
+        "йович",
+    ];
+    if FATHERS.iter().any(|end| whole.ends_with(end)) {
+        return true;
+    }
+    let part = |list: &str, part: &str| list.split(' ').any(|g| g == part);
+    whole
+        .split('-')
+        .all(|p| !part(BOTH, p) && (is_given(p) || part(MORE, p)))
 }
 
 /// `MA`, `CA 94305`, `NSW`.

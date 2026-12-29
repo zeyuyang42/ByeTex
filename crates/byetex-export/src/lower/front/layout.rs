@@ -73,7 +73,7 @@ pub struct Layout {
     beside: f64,
     /// Where lines of ordinary text begin, by page side or column.
     margins: Vec<f64>,
-    print: Printed,
+    pub print: Printed,
 }
 
 /// Prints on one line at the edge of the page.

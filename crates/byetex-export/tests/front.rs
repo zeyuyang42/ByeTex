@@ -4275,3 +4275,114 @@ fn another_holder_of_the_rights_is_told_in_acm_too() {
         "{tex}"
     );
 }
+
+#[test]
+fn what_a_note_tells_is_no_place() {
+    for (note, place) in [
+        ("Associate Professor, Tasman Bay Faculty of Law. For generous comments on earlier drafts I thank Ngaire Willoughby and the participants of the Property Colloquium at Tasman Bay. Isla Roxburgh provided excellent research assistance. All mistakes are mine and, if registered, are now binding on everyone.", "Tasman Bay Faculty of Law"),
+        ("Institut für Rechtsgeschichte, Universität Lüttmoor. Isla Roxburgh vom Institut für Gezeiten gab wichtige Anregungen. Der Beitrag gibt allein die Meinung der Verfasserin und nicht die des Ministeriums wieder.", "Institut für Rechtsgeschichte"),
+        ("Faculté de droit, Université de Brévannes. Isla Roxburgh a dessiné les cartes au Centre de cartographie. Les erreurs qui subsistent sont les miennes.", "Faculté de droit"),
+        ("Istituto di studi giuridici, Lorgo. Isla Roxburgh fornì un aiuto prezioso presso l’Archivio di Stato. Ogni errore resta mio.", "Istituto di studi giuridici"),
+    ] {
+        let mark = format!("#align(center)[#text(17pt)[*Silent Registers*]\n\nCordelia Oost#super[\\*]]\n\n*Abstract.* {LONG}\n\n#place(bottom, float: true, text(8pt)[#super[\\*] {note}])\n\n= One\n{TEXT}");
+        let foot = format!("#align(center)[#text(17pt)[*Silent Registers*]\n\nCordelia Oost#footnote[{note}]]\n\n*Abstract.* {LONG}\n\n= One\n{TEXT}");
+        let (_, talk) = note.split_once(". ").unwrap();
+        let talk = talk.replace('’', "'");
+        for text in [foot, mark] {
+            let p = one(&text);
+            assert_eq!(p.front.affiliations.len(), 1, "{:?}", p.front.affiliations);
+            for journal in ["ieee", "acm-sigconf", "prl", "elsevier", "lncs"] {
+                let tex = tex_of(&p, journal);
+                let start: String = talk.chars().take(12).collect();
+                assert_eq!(tex.matches(talk.trim_end_matches('.')).count(), 1, "{start}: {tex}");
+                assert!(tex.contains(place), "{tex}");
+            }
+        }
+    }
+}
+
+#[test]
+fn no_surname_is_halved() {
+    let page = |header: &str, name: &str, more: &str| {
+        one(&format!("#set page(header: context if here().page() > 1 [{header}])\n#align(center)[#text(17pt)[*Silent Registers*]\n\nIlse Bee#footnote[North College.] and {name}#footnote[South College.]]\n\n*Abstract.* {LONG}\n\n= One\n{TEXT}\n\n{more}\n#pagebreak()\n{TEXT}"))
+    };
+    for (header, name, more, short, family) in [
+        // As the paper has it.
+        (
+            "I. Bee and T. Quiroga Lens",
+            "Tomás Quiroga Lens",
+            "",
+            "T. Quiroga Lens",
+            "Quiroga Lens",
+        ),
+        (
+            "I. Bee and T. Q. Lens",
+            "Tomás Quiroga Lens",
+            "",
+            "T. Q. Lens",
+            "Lens",
+        ),
+        (
+            "I. Bee and T. Martin Lens",
+            "Tomás Martin Lens",
+            "",
+            "T. Martin Lens",
+            "Martin Lens",
+        ),
+        (
+            "Bee and Lens",
+            "Tomás Quiroga Lens",
+            "",
+            "T. Q. Lens",
+            "Lens",
+        ),
+        (
+            "",
+            "Rosa Maria Lens",
+            "Part 2 is by R. Maria Lens.",
+            "R. Maria Lens",
+            "Maria Lens",
+        ),
+        (
+            "",
+            "Rosa Quiroga Lens",
+            "Lens, R. Q.: Fog. Harbour Press.",
+            "R. Q. Lens",
+            "Lens",
+        ),
+        // Nobody knows.
+        (
+            "",
+            "Néstor Yáñez de la Hoz",
+            "",
+            "N. Yáñez de la Hoz",
+            "Yáñez de la Hoz",
+        ),
+        (
+            "",
+            "Ana K. Quiroga Lens",
+            "",
+            "A. K. Quiroga Lens",
+            "Quiroga Lens",
+        ),
+        // Given names for sure.
+        ("", "Rosa Maria Lens", "", "R. M. Lens", "Lens"),
+        ("", "Rosa Quiroga K. Lens", "", "R. Q. K. Lens", "Lens"),
+        ("", "Anna Petrovna Lens", "", "A. P. Lens", "Lens"),
+    ] {
+        let p = page(header, name, more);
+        let tex = tex_of(&p, "lncs");
+        assert!(
+            tex.contains(&format!("\\authorrunning{{I. Bee and {short}}}")),
+            "{short}: {tex}"
+        );
+        let tex = tex_of(&p, "ieee");
+        assert!(tex.contains(&format!("{short} is with")), "{short}: {tex}");
+        let p = one(&format!("#set page(header: context if here().page() > 1 [{}])\n#align(center)[#text(17pt)[*Silent Registers*]\n\n{name}, Ilse Bee and Cid Dee\n\nNorth College]\n\n*Abstract.* {LONG}\n\n= One\n{TEXT}\n\n{more}\n#pagebreak()\n{TEXT}", header.replace("Bee and ", "Bee, ")));
+        let tex = tex_of(&p, "acm-sigconf");
+        assert!(
+            tex.contains(&format!("shortauthors}}{{{family} et al.}}")),
+            "{family}: {tex}"
+        );
+    }
+}

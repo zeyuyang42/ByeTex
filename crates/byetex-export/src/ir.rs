@@ -161,6 +161,8 @@ pub struct Wording {
 #[derive(Debug, Clone, Default)]
 pub struct Author {
     pub name: String,
+    /// `T. Quiroga Lens`, where the paper itself shortens the name.
+    pub short: Option<String>,
     /// Indices into [`Front::affiliations`].
     pub affiliations: Vec<usize>,
     pub email: Option<String>,

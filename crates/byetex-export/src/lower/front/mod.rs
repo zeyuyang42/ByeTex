@@ -14,6 +14,7 @@ mod page;
 pub mod people;
 mod reader;
 mod rows;
+mod short;
 pub mod shown;
 mod tags;
 pub mod text;
@@ -594,6 +595,7 @@ pub fn resolve(
             front.asides.push(line);
         }
     }
+    short::read(&mut front.authors, &captured.pages.layout().print);
     Ok((front, body))
 }
 

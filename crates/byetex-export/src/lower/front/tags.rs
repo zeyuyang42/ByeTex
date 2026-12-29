@@ -111,6 +111,8 @@ pub struct Look {
     pub old: bool,
     /// The mark at its start.
     pub mark: Option<String>,
+    /// Somebody above carries this mark, and it is no number.
+    pub called: bool,
     pub prose: bool,
     /// Several sentences of ordinary text.
     pub talk: bool,
@@ -357,6 +359,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                     || matches!(line.body.first(), Some(Inline::Strong(b))
                         if line.body.len() > 1 && words::is_about_text(&plain(b))),
                 mark: leading_mark(&line.body),
+                called: false,
                 talk: count >= 20 && !text.contains('@') && words::is_talk(&text),
                 prose: count >= 12
                     && names < 0.9
@@ -407,7 +410,25 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
     roads(items, &mut looks);
     initials(&mut looks);
     running(items, known, &mut looks);
+    called(items, &mut looks);
     looks
+}
+
+/// `* Lecturer, North College. I thank …` below the abstract.
+fn called(items: &[Item], looks: &mut [Look]) {
+    let mut marks: Vec<String> = Vec::new();
+    for at in 0..items.len() {
+        let look = &mut looks[at];
+        let own = look.mark.as_ref().map(|m| m.replace('∗', "*"));
+        look.called = own.is_some_and(|m| people::is_symbol(&m) && marks.contains(&m));
+        if let Some(line) = items[at].line().filter(|_| look.marked) {
+            marks.extend(
+                people::persons(&line.body)
+                    .into_iter()
+                    .flat_map(|p| p.marks),
+            );
+        }
+    }
 }
 
 /// Where the text begins without a heading: below the last piece of the title
@@ -1386,6 +1407,7 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                     5.0,
                 )
                 + flag(look.mark.is_some() && look.prose, 1.5)
+                + flag(look.called && look.prose, 5.0)
                 + flag(look.prose && size < -0.2, 0.5)
                 - flag(look.largest && size > 0.5, 5.0)
                 - flag(look.known_names && !look.prose, 3.0)

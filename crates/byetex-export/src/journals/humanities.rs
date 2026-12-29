@@ -160,7 +160,7 @@ fn apa(w: &mut Writer) -> String {
     let left = front
         .authors
         .first()
-        .map(|a| parts::split_name(&a.name).1)
+        .map(parts::surname)
         .unwrap_or_default();
     top.push_str(&format!("\\leftheader{{{}}}\n", w.text(&left)));
     if let Some(body) = parts::abstract_text(w) {

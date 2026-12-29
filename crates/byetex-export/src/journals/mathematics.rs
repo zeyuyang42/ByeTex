@@ -114,13 +114,7 @@ fn ams_authors(w: &mut Writer, orcid: bool) -> String {
     let room = 60;
     let width = |names: Vec<String>| -> usize { names.iter().map(|n| n.chars().count() + 2).sum() };
     let full = width(front.authors.iter().map(|a| a.name.clone()).collect());
-    let short = width(
-        front
-            .authors
-            .iter()
-            .map(|a| parts::initials(&a.name))
-            .collect(),
-    );
+    let short = width(front.authors.iter().map(parts::initials).collect());
     for (n, author) in front.authors.iter().enumerate() {
         let name = w.name(&author.name);
         out.push_str(&if full > room && short <= room {

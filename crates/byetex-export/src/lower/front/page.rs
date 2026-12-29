@@ -1843,6 +1843,18 @@ pub fn marked(
     let status = words::is_status(&bare) || told;
     // `‡ Global Shake Network, Geneva, Switzerland`
     let lodged = words::is_place(&bare) || super::tags::ends_in_country(&bare);
+    // `* Lecturer, North College. I thank …`: a note with a place in it.
+    let parts = words::sentences(&bare);
+    let talks = !corr && !equal && parts.iter().any(|s| words::tells(s));
+    if let (true, &[one], true) = (talks, who.as_slice(), found.is_empty()) {
+        let person = &mut people.persons[one];
+        person.marks.retain(|m| *m != mark);
+        match &mut person.author.note {
+            Some(old) => old.push(Inline::Text(format!(" {rest}"))),
+            slot => *slot = Some(vec![Inline::Text(rest)]),
+        }
+        return true;
+    }
     if corr || equal || status || people::is_symbol(&mark) && !lodged {
         for &i in &who {
             people.persons[i].author.corresponding |= corr;

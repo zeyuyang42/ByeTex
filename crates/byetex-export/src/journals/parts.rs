@@ -388,13 +388,40 @@ pub fn whole_initials(name: &str) -> String {
     out
 }
 
-/// `A. M. Turing`.
-pub fn initials(name: &str) -> String {
-    initials_with(name, None)
+/// `A. M. Turing`, or whatever the paper itself makes of the name.
+pub fn initials(author: &Author) -> String {
+    let own = || initials_with(&author.name, author.email.as_deref());
+    author.short.clone().unwrap_or_else(own)
 }
 
-/// The same, where `i.echegoyen@…` tells that `Íñigo Echegoyen Larrañaga`
-/// has two family names.
+/// Given names and family name, where all that may belong to the family name
+/// does: nobody can tell from `Tomás Quiroga Lens`, but `Lens` alone is wrong
+/// more often than `Quiroga Lens`.
+fn split_with(name: &str, mail: Option<&str>) -> (Vec<String>, String) {
+    let (given, family) = split_name(name);
+    let mut given: Vec<String> = given.split_whitespace().map(String::from).collect();
+    let mail = mail
+        .and_then(|m| m.split_once('@'))
+        .map(|(m, _)| crate::lower::front::text::fold(m));
+    let has = |word: &str| {
+        let word = crate::lower::front::text::fold(word);
+        word.len() > 3 && mail.as_ref().is_some_and(|m| m.contains(&word))
+    };
+    // `Ann-Lena P. Bee`: whatever stands before an initial is a given name.
+    let short =
+        |w: &String| w.ends_with('.') || w.chars().filter(|c| c.is_alphabetic()).count() < 2;
+    let from = given.iter().rposition(short).map_or(1, |at| at + 1).max(1);
+    let more = given.iter().skip(from);
+    let mut at = from + more.take_while(|w| names::is_middle(w)).count();
+    // `i.echegoyen@…` belongs to `Íñigo Echegoyen Larrañaga`.
+    if at == given.len() && at > 1 && has(&given[at - 1]) && !has(&given[at - 2]) && !has(&family) {
+        at -= 1;
+    }
+    let mut second = given.split_off(at.min(given.len()));
+    second.push(family);
+    (given, second.join(" "))
+}
+
 fn initials_with(name: &str, mail: Option<&str>) -> String {
     // Names in these scripts are short and have no initials.
     let bare = name
@@ -411,22 +438,9 @@ fn initials_with(name: &str, mail: Option<&str>) -> String {
     if !bare.concat().contains(|c: char| c.is_ascii_alphabetic()) && name.contains(" (") {
         return name.to_string();
     }
-    let (mut given, mut family) = split_name(name);
-    let mail = mail
-        .and_then(|m| m.split_once('@'))
-        .map(|(m, _)| crate::lower::front::text::fold(m));
-    if let Some((first, second)) = given.clone().rsplit_once(' ') {
-        let has = |word: &str| {
-            let word = crate::lower::front::text::fold(word);
-            word.len() > 3 && mail.as_ref().is_some_and(|m| m.contains(&word))
-        };
-        if has(second) && !has(first) && !has(&family) {
-            given = first.to_string();
-            family = format!("{second} {family}");
-        }
-    }
+    let (given, family) = split_with(name, mail);
     let given: Vec<String> = given
-        .split_whitespace()
+        .iter()
         .map(|part| {
             part.split('-')
                 .filter_map(|p| p.chars().next())
@@ -441,13 +455,7 @@ fn initials_with(name: &str, mail: Option<&str>) -> String {
 /// Authors for a running head: `A. Turing and G. Hopper`, `A. Turing et al.`
 pub fn short_authors(w: &mut Writer) -> String {
     let and = and(w);
-    let names: Vec<String> = w
-        .paper
-        .front
-        .authors
-        .iter()
-        .map(|a| initials(&a.name))
-        .collect();
+    let names: Vec<String> = w.paper.front.authors.iter().map(initials).collect();
     let line = match names.as_slice() {
         [] => String::new(),
         [one] => one.clone(),
@@ -458,11 +466,21 @@ pub fn short_authors(w: &mut Writer) -> String {
     w.keep_case(line)
 }
 
+/// The family name for a running head.
+pub fn surname(author: &Author) -> String {
+    let Some(short) = &author.short else {
+        return split_with(&author.name, author.email.as_deref()).1;
+    };
+    let words = short.split(' ');
+    let family: Vec<&str> = words.skip_while(|w| w.ends_with('.')).collect();
+    family.join(" ")
+}
+
 /// Family names for a running head: `Turing and Hopper`, `Turing et al.`
 pub fn surnames(w: &mut Writer) -> String {
     let and = and(w);
     let authors = &w.paper.front.authors;
-    let names: Vec<String> = authors.iter().map(|a| split_name(&a.name).1).collect();
+    let names: Vec<String> = authors.iter().map(surname).collect();
     let line = match names.as_slice() {
         [one, two] => format!("{one} {and} {two}"),
         [one, _, ..] => format!("{one} et al."),
@@ -868,7 +886,7 @@ pub fn all_named_notes(w: &mut Writer, say: Say) -> Vec<String> {
 
 /// `A. Turing`.
 pub fn short_name(w: &mut Writer, author: &Author) -> String {
-    w.name(&initials_with(&author.name, author.email.as_deref()))
+    w.name(&initials(author))
 }
 
 fn is_junior(text: &str) -> bool {
@@ -1562,6 +1580,11 @@ mod tests {
                 "Í. Echegoyen Larrañaga",
             ),
             ("沈 若溪 (SHEN Ruoxi)", None, "沈若溪"),
+            ("Tomás Quiroga Lens", None, "T. Quiroga Lens"),
+            ("Néstor Yáñez de la Hoz", None, "N. Yáñez de la Hoz"),
+            ("Ann-Lena Britt P. Bee", None, "A.-L. B. P. Bee"),
+            ("Alan Mathison Turing", None, "A. Mathison Turing"),
+            ("Иван Петрович Сидоров", None, "И. П. Сидоров"),
             ("the Toast Consortium", None, "the Toast Consortium"),
         ] {
             assert_eq!(initials_with(name, mail), short, "{name}");

@@ -1729,6 +1729,7 @@ pub fn read_note(person: &mut Person, people_affiliations: &mut Vec<(Affiliation
     };
     // The parts that say more than who to write to.
     let mut left = Vec::new();
+    let mut told = false;
     for sentence in words::sentences(&rest) {
         let sentence = sentence.trim().trim_end_matches(['.', ':', ',', ';', ' ']);
         // `Address for correspondence: …; email:`
@@ -1763,6 +1764,12 @@ pub fn read_note(person: &mut Person, people_affiliations: &mut Vec<(Affiliation
                 continue;
             }
         }
+        // Thanks, helpers and mistakes stay together, whatever they name.
+        if words::tells(whole) {
+            told = true;
+            left.push(whole.to_string());
+            continue;
+        }
         let post = words::post_at(sentence);
         let sentence = post.map_or(sentence, |(_, place)| place);
         if let Some((post, _)) = post {
@@ -1774,7 +1781,7 @@ pub fn read_note(person: &mut Person, people_affiliations: &mut Vec<(Affiliation
         if lodged
             && !words::is_status(sentence)
             && sentence.split_whitespace().count() <= 16
-            && !is_sentence(sentence)
+            && !(told && words::is_plain_talk(sentence))
         {
             people_affiliations.push((words::affiliation(sentence), String::new()));
         } else if !only_filler(sentence) {
@@ -1788,33 +1795,6 @@ pub fn read_note(person: &mut Person, people_affiliations: &mut Vec<(Affiliation
         }
         person.author.note = Some(vec![Inline::Text(line)]);
     }
-}
-
-/// Whether some words say something about an affiliation rather than name it.
-fn is_sentence(text: &str) -> bool {
-    let words = text::tokens(text);
-    [
-        "supported",
-        "is",
-        "was",
-        "thanks",
-        "thank",
-        "gratefully",
-        "funded",
-        "we",
-        "acknowledges",
-        "unterstützt",
-        "financé",
-        "work",
-        "are",
-        "were",
-        "views",
-        "ist",
-        "sind",
-        "est",
-    ]
-    .iter()
-    .any(|w| words.iter().any(|t| t == w))
 }
 
 /// Whether only words are left that the class prints itself.

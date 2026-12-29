@@ -19,6 +19,7 @@ fn paper() -> Paper {
             title: text("A title"),
             authors: vec![
                 Author {
+                    short: None,
                     name: "Ada B. Lovelace".into(),
                     email: Some("ada_l@example.org".into()),
                     orcid: Some("0000-0002-1825-0097".into()),
