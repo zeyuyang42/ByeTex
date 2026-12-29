@@ -1108,6 +1108,9 @@ pub fn missing(paper: &Paper, tex: &str) -> Vec<Lost> {
         known.extend(rest.into_iter().flatten().flat_map(|p| words_of(p)));
     }
     let there = words_of(&format!("{} {}", tex.text, tex.aside));
+    // `Affiliations: AB: North College` tells where Ann Bee works; her address
+    // stands under her name now.
+    let signs: HashSet<String> = front.signs.iter().flat_map(|s| words_of(s)).collect();
     lost.retain(|l| {
         let words = words_of(&l.text);
         let first = l.text.split(|c: char| !c.is_alphanumeric()).next();
@@ -1118,7 +1121,11 @@ pub fn missing(paper: &Paper, tex: &str) -> Vec<Lost> {
             let w = w.trim_start_matches(|c: char| c.is_ascii_digit());
             // `Engineer-ing`
             let half = first == Some(w) && known.iter().any(|k| k.ends_with(w));
-            MADE.contains(&w) || small(w) || half || known.contains(w) && there.contains(w)
+            MADE.contains(&w)
+                || signs.contains(w)
+                || small(w)
+                || half
+                || known.contains(w) && there.contains(w)
         };
         l.page > 1 || words.len() > TORN || !words.iter().all(torn)
     });

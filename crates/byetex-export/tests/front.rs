@@ -5047,3 +5047,43 @@ fn houses_over_their_people() {
     let p = one(&format!("#align(center)[#text(17pt)[*Fog and Lamps*] \\ by Ada Smith and Bo Dahl \\ from the University of Oslo]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
     assert_eq!(homes(&p, 1), ["University of Oslo"]);
 }
+
+#[test]
+fn names_alone_below_the_abstract() {
+    for line in [
+        "Pilar Echegaray, Ximena Ruvalcaba",
+        "*Pilar Echegaray, Ximena Ruvalcaba*",
+    ] {
+        let p = one(&format!("#align(center)[#text(17pt)[*Snow on the Signal Box*]]\n\n*Abstract.* {LONG}\n\n#align(center)[{line}]\n\n= One\n{PROSE}"));
+        assert_eq!(names(&p.front), ["Pilar Echegaray", "Ximena Ruvalcaba"]);
+    }
+    let p = one(&format!("#align(center)[#text(17pt)[*Snow on the Signal Box*]]\n\n*Abstract.* {LONG}\n\n#line(length: 30%)\n#text(8pt)[Hedda Lunde, Orchard University; Marek Zelny, Tidal Institute.]\n\n= One\n{PROSE}"));
+    assert_eq!(names(&p.front), ["Hedda Lunde", "Marek Zelny"]);
+    assert_eq!(homes(&p, 1), ["Tidal Institute"]);
+}
+
+#[test]
+fn initials_tell_who_works_where() {
+    for who in [
+        "Hedda Lunde (HL), Marek Zelny (MZ), Suki Arai (SA)\n\nHL, SA: Orchard University; MZ: Tidal Institute",
+        "Hedda Lunde, Marek Zelny, Suki Arai\n\n_Affiliations:_ (HL, SA) Orchard University \\ (MZ) Tidal Institute",
+        "Hedda Lunde, Marek Zelny, Suki Arai\n\nH.L., S.A.: Orchard University. M.Z.: Tidal Institute.",
+    ] {
+        let p = one(&format!("#align(center)[#text(17pt)[*Fog and Lamps*]]\n\n{who}\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+        assert_eq!(names(&p.front), ["Hedda Lunde", "Marek Zelny", "Suki Arai"]);
+        assert_eq!(homes(&p, 0), ["Orchard University"]);
+        assert_eq!(homes(&p, 1), ["Tidal Institute"]);
+        assert_eq!(homes(&p, 2), ["Orchard University"]);
+        assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+    }
+}
+
+#[test]
+fn marks_may_be_a_range_and_dots_part_the_houses() {
+    let p = one(&format!("#align(center)[#text(17pt)[*Fog and Lamps*]]\n\n#align(center)[Hedda Lunde#super[1–3] • Marek Zelny#super[2]\n\n#super[1]Orchard University • #super[2]Tidal Institute • #super[3]Quay College]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+    assert_eq!(
+        homes(&p, 0),
+        ["Orchard University", "Tidal Institute", "Quay College"]
+    );
+    assert_eq!(homes(&p, 1), ["Tidal Institute"]);
+}

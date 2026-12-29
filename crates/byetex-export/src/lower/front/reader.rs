@@ -657,12 +657,42 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
             }
         }
     }
-    let start = tags
+    let mut start = tags
         .iter()
         .position(|t| *t == Tag::Body)
         .unwrap_or(items.len());
+    // The only names of the page, alone on a line below the abstract.
+    let unsigned = front.authors.is_empty() && !known.anonymous && !tags.contains(&Tag::Names);
+    let summary = tags[..start].iter().position(|t| *t == Tag::Abstract);
+    if let Some(top) = summary.filter(|_| unsigned) {
+        let end = (start..items.len()).find(|&i| items[i].line().is_some());
+        for at in top + 1..end.map_or(start, |e| e + 1) {
+            let (item, look) = (&items[at], &looks[at]);
+            let small = item
+                .line()
+                .is_some_and(|l| l.size > 0.0 && l.size < known.usual - 0.3);
+            // `Ann Bee, North College; Cid Dee, South College.`
+            let bare = look.text.trim_end_matches(['.', ' ']);
+            let who = look.names > 0.9 || look.place && people::byline(bare).is_some();
+            let open = matches!(tags[at], Tag::Abstract | Tag::Body);
+            if open && (item.centered || small) && who && !look.prose {
+                tags[at] = if look.names > 0.9 {
+                    Tag::Names
+                } else {
+                    Tag::Place
+                };
+                start = start.max(at + 1);
+                let dot = bare.len() < look.text.len() && people::byline(&look.text).is_none();
+                if let What::Line(line) = &mut items[at].what {
+                    if dot && look.place {
+                        text::trim_end(&mut line.body, &['.']);
+                    }
+                }
+                break;
+            }
+        }
+    }
     // The first line of a text without a heading, below all notes.
-    let mut start = start;
     while start > 1
         && looks[start - 1].ordinary
         && !looks[start - 1].old

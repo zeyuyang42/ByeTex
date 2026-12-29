@@ -2011,7 +2011,7 @@ pub fn marked_parts(body: &Inlines) -> Vec<(Option<String>, Inlines)> {
     }
     let mut out: Vec<_> = out
         .into_iter()
-        .map(|(mark, part)| (mark, text::trim(part, &[',', ';'])))
+        .map(|(mark, part)| (mark, text::trim(part, &[',', ';', '•', '·', '|'])))
         .filter(|(_, part)| !text::is_blank(part))
         .collect();
     // `ᵃNorth College; and ᵇSouth College`

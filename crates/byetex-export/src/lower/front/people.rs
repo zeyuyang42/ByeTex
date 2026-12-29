@@ -1056,6 +1056,10 @@ fn without_pronouns(name: &str) -> (String, Option<String>) {
 pub fn marks_of(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for part in text.split([',', ';', ' ', '\u{a0}', '(', ')']) {
+        if let Some(all) = mark_range(part) {
+            out.extend(all);
+            continue;
+        }
         let mut word = String::new();
         for c in part.chars() {
             if is_symbol_char(c) {
@@ -1080,6 +1084,22 @@ pub fn marks_of(text: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// `1–3` is 1, 2 and 3.
+fn mark_range(text: &str) -> Option<Vec<String>> {
+    let (from, to) = text.split_once(['–', '-'])?;
+    let digits = |s: &str| matches!(s.len(), 1 | 2) && s.bytes().all(|b| b.is_ascii_digit());
+    if digits(from) && digits(to) {
+        let (from, to): (u8, u8) = (from.parse().ok()?, to.parse().ok()?);
+        return (from < to && to < 30).then(|| (from..=to).map(|n| n.to_string()).collect());
+    }
+    match (from.as_bytes(), to.as_bytes()) {
+        ([a @ b'a'..=b'z'], [b @ b'a'..=b'z']) if a < b => {
+            Some((*a..=*b).map(|c| char::from(c).to_string()).collect())
+        }
+        _ => None,
+    }
 }
 
 /// `Ann Bee (a), Cid Dee (a, c)`: marks in brackets, raised.

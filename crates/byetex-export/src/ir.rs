@@ -111,6 +111,8 @@ pub struct Front {
     /// Every line of the title page as printed, but the abstract. What the new
     /// page lacks of them is told.
     pub page: Vec<String>,
+    /// Initials that said who works where, and the words over them.
+    pub signs: Vec<String>,
     pub wording: Wording,
     pub event: Option<Event>,
 }

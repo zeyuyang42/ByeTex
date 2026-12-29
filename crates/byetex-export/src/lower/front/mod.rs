@@ -18,6 +18,7 @@ mod reader;
 mod rows;
 mod short;
 pub mod shown;
+mod signs;
 mod tags;
 pub mod text;
 mod venue;
@@ -335,6 +336,7 @@ pub fn resolve(
     });
     reader::locate(&mut items, layout, sample.as_deref());
     reader::tidy(&mut items);
+    front.signs = signs::read(&mut items);
     rows::columns(&mut items);
     rows::split(&mut items, usual.unwrap_or(10.0));
     let owned = owned::take(&mut items, &mut body);
