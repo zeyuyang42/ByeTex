@@ -30,6 +30,13 @@ def same(o,l):
     if o is None or l is None: return False
     fold=lambda w: next((i for i,p in enumerate(PLAIN) if w in p),w)
     return (o[1]==l[1] or ROMAN.get(o[1])==l[1]) and fold(o[0])==fold(l[0])
+MARKS={"`":"\u0300","'":"\u0301","^":"\u0302","~":"\u0303",'"':"\u0308","=":"\u0304",".":"\u0307","u ":"\u0306","u":"\u0306","v":"\u030c","r":"\u030a","H":"\u030b","d":"\u0323","b":"\u0331","c":"\u0327","k":"\u0328"}
+def letters(t):
+    """The letters behind the commands that write them."""
+    for name,letter in re.findall(r"\\DeclareRobustCommand\{(\\caseless[a-z]+)\}\{(.)\}",t): t=re.sub(re.escape(name)+r"(\{\})?(?![a-z])",letter,t)
+    t=t.replace("\\textquoteright{}","ʼ").replace("$\\theta$","θ"); t=re.sub(r"\\textsuperscript\{([hwjy])\}",lambda m:{"h":"ʰ","w":"ʷ","j":"ʲ","y":"ʸ"}[m[1]],t)
+    for _ in range(3): t=re.sub(r"(?:\\accentover\{\\([`'^\"~=.]|[uvrHdbck](?![a-zA-Z]))\}|\\([`'^\"~=.]|[uvrHdbck](?![a-zA-Z])))\{([^{}\\]+)\}",lambda m:m[3]+MARKS[m[1] or m[2]],t)
+    return unicodedata.normalize("NFC",t)
 def one(k):
     src,probes,*refs=C[k]; d=f"{a.out}/{k}"; os.makedirs(d,exist_ok=True); open(d+"/paper.typ","w").write(src)
     if refs: open(d+"/refs.bib","w").write(refs[0])
@@ -51,7 +58,7 @@ def one(k):
             if p.startswith("word:"): x,y=word(o,p[5:]),word(l,p[5:]); ok=same(x,y)
             elif p.startswith("ref:"): x,y=ref(o,p[4:]),ref(l,p[4:]); ok=same(x,y)
             elif p.startswith("tex:"):
-                x=src.count(p[4:]) or refs[0].count(p[4:]); y=max(unicodedata.normalize("NFC",source).count(unicodedata.normalize("NFC",p[4:])),flat(l).count(p[4:])); ok=y>=x
+                x=src.count(p[4:]) or refs[0].count(p[4:]); y=max(letters(source).count(unicodedata.normalize("NFC",p[4:])),flat(l).count(p[4:])); ok=y>=x
             else:
                 f=(lambda s:flat(s).lower()) if p[0]=="~" else flat
                 x,y=f(o).count(f(p.lstrip("~"))),f(l).count(f(p.lstrip("~"))); ok=x==y and x>0
