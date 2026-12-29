@@ -363,7 +363,12 @@ pub fn block(
     locator: &mut SplitLocator,
     out: &mut Vec<Block>,
 ) -> SourceResult<()> {
-    if let Some(elem) = child.to_packed::<ParElem>() {
+    let alone = child
+        .to_packed::<ParElem>()
+        .and_then(|p| only_block(&p.body));
+    if let Some(inner) = alone {
+        block(ctx, inner, styles, locator, out)?;
+    } else if let Some(elem) = child.to_packed::<ParElem>() {
         // A paragraph all in one font has nothing to stand out from.
         let mono = std::mem::replace(&mut ctx.base.mono, Look::of(styles).mono);
         let done = par(ctx, out, |ctx| ctx.inlines(&elem.body, locator, styles));
@@ -1801,6 +1806,18 @@ fn around(printed: &str, title: &str) -> (String, String) {
     let keep = |text: String| if said(&text) { text } else { String::new() };
     let after = after.split_whitespace().collect::<Vec<_>>().join(" ");
     (keep(words.join(" ")), keep(after))
+}
+
+/// The one block that is all there is in a paragraph.
+fn only_block(body: &Content) -> Option<&Content> {
+    use typst::foundations::SequenceElem;
+    let Some(all) = body.to_packed::<SequenceElem>() else {
+        return (body.is::<PadElem>() || body.is::<BlockElem>()).then_some(body);
+    };
+    let mut all = all.children.iter();
+    let one = all.find(|c| !c.is::<typst::text::SpaceElem>())?;
+    let rest = all.all(|c| c.is::<typst::text::SpaceElem>());
+    rest.then(|| only_block(one)).flatten()
 }
 
 /// The numbers in `§2.1`, `IV.` or `Appendix B:`, or nothing if that is not

@@ -115,3 +115,48 @@ fn bold_items_that_count_through_the_paper_are_headings() {
         ],
     );
 }
+
+#[test]
+fn a_gap_beside_the_number_of_a_step_does_not_matter() {
+    let source = "#let step = counter(\"step\")\n#let line(b, i: 0) = { step.step(); grid(columns: (2em, 1fr), \
+                  align(right, text(8pt, fill: gray, context step.display())) + h(4pt), pad(left: i * 1em, b)) }\n\
+                  #figure(kind: \"algorithm\", supplement: [Algorithm], caption: [Counting], block(align(left)[\n\
+                  #line[*for* $s in S$ *do*]\n#line(i: 1)[$n <- n + 1$]\n#line[*return* $n$]\n]))";
+    has(
+        &tex("ieee", source),
+        &["\\begin{algorithmic}[1]\n\\For{$s \\in S$}\n  \\State $n"],
+    );
+}
+
+#[test]
+fn a_block_alone_in_a_paragraph_is_a_block() {
+    let source =
+        format!("#par(first-line-indent: 0pt)[#pad(x: 1cm, emph[{SAID} (Man, 81)])]\n\nMore.");
+    has(&tex("ieee", &source), &["\\begin{quote}"]);
+}
+
+#[test]
+fn letters_count_below_sections() {
+    let dir = tempfile::tempdir().unwrap();
+    let paper = dir.path().join("paper.typ");
+    let mut source = String::from("#align(center)[#text(17pt)[*On Oxen*]\n\nAda Smith]\n\n");
+    for name in [
+        "*I. Introduction*",
+        "*II. Hills*",
+        "_A. Fords_",
+        "_B. Mills_",
+        "*III. Results*",
+    ] {
+        source += &format!("{name}\n\n{SAID} {SAID}\n\n");
+    }
+    std::fs::write(&paper, source).unwrap();
+    let out = export(&paper, &Options::default()).unwrap();
+    has(
+        &out.tex,
+        &[
+            "\\section{Hills}",
+            "\\subsection{Fords}",
+            "\\subsection{Mills}",
+        ],
+    );
+}

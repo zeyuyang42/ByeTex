@@ -777,6 +777,23 @@ pub fn is_gallery(table: &ir::Table) -> bool {
 /// Lines with their numbers in a column of their own.
 pub fn pseudocode_rows(table: ir::Table, out: &mut Vec<Block>) {
     fn bare(mut body: &[Block]) -> &[Block] {
+        let blank = |b: &Block| match b {
+            Block::Par(p) => p.iter().all(|i| match i {
+                Inline::Text(t) => {
+                    let gap = |c: char| c.is_whitespace() || c == algorithm::INDENT;
+                    t.chars().all(gap)
+                }
+                _ => false,
+            }),
+            _ => false,
+        };
+        // A gap beside the number.
+        while let [rest @ .., gap] = body {
+            if rest.is_empty() || !blank(gap) {
+                break;
+            }
+            body = rest;
+        }
         while let [Block::Align(_, inner)] = body {
             body = inner;
         }

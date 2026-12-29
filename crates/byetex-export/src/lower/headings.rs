@@ -261,9 +261,19 @@ fn numbered_lines(paper: &mut ir::Paper) {
                 let Some(body) = styled_line(line) else {
                     continue;
                 };
-                let Some((count, _)) = front(&body) else {
+                let Some((mut count, _)) = front(&body) else {
                     continue;
                 };
+                // `A. Sites` below `II. The moor`.
+                let styled = !line
+                    .iter()
+                    .any(|i| matches!(i, Inline::Text(t) if !t.trim().is_empty()));
+                if let ([n], [section, ..], true) = (count.as_slice(), now.as_slice(), styled) {
+                    let letter = text::plain(&body).trim_start().chars().next();
+                    if letter.map(|c| c as u64) == Some(u64::from(b'A') + n - 1) {
+                        count = vec![*section, *n];
+                    }
+                }
                 let size = count.len();
                 let due = now.get(size - 1).map_or(1, |n| n + 1);
                 let goes_on = !now.is_empty()
