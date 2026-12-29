@@ -459,3 +459,14 @@ fn the_parts_of_an_abstract_are_no_list_of_symbols() {
                   [*CONCLUSIONS*], [We need a larger barn for them.])\n\n= Introduction\nWords.";
     missing(&run("ieee", source).tex, &["pairlist"]);
 }
+
+#[test]
+fn an_example_that_is_a_formula_is_a_numbered_formula() {
+    let source = "#let ex(body, label: none) = [#figure(kind: \"example\", supplement: none, numbering: \"(1)\", \
+                  grid(columns: (2em, 1fr), context counter(figure.where(kind: \"example\")).display(\"(1)\"), body))#label]\n\
+                  #show ref: it => if it.element != none { link(it.element.location(), numbering(\"(1)\", ..counter(figure.where(kind: \"example\")).at(it.element.location()))) }\n\
+                  = Introduction\nWords.\n\n#ex(label: <a>)[The ox stands.]\n\nMore of @b here.\n\n#ex(label: <b>)[$ f(x) = lambda p. p $]\n\nWords.";
+    let tex = run("ieee", source).tex;
+    missing(&tex, &["{example}"]);
+    has(&tex, &["\\label{b}", "\\tag{2}", "\\eqref{b}"]);
+}

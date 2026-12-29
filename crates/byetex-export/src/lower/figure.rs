@@ -450,6 +450,13 @@ pub fn example(
         while let [Block::Align(_, inner)] = blocks.as_mut_slice() {
             blocks = std::mem::take(inner);
         }
+        // An example that is only a formula is a numbered formula.
+        if let [Block::Equation(eq)] = blocks.as_mut_slice() {
+            if own_number(eq, &number) {
+                eq.label = eq.label.take().or(label);
+                return Ok(Some(blocks));
+            }
+        }
         Ok(match own_mark(&mut blocks, &number) {
             Some(item) => {
                 item.label = label;
@@ -460,13 +467,29 @@ pub fn example(
     })
 }
 
+fn bare(mark: &str) -> &str {
+    let mark = mark.trim().trim_end_matches('.');
+    mark.trim_matches(['(', ')', '[', ']'])
+}
+
+fn own_number(eq: &ir::Equation, number: &str) -> bool {
+    let [row] = eq.rows.as_slice() else {
+        return false;
+    };
+    let own = row.tag.as_ref().or(row.number.as_ref());
+    let own = own.or(eq.number.as_ref());
+    own.is_some_and(|n| {
+        let n = n
+            .strip_prefix("\\tag{")
+            .and_then(|n| n.strip_suffix('}'))
+            .unwrap_or(n);
+        bare(n) == bare(number)
+    })
+}
+
 /// The list item at the start that has this number for its mark. A paragraph
 /// that starts with the number becomes one.
 fn own_mark<'a>(blocks: &'a mut Vec<Block>, number: &str) -> Option<&'a mut ir::ListItem> {
-    let bare = |t: &str| {
-        let t = t.trim().trim_end_matches('.');
-        t.trim_matches(['(', ')', '[', ']']).to_string()
-    };
     if let Some(Block::Par(line)) = blocks.first_mut() {
         let Some(Inline::Text(text)) = line.first_mut() else {
             return None;
