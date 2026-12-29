@@ -1674,3 +1674,170 @@ fn rows_of_rules_in_a_framed_figure_stay_rows_in_the_middle() {
     );
     assert!(tex.contains("\\mathsf{b}$ \\\\\n$\\dfrac{E}{F}"), "{tex}");
 }
+
+/// Rules whose names are formulas of a smaller size.
+const NAMED: &str = "\
+    #let rule(name, prem, concl) = box(stack(dir: ltr, spacing: 3pt,\n\
+      box(baseline: 30%, stack(dir: ttb, spacing: 3pt, box(width: 3cm, align(center, prem)),\n\
+        line(length: 3cm, stroke: .5pt), box(width: 3cm, align(center, concl)))),\n\
+      align(bottom, box(text(.75em, name)))))\n";
+
+#[test]
+fn a_formula_beside_the_bar_is_the_name_of_the_rule() {
+    let tex = body(
+        "named-by-formula",
+        &format!(
+            "{NAMED}#let two(..x) = stack(dir: ltr, spacing: 1em, ..x)\n= One\n\n\
+             #align(center, rule($or^circle.filled.tiny$, $A$, $B$))\n\n\
+             #align(center, rule($square_\"L\"^compose$, $A$, $B$))\n\n\
+             #align(center, rule($R_\"mix\" + 1$, two(rule($and^circle.filled.tiny$, $C$, $D$), $E$), $B$))\n"
+        ),
+    );
+    for rule in [
+        "\\dfrac{A}{B} \\; \\vee^{\\bullet}$",
+        "\\dfrac{A}{B} \\; \\square_{\\mathrm{L}}^\\circ$",
+        "\\dfrac{\\dfrac{C}{D} \\; \\wedge^",
+        "\\quad E}{B} \\; R_{\\mathrm{mix}} + 1$",
+    ] {
+        assert!(tex.contains(rule), "{rule}: {tex}");
+    }
+}
+
+#[test]
+fn a_displayed_rule_in_a_slanted_statement_stays_displayed() {
+    let tex = body(
+        "rule-in-lemma",
+        &format!(
+            "{NAMED}= One\n#emph[The rules\n#align(center, grid(columns: 2, gutter: 3em, rule([w], $A$, $B$), rule([c], $C$, $D$)))\n\
+             are admissible.]\n\n#emph[A formula is valid by the rule #align(center, rule([cut], $A$, $B$))]"
+        ),
+    );
+    assert_eq!(tex.matches("\\begin{center}").count(), 2, "{tex}");
+    // No new paragraph.
+    assert!(
+        tex.contains("\\end{center}\n\\emph{are admissible.}"),
+        "{tex}"
+    );
+}
+
+#[test]
+fn signs_that_the_paper_tells_apart_stay_apart() {
+    let tex = body(
+        "two-dots",
+        "= One\n$a^bullet$ and $b^circle.filled.tiny$ and $c^bullet$ and $x arrow.r.squiggly y$, \
+         $x arrow.r.wave y$, $x arrow.r.long.squiggly y$, $diamond.filled$.",
+    );
+    assert_eq!(tex.matches("\\bullet").count(), 2, "{tex}");
+    assert_eq!(tex.matches("\\rightsquigarrow").count(), 1, "{tex}");
+    assert_eq!(tex.matches("\\includegraphics").count(), 3, "{tex}");
+    assert!(tex.contains("\\ding{117}"), "{tex}");
+}
+
+#[test]
+fn one_sign_alone_keeps_its_command() {
+    let tex = body(
+        "one-dot",
+        "= One\n$a^circle.filled.tiny$ and $a * b ast.op c - d$",
+    );
+    assert!(tex.contains("a^{\\bullet}"), "{tex}");
+    assert!(!tex.contains("includegraphics"), "{tex}");
+}
+
+#[test]
+fn many_alphabets_leave_room_for_each_other() {
+    let many =
+        "$bold(a) bold(upright(B)) upright(sans(A)) mono(A) bb(A) frak(A) scr(A) = italic(\"ab\")$";
+    let out = tex("many-alphabets", many);
+    for name in ["mathtt", "mathsf", "mathfrak"] {
+        assert!(
+            out.contains(&format!("\\DeclareRobustCommand{{\\{name}}}[1]{{\\text{{")),
+            "{out}"
+        );
+    }
+    assert!(!tex("few-alphabets", "$bold(a) sans(A) bb(A) mono(A)$").contains("\\DeclareRobust"));
+    let bold = many.replace("frak(A)", "bold(frak(A))");
+    assert!(!tex("bold-alphabets", &bold).contains("Command{\\mathfrak}"));
+}
+
+#[test]
+fn a_modulus_in_an_index_has_no_wide_gap() {
+    let tex = body(
+        "modulus",
+        "$ sum_(t equiv k thick (mod d)) p_t quad a equiv b (mod n) $",
+    );
+    assert!(
+        tex.contains("t \\equiv k \\;(\\operatorname{mod} d)}"),
+        "{tex}"
+    );
+    assert!(tex.contains("a \\equiv b \\pmod{n}"), "{tex}");
+}
+
+#[test]
+fn a_coloured_line_through_a_formula_keeps_its_colour() {
+    let tex = body("red-line", "$cancel(x, stroke: #red)$ and $cancel(y)$");
+    assert!(
+        tex.contains("\\renewcommand{\\CancelColor}{\\color[HTML]{FF4136}}\\cancel{x}"),
+        "{tex}"
+    );
+    assert!(tex.contains("$\\cancel{y}$"), "{tex}");
+}
+
+#[test]
+fn a_formula_with_a_short_rest_behind_a_wide_matrix_shrinks_whole() {
+    let cell = "\"He\"(A W + B Y) + overline(Q) - 4 overline(R)";
+    let tex = body(
+        "short-rest",
+        &format!("$ Phi = mat({cell}, {cell}, {cell}; 1, 2, 3) prec 0, $"),
+    );
+    assert!(tex.contains("adjustbox"), "{tex}");
+    assert!(!tex.contains("\\\\\n&\\prec"), "{tex}");
+}
+
+#[test]
+fn a_decimal_comma_is_no_place_to_break() {
+    let long = "a b c d(e) + f(x, y) + a[b] + 2x + 3 y z + u v w";
+    let tex = body(
+        "decimal-comma",
+        &format!("$ {long} + 1,5 z + 1000 + x_10 + y_11 + z_12 $"),
+    );
+    assert!(tex.contains("1,5z") || tex.contains("1, 5z"), "{tex}");
+}
+
+#[test]
+fn lines_and_marks_around_formulas_inside_maths_print_nothing() {
+    let tex = body(
+        "decorated",
+        "$#underline($a$) + #underline[ab] + #super[2] + #highlight($z$) + #strike($c$)$",
+    );
+    assert!(
+        tex.contains("$a + \\text{\\underline{ab}} + 2 + z + c$"),
+        "{tex}"
+    );
+}
+
+#[test]
+fn stretched_signs_have_the_length_that_the_author_gave() {
+    let tex = tex(
+        "stretched",
+        "$ stretch(=, size: #3em)^\"def\" + stretch(->, size: #4em) + stretch(->)^f + stretch(=>, size: #0.9em) $",
+    );
+    assert!(tex.contains("\\xlongequal{\\hspace{"), "{tex}");
+    assert!(tex.contains("[2][]{\\ext@arrow 0099"), "{tex}");
+    assert!(
+        tex.contains("\\xrightarrow{\\hspace{4.4em}} + \\xrightarrow{f} + \\Rightarrow"),
+        "{tex}"
+    );
+}
+
+#[test]
+fn curved_brackets_stay_curved() {
+    let tex = tex(
+        "curved",
+        "$ underparen(a + b + c, n) + overparen(a + b + c + d + e, k) $",
+    );
+    assert!(
+        tex.contains("\\underparen{a + b + c}_n + \\overparen{"),
+        "{tex}"
+    );
+    assert!(tex.contains("\\providecommand{\\underparen}"), "{tex}");
+}

@@ -629,7 +629,13 @@ fn holding(
     ctx.hold = hold;
     result?;
     use crate::ir::Block;
-    let small = |b: &Block| matches!(b, Block::Par(_) | Block::Graphic(_) | Block::Align(..));
+    // On the title page only what they say counts.
+    let title = ctx.watch.before_headings();
+    let small = |b: &Block| match b {
+        Block::Par(_) | Block::Graphic(_) => true,
+        Block::Align(..) => title,
+        _ => false,
+    };
     if hold && !blocks.iter().all(small) {
         out.push(Inline::Held(blocks));
     } else {

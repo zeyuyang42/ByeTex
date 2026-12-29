@@ -832,3 +832,18 @@ fn a_picture_first_in_a_statement_stands_below_its_heading() {
         }
     }
 }
+
+#[test]
+fn any_sign_alone_after_the_last_sentence_ends_the_proof() {
+    for sign in ["square.filled.tiny", "star.op", "diamond.filled"] {
+        let source = format!("_Proof._ By induction on $n$. #h(1fr) ${sign}$\n\nText.");
+        let out = run(&source);
+        has(&out, &["\\begin{proof}", "on $n$.\n\\end{proof}"]);
+        lacks(&out, &["includegraphics", "blacksquare", "star", "ding"]);
+    }
+    // A result is no end mark.
+    has(
+        &run("_Proof._ We show $A$. So $A = infinity$.\n\nText."),
+        &["\\infty"],
+    );
+}

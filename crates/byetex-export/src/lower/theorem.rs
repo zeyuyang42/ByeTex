@@ -780,6 +780,7 @@ pub fn is_qed(inline: &Inline) -> bool {
                 .replace("\\mathop", "")
                 .replace("\\ensuremath", "")
                 .replace("\\mathord", "")
+                .replace("\\scriptstyle", "")
                 .chars()
                 .filter(|c| !"\\{}$ ".contains(*c))
                 .collect();
@@ -793,6 +794,34 @@ pub fn is_qed(inline: &Inline) -> bool {
             matches!(b.as_slice(), [one] if is_qed(one))
         }
         Inline::Graphic(g) => matches!(g.width, Some(crate::ir::Size::Points(w)) if w < 14.0),
+        _ => false,
+    }
+}
+
+/// A sign that says nothing by itself, such as `⋆` or `▪`.
+fn is_ornament(inline: &Inline) -> bool {
+    match inline {
+        Inline::Math(tex) => {
+            let tex = tex.replace("\\scriptstyle", "");
+            let core = class_off(tex.trim()).trim_matches(['{', '}', ' ']);
+            let core = core.strip_prefix("\\text{").unwrap_or(core);
+            core.starts_with("\\ding{")
+                || core.strip_prefix('\\').is_some_and(|name| {
+                    name.chars().all(|c| c.is_ascii_alphabetic())
+                        && !super::math::symbols::is_letter(name)
+                        && !matches!(name, "infty" | "ell" | "emptyset" | "varnothing" | "hbar")
+                })
+        }
+        Inline::Text(t) => {
+            let mut chars = t.trim().trim_end_matches(SELECTORS).chars();
+            matches!(
+                (chars.next(), chars.next()),
+                (Some('\u{2190}'..='\u{2bff}'), None)
+            )
+        }
+        Inline::Strong(b) | Inline::Emph(b) | Inline::Colored(_, b) => {
+            matches!(b.as_slice(), [one] if is_ornament(one))
+        }
         _ => false,
     }
 }
@@ -861,10 +890,15 @@ fn strip_qed_inline(body: &mut Inlines) -> bool {
         _ => false,
     };
     let end = body.iter().rposition(|i| !blank(i)).map_or(0, |i| i + 1);
+    // Any other sign alone behind the last sentence is an end mark, too.
+    let before = body.iter().take(end.saturating_sub(1)).rfind(|i| !blank(i));
+    let closed = matches!(before, Some(Inline::Text(t))
+        if t.trim_end_matches(|c: char| c.is_whitespace() || c == super::front::text::GAP)
+            .ends_with(['.', '!', '?', '。']));
     let Some(last) = end.checked_sub(1).and_then(|i| body.get_mut(i)) else {
         return false;
     };
-    let found = if is_qed(last) {
+    let found = if is_qed(last) || closed && is_ornament(last) {
         body.truncate(end - 1);
         true
     } else {

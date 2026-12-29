@@ -113,6 +113,8 @@ pub struct Item {
     pub middle: bool,
     /// Inside `stretch(…)`.
     pub stretched: bool,
+    /// How long the author wants an arrow, in em.
+    pub length: f32,
 }
 
 impl Item {
@@ -133,6 +135,7 @@ impl Item {
             symbol: None,
             middle: false,
             stretched: false,
+            length: 0.0,
         }
     }
 
@@ -1284,6 +1287,15 @@ fn write(out: &mut Group, token: &Token, compact: bool, depth: &mut usize) {
             let tex = item.tex();
             let word = matches!(&item.body, Body::Text { before: true, .. });
             let digits = tex.starts_with(|c: char| c.is_ascii_digit());
+            // `1,5` is one number.
+            let decimal = out
+                .tex
+                .strip_suffix(',')
+                .is_some_and(|t| t.ends_with(|c: char| c.is_ascii_digit()));
+            if digits && decimal && !token.space {
+                let end = out.tex.len();
+                out.breaks.retain(|b| b.at != end);
+            }
             let unit = |t: &str| t.starts_with("\\mathrm{") || t.starts_with("\\text{");
             let units = token.space && unit(&tex) && out.unit;
             let pause = units

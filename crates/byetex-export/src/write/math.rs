@@ -113,6 +113,25 @@ const DEFINITIONS: &[(&str, &str)] = &[
          \\SetMathAlphabet{\\mathsfit}{bold}{T1}{cmss}{bx}{sl}",
     ),
     (
+        "xlongequal",
+        "\\makeatletter\\providecommand{\\xlongequal}[2][]\
+         {\\ext@arrow 0099{\\arrowfill@\\Relbar\\Relbar\\Relbar}{#1}{#2}}\\makeatother",
+    ),
+    // Curved brackets out of the pieces of a brace.
+    (
+        "overparen",
+        "\\providecommand{\\overparen}[1]{\\mathop{\\vbox{\\ialign{##\\crcr\\noalign{\\kern3pt}\
+         $\\setbox0\\hbox{$\\braceld$}\\braceld\\leaders\\vrule height\\ht0 depth0pt\\hfill\\bracerd$\\crcr\
+         \\noalign{\\kern3pt\\nointerlineskip}$\\hfil\\displaystyle{#1}\\hfil$\\crcr}}}\\limits}",
+    ),
+    (
+        "underparen",
+        "\\providecommand{\\underparen}[1]{\\mathop{\\vtop{\\ialign{##\\crcr\
+         $\\hfil\\displaystyle{#1}\\hfil$\\crcr\\noalign{\\kern3pt\\nointerlineskip}\
+         $\\setbox0\\hbox{$\\braceld$}\\bracelu\\leaders\\vrule height\\ht0 depth0pt\\hfill\\braceru$\
+         \\crcr\\noalign{\\kern3pt}}}}\\limits}",
+    ),
+    (
         "bigtimes",
         "\\DeclareMathOperator*{\\bigtimes}{\\scalerel*{\\times}{\\textstyle\\sum}}",
     ),
@@ -302,6 +321,34 @@ impl Writer<'_> {
         }
     }
 
+    /// TeX has room for sixteen maths fonts; with many alphabets some letters
+    /// have to come from the fonts for text.
+    pub(super) fn share_alphabets(&mut self, texts: &[&str]) {
+        const ALPHABETS: &[&str] = &[
+            "mathbf", "mathit", "mathsf", "mathtt", "mathbb", "mathfrak", "mathscr", "mathbbm",
+            "mathpzc", "mathsfit",
+        ];
+        const FROM_TEXT: &[(&str, &str)] = &[
+            ("mathtt", "\\normalfont\\ttfamily"),
+            ("mathsf", "\\normalfont\\sffamily"),
+            ("mathfrak", "\\usefont{U}{euf}{m}{n}"),
+            ("mathsfit", "\\normalfont\\sffamily\\slshape"),
+        ];
+        let used = |name: &&&str| {
+            let command = format!("\\{name}{{");
+            texts.iter().any(|t| t.contains(&command))
+        };
+        let mut count = ALPHABETS.iter().filter(used).count();
+        for (name, font) in FROM_TEXT {
+            if count > 4 && used(&name) && texts.iter().all(|t| plain_letters(t, name)) {
+                self.define(&format!(
+                    "\\DeclareRobustCommand{{\\{name}}}[1]{{\\text{{{font} #1}}}} % saves a maths font"
+                ));
+                count -= 1;
+            }
+        }
+    }
+
     pub(super) fn load_for(&mut self, tex: &str) {
         for name in commands(tex) {
             for (package, options, names) in PACKAGES {
@@ -437,11 +484,15 @@ impl Writer<'_> {
             [row] => {
                 let room = if numbered { limit - NUMBER } else { limit };
                 match broken(row, room) {
-                    // One of the pieces has no place to break.
-                    Some((lines, true)) => {
+                    // One of the pieces has no place to break. What is left for
+                    // the next line may as well shrink with it.
+                    Some((_, Some(widest))) if row.width <= widest * 5 / 4 => {
+                        (shrunk(&row.tex, numbered), "equation")
+                    }
+                    Some((lines, Some(_))) => {
                         (shrunk(&surround("aligned", &lines), numbered), "equation")
                     }
-                    Some((lines, false)) => (surround("split", &lines), "equation"),
+                    Some((lines, None)) => (surround("split", &lines), "equation"),
                     None if row.width > room => (shrunk(&row.tex, numbered), "equation"),
                     None => (row.tex.clone(), "equation"),
                 }
@@ -755,6 +806,15 @@ fn shrunk(tex: &str, numbered: bool) -> String {
     format!("\\adjustbox{{max width={share}\\columnwidth}}{{%\n$\\displaystyle {tex}$}}")
 }
 
+/// Whether an alphabet sets only letters and digits, and none of them bold.
+fn plain_letters(text: &str, name: &str) -> bool {
+    let command = format!("\\{name}{{");
+    text.split(&command).skip(1).all(|rest| {
+        let inner = rest.split('}').next().unwrap_or("").replace("\\_", "");
+        inner.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ')
+    }) && !text.contains(&format!("\\boldsymbol{{{command}"))
+}
+
 /// Names of the commands in a piece of LaTeX.
 fn commands(tex: &str) -> Vec<&str> {
     tex.split('\\')
@@ -967,9 +1027,9 @@ fn widest_line(lines: &[Line], row: &EquationRow) -> u32 {
     widths.max().unwrap_or(0)
 }
 
-/// Breaks a long one-line formula, for `split`, and says whether a line is
-/// still too wide.
-fn broken(row: &EquationRow, limit: u32) -> Option<(Vec<String>, bool)> {
+/// Breaks a long one-line formula, for `split`, and tells the width of a line
+/// that is still too wide.
+fn broken(row: &EquationRow, limit: u32) -> Option<(Vec<String>, Option<u32>)> {
     if row.width <= limit || row.breaks.is_empty() {
         return None;
     }
@@ -1015,7 +1075,8 @@ fn broken(row: &EquationRow, limit: u32) -> Option<(Vec<String>, bool)> {
         return None;
     }
     let indent = anchor.map_or(0, |a| a.width);
-    let wide = indent + widest_line(&lines, row) > limit * 21 / 20;
+    let widest = indent + widest_line(&lines, row);
+    let wide = (widest > limit * 21 / 20).then_some(widest);
     let lines = lines
         .iter()
         .enumerate()
