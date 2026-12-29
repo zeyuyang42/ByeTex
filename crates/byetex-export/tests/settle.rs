@@ -62,3 +62,21 @@ fn one_part_that_cannot_be_read_does_not_cost_the_paper() {
     std::fs::write(&paper, "= One\n#context query(heading).at(3)").unwrap();
     assert!(export(&paper, &Options::default()).is_err());
 }
+
+#[test]
+fn layout_tells_the_room_there_is() {
+    let out = run(
+        "#set page(width: 400pt, margin: 50pt)\n= One\n\
+         #layout(s => { assert(s.width == 300pt); [Wide.] })\n\n\
+         #block(width: 5cm, layout(s => { assert(s.width < 150pt); [Narrow.] }))\n\n\
+         #grid(columns: (1fr, 1fr), layout(s => { assert(s.width < 160pt); [Half.] }), [Other.])\n",
+    );
+    for part in ["Wide.", "Narrow.", "Half."] {
+        assert!(out.tex.contains(part), "{part}\n{}", out.tex);
+    }
+    assert!(
+        !out.warnings.iter().any(|w| w.contains("asks Typst")),
+        "{:?}",
+        out.warnings
+    );
+}

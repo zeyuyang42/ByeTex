@@ -316,6 +316,7 @@ impl Ctx<'_, '_> {
         let arenas = Arenas::default();
         let mut locator = locator.split();
         let mut fragment = FragmentKind::Block;
+        crate::engine::SHARE.set(self.share);
         let pairs = (self.engine.library.routines.realize)(
             match kind {
                 Kind::Flow => RealizationKind::Fragment {

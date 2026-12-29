@@ -8,6 +8,7 @@
 //! arguments (title, authors, abstract, …) reach us as values rather than as
 //! centred text.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -110,13 +111,18 @@ fn rules() -> NativeRuleMap {
     rules
 }
 
+thread_local! {
+    /// The part of the column that the place being read has: a cell, a box.
+    pub static SHARE: Cell<f64> = const { Cell::new(1.0) };
+}
+
 /// `layout(size => …)` gets the size of a column of the paper.
 const LAYOUT_RULE: ShowFn<LayoutElem> = |elem, engine, styles| {
     use typst::foundations::{dict, Context};
     use typst::layout::Abs;
     let context = Context::new(elem.location(), Some(styles));
     let size = dict! {
-        "width" => Abs::pt(lower::graphic::column_width(styles)),
+        "width" => Abs::pt(lower::graphic::column_width(styles) * SHARE.get()),
         "height" => Abs::pt(700.0),
     };
     Ok(elem.func.call(engine, context.track(), [size])?.display())

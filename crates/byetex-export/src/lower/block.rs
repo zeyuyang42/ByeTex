@@ -339,7 +339,20 @@ fn rule(
     if !fits {
         return Ok(None);
     }
-    super::math::rules::read(ctx, child, styles, locator)
+    let part = if let Some(grid) = child.to_packed::<GridElem>() {
+        1.0 / grid.columns.get_ref(styles).0.len().max(1) as f64
+    } else {
+        let width = child.to_packed::<BlockElem>().map(|b| b.width.get(styles));
+        match width.unwrap_or_default() {
+            Smart::Custom(width) => super::graphic::part(ctx, Some(width), styles),
+            Smart::Auto => 1.0,
+        }
+    };
+    let share = ctx.share;
+    ctx.share *= part;
+    let read = super::math::rules::read(ctx, child, styles, locator);
+    ctx.share = share;
+    read
 }
 
 /// Lowers one block-level element.
