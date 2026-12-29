@@ -841,6 +841,11 @@ fn any_sign_alone_after_the_last_sentence_ends_the_proof() {
         has(&out, &["\\begin{proof}", "on $n$.\n\\end{proof}"]);
         lacks(&out, &["includegraphics", "blacksquare", "star", "ding"]);
     }
+    // The class has nothing like this one.
+    has(
+        &run("_Proof._ By induction on $n$. #h(1fr) $tack.l$\n\nText."),
+        &["$\\dashv$"],
+    );
     // A result is no end mark.
     has(
         &run("_Proof._ We show $A$. So $A = infinity$.\n\nText."),

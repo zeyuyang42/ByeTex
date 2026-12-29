@@ -772,7 +772,7 @@ const SYMBOLS: &[(char, &str)] = &[
     ('⬨', "\\lozenge"),
     ('⬫', "\\lozenge"),
     ('▪', "{\\scriptstyle\\blacksquare}"),
-    ('◾', "{\\scriptstyle\\blacksquare}"),
+    ('◾', "\\blacksquare"),
     ('⬛', "\\blacksquare"),
     ('▫', "{\\scriptstyle\\square}"),
     ('◽', "\\square"),
