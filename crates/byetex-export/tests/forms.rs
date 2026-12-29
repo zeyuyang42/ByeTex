@@ -46,7 +46,7 @@ fn text_set_in_is_a_quotation_right_from_the_start() {
 
 #[test]
 fn end_marks_in_words_end_the_proof() {
-    for mark in ["Q.E.D.", "q.e.d.", "QED", "c.q.d.", "CQFD", "w.z.b.w."] {
+    for mark in ["Q.E.D.", "q. e. d.", "QED", "c.q.d.", "CQFD", "w.z.b.w."] {
         let proof = format!("*Theorem 1.* _Oxen stand._\n\n_Proof._ We look, and they stand. #h(1fr) {mark}\n\nMore.");
         let symbol = format!("\\qedsymbol}}{{{mark}}}");
         has(&tex("ieee", &proof), &["and they stand.\n\\end{", &symbol]);
@@ -65,6 +65,8 @@ fn numbered_lines_of_any_look_are_headings() {
         ["#text(12pt)[2.1 Sample]", "#text(12pt)[2.2 Method]"],
         ["_2.1_ #h(0.5em) _Sample_", "_2.2_ #h(0.5em) _Method_"],
         ["*_2.1 Sample_*", "*_2.2 Method_*"],
+        ["*2.1 — Sample*", "*2.2 — Method*"],
+        ["*2.1* #h(1em) *Sample*", "*2.2* #h(1em) *Method*"],
     ] {
         let body = format!(
             "#align(center)[#text(17pt)[*On Oxen*]\n\nAda Smith]\n\n*1 Introduction*\n\n{SAID}\n\n*2 The study*\n\n\

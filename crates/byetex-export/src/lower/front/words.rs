@@ -4062,7 +4062,11 @@ pub fn is_section(text: &str) -> bool {
         "background and motivation",
     ];
     let bare = text.trim().trim_start_matches(|c: char| {
-        c.is_ascii_digit() || matches!(c, '.' | ')' | ' ' | 'I' | '§' | '\u{a0}')
+        c.is_ascii_digit()
+            || matches!(
+                c,
+                '.' | ')' | ' ' | 'I' | '§' | '\u{a0}' | '—' | '–' | '|' | ':'
+            )
     });
     let whole = text.trim().to_lowercase();
     let bare = bare.to_lowercase();

@@ -651,9 +651,7 @@ pub fn block(
             },
             None => ir::Align::Left,
         };
-        if align == ir::Align::Left {
-            out.extend(inner);
-        } else if matches!(inner.as_slice(), [Block::Quote { .. }]) {
+        if align == ir::Align::Left || matches!(inner.as_slice(), [Block::Quote { .. }]) {
             out.extend(inner);
         } else if !inner.is_empty() {
             out.push(Block::Align(align, inner));

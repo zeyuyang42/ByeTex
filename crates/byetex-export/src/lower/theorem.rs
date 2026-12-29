@@ -830,6 +830,10 @@ fn without_qed_words(text: &str) -> Option<&str> {
     words.iter().find_map(|w| {
         let mut at = text.len();
         for c in w.chars().rev() {
+            // `q. e. d.`
+            if w.contains('.') {
+                at = text[..at].trim_end().len();
+            }
             let last = text[..at].chars().next_back()?;
             if !last.to_lowercase().eq(c.to_lowercase()) {
                 return None;

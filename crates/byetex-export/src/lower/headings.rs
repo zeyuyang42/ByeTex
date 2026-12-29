@@ -135,14 +135,20 @@ const PARTS: &[&str] = &[
 
 /// The words of a paragraph that is one bold line, as word processors leave
 /// headings behind.
-fn bold_line(block: &Block) -> Option<&Inlines> {
+fn bold_line(block: &Block) -> Option<Inlines> {
     let Block::Par(line) = block else {
         return None;
     };
-    let [Inline::Strong(body)] = line.as_slice() else {
-        return None;
-    };
-    let words = text::plain(body);
+    // The number may be bold on its own.
+    let mut body = Vec::new();
+    for part in line {
+        match part {
+            Inline::Strong(b) => body.extend(b.iter().cloned()),
+            Inline::Text(t) if t.trim().is_empty() && !body.is_empty() => body.push(part.clone()),
+            _ => return None,
+        }
+    }
+    let words = text::plain(&body);
     let words = words.trim();
     let short = words.chars().count() <= 90 && words.split_whitespace().count() <= 14;
     (short && !words.is_empty() && !words.ends_with(['.', ':', ',', ';', '?', '!'])).then_some(body)
@@ -156,7 +162,7 @@ fn bold_lines(paper: &mut ir::Paper) {
     {
         return;
     }
-    let lines: Vec<&Inlines> = paper.body.iter().filter_map(bold_line).collect();
+    let lines: Vec<Inlines> = paper.body.iter().filter_map(bold_line).collect();
     let known = lines
         .iter()
         .filter(|l| PARTS.contains(&unnumbered(l).to_lowercase().as_str()))
@@ -165,7 +171,7 @@ fn bold_lines(paper: &mut ir::Paper) {
         return;
     }
     for block in &mut paper.body {
-        if let Some(mut body) = bold_line(block).cloned() {
+        if let Some(mut body) = bold_line(block) {
             while let [Inline::Emph(b) | Inline::SmallCaps(b)] = body.as_mut_slice() {
                 body = std::mem::take(b);
             }
@@ -196,7 +202,7 @@ fn bold_items(paper: &mut ir::Paper) {
         };
         let start = item.number.unwrap_or(list.start);
         (list.ordered && item.label.is_none())
-            .then(|| bold_line(only).map(|b| (start, b.clone())))
+            .then(|| bold_line(only).map(|b| (start, b)))
             .flatten()
     };
     let body = &paper.body;
@@ -401,7 +407,8 @@ fn front(body: &Inlines) -> Option<(Vec<u64>, usize)> {
         .split([' ', '\u{a0}', '\t', '\u{2003}', '\u{2002}'])
         .next()?;
     let after = &rest[number.len()..];
-    let title = after.trim_start();
+    // `1 — Hills`, `2 | Rivers`
+    let title = after.trim_start_matches(|c: char| c.is_whitespace() || "—–|:·".contains(c));
     let digits = number.chars().all(|c| c.is_ascii_digit() || c == '.');
     // `I think` and `A model` are words.
     let closed = number.ends_with(['.', ')', ':']) || digits;
