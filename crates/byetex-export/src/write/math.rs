@@ -329,10 +329,10 @@ impl Writer<'_> {
             "mathpzc", "mathsfit",
         ];
         const FROM_TEXT: &[(&str, &str)] = &[
-            ("mathtt", "\\normalfont\\ttfamily"),
-            ("mathsf", "\\normalfont\\sffamily"),
+            ("mathtt", "\\usefont{OT1}{cmtt}{m}{n}"),
+            ("mathsf", "\\usefont{OT1}{cmss}{m}{n}"),
             ("mathfrak", "\\usefont{U}{euf}{m}{n}"),
-            ("mathsfit", "\\normalfont\\sffamily\\slshape"),
+            ("mathsfit", "\\usefont{T1}{cmss}{m}{sl}"),
         ];
         let used = |name: &&&str| {
             let command = format!("\\{name}{{");
@@ -342,7 +342,7 @@ impl Writer<'_> {
         for (name, font) in FROM_TEXT {
             if count > 4 && used(&name) && texts.iter().all(|t| plain_letters(t, name)) {
                 self.define(&format!(
-                    "\\DeclareRobustCommand{{\\{name}}}[1]{{\\text{{{font} #1}}}} % saves a maths font"
+                    "\\renewcommand{{\\{name}}}[1]{{\\text{{{font}#1}}}} % saves a maths font"
                 ));
                 count -= 1;
             }
@@ -519,8 +519,13 @@ impl Writer<'_> {
                 } else if numbered {
                     (surround(inner, &lines), "equation")
                 } else {
-                    let env = if columns == 0 { "gather" } else { "align" };
-                    (lines.join(" \\\\\n"), env)
+                    // `align` would push remarks out to the margin.
+                    match columns {
+                        0 => (lines.join(" \\\\\n"), "gather"),
+                        1 => (lines.join(" \\\\\n"), "align"),
+                        _ if lines.len() > 9 => (lines.join(" \\\\\n"), "align"),
+                        _ => (surround(inner, &lines), "equation"),
+                    }
                 }
             }
         };

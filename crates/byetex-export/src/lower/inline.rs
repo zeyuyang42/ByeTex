@@ -397,12 +397,10 @@ pub fn element(
     } else if let Some(rule) = rule(ctx, child, styles, locator)? {
         out.push(Inline::Math(rule));
     } else if let Some(elem) = child.to_packed::<BoxElem>() {
-        let framed = elem.fill.get_ref(styles).is_some()
-            || elem
-                .stroke
-                .get_cloned(styles)
-                .iter()
-                .any(|s| matches!(s, Some(Some(_))));
+        let sides = elem.stroke.get_cloned(styles);
+        let outlined = sides.iter().all(|s| matches!(s, Some(Some(_))));
+        let framed =
+            elem.fill.get_ref(styles).is_some() || sides.iter().any(|s| matches!(s, Some(Some(_))));
         let Some(body) = elem.body.get_ref(styles) else {
             // A bar or a patch of colour.
             if framed {
@@ -450,6 +448,8 @@ pub fn element(
                     if let (true, [Inline::Math(tex)]) = (framed, inner.as_mut_slice()) {
                         if let Some(large) = tex.strip_prefix("\\displaystyle ") {
                             *tex = format!("\\boxed{{{large}}}");
+                        } else if outlined && !tex.contains("\\fbox") {
+                            *tex = format!("\\fbox{{${tex}$}}");
                         }
                     }
                     if let [Inline::Held(blocks)] = inner.as_slice() {

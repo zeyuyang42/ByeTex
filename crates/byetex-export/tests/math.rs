@@ -1750,13 +1750,13 @@ fn many_alphabets_leave_room_for_each_other() {
     let out = tex("many-alphabets", many);
     for name in ["mathtt", "mathsf", "mathfrak"] {
         assert!(
-            out.contains(&format!("\\DeclareRobustCommand{{\\{name}}}[1]{{\\text{{")),
+            out.contains(&format!("\\renewcommand{{\\{name}}}[1]{{\\text{{")),
             "{out}"
         );
     }
-    assert!(!tex("few-alphabets", "$bold(a) sans(A) bb(A) mono(A)$").contains("\\DeclareRobust"));
+    assert!(!tex("few-alphabets", "$bold(a) sans(A) bb(A) mono(A)$").contains("saves a maths font"));
     let bold = many.replace("frak(A)", "bold(frak(A))");
-    assert!(!tex("bold-alphabets", &bold).contains("Command{\\mathfrak}"));
+    assert!(!tex("bold-alphabets", &bold).contains("command{\\mathfrak}"));
 }
 
 #[test]
@@ -1840,4 +1840,62 @@ fn curved_brackets_stay_curved() {
         "{tex}"
     );
     assert!(tex.contains("\\providecommand{\\underparen}"), "{tex}");
+}
+
+#[test]
+fn remarks_beside_a_derivation_stay_near() {
+    let tex = body(
+        "remarks",
+        "$ a &= b & \"since\" x > 0 \\ &= c & \"by definition\" $",
+    );
+    assert!(
+        tex.starts_with("\\begin{equation*}\n\\begin{aligned}"),
+        "{tex}"
+    );
+}
+
+#[test]
+fn bold_script_letters_and_typewriter_words() {
+    let tex = body(
+        "bold-script",
+        "$bold(scr(A)) + bold(cal(B)) + #text(font: \"DejaVu Sans Mono\")[map] x$",
+    );
+    assert!(
+        tex.contains("\\pmb{\\mathscr{A}} + \\boldsymbol{\\mathcal{B}} + "),
+        "{tex}"
+    );
+    assert!(
+        tex.contains("\\mathtt{map}") || tex.contains("\\texttt{map"),
+        "{tex}"
+    );
+}
+
+#[test]
+fn a_frame_around_a_formula_in_the_line() {
+    let tex = body(
+        "small-frame",
+        "= One\nSo #box(stroke: 1pt, inset: 4pt)[$y = 2$] holds, #box(fill: yellow)[$z$] too.",
+    );
+    assert!(
+        tex.contains("So $\\fbox{$y = 2$}$ holds, $z$ too."),
+        "{tex}"
+    );
+}
+
+#[test]
+fn a_coloured_operator_keeps_its_limits() {
+    let tex = body("red-sum", "$ #text(red)[$sum$]_i^n a_i $");
+    assert!(
+        tex.contains("\\mathop{\\textcolor[HTML]{FF4136}{\\sum}}_i^n a_i"),
+        "{tex}"
+    );
+}
+
+#[test]
+fn a_drawn_square_at_the_end_of_a_formula() {
+    let tex = body(
+        "drawn-square",
+        "$ x in A quad #box(stroke: .5pt, width: 6pt, height: 6pt) $",
+    );
+    assert!(tex.contains("includegraphics"), "{tex}");
 }

@@ -1209,7 +1209,8 @@ fn text(ctx: &mut Ctx, content: &str, styles: StyleChain, out: &mut Out) {
         bold,
         italic: italic == Some(true),
         sans: variant == Some(MathVariant::SansSerif),
-        mono: variant == Some(MathVariant::Monospace),
+        mono: variant == Some(MathVariant::Monospace)
+            || text_font(styles) && Look::of(styles).mono && !ctx.base.mono,
     };
     let tex = words(ctx, content);
     let mut item = Item::new(
@@ -1854,7 +1855,11 @@ fn scripts(
     let mut item = base;
     if item.color != env(styles).color {
         // The colour is that of the base alone.
-        item.body = Body::Tex(coloured(&item.tex(), item.color));
+        let tex = coloured(&item.tex(), item.color);
+        item.body = Body::Tex(match item.native {
+            Native::Operator(_) => format!("\\mathop{{{tex}}}"),
+            _ => tex,
+        });
         item.color = env(styles).color;
         item.symbol = None;
     }
@@ -2354,6 +2359,11 @@ fn boxed(
     out: &mut Out,
 ) -> SourceResult<()> {
     let Some(body) = elem.body.get_ref(styles) else {
+        // A small empty square, such as an end mark.
+        let sides = elem.stroke.get_cloned(styles);
+        if elem.fill.get_ref(styles).is_some() || sides.iter().any(|s| matches!(s, Some(Some(_)))) {
+            return draw(ctx, elem.pack_ref(), locator, styles, out);
+        }
         if let typst::layout::Sizing::Rel(rel) = elem.width.get(styles) {
             let em = rel.abs.resolve(styles).to_pt() / styles.resolve(TextElem::size).to_pt();
             if em != 0.0 {

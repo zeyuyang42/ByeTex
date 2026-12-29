@@ -151,7 +151,11 @@ impl Item {
                     Alphabet::Default => tex.clone(),
                     other => format!("{}{{{tex}}}", other.command()),
                 };
-                if *bold {
+                // Script fonts have no bold letters.
+                let single = matches!(alphabet, Alphabet::Scr | Alphabet::CalSmall);
+                if *bold && single {
+                    format!("\\pmb{{{inner}}}")
+                } else if *bold {
                     format!("\\boldsymbol{{{inner}}}")
                 } else {
                     inner
