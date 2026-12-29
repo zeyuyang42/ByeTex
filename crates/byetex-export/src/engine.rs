@@ -333,17 +333,26 @@ pub fn evaluate(world: &ExportWorld) -> Result<ir::Paper, Error> {
         lines.dedup();
         lines
     };
-    let plain = match compile(world) {
+    let (plain, errors) = match compile(world) {
         Ok(done) if done.errors.is_empty() => return Ok(done.paper),
-        Ok(done) => Ok(done),
-        Err(errors) => Err(Error::Typst(report(&errors))),
+        Ok(mut done) => {
+            let errors = std::mem::take(&mut done.errors);
+            (Some(done), errors)
+        }
+        Err(errors) => (None, errors),
     };
-    let best = match (marked, plain) {
-        (Some(a), Ok(b)) if a.errors.len() > b.errors.len() => b,
-        (Some(a), _) => a,
-        (None, plain) => plain?,
+    // Only the author's own file knows the lines, so its errors are told unless
+    // the marked one has fewer.
+    let (best, lines) = match (marked, plain) {
+        (Some(a), Some(b)) if a.errors.len() > errors.len() => (b, report(&errors)),
+        (Some(a), _) if a.errors.len() < errors.len() && a.prints => {
+            let lines = report(&a.errors);
+            (a, lines)
+        }
+        (Some(a), _) => (a, report(&errors)),
+        (None, Some(b)) => (b, report(&errors)),
+        (None, None) => return Err(Error::Typst(report(&errors))),
     };
-    let lines = report(&best.errors);
     if !best.prints {
         return Err(Error::Typst(lines));
     }
