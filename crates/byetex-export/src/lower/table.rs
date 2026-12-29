@@ -940,7 +940,7 @@ fn label_of(cell: &ir::Cell) -> Option<&[Inline]> {
 fn pairs_of(table: &ir::Table) -> Option<Pairs> {
     let columns = table.columns.len();
     let step = if columns == 3 { 3 } else { 2 };
-    let whole = columns >= 2 && columns % step == 0 && table.rows.len() >= 2;
+    let whole = columns >= 2 && columns.is_multiple_of(step) && table.rows.len() >= 2;
     let is_thing = |b: &Block| {
         matches!(
             b,
@@ -1021,7 +1021,9 @@ fn are_symbols(table: &ir::Table) -> bool {
         };
         let text = super::front::text::plain(label);
         let capitals = text.chars().filter(|c| c.is_uppercase()).count();
-        let short = !text.contains(char::is_whitespace) && capitals >= 2;
+        // `OBJECTIVE` heads a part of the abstract.
+        let brief = text.trim().chars().count() <= 6;
+        let short = brief && !text.contains(char::is_whitespace) && capitals >= 2;
         signs += usize::from(label.iter().any(sign) || short);
     }
     signs >= 4 && signs * 3 >= all * 2

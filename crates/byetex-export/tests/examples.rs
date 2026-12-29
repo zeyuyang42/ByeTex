@@ -446,3 +446,12 @@ fn a_note_on_a_label_keeps_its_text() {
         &["\\item[{One\\footnotemark{}}] \\footnotetext{The first.}"],
     );
 }
+
+#[test]
+fn the_parts_of_an_abstract_are_no_list_of_symbols() {
+    let source = "#align(center)[#text(17pt)[*A Paper*]\\ Ada Smith]\n\n#grid(columns: (8em, 1fr), row-gutter: 1em, \
+                  [*OBJECTIVE*], [To see how many oxen there are in a year.], [*DESIGN*], [A study of the oxen of one farm.], \
+                  [*PARTICIPANTS*], [All the oxen that wanted to take part.], [*RESULTS*], [There are more oxen than we thought.], \
+                  [*CONCLUSIONS*], [We need a larger barn for them.])\n\n= Introduction\nWords.";
+    missing(&run("ieee", source).tex, &["pairlist"]);
+}
