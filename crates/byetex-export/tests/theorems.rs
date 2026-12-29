@@ -832,3 +832,21 @@ fn a_picture_first_in_a_statement_stands_below_its_heading() {
         }
     }
 }
+
+#[test]
+fn a_statement_with_a_typed_number_keeps_it() {
+    let out = run(
+        "#let thm(body, num: auto) = figure(kind: \"thm\", supplement: \"Theorem\",\n\
+         numbering: if num == auto { \"1\" } else { none }, block(width: 100%, align(left)[*Theorem\n\
+         #if num == auto { context counter(figure.where(kind: \"thm\")).display() } else { num }*. #body]))\n\
+         = One\n#thm[All oxen stand.] <a>\n\n#thm[No ox walks.]\n\n= Two\nWe say it again.\n\n\
+         #thm(num: [1])[All oxen stand.]\n\n#thm[Some oxen sing.]\n\nSee @a.",
+    );
+    let again = out.tex.split("We say it again").nth(1).unwrap();
+    assert!(
+        again.contains("thetheorem}{1}") || again.contains("\\ref{a}"),
+        "{}",
+        out.tex
+    );
+    assert!(!out.tex.contains("theorem*"), "{}", out.tex);
+}

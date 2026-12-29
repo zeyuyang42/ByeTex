@@ -401,6 +401,9 @@ impl Writer<'_> {
                 let wraps = span == 1 && fit.wraps.get(x).copied().flatten().is_some();
                 let head = y < table.header_rows.max(1) && span == 1 && !wraps;
                 let around = std::mem::replace(&mut self.on_fill, cell.fill.is_some());
+                // In a paragraph the line is the cell.
+                let room = (!wraps).then(|| self.room_of(table, row, cell));
+                let outer = std::mem::replace(&mut self.cell_room, room);
                 let mut body = match (fit.heads.get(x), cell.body.as_slice()) {
                     (Some(&width), [Block::Par(text)]) if head => {
                         let text = break_at(text, width);
@@ -410,6 +413,7 @@ impl Writer<'_> {
                     _ => self.cell(cell, wraps),
                 };
                 self.on_fill = around;
+                self.cell_room = outer;
                 if !wraps && !(span > 1 && is_prose(&cell.body)) && has_paragraphs(&body) {
                     let size = self.page().sizes[0];
                     let gap = if fit.tight { 8.0 } else { 12.0 };
@@ -520,6 +524,30 @@ impl Writer<'_> {
             }
         }
         self.need("booktabs");
+    }
+
+    /// See [`Self::cell_room`].
+    fn room_of(&self, table: &Table, row: &crate::ir::Row, cell: &Cell) -> (f64, f64) {
+        let line = self.line_width() * self.panel.unwrap_or(1.0);
+        let even = 1.0 / table.columns.len().max(1) as f64;
+        let columns = table.columns.iter().skip(cell.x).take(cell.colspan.max(1));
+        let share: f64 = columns.map(|c| c.width.unwrap_or(even)).sum();
+        let sizes = row.cells.iter().flat_map(|c| &c.body).map(|b| match b {
+            Block::Graphic(g) => match g.width {
+                Some(crate::ir::Size::Points(pt)) => pt,
+                _ => 0.0,
+            },
+            _ => 0.0,
+        });
+        let all: f64 = sizes.sum();
+        // Words next to pictures need some room, too.
+        let words = row
+            .cells
+            .iter()
+            .filter(|c| !super::has_graphic(&c.body))
+            .count();
+        let free = line * (0.95 - 0.12 * words.min(4) as f64);
+        (share * 0.94, (free / all.max(1.0)).min(1.0))
     }
 
     fn cell(&mut self, cell: &Cell, wraps: bool) -> String {

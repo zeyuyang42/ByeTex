@@ -83,6 +83,108 @@ pub fn finish(paper: &mut ir::Paper, printed: &HashMap<String, String>) {
     let failed = captions(&mut paper.body);
     notes(&mut paper.body);
     link(paper, printed, &failed);
+    sides(paper);
+}
+
+const LEFT: &[&str] = &[
+    "left",
+    "links",
+    "linke",
+    "linken",
+    "linkes",
+    "gauche",
+    "izquierda",
+    "izquierdo",
+    "esquerda",
+    "esquerdo",
+    "sinistra",
+    "vänster",
+    "venstre",
+    "lewy",
+    "lewej",
+    "lewo",
+    "слева",
+    "левый",
+    "левая",
+    "sol",
+    "solda",
+    "soldaki",
+    "bal",
+    "balra",
+];
+const RIGHT: &[&str] = &[
+    "right",
+    "rechts",
+    "rechte",
+    "rechten",
+    "rechtes",
+    "droite",
+    "derecha",
+    "derecho",
+    "direita",
+    "direito",
+    "destra",
+    "höger",
+    "høyre",
+    "højre",
+    "prawy",
+    "prawej",
+    "prawo",
+    "справа",
+    "правый",
+    "правая",
+    "sağ",
+    "sağda",
+    "sağdaki",
+    "jobb",
+    "jobbra",
+];
+
+/// Finds the figures whose pictures are told apart by their side.
+fn sides(paper: &mut ir::Paper) {
+    fn says(text: &str, words: &[&str]) -> bool {
+        let text = text.to_lowercase();
+        let mut all = text.split(|c: char| !c.is_alphanumeric());
+        // Chinese and Japanese do not part their words.
+        let sign = if words == LEFT { '左' } else { '右' };
+        all.any(|w| words.contains(&w)) || text.contains(sign)
+    }
+    // `(@fig, left)`, "on the left of @fig".
+    let mut near: HashSet<String> = HashSet::new();
+    text::visit(&mut paper.body, &mut |line| {
+        for (i, inline) in line.iter().enumerate() {
+            let Inline::Ref(r) = inline else { continue };
+            let before = match i.checked_sub(1).map(|i| &line[i]) {
+                Some(Inline::Text(t)) => {
+                    let part: Vec<char> = t.chars().rev().take(30).collect();
+                    part.into_iter().rev().collect()
+                }
+                _ => String::new(),
+            };
+            let after: String = match line.get(i + 1) {
+                Some(Inline::Text(t)) => t.chars().take(30).collect(),
+                _ => String::new(),
+            };
+            let around = format!("{before} | {after}");
+            if says(&around, LEFT) || says(&around, RIGHT) {
+                near.insert(r.label.clone());
+            }
+        }
+    });
+    let sided = |f: &Figure| {
+        let caption = f
+            .caption
+            .as_ref()
+            .map(|c| text::plain(c))
+            .unwrap_or_default();
+        says(&caption, LEFT) && says(&caption, RIGHT)
+            || f.label.as_ref().is_some_and(|l| near.contains(l))
+    };
+    for block in &mut paper.body {
+        if let Block::Figure(figure) = block {
+            figure.sided = figure.panels.len() > 1 && sided(figure);
+        }
+    }
 }
 
 /// Words that begin the note below a table or a picture.
@@ -414,6 +516,7 @@ fn float(caption: &Inlines, mut thing: Block) -> Block {
         placement: ir::Placement::Here,
         panels: Vec::new(),
         panel_columns: 0,
+        sided: false,
         letters: ir::Letters::Lower,
     })
 }

@@ -280,7 +280,8 @@ pub fn figure(
             out.push(Block::Theorem(ir::Theorem {
                 name: theorem.name.or(caption),
                 label,
-                numbered: numbered && theorem.kind != "proof",
+                // A number typed in the heading counts as well.
+                numbered: (numbered || theorem.number.is_some()) && theorem.kind != "proof",
                 ..theorem
             }));
         }
@@ -317,6 +318,7 @@ pub fn figure(
                 placement: ir::Placement::Here,
                 panels: Vec::new(),
                 panel_columns: 0,
+                sided: false,
                 letters: ir::Letters::Lower,
             }));
         }
@@ -394,6 +396,7 @@ pub fn figure(
                 placement,
                 panels,
                 panel_columns,
+                sided: false,
                 letters,
             }));
         }
@@ -577,7 +580,7 @@ fn printed_title(body: &mut Vec<Block>, word: &str) -> Option<Inlines> {
 // ---------------------------------------------------------------- drawings
 
 /// What a lowering may have added, so that it can be taken back.
-struct Mark {
+pub struct Mark {
     nodes: usize,
     assets: usize,
     warnings: usize,
@@ -587,7 +590,7 @@ struct Mark {
 }
 
 impl Mark {
-    fn set(ctx: &Ctx) -> Self {
+    pub fn set(ctx: &Ctx) -> Self {
         Self {
             nodes: ctx.nodes.len(),
             assets: ctx.assets.len(),
@@ -598,8 +601,8 @@ impl Mark {
         }
     }
 
-    fn undo(self, ctx: &mut Ctx) {
-        ctx.nodes.truncate(self.nodes);
+    pub fn undo(self, ctx: &mut Ctx) {
+        ctx.forget(self.nodes);
         ctx.assets.truncate(self.assets);
         ctx.warnings.truncate(self.warnings);
         ctx.drawn.retain(|_, index| *index < self.assets);
@@ -692,6 +695,7 @@ pub fn or_draw<T>(
     let assets = ctx.assets.len();
     match graphic::draw(ctx, child, styles, locator)? {
         Some(graphic) => {
+            ctx.strand(&kept);
             // Pictures of the parts stay in the list; only used ones ship.
             ctx.seen = mark.seen;
             ctx.seen.shapes += 1;

@@ -48,6 +48,8 @@ pub struct Writer<'a> {
     /// How deep we are in lists, floats and the like.
     in_float: bool,
     in_table: bool,
+    /// Share of the line that a cell has, and how much its pictures shrink.
+    cell_room: Option<(f64, f64)>,
     /// The background is coloured, so white text can be read.
     on_fill: bool,
     in_list: usize,
@@ -409,6 +411,7 @@ impl<'a> Writer<'a> {
             told: Vec::new(),
             in_float: false,
             in_table: false,
+            cell_room: None,
             on_fill: false,
             in_list: 0,
             in_enum: 0,

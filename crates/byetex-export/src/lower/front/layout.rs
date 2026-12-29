@@ -2,10 +2,14 @@
 //! compiler sets them, and the place of a line among them.
 
 use std::cell::OnceCell;
+use std::collections::HashMap;
 use std::ops::Range;
 
+use typst::foundations::{Content, Element};
+use typst::introspection::PagedPosition;
 use typst::layout::{Frame, FrameItem, Point};
 use typst::model::Destination;
+use typst::syntax::Span;
 use typst::text::FontStyle;
 use typst::World;
 use typst_layout::PagedDocument;
@@ -74,6 +78,35 @@ pub struct Layout {
     /// Where lines of ordinary text begin, by page side or column.
     margins: Vec<f64>,
     pub print: Printed,
+    pub places: Places,
+}
+
+/// Where the elements of the paper are on its pages.
+#[derive(Debug, Default)]
+pub struct Places(HashMap<(Element, Span), Vec<PagedPosition>>);
+
+impl Places {
+    fn read(document: &PagedDocument) -> Self {
+        let mut out = Self::default();
+        let introspector = document.introspector();
+        for elem in introspector.elements().all() {
+            let place = elem.location().and_then(|l| introspector.position(l));
+            if let Some(place) = place {
+                let key = (elem.func(), elem.span());
+                out.0.entry(key).or_default().push(place);
+            }
+        }
+        out
+    }
+
+    /// The place of the `n`th element that comes from the same source.
+    pub fn get(&self, elem: &Content, n: usize) -> Option<PagedPosition> {
+        if elem.span().is_detached() {
+            return None;
+        }
+        let all = self.0.get(&(elem.func(), elem.span()))?;
+        all.get(n).or(all.last()).copied()
+    }
 }
 
 /// Prints on one line at the edge of the page.
@@ -95,6 +128,7 @@ impl Layout {
             return out;
         };
         out.print = Printed::read(&document);
+        out.places = Places::read(&document);
         out.pages = document.pages().len();
         for (page, sheet) in document.pages().iter().take(PAGES).enumerate() {
             out.walk(&sheet.frame, Point::zero(), page);

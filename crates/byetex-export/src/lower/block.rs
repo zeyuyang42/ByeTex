@@ -152,14 +152,10 @@ pub fn blocks(
                 } else if is_semantic(elem) {
                     match elem.location().and_then(|loc| end_of(pairs, i + 1, loc)) {
                         Some(end) if elem.is::<EquationElem>() => {
-                            super::math::block(
-                                ctx,
-                                elem,
-                                &pairs[i + 1..end],
-                                styles,
-                                locator,
-                                &mut out,
-                            )?;
+                            ctx.lenient_blocks(elem, styles, &mut out, |ctx, out| {
+                                let inside = &pairs[i + 1..end];
+                                super::math::block(ctx, elem, inside, styles, locator, out)
+                            });
                             // Its end tag is next.
                             i = end;
                             continue;
@@ -167,7 +163,10 @@ pub fn blocks(
                         Some(end) => {
                             if let Some(heading) = elem.to_packed::<HeadingElem>() {
                                 let inside = &pairs[i + 1..end];
-                                ctx.shown = shown_number(ctx, heading, inside, styles, locator)?;
+                                let shown = ctx.lenient(|ctx| {
+                                    shown_number(ctx, heading, inside, styles, locator)
+                                });
+                                ctx.shown = shown.unwrap_or_default();
                             }
                             // Lower the element itself; keep the tags inside.
                             let from = ctx.nodes.len();
@@ -183,8 +182,9 @@ pub fn blocks(
                             }
                             if let Some(figure) = elem.to_packed::<FigureElem>() {
                                 let inside = &pairs[i + 1..end];
-                                let example = figure::example(ctx, figure, inside, styles)?;
-                                if let Some(blocks) = example {
+                                let example =
+                                    ctx.lenient(|ctx| figure::example(ctx, figure, inside, styles));
+                                if let Some(Some(blocks)) = example {
                                     ctx.place = None;
                                     ctx.uncounted = false;
                                     out.extend(blocks);
@@ -206,7 +206,9 @@ pub fn blocks(
                                 Some(numbers) => styles.chain(numbers),
                                 None => styles,
                             };
-                            block(ctx, elem, styles, locator, &mut out)?;
+                            ctx.lenient_blocks(elem, styles, &mut out, |ctx, out| {
+                                block(ctx, elem, styles, locator, out)
+                            });
                             if let (Some(elem), Some(Block::Theorem(t))) =
                                 (elem.to_packed::<FigureElem>(), out.last_mut())
                             {
@@ -215,7 +217,9 @@ pub fn blocks(
                                 let short = t.number.as_ref().is_some_and(|n| !n.contains('.'));
                                 if (nameless || short) && t.kind != "proof" {
                                     let shown = &pairs[i + 1..end];
-                                    let (name, number) = figure::shown_head(ctx, elem, shown)?;
+                                    let head =
+                                        ctx.lenient(|ctx| figure::shown_head(ctx, elem, shown));
+                                    let (name, number) = head.unwrap_or_default();
                                     if nameless {
                                         t.name = name;
                                     }
@@ -239,14 +243,16 @@ pub fn blocks(
                             {
                                 if raw.block.get(styles) {
                                     let shown = &pairs[i + 1..end];
-                                    let (numbers, name) = around_code(ctx, elem, shown, text)?;
+                                    let around =
+                                        ctx.lenient(|ctx| around_code(ctx, elem, shown, text));
+                                    let (numbers, name) = around.unwrap_or_default();
                                     *numbered |= numbers;
                                     *title = name;
                                 }
                             }
                             ctx.tags_once(from, &pairs[i + 1..=end]);
                             if elem.is::<HeadingElem>() {
-                                resets(ctx, elem, &pairs[i + 1..end])?;
+                                ctx.lenient(|ctx| resets(ctx, elem, &pairs[i + 1..end]));
                             }
                             i = end + 1;
                             continue;
@@ -266,7 +272,9 @@ pub fn blocks(
             i += 1;
             continue;
         }
-        block(ctx, child, styles, locator, &mut out)?;
+        ctx.lenient_blocks(child, styles, &mut out, |ctx, out| {
+            block(ctx, child, styles, locator, out)
+        });
         i += 1;
     }
     super::table::rejoin(&mut out);
@@ -466,6 +474,9 @@ pub fn block(
         match super::table::table(ctx, elem, styles, locator)? {
             Some(table) if ctx.pseudocode && super::table::is_plain(&table) => {
                 super::table::pseudocode_rows(table, out);
+            }
+            Some(table) if super::table::is_gallery(&table) => {
+                out.push(Block::Grid(super::table::side_by_side(table)));
             }
             table => out.extend(table.map(Block::Table)),
         }
@@ -1063,6 +1074,7 @@ fn resets(ctx: &mut Ctx, elem: &Content, shown: &[Pair]) -> SourceResult<()> {
         Ok(ctx.nodes.split_off(from))
     })?;
     let mut inside = Vec::new();
+    ctx.strand(&nodes);
     for node in nodes {
         let typst_html::HtmlNode::Tag(tag) = &node else {
             continue;
@@ -1643,7 +1655,7 @@ fn shown_number(
         None => blocks(ctx, inside, locator),
     };
     let title = ctx.plain_inlines(&elem.body, locator, heading_styles(styles));
-    ctx.nodes.truncate(nodes);
+    ctx.forget(nodes);
     ctx.watch = watch;
     (ctx.seen, ctx.open) = (seen, open);
     (ctx.sections, ctx.in_appendix) = (sections, in_appendix);

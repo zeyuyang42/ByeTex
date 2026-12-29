@@ -20,9 +20,11 @@ pub mod front;
 pub mod graphic;
 pub mod headings;
 pub mod inline;
+pub mod lenient;
 pub mod math;
 pub mod refs;
 pub mod steps;
+pub mod strays;
 pub mod table;
 pub mod theorem;
 
@@ -53,6 +55,7 @@ pub struct Ctx<'a, 'e> {
     pub engine: &'a mut Engine<'e>,
     /// Everything the compiler may be asked about later, in order.
     pub nodes: Vec<HtmlNode>,
+    pub strays: strays::Strays,
     pub assets: Vec<ir::Asset>,
     pub bib: Vec<ir::BibFile>,
     pub warnings: Vec<String>,
@@ -193,10 +196,11 @@ pub fn document(
     content: &Content,
     styles: StyleChain,
     captured: &Captured,
-) -> SourceResult<(ir::Paper, Vec<HtmlNode>)> {
+) -> SourceResult<(ir::Paper, Vec<HtmlNode>, strays::Strays)> {
     let mut ctx = Ctx {
         engine,
         nodes: Vec::new(),
+        strays: Default::default(),
         assets: Vec::new(),
         bib: Vec::new(),
         warnings: Vec::new(),
@@ -248,7 +252,9 @@ pub fn document(
     math::typed::settle(&mut body);
 
     let lang = info.locale.unwrap_or_default().rfc_3066().to_string();
-    let (cjk, glyphs) = graphic::glyphs(&mut ctx, &front, &body, &lang, &mut locator, styles)?;
+    let glyphs =
+        ctx.lenient(|ctx| graphic::glyphs(ctx, &front, &body, &lang, &mut locator, styles));
+    let (cjk, glyphs) = glyphs.unwrap_or_default();
     let mut paper = ir::Paper {
         front,
         body,
@@ -271,7 +277,7 @@ pub fn document(
     };
     floats::finish(&mut paper, &ctx.float_numbers);
     theorem::finish(&mut paper);
-    Ok((paper, ctx.nodes))
+    Ok((paper, ctx.nodes, ctx.strays))
 }
 
 impl Ctx<'_, '_> {
@@ -286,6 +292,19 @@ impl Ctx<'_, '_> {
         f: impl FnOnce(&mut Self, &[Pair], bool, &mut SplitLocator) -> SourceResult<R>,
     ) -> SourceResult<R> {
         self.engine.route.increase();
+        let out = self.realize_here(kind, content, locator, styles, f);
+        self.engine.route.decrease();
+        out
+    }
+
+    fn realize_here<R>(
+        &mut self,
+        kind: Kind,
+        content: &Content,
+        locator: Locator,
+        styles: StyleChain,
+        f: impl FnOnce(&mut Self, &[Pair], bool, &mut SplitLocator) -> SourceResult<R>,
+    ) -> SourceResult<R> {
         self.engine.route.check_html_depth().map_err(|e| {
             ecow::eco_vec![typst::diag::SourceDiagnostic::error(
                 content.span(),
@@ -310,9 +329,7 @@ impl Ctx<'_, '_> {
             styles,
         )?;
         let inline = kind == Kind::Flow && fragment == FragmentKind::Inline;
-        let out = f(self, &pairs, inline, &mut locator);
-        self.engine.route.decrease();
-        out
+        f(self, &pairs, inline, &mut locator)
     }
 
     /// Lowers a body to blocks.
@@ -421,8 +438,11 @@ impl Ctx<'_, '_> {
                                 && !k.span().is_detached()
                     };
                     if let Some(at) = known.iter().position(same) {
-                        known.swap_remove(at);
-                        skipped.extend(elem.location());
+                        let twin = known.swap_remove(at);
+                        if let (Some(place), Some(at)) = (elem.location(), twin.location()) {
+                            skipped.push(place);
+                            self.strays.add(place, at);
+                        }
                         continue;
                     }
                 }

@@ -366,6 +366,8 @@ pub struct Figure {
     /// Panels, when the body is a grid of sub-figures.
     pub panels: Vec<Panel>,
     pub panel_columns: usize,
+    /// The text speaks of the left and the right one.
+    pub sided: bool,
     pub letters: Letters,
 }
 

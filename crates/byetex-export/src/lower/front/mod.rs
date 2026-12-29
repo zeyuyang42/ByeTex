@@ -2850,11 +2850,11 @@ fn lower_inlines(
 ) -> SourceResult<Inlines> {
     let (nodes, open) = (ctx.nodes.len(), std::mem::take(&mut ctx.open));
     let again = std::mem::replace(&mut ctx.numbers.again, true);
-    let out = ctx.plain_inlines(content, locator, styles);
+    let out = ctx.lenient(|ctx| ctx.plain_inlines(content, locator, styles));
     ctx.numbers.again = again;
-    ctx.nodes.truncate(nodes);
+    ctx.forget(nodes);
     ctx.open = open;
-    out
+    Ok(out.unwrap_or_default())
 }
 
 fn lower_blocks(
@@ -2865,9 +2865,9 @@ fn lower_blocks(
 ) -> SourceResult<Vec<Block>> {
     let (nodes, open) = (ctx.nodes.len(), std::mem::take(&mut ctx.open));
     let again = std::mem::replace(&mut ctx.numbers.again, true);
-    let out = ctx.blocks(content, locator, styles);
+    let out = ctx.lenient(|ctx| ctx.blocks(content, locator, styles));
     ctx.numbers.again = again;
-    ctx.nodes.truncate(nodes);
+    ctx.forget(nodes);
     ctx.open = open;
-    out
+    Ok(out.unwrap_or_default())
 }

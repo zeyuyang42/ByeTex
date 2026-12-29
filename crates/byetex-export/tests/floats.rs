@@ -1164,3 +1164,90 @@ fn a_figure_too_tall_for_the_top_of_a_page_gets_one_of_its_own() {
         has(&run(&paper), &[&format!("\\begin{{figure}}{out}")]);
     }
 }
+
+#[test]
+fn numbers_of_lines_may_look_any_way() {
+    let steps = "([*while* $a$ *do*], 0), ([*if* $b$ *then*], 1), ([stop], 2), ([*return* $m$], 0)";
+    let algo = |body: &str| {
+        run(&format!(
+            "#let steps = ({steps})\n#let n(i) = text(7pt, fill: gray)[#(i + 1)]\n\
+             #figure(kind: \"algorithm\", supplement: [Algorithm], caption: [Go.], align(left, {body}))"
+        ))
+    };
+    let nested =
+        "\\While{$a$}\n  \\If{$b$}\n    \\State stop\n  \\EndIf\n\\EndWhile\n\\State \\Return $m$";
+    for body in [
+        // A gray number in a column of its own, indents by padding.
+        "grid(columns: (1.5em, 1fr), ..steps.enumerate().map(((i, l)) => (n(i), pad(left: l.at(1) * 1.2em, l.at(0)))).flatten())",
+        // The number at the right margin.
+        "grid(columns: (1fr, 1.5em), ..steps.enumerate().map(((i, l)) => (pad(left: l.at(1) * 1.2em, l.at(0)), emph[#(i + 1)])).flatten())",
+        // In the line itself.
+        "stack(spacing: 5pt, ..steps.enumerate().map(((i, l)) => [#n(i)#h(1em + l.at(1) * 1em)#l.at(0)]))",
+        "stack(spacing: 5pt, ..steps.enumerate().map(((i, l)) => [#box(width: 1.5em, n(i))#h(l.at(1) * 1em)#l.at(0)]))",
+        "stack(spacing: 5pt, ..steps.enumerate().map(((i, l)) => [#text(fill: gray, str(i + 1) + \":\") #h(l.at(1) * 1em)#l.at(0)]))",
+        // With a mark and zeros.
+        "grid(columns: 2, ..steps.enumerate().map(((i, l)) => (raw(\"L0\" + str(i + 1)), [#h(l.at(1) * 1em)#l.at(0)])).flatten())",
+    ] {
+        let out = algo(body);
+        assert!(out.tex.contains(nested), "{body}\n{}", out.tex);
+        assert!(out.tex.contains("\\begin{algorithmic}[1]"), "{body}\n{}", out.tex);
+    }
+}
+
+#[test]
+fn a_table_that_only_holds_pictures_side_by_side_is_no_table() {
+    let out = run(
+        "#set page(columns: 1)\n#figure(table(columns: (1fr, 1fr), stroke: none, inset: 2pt,\n\
+         image(\"a.png\", width: 100%), image(\"b.png\", width: 100%), [*a*], [*b*]), kind: image,\n\
+         caption: [Two maps. *a* North. *b* South.]) <maps>\n\
+         #figure(table(columns: 2, stroke: none, image(\"plot.svg\"), image(\"plot.svg\", width: 3cm)), kind: image, caption: [Dots.])",
+    );
+    lacks(&out, &["tabular"]);
+    has(
+        &out,
+        &["\\hfill\n\\includegraphics", "figures/a.png}}\n\\hfill"],
+    );
+}
+
+#[test]
+fn pictures_in_a_real_table_fit_their_columns() {
+    let out = run(
+        "#figure(table(columns: (1fr, 1fr, 1fr), table.header([Kind], [Before], [After]),\n\
+         [Oxen], image(\"a.png\", width: 100%), image(\"b.png\", width: 100%),\n\
+         [Yaks], image(\"c.png\", width: 100%), image(\"plot.svg\", width: 100%)), caption: [All.])\n\
+         #figure(table(columns: 3, table.header([Kind], [Before], [After]),\n\
+         [Goats], image(\"a.png\", width: 9cm), image(\"b.png\", width: 9cm)), caption: [Large.])",
+    );
+    has(&out, &["begin{tabular}"]);
+    for part in out.tex.split("\\includegraphics[width=").skip(1) {
+        let size = part.split(']').next().unwrap();
+        let share = match size.strip_suffix("bp") {
+            Some(pt) => pt.parse::<f64>().unwrap() / 252.0,
+            // The line of a column that wraps.
+            None => 0.38,
+        };
+        assert!(share < 0.5, "{size}\n{}", out.tex);
+    }
+}
+
+#[test]
+fn left_and_right_stay_left_and_right() {
+    let pair = |caption: &str| {
+        format!("#figure(grid(columns: 2, image(\"a.png\", width: 7.5cm), image(\"b.png\", width: 7.5cm)), caption: [{caption}]) <f>\n\n")
+    };
+    let long = "#lorem(400)\n\n#lorem(400)\n\n#lorem(400)\n\n#lorem(400)\n\n#lorem(400)\n\n";
+    let journal = |text: String| run_for(&format!("= One\n{long}{text}{long}{long}"), "ieee");
+    for text in [
+        pair("Left: the error. Right: the count."),
+        pair("Links der Fehler, rechts die Zahl."),
+        pair("Erreur (à gauche) et nombre (à droite)."),
+        format!("We see it on the left of @f.\n\n{}", pair("Two views.")),
+        format!("It falls (@f, right).\n\n{}", pair("Two views.")),
+    ] {
+        let out = journal(text);
+        has(&out, &["\\begin{figure*}", "\\hfill"]);
+    }
+    // Nobody says so: one above the other is easier to read.
+    let out = journal(pair("What is left of the error."));
+    has(&out, &["\\begin{figure}"]);
+}
