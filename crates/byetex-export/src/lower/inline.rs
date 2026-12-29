@@ -429,12 +429,10 @@ pub fn element(
     } else if let Some(rule) = rule(ctx, child, styles, locator)? {
         out.push(Inline::Math(rule));
     } else if let Some(elem) = child.to_packed::<BoxElem>() {
-        let framed = elem.fill.get_ref(styles).is_some()
-            || elem
-                .stroke
-                .get_cloned(styles)
-                .iter()
-                .any(|s| matches!(s, Some(Some(_))));
+        let sides = elem.stroke.get_cloned(styles);
+        let outlined = sides.iter().all(|s| matches!(s, Some(Some(_))));
+        let framed =
+            elem.fill.get_ref(styles).is_some() || sides.iter().any(|s| matches!(s, Some(Some(_))));
         let Some(body) = elem.body.get_ref(styles) else {
             // A bar or a patch of colour.
             if framed {
@@ -482,6 +480,8 @@ pub fn element(
                     if let (true, [Inline::Math(tex)]) = (framed, inner.as_mut_slice()) {
                         if let Some(large) = tex.strip_prefix("\\displaystyle ") {
                             *tex = format!("\\boxed{{{large}}}");
+                        } else if outlined && !tex.contains("\\fbox") {
+                            *tex = format!("\\fbox{{${tex}$}}");
                         }
                     }
                     if let [Inline::Held(blocks)] = inner.as_slice() {
@@ -663,13 +663,37 @@ fn holding(
     ctx.hold = hold;
     result?;
     use crate::ir::Block;
-    let small = |b: &Block| matches!(b, Block::Par(_) | Block::Graphic(_) | Block::Align(..));
+    // On the title page only what they say counts.
+    let title = ctx.watch.before_headings();
+    let small = |b: &Block| match b {
+        Block::Par(_) | Block::Graphic(_) => true,
+        Block::Align(_, inner) => title || !inner.iter().any(is_display),
+        _ => false,
+    };
     if hold && !blocks.iter().all(small) {
         out.push(Inline::Held(blocks));
     } else {
         out.extend(flatten(blocks));
     }
     Ok(())
+}
+
+/// Whether a block is a formula set apart, not a line of words or a drawing.
+fn is_display(block: &crate::ir::Block) -> bool {
+    use crate::ir::Block;
+    match block {
+        Block::Par(p) => {
+            let mut full = p.iter().filter(|i| match i {
+                Inline::Text(t) => !t.trim().is_empty(),
+                Inline::Break | Inline::NoBreakSpace => false,
+                _ => true,
+            });
+            full.clone().next().is_some() && full.all(|i| matches!(i, Inline::Math(_)))
+        }
+        Block::Align(_, inner) => inner.iter().any(is_display),
+        Block::Graphic(_) => false,
+        _ => true,
+    }
 }
 
 /// Text of block content where only a line fits, e.g. a caption.

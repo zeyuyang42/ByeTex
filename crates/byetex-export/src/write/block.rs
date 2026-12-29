@@ -165,6 +165,10 @@ impl Writer<'_> {
                 out.push('\n');
             }
             Block::Par(body) => {
+                // The sentence goes on below something set off from it.
+                if out.ends_with("\\end{center}\n\n") && goes_on(body) {
+                    out.pop();
+                }
                 let mark = self.end_mark(body);
                 let body = self.inlines(&body[..body.len() - usize::from(mark.is_some())]);
                 out.push_str(body.trim());
@@ -720,4 +724,13 @@ fn without_nocite(text: &str) -> (String, String) {
         cited.push_str(&format!("\n\\nocite{{{keys}}}"));
     }
     (out, cited)
+}
+
+/// Whether a paragraph starts in the middle of a sentence.
+fn goes_on(body: &[Inline]) -> bool {
+    match body.first() {
+        Some(Inline::Text(t)) => t.trim_start().starts_with(char::is_lowercase),
+        Some(Inline::Emph(b) | Inline::Strong(b)) => goes_on(b),
+        _ => false,
+    }
 }

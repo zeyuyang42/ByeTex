@@ -13,6 +13,8 @@ pub(super) struct Page {
     /// Points per em in the text size, `\small`, `\footnotesize` and
     /// `\scriptsize`. Small letters are relatively wider.
     pub sizes: [f64; 4],
+    /// The text size in points.
+    pub base: f64,
     /// Width of a typewriter letter in ems.
     pub typewriter: f64,
 }
@@ -146,6 +148,7 @@ impl Writer<'_> {
             line,
             text,
             sizes,
+            base: f64::from(base),
             typewriter,
         }
     }

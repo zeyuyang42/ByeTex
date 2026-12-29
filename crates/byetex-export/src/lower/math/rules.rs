@@ -12,7 +12,7 @@ use typst::layout::{
 use typst::math::EquationElem;
 use typst::model::{ParElem, ParbreakElem, TableElem};
 use typst::routines::Pair;
-use typst::text::SpaceElem;
+use typst::text::{SpaceElem, TextElem};
 use typst::visualize::LineElem;
 
 use crate::ir::{Block, Inline};
@@ -40,6 +40,8 @@ struct Leaf {
     /// Words of its text that are no name, and formulas.
     words: usize,
     formulas: usize,
+    /// Of its letters, in points.
+    size: f64,
 }
 
 /// Reads a box, stack or grid as an inference rule. `None` when it is
@@ -75,6 +77,36 @@ pub fn are_rules(body: &[Inline]) -> bool {
             Inline::Break | Inline::NoBreakSpace => true,
             _ => false,
         })
+}
+
+/// A rule that the author wrote as a fraction with judgements, and its name
+/// behind it.
+pub fn from_fraction(body: &[Inline]) -> Option<Vec<Inline>> {
+    let mut whole = String::new();
+    for inline in body {
+        match inline {
+            Inline::Math(tex) => whole.push_str(tex),
+            Inline::Text(t) => {
+                let plain = |c: char| c.is_alphanumeric() || " (),.:-".contains(c);
+                if !t.chars().all(plain) {
+                    return None;
+                }
+                whole.push_str(&format!("\\text{{{t}}}"));
+            }
+            _ => return None,
+        }
+    }
+    let rest = whole.strip_prefix("\\frac{")?;
+    let judged = [
+        "\\vdash",
+        "\\Rightarrow",
+        "\\vDash",
+        "\\Vdash",
+        "\\longrightarrow",
+    ]
+    .iter()
+    .any(|sign| rest.contains(sign));
+    judged.then(|| vec![Inline::Math(format!("\\dfrac{{{rest}"))])
 }
 
 /// Parts side by side that are rules, as one paragraph.
@@ -369,6 +401,7 @@ fn equation(
             fraction: false,
             words: 0,
             formulas: 1,
+            size: styles.resolve(TextElem::size).to_pt(),
         }),
     };
     Ok(Some((part, end)))
@@ -441,6 +474,7 @@ fn name(words: &mut Vec<Inline>) -> Option<Part> {
         maths: false,
         fraction: false,
         formulas: 0,
+        size: 0.0,
     }))
 }
 
@@ -467,11 +501,15 @@ fn compile(part: Part) -> Option<Leaf> {
 
 /// Things in one line: a rule and its name, or premises.
 fn beside(leaves: &[Leaf]) -> Leaf {
-    let fractions = leaves.iter().filter(|l| l.fraction).count();
-    let named = fractions == 1
-        && leaves
-            .iter()
-            .all(|l| l.fraction || !l.maths || is_name(&l.tex));
+    let mut fractions = leaves.iter().filter(|l| l.fraction);
+    let rule = fractions.next().filter(|_| fractions.next().is_none());
+    let named = rule.is_some_and(|rule| {
+        leaves.iter().all(|l| {
+            // Names are often set smaller than the rule.
+            let small = l.size < 0.95 * rule.size;
+            l.fraction || !l.maths || is_name(&l.tex) || small && is_label(&l.tex)
+        })
+    });
     let mut tex = String::new();
     for (i, leaf) in leaves.iter().enumerate() {
         if i > 0 {
@@ -495,16 +533,33 @@ fn beside(leaves: &[Leaf]) -> Leaf {
             false => leaves.iter().map(|l| l.words).sum(),
         },
         formulas: leaves.iter().map(|l| l.formulas).sum(),
+        size: largest(leaves),
     }
+}
+
+fn largest(leaves: &[Leaf]) -> f64 {
+    leaves.iter().map(|l| l.size).fold(0.0, f64::max)
+}
+
+/// Without a relation, so that it may be the name of a rule.
+fn is_label(tex: &str) -> bool {
+    const RELATIONS: &[&str] = &[
+        "\\vdash",
+        "\\Rightarrow",
+        "\\vDash",
+        "\\in",
+        "=",
+        ":",
+        "\\Vdash",
+    ];
+    let other = tex.replace("\\infty", "").replace("\\int", "");
+    tex.len() < 80 && !RELATIONS.iter().any(|s| other.contains(s))
 }
 
 /// `(\to I)`, `\wedge_L`: the name of a rule rather than a premise.
 fn is_name(tex: &str) -> bool {
     let tex = tex.trim().trim_start_matches("\\scriptstyle ");
-    let related = ["\\vdash", "\\Rightarrow", "\\vDash", "\\in", "=", ":"]
-        .iter()
-        .any(|s| tex.contains(s));
-    if related {
+    if !is_label(tex) {
         return false;
     }
     if tex.starts_with(['(', '[']) && tex.ends_with([')', ']']) {
@@ -515,9 +570,31 @@ fn is_name(tex: &str) -> bool {
         return false;
     };
     let rest = command.trim_start_matches(|c: char| c.is_ascii_alphabetic());
-    let rest = rest.replace("\\mathrm", "").replace("\\text", "");
+    let command = &command[..command.len() - rest.len()];
+    // Letters stand for formulas: `\varphi_1`.
+    if super::symbols::is_letter(command) || command.starts_with("math") {
+        return false;
+    }
+    let rest = rest.trim();
+    let (marks, rest) = strip_commands(rest);
     let rest: String = rest.chars().filter(|c| c.is_alphanumeric()).collect();
-    (1..4).contains(&rest.len()) && rest.chars().all(|c| "LRIEilre0123456789".contains(c))
+    let labelled = marks && rest.is_empty() || (1..4).contains(&rest.len());
+    labelled && rest.chars().all(|c| "LRIEilre0123456789".contains(c))
+}
+
+/// Takes the commands off, and says whether any sign was among them.
+fn strip_commands(tex: &str) -> (bool, String) {
+    let mut out = String::new();
+    let mut signs = false;
+    let mut parts = tex.split('\\');
+    out.push_str(parts.next().unwrap_or_default());
+    for part in parts {
+        let rest = part.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+        let command = &part[..part.len() - rest.len()];
+        signs |= !command.starts_with("math") && !command.starts_with("text");
+        out.push_str(rest);
+    }
+    (signs, out)
 }
 
 fn column(parts: Vec<Part>) -> Option<Leaf> {
@@ -600,6 +677,7 @@ fn column(parts: Vec<Part>) -> Option<Leaf> {
             fraction: true,
             words: out.words + below.words,
             formulas: out.formulas + below.formulas,
+            size: out.size.max(below.size),
         };
     }
     if let Some(name) = above {
@@ -648,6 +726,7 @@ fn under(mut leaves: Vec<Leaf>) -> Leaf {
                 fraction: false,
                 words: leaves.iter().map(|l| l.words).sum(),
                 formulas: leaves.iter().map(|l| l.formulas).sum(),
+                size: largest(&leaves),
             }
         }
     }

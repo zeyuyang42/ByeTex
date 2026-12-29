@@ -117,6 +117,8 @@ pub struct Ctx<'a, 'e> {
     /// Formulas in the text, by their place in the source.
     pub formulas: crate::net::Translated,
     pub numbers: math::Printed,
+    /// Which sign each command of LaTeX stands for in this paper.
+    pub signs: HashMap<&'static str, char>,
 }
 
 /// The visible text properties we turn into markup.
@@ -238,6 +240,7 @@ pub fn document(
         jumps: None,
         formulas: Default::default(),
         numbers: Default::default(),
+        signs: HashMap::new(),
     };
     let mut info = DocumentInfo::default();
     info.populate(styles);

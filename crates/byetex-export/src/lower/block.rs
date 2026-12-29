@@ -1474,6 +1474,19 @@ fn split(body: ir::Inlines) -> Vec<Result<ir::Inlines, Vec<Block>>> {
             push(Ok(inline));
             continue;
         }
+        // No space beside a display.
+        let held: Vec<bool> = parts.iter().map(Result::is_err).collect();
+        for (i, part) in parts.iter_mut().enumerate() {
+            let Ok(text) = part else { continue };
+            if let (true, Some(Inline::Text(t))) = (i > 0 && held[i - 1], text.first_mut()) {
+                *t = t.trim_start().to_string();
+            }
+            if let (Some(true), Some(Inline::Text(t))) = (held.get(i + 1), text.last_mut()) {
+                *t = t.trim_end().to_string();
+            }
+            text.retain(|i| !matches!(i, Inline::Text(t) if t.is_empty()));
+        }
+        parts.retain(|p| !matches!(p, Ok(text) if text.is_empty()));
         for part in parts.drain(..) {
             push(match part {
                 Err(mut blocks) => {

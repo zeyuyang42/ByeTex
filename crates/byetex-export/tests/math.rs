@@ -1250,7 +1250,7 @@ fn a_frame_around_a_large_formula_in_the_line() {
 
 #[test]
 fn a_long_row_beside_a_long_left_side_goes_under_it() {
-    let source = "$ integral_0^infinity t^(alpha-2) v^2 dif t &= 2/(1-alpha) integral_0^infinity t^(alpha-1) v v' dif t \\\n &<= 2/(1-alpha) (integral_0^infinity t^(alpha-2) v^2 dif t)^(1/2) (integral_0^infinity t^alpha |v'|^2 dif t)^(1/2), $ <eq>\n@eq";
+    let source = "$ integral_0^infinity t^(alpha-2) v^2 (1 + t^2) v^2 dif t &= 2/(1-alpha) integral_0^infinity t^(alpha-1) v v' dif t \\\n &<= 2/(1-alpha) (integral_0^infinity t^(alpha-2) v^2 dif t)^(1/2) (integral_0^infinity t^alpha |v'|^2 dif t)^(1/2), $ <eq>\n@eq";
     let source = format!("#set math.equation(numbering: \"(1)\")\n= One\n{source}");
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("paper.typ");
@@ -1673,4 +1673,363 @@ fn rows_of_rules_in_a_framed_figure_stay_rows_in_the_middle() {
         "{tex}"
     );
     assert!(tex.contains("\\mathsf{b}$ \\\\\n$\\dfrac{E}{F}"), "{tex}");
+}
+
+/// Rules whose names are formulas of a smaller size.
+const NAMED: &str = "\
+    #let rule(name, prem, concl) = box(stack(dir: ltr, spacing: 3pt,\n\
+      box(baseline: 30%, stack(dir: ttb, spacing: 3pt, box(width: 3cm, align(center, prem)),\n\
+        line(length: 3cm, stroke: .5pt), box(width: 3cm, align(center, concl)))),\n\
+      align(bottom, box(text(.75em, name)))))\n";
+
+#[test]
+fn a_formula_beside_the_bar_is_the_name_of_the_rule() {
+    let tex = body(
+        "named-by-formula",
+        &format!(
+            "{NAMED}#let two(..x) = stack(dir: ltr, spacing: 1em, ..x)\n= One\n\n\
+             #align(center, rule($or^circle.filled.tiny$, $A$, $B$))\n\n\
+             #align(center, rule($square_\"L\"^compose$, $A$, $B$))\n\n\
+             #align(center, rule($R_\"mix\" + 1$, two(rule($and^circle.filled.tiny$, $C$, $D$), $E$), $B$))\n"
+        ),
+    );
+    for rule in [
+        "\\dfrac{A}{B} \\; \\vee^{\\bullet}$",
+        "\\dfrac{A}{B} \\; \\square_{\\mathrm{L}}^\\circ$",
+        "\\dfrac{\\dfrac{C}{D} \\; \\wedge^",
+        "\\quad E}{B} \\; R_{\\mathrm{mix}} + 1$",
+    ] {
+        assert!(tex.contains(rule), "{rule}: {tex}");
+    }
+}
+
+#[test]
+fn a_displayed_rule_in_a_slanted_statement_stays_displayed() {
+    let tex = body(
+        "rule-in-lemma",
+        &format!(
+            "{NAMED}= One\n#emph[The rules\n#align(center, grid(columns: 2, gutter: 3em, rule([w], $A$, $B$), rule([c], $C$, $D$)))\n\
+             are admissible.]\n\n#emph[A formula is valid by the rule #align(center, rule([cut], $A$, $B$))]"
+        ),
+    );
+    assert_eq!(tex.matches("\\begin{center}").count(), 2, "{tex}");
+    // No new paragraph.
+    assert!(
+        tex.contains("\\end{center}\n\\emph{are admissible.}"),
+        "{tex}"
+    );
+}
+
+#[test]
+fn signs_that_the_paper_tells_apart_stay_apart() {
+    let tex = body(
+        "two-dots",
+        "= One\n$a^bullet$ and $b^circle.filled.tiny$ and $c^bullet$ and $x arrow.r.squiggly y$, \
+         $x arrow.r.wave y$, $x arrow.r.long.squiggly y$, $diamond.filled$.",
+    );
+    assert_eq!(tex.matches("\\bullet").count(), 2, "{tex}");
+    assert_eq!(tex.matches("\\rightsquigarrow").count(), 1, "{tex}");
+    assert_eq!(tex.matches("\\includegraphics").count(), 3, "{tex}");
+    assert!(tex.contains("\\ding{117}"), "{tex}");
+}
+
+#[test]
+fn one_sign_alone_keeps_its_command() {
+    let tex = body(
+        "one-dot",
+        "= One\n$a^circle.filled.tiny$ and $a * b ast.op c - d$",
+    );
+    assert!(tex.contains("a^{\\bullet}"), "{tex}");
+    assert!(!tex.contains("includegraphics"), "{tex}");
+}
+
+#[test]
+fn many_alphabets_leave_room_for_each_other() {
+    let many =
+        "$bold(a) bold(upright(B)) upright(sans(A)) mono(A) bb(A) frak(A) scr(A) = italic(\"ab\")$";
+    let out = tex("many-alphabets", many);
+    for name in ["mathtt", "mathsf", "mathfrak"] {
+        assert!(
+            out.contains(&format!("\\renewcommand{{\\{name}}}[1]{{\\text{{")),
+            "{out}"
+        );
+    }
+    assert!(!tex("few-alphabets", "$bold(a) sans(A) bb(A) mono(A)$").contains("saves a maths font"));
+    let bold = many.replace("frak(A)", "bold(frak(A))");
+    assert!(!tex("bold-alphabets", &bold).contains("command{\\mathfrak}"));
+}
+
+#[test]
+fn a_modulus_in_an_index_has_no_wide_gap() {
+    let tex = body(
+        "modulus",
+        "$ sum_(t equiv k thick (mod d)) p_t quad a equiv b (mod n) $",
+    );
+    assert!(
+        tex.contains("t \\equiv k \\;(\\operatorname{mod} d)}"),
+        "{tex}"
+    );
+    assert!(tex.contains("a \\equiv b \\pmod{n}"), "{tex}");
+}
+
+#[test]
+fn a_coloured_line_through_a_formula_keeps_its_colour() {
+    let tex = body("red-line", "$cancel(x, stroke: #red)$ and $cancel(y)$");
+    assert!(
+        tex.contains("\\renewcommand{\\CancelColor}{\\color[HTML]{FF4136}}\\cancel{x}"),
+        "{tex}"
+    );
+    assert!(tex.contains("$\\cancel{y}$"), "{tex}");
+}
+
+#[test]
+fn a_formula_with_a_short_rest_behind_a_wide_matrix_shrinks_whole() {
+    let cell = "\"He\"(A W + B Y) + overline(Q) - 4 overline(R)";
+    let tex = body(
+        "short-rest",
+        &format!("$ Phi = mat({cell}, {cell}, {cell}; 1, 2, 3) prec 0, $"),
+    );
+    assert!(tex.contains("adjustbox"), "{tex}");
+    assert!(!tex.contains("\\\\\n&\\prec"), "{tex}");
+}
+
+#[test]
+fn a_decimal_comma_is_no_place_to_break() {
+    let long = "a b c d(e) + f(x, y) + a[b] + 2x + 3 y z + u v w";
+    let tex = body(
+        "decimal-comma",
+        &format!("$ {long} + 1,5 z + 1000 + x_10 + y_11 + z_12 $"),
+    );
+    assert!(tex.contains("1,5z") || tex.contains("1, 5z"), "{tex}");
+}
+
+#[test]
+fn lines_and_marks_around_formulas_inside_maths_print_nothing() {
+    let tex = body(
+        "decorated",
+        "$#underline($a$) + #underline[ab] + #super[2] + #highlight($z$) + #strike($c$)$",
+    );
+    assert!(
+        tex.contains("$a + \\text{\\underline{ab}} + 2 + z + c$"),
+        "{tex}"
+    );
+}
+
+#[test]
+fn stretched_signs_have_the_length_that_the_author_gave() {
+    let tex = tex(
+        "stretched",
+        "$ stretch(=, size: #3em)^\"def\" + stretch(->, size: #4em) + stretch(->)^f + stretch(=>, size: #0.9em) $",
+    );
+    assert!(tex.contains("\\xlongequal{\\hspace{"), "{tex}");
+    assert!(tex.contains("[2][]{\\ext@arrow 0099"), "{tex}");
+    assert!(
+        tex.contains("\\xrightarrow{\\hspace{4.4em}} + \\xrightarrow{f} + \\Rightarrow"),
+        "{tex}"
+    );
+}
+
+#[test]
+fn curved_brackets_stay_curved() {
+    let tex = tex(
+        "curved",
+        "$ underparen(a + b + c, n) + overparen(a + b + c + d + e, k) $",
+    );
+    assert!(
+        tex.contains("\\underparen{a + b + c}_n + \\overparen{"),
+        "{tex}"
+    );
+    assert!(tex.contains("\\providecommand{\\underparen}"), "{tex}");
+}
+
+#[test]
+fn remarks_beside_a_derivation_stay_near() {
+    let tex = body(
+        "remarks",
+        "$ a &= b & \"since\" x > 0 \\ &= c & \"by definition\" $",
+    );
+    assert!(
+        tex.starts_with("\\begin{equation*}\n\\begin{aligned}"),
+        "{tex}"
+    );
+}
+
+#[test]
+fn bold_script_letters_and_typewriter_words() {
+    let tex = body(
+        "bold-script",
+        "$bold(scr(A)) + bold(cal(B)) + #text(font: \"DejaVu Sans Mono\")[map] x$",
+    );
+    assert!(
+        tex.contains("\\pmb{\\mathscr{A}} + \\boldsymbol{\\mathcal{B}} + "),
+        "{tex}"
+    );
+    assert!(
+        tex.contains("\\mathtt{map}") || tex.contains("\\texttt{map"),
+        "{tex}"
+    );
+}
+
+#[test]
+fn a_frame_around_a_formula_in_the_line() {
+    let tex = body(
+        "small-frame",
+        "= One\nSo #box(stroke: 1pt, inset: 4pt)[$y = 2$] holds, #box(fill: yellow)[$z$] too.",
+    );
+    assert!(
+        tex.contains("So $\\fbox{$y = 2$}$ holds, $z$ too."),
+        "{tex}"
+    );
+}
+
+#[test]
+fn a_coloured_operator_keeps_its_limits() {
+    let tex = body(
+        "red-sum",
+        "$ #text(red)[$sum$]_i^n a_i + #text(red)[$integral$]_0^1 x $",
+    );
+    assert!(
+        tex.contains("+ \\mathop{\\textcolor[HTML]{FF4136}{\\int}}\\nolimits_0^1"),
+        "{tex}"
+    );
+    assert!(
+        tex.contains("\\mathop{\\textcolor[HTML]{FF4136}{\\sum}}_i^n a_i"),
+        "{tex}"
+    );
+}
+
+#[test]
+fn a_drawn_square_at_the_end_of_a_formula() {
+    let tex = body(
+        "drawn-square",
+        "$ x in A quad #box(stroke: .5pt, width: 6pt, height: 6pt) $",
+    );
+    assert!(tex.contains("includegraphics"), "{tex}");
+}
+
+#[test]
+fn a_grid_of_fractions_with_judgements_is_a_set_of_rules() {
+    let tex = body(
+        "fraction-rules",
+        "#let rule(name, concl, ..prem) = $frac(#prem.pos().join($quad$), #concl) thick #name$\n= One\n\
+         #align(center, grid(columns: 2, column-gutter: 3em, row-gutter: 1em,\n\
+         rule([(id)], $A => A$, $$), rule([(con)], $A => C$, $A, A => C$) + $#h(0.4em) (A \"not a box\")$,\n\
+         rule($(→\"L\")$, $B => C$, $A => A$, $B => C$), rule($(→\"R\")$, $C => B$, $A => B$)))",
+    );
+    assert_eq!(tex.matches("$\\dfrac{").count(), 4, "{tex}");
+    assert!(!tex.contains("tabular"), "{tex}");
+}
+
+#[test]
+fn no_break_between_the_letters_of_a_quantifier() {
+    let tex = body(
+        "quantifier",
+        "$ x models A -> B + C + D quad <==> quad forall y, z (R x y z \"and\" y models A \"imply\" z models B + C) $",
+    );
+    assert!(tex.contains("\\forall y, z"), "{tex}");
+}
+
+#[test]
+fn a_formula_that_nearly_fits_does_not_leave_a_piece_alone() {
+    let tex = body(
+        "nearly",
+        "#set math.equation(numbering: \"(1)\")\n$ u(r) = cases(1/(4 k_1) (r_0^2 - r^2) + 1/(4 k_2) (1 - r_0^2) + (alpha r_0)/2 & quad r < r_0, 1/(4 k_2) (1 - r^2) & quad r > r_0) $",
+    );
+    assert!(!tex.contains("\\begin{split}"), "{tex}");
+}
+
+#[test]
+fn fractions_in_a_table_do_not_touch() {
+    let tex = body(
+        "table-fractions",
+        "= One\n#align(center, table(columns: 2, [Rule], [Name], $(A tack B)/(A tack C)$, [cut], $a/b$, [weak]))",
+    );
+    assert_eq!(tex.matches("\\roomy{$\\frac{").count(), 2, "{tex}");
+}
+
+#[test]
+fn indices_one_after_the_other_stay_so() {
+    let tex = body(
+        "staggered",
+        "#let tensor(T, ..i) = { $#T$; for (p, x) in i.pos() { if p == \"u\" { $attach(zws, t: #x)$ } else { $attach(zws, b: #x)$ } } }\n\
+         = One\n$ tensor(G, #(\"d\", $mu$), #(\"u\", $nu$)) + R^mu\"\"_nu + S_a^b $",
+    );
+    assert!(
+        tex.contains("G_\\mu{}^\\nu + R^\\mu{}_\\nu + S_a^b"),
+        "{tex}"
+    );
+}
+
+#[test]
+fn a_formula_far_too_long_breaks_rather_than_shrinks() {
+    let tex = body(
+        "far-too-long",
+        "#set math.equation(numbering: \"(1)\")\n$ u(t, x) = (p_t * u_0)(x) + integral_0^t integral_(RR^d) p_(t-s)(x - y) u(s, y) thin delta W(s, y) quad \"a.s.\" $",
+    );
+    assert!(
+        tex.contains("\\begin{split}") && !tex.contains("adjustbox"),
+        "{tex}"
+    );
+}
+
+#[test]
+fn formulas_of_their_own_start_together() {
+    let tex = body(
+        "own-formulas",
+        "#set math.equation(numbering: \"(1)\")\n$ E{V/rho (Y - m) | x} = E(Y - m | x), quad E{(1 - V/rho)(tilde(Y) - overline(m)) | x} = 0. $",
+    );
+    assert!(tex.contains("& E") && !tex.contains("&\\quad"), "{tex}");
+}
+
+#[test]
+fn breaks_stand_before_terms_and_outside_brackets() {
+    let tex = body(
+        "breaks-terms",
+        "$ b_(i t) = beta_0 + beta_1 v_(i t) + beta_2 v_(i t) times n_i + beta_3 v_(i t) times \"feedback\"_i + u_i + u_(g(i)) + epsilon_(i t) $",
+    );
+    assert!(
+        tex.contains("\\\\") && !tex.contains("&\\quad \\times"),
+        "{tex}"
+    );
+}
+
+#[test]
+fn a_condition_does_not_line_up_as_a_statement() {
+    let tex = body(
+        "condition",
+        "$ integral_Omega abs(nabla u)^2 dif x >= (n - 2)^2/4 integral_Omega u^2/abs(x)^2 dif x + integral_Omega abs(u)^2 dif x, quad forall u in H_0^1 (Omega). $",
+    );
+    assert!(tex.contains("\\forall u \\in H"), "{tex}");
+}
+
+#[test]
+fn nabla_and_its_dot_stay_together() {
+    let tex = body(
+        "nabla-dot",
+        "$ integral_(cal(C)_g) (bold(z) - bold(mu)_i)^top bold(h)_g (bold(z)) phi(bold(z)) dif bold(z) = integral_(cal(C)_g) nabla dot bold(h)_g (bold(z)) phi(bold(z) - bold(mu)_i) dif bold(z) + a_1 $\n\nA star$\"\"^*$ here.",
+    );
+    assert!(!tex.contains("\\nabla \\\\"), "{tex}");
+    assert!(!tex.contains("star${}"), "{tex}");
+}
+
+#[test]
+fn a_centred_word_in_a_box_does_not_split_the_sentence() {
+    let tex = body(
+        "centred-word",
+        "= One\nThe column #box(width: 20pt, stack(dir: ttb, spacing: 3pt, [top], align(center)[low])) stands in the line.",
+    );
+    assert!(!tex.contains("{center}"), "{tex}");
+}
+
+#[test]
+fn drawings_keep_their_width_beside_small_letters() {
+    let tex = journal(
+        "drawings-small-text",
+        "acm-sigconf",
+        "#set page(width: 16cm)\n#set math.equation(numbering: \"(1)\")\n= One\n\
+         #let d = box(width: 3.2cm, height: 1cm, { place(line(start: (0pt, 0pt), end: (3.2cm, 1cm))); place(circle(radius: 4mm)) })\n\
+         $ #d wide <--> wide #d $",
+    );
+    assert!(tex.contains("width=0.3"), "{tex}");
+    assert!(tex.contains("\\begin{split}"), "{tex}");
 }

@@ -113,6 +113,10 @@ pub struct Item {
     pub middle: bool,
     /// Inside `stretch(…)`.
     pub stretched: bool,
+    /// How long the author wants an arrow, in em.
+    pub length: f32,
+    /// Scripts that belong to nothing, as in `""^b`.
+    pub bare: bool,
 }
 
 impl Item {
@@ -133,6 +137,8 @@ impl Item {
             symbol: None,
             middle: false,
             stretched: false,
+            length: 0.0,
+            bare: false,
         }
     }
 
@@ -148,7 +154,11 @@ impl Item {
                     Alphabet::Default => tex.clone(),
                     other => format!("{}{{{tex}}}", other.command()),
                 };
-                if *bold {
+                // Script fonts have no bold letters.
+                let single = matches!(alphabet, Alphabet::Scr | Alphabet::CalSmall);
+                if *bold && single {
+                    format!("\\pmb{{{inner}}}")
+                } else if *bold {
                     format!("\\boldsymbol{{{inner}}}")
                 } else {
                     inner
@@ -302,6 +312,8 @@ pub struct Group {
     pub unit: bool,
     /// Ends in something tall, such as a fraction or grown brackets.
     pub after_tall: bool,
+    /// Among the letters behind a quantifier.
+    pub bound: bool,
 }
 
 impl Group {
@@ -833,6 +845,13 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                 };
                 let infix = match item.class {
                     MathClass::Relation if prev.is_some() => Some(BreakKind::Relation),
+                    // A sum breaks before its terms do.
+                    MathClass::Binary
+                        if prev.is_some()
+                            && matches!(item.symbol, Some('×' | '⋅' | '·' | '∗' | '∘' | '⊗')) =>
+                    {
+                        Some(BreakKind::Factor)
+                    }
                     MathClass::Binary if prev.is_some() => Some(BreakKind::Binary),
                     _ => None,
                 };
@@ -840,6 +859,12 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                     // An ordinary symbol for LaTeX.
                     item.body = Body::Tex("\\mathbin{\\triangle}".into());
                 }
+                if let (true, None, Body::Tex(tex)) = (item.bare, prev, &mut item.body) {
+                    // Nothing before it: `$^*$`.
+                    *tex = tex.trim_start_matches("{}").to_string();
+                }
+                // `∇ ⋅ u` is one thing.
+                let infix = infix.filter(|_| prev.is_none_or(|p| p.symbol != Some('∇')));
                 let gap = if wide { 0.3 } else { gap };
                 out.push(Token {
                     raw: Raw::Item(item),
@@ -1092,8 +1117,36 @@ fn join(out: &mut [Token], item: &Item, space: bool) -> bool {
     true
 }
 
+/// `G ""_a ""^b` reads `G_a{}^b`.
+fn first_index(out: &mut [Token], item: &Item) -> bool {
+    let Some(Token {
+        raw: Raw::Item(prev),
+        ..
+    }) = out.last_mut()
+    else {
+        return false;
+    };
+    let scripts = item.tex();
+    let Some(scripts) = scripts.strip_prefix("{}") else {
+        return false;
+    };
+    let letter = prev.symbol.is_some_and(char::is_alphanumeric)
+        && matches!(prev.class, MathClass::Normal | MathClass::Alphabetic);
+    if !letter || prev.scripts != (false, false) || prev.primes > 0 || prev.color != item.color {
+        return false;
+    }
+    prev.body = Body::Tex(format!("{}{scripts}", prev.tex()));
+    prev.scripts = item.scripts;
+    prev.symbol = None;
+    prev.extent.beside(item.extent);
+    true
+}
+
 /// A degree sign is a superscript of what it follows, and so is a stray prime.
 fn degree(out: &mut [Token], item: &Item) -> bool {
+    if item.bare {
+        return first_index(out, item);
+    }
     let raised = match &item.body {
         Body::Tex(tex) if item.symbol.is_some() => tex.strip_prefix("{}"),
         _ => None,
@@ -1284,6 +1337,15 @@ fn write(out: &mut Group, token: &Token, compact: bool, depth: &mut usize) {
             let tex = item.tex();
             let word = matches!(&item.body, Body::Text { before: true, .. });
             let digits = tex.starts_with(|c: char| c.is_ascii_digit());
+            // `1,5` is one number.
+            let decimal = out
+                .tex
+                .strip_suffix(',')
+                .is_some_and(|t| t.ends_with(|c: char| c.is_ascii_digit()));
+            if digits && decimal && !token.space {
+                let end = out.tex.len();
+                out.breaks.retain(|b| b.at != end);
+            }
             let unit = |t: &str| t.starts_with("\\mathrm{") || t.starts_with("\\text{");
             let units = token.space && unit(&tex) && out.unit;
             let pause = units
@@ -1314,7 +1376,17 @@ fn write(out: &mut Group, token: &Token, compact: bool, depth: &mut usize) {
                     });
                 }
             }
-            if item.class == MathClass::Punctuation && !compact && *depth == 0 {
+            // `∀ x, y : …`
+            match item.symbol {
+                Some('∀' | '∃' | '∄') => out.bound = true,
+                Some(c) if c != ',' && item.class == MathClass::Punctuation => out.bound = false,
+                Some(':' | '.' | '|') => out.bound = false,
+                _ if matches!(item.class, MathClass::Opening | MathClass::Fence) => {
+                    out.bound = false;
+                }
+                _ => {}
+            }
+            if item.class == MathClass::Punctuation && !compact && *depth == 0 && !out.bound {
                 comma = true;
             }
             // `\left( … \right) \exp( … )`

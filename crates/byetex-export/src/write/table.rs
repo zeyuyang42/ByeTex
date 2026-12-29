@@ -431,9 +431,9 @@ impl Writer<'_> {
                         body.trim()
                     );
                 }
-                // Fractions as tall as two lines would touch those of the next
+                // Fractions would touch the lines of the table and those of the next
                 // row.
-                let tall = ["\\dfrac", "\\displaystyle", "matrix}"];
+                let tall = ["\\frac{", "\\dfrac", "\\displaystyle", "matrix}"];
                 if !wraps && tall.iter().any(|t| body.contains(t)) {
                     self.define(
                         "\\newcommand{\\roomy}[1]{\\raisebox{0pt}[\\dimexpr\\height+3pt][\\dimexpr\\depth+3pt]{#1}}",
