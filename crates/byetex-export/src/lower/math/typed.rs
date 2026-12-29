@@ -386,7 +386,7 @@ pub fn settle(body: &mut Vec<Block>) {
 fn inner(block: &mut Block) -> Vec<&mut Vec<Block>> {
     match block {
         Block::List(list) => list.items.iter_mut().map(|i| &mut i.body).collect(),
-        Block::Terms(terms) => terms.iter_mut().map(|t| &mut t.1).collect(),
+        Block::Terms(terms) | Block::Pairs(terms) => terms.iter_mut().map(|t| &mut t.1).collect(),
         Block::Quote { body, .. } | Block::Align(_, body) | Block::Boxed(body) => vec![body],
         Block::Theorem(theorem) => vec![&mut theorem.body],
         _ => Vec::new(),

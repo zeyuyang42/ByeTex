@@ -87,6 +87,8 @@ pub struct Ctx<'a, 'e> {
     pub spaced: bool,
     /// What is lowered is read for its words; nothing in it is a drawing.
     pub words_only: bool,
+    /// Inside a cell of a table.
+    pub in_cell: bool,
     /// Top-level headings with ordinary numbers so far.
     pub sections: usize,
     /// Share of the text column that is available here.
@@ -212,6 +214,7 @@ pub fn document(
         pseudocode: false,
         spaced: false,
         words_only: false,
+        in_cell: false,
         sections: 0,
         share: 1.0,
         place: None,

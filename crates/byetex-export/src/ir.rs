@@ -205,6 +205,8 @@ pub enum Block {
     Par(Inlines),
     List(List),
     Terms(Vec<(Inlines, Vec<Block>)>),
+    /// Symbols, names or dates in a column, each with its text beside it.
+    Pairs(Vec<(Inlines, Vec<Block>)>),
     Quote {
         body: Vec<Block>,
         attribution: Option<Inlines>,

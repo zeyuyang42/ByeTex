@@ -415,7 +415,7 @@ fn typed(paper: &mut ir::Paper, at: usize, lists: &mut Option<(usize, usize)>) {
                 next += 1;
                 break;
             }
-            Block::Terms(items) if entries.is_empty() => {
+            Block::Terms(items) | Block::Pairs(items) if entries.is_empty() => {
                 let mut read = Vec::new();
                 for (term, body) in items {
                     let Some((label, mut anchors, own)) = labelled(term) else {

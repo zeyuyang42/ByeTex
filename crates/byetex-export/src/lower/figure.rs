@@ -179,6 +179,7 @@ fn is_text(
             Block::Par(_)
                 | Block::List(_)
                 | Block::Terms(_)
+                | Block::Pairs(_)
                 | Block::Equation(_)
                 | Block::Align(..)
         )
@@ -744,7 +745,9 @@ pub fn words(blocks: &[Block]) -> usize {
             Block::Align(_, inner) | Block::Boxed(inner) => words(inner),
             Block::Quote { body, .. } => words(body),
             Block::List(list) => list.items.iter().map(|i| words(&i.body)).sum(),
-            Block::Terms(items) => items.iter().map(|(t, b)| words_inline(t) + words(b)).sum(),
+            Block::Terms(items) | Block::Pairs(items) => {
+                items.iter().map(|(t, b)| words_inline(t) + words(b)).sum()
+            }
             Block::Grid(grid) => grid.cells.iter().map(|c| words(&c.body)).sum(),
             Block::Theorem(t) => words(&t.body),
             Block::Equation(_) => 1,

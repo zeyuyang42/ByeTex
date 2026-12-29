@@ -295,7 +295,7 @@ impl Plan {
                         self.collect(&item.body, events);
                     }
                 }
-                Block::Terms(items) => {
+                Block::Terms(items) | Block::Pairs(items) => {
                     for (_, body) in items {
                         self.collect(body, events);
                     }
@@ -761,7 +761,11 @@ impl Writer<'_> {
             let runs = ["equation", "align", "gather", "multline", "figure", "table"];
             !runs.contains(&env.trim_end_matches('*'))
         });
-        let gap = if list || matches!(inner.first(), Some(Block::List(_) | Block::Terms(_))) {
+        let gap = if list
+            || matches!(
+                inner.first(),
+                Some(Block::List(_) | Block::Terms(_) | Block::Pairs(_))
+            ) {
             "\\leavevmode"
         } else {
             ""

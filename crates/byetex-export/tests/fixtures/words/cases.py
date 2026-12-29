@@ -88,3 +88,47 @@ C["bib-hand"]=(P+"As in Berg (1999) and Colm (2003).\n\n= Primary Sources\n\nBer
 C["bib-hand-num"]=(P+"As in [1] and [2, 3].\n\n= References\n\n#set enum(numbering: \"[1]\")\n+ Berg, A. _Quiet herds_. Oslo, 1999.\n+ (a) Colm, E. _Loud herds_. Oslo, 2003; (b) Dahl, B. _Old herds_. Oslo, 2004.\n+ Ek, C. _New herds_. Oslo, 2005.\n",["Quiet herds","Loud herds","Old herds","New herds"])
 C["bib-hand-split"]=('#set heading(numbering: "1.")\n'+P+"As in Berg (1999).\n\n#heading(numbering: none)[References]\n\n#heading(level: 2, numbering: none)[Archives]\n\nCity Archive, box 7.\n\n#heading(level: 2, numbering: none)[Printed Works]\n\nBerg, A. _Quiet herds_. Oslo, 1999.\n",["~Archives","~Printed Works","box 7","Quiet herds"])
 C["bib-both"]=(P+"See @k1.\n\n= Archival Sources\n\nCity Archive, box 7.\n\n#bibliography(\"refs.bib\", title: [Secondary Works])\n",["~Archival Sources","~Secondary Works","box 7","~Quiet herds"],A1%"Quiet herds")
+
+# labels with text beside them; "line:Lqa|Tqa" wants both on one line
+LONG="and a good many further words that say what is meant by it, so that the entry takes more than a line of any column in print"
+def pairs(rows,opts="columns: (3.2em, 1fr), row-gutter: .55em"): return f"#grid({opts},\n"+",\n".join("  "+", ".join(r) for r in rows)+")\n"
+def lab(n): return "Lq"+chr(97+n//26)+chr(97+n%26)
+def txt(n): return "T"+lab(n)[1:]
+def rows(n,size=9,form="[{}]",start=0): return [(form.format(lab(i)),f"[{txt(i)} "+(LONG if i%size==0 else "some words here")+"]") for i in range(start,start+n)]
+def near(*ns): return [f"line:{lab(n)}|{txt(n)}" for n in ns]
+SYM='$"{}"$'
+MATHS=[("$A$","[Tqa area]"),("$c_p$","[Tqb specific heat]"),("$G$","[Tqc mass flux]"),("$eta_\"o\"$","[Tqd surface efficiency of the fins and of everything else]"),("$rho$","[Tqe density]")]
+SEE=["line:A|Tqa","line:G|Tqc"]
+BOX=lambda b,o="stroke: .6pt, inset: 8pt, width: 100%": f"#block({o})[\n*Nomenclature*\n{b}]\n"
+BEFORE=P.replace("= Introduction","%s\n\n= Introduction")
+after="\nAnd the text goes on here with more words.\n"
+C["pair-front-box"]=(BEFORE%BOX("#columns(2)["+pairs(MATHS+rows(8,9,SYM))+"]"),SEE+near(0,3,7))
+C["pair-front-bare"]=(BEFORE%("*Notation*\n\n"+pairs(MATHS)),SEE)
+C["pair-front-abbr"]=(BEFORE%("*Abbreviations*\n\n"+pairs([("HVAC","[Tqa heating, ventilation and air conditioning]"),("COP","[Tqb coefficient of performance]"),("GWP","[Tqc global warming potential]"),("LMTD","[Tqd logarithmic mean temperature difference]")]).replace("HVAC","[HVAC]").replace("COP,","[COP],").replace("GWP,","[GWP],").replace("LMTD,","[LMTD],")),["line:HVAC|Tqa","line:COP|Tqb","line:LMTD|Tqd"])
+C["pair-text"]=(P+"We use these symbols.\n\n"+pairs(MATHS+rows(6,4,SYM))+after,SEE+near(0,4,5))
+C["pair-box-text"]=(P+BOX(pairs(MATHS+rows(6,4,SYM)))+after,SEE+near(0,4,5))
+C["pair-long2"]=(P+pairs(rows(70,9,SYM))+after,near(0,20,33,52,69))
+C["pair-long2-short"]=(P+pairs(rows(70,99)[1:])+after,near(1,20,33,52,69))
+C["pair-long-box"]=(P+BOX(pairs(rows(70,9)))+after,near(0,20,33,52,69))
+four=[a+b for a,b in zip(rows(5,2),rows(5,2,"[{}]",5))]
+C["pair-four"]=(P+pairs(four,"columns: (3em, 1fr, 3em, 1fr), gutter: .6em")+after,near(0,1,5,9))
+C["pair-four-short"]=(P+pairs([a+b for a,b in zip(rows(6,99)[1:],rows(6,99,"[{}]",6)[1:])],"columns: (3em, 1fr, 3em, 1fr), gutter: .6em")+after,near(1,5,7,11))
+C["pair-four-long"]=(P+pairs([a+b for a,b in zip(rows(45,9,SYM),rows(45,9,SYM,45))],"columns: (3em, 1fr, 3em, 1fr), gutter: .6em")+after,near(0,44,45,89))
+C["pair-four-front"]=(BEFORE%BOX(pairs([a+b for a,b in zip(MATHS,rows(5,9,SYM))],"columns: (3em, 1fr, 3em, 1fr), gutter: .6em")),SEE+near(0,4))
+three=[(a,b,"[Uq"+lab(i)[2:]+"]") for i,(a,b) in enumerate(rows(8,4,SYM))]
+C["pair-three"]=(P+pairs(three,"columns: (3em, 1fr, 4em), gutter: .6em")+after,near(0,1,7)+["Uqaa","Uqah"])
+C["pair-three-long"]=(P+pairs([(a,b,"[Uq"+lab(i)[2:]+"]") for i,(a,b) in enumerate(rows(70,9))],"columns: (3em, 1fr, 4em), gutter: .6em")+after,near(0,33,69)+["Uqaa","Uqcr"])
+C["pair-groups"]=(P+pairs(MATHS+[("grid.cell(colspan: 2)[_Greek letters and dimensionless groups_]",)]+rows(4,3,SYM)+[("[_Subscripts_]","[]")]+rows(4,9,"[{}]",4))+after,SEE+near(0,3,4,7)+["Greek letters and dimensionless groups","Subscripts"])
+C["pair-interview"]=(P+pairs([("[*Lqaa:*]",f"[Tqaa {LONG}? {LONG}?]"),("[*Lqab:*]",f"[Tqab {LONG}. {LONG}.\n\n  A second paragraph {LONG}.]"),("[*Lqac:*]","[Tqac no.]")],"columns: (5em, 1fr), row-gutter: 1em")+after,near(0,1,2))
+C["pair-dates"]=(P+pairs([("[1998]",f"[Tqa {LONG}.]"),("[2001–2004]","[Tqb the second bridge is built.]"),("[12 March 2019]",f"[Tqc {LONG}.]"),("[2020]","[Tqd it closes.]")],"columns: (auto, 1fr), gutter: .8em")+after,["line:1998|Tqa","line:2001|Tqb","line:2019|Tqc","line:2020|Tqd"])
+C["pair-roles"]=(P+pairs([("[Principal investigator]",f"[Tqa Ann Berg, {LONG}]"),("[Field work]","[Tqb Bo Dahl, Eve Colm]"),("[Data]","[Tqc nobody in particular]")],"columns: (auto, 1fr), gutter: .8em")+after,["line:investigator|Tqa","line:work|Tqb","line:Data|Tqc"])
+C["pair-widelabel"]=(P+pairs([("[Mean time between two failures]",f"[Tqa {LONG}]"),("[MTTR]",f"[Tqb {LONG}]"),("[Availability of the plant]","[Tqc a share]")],"columns: (35%, 1fr), gutter: .8em")+after,["line:MTTR|Tqb"])
+C["pair-marks"]=(P+pairs([("$[a, b]$",f"[Tqa {LONG}]"),("$[0]$","[Tqb the zero vector of the space]"),("[\\#]","[Tqc the number of things that are]"),("$f: X -> Y$","[Tqd a map]")],"columns: (auto, 1fr), gutter: .8em")+after,["line:]|Tqa","line:#|Tqc","line:Y|Tqd"])
+C["pair-rich"]=(P+"#set math.equation(numbering: \"(1)\")\n$ x = 1 $ <eq>\n\n"+pairs([("$alpha$",f"[Tqa a share, see @eq.#footnote[A note Nqa here.] {LONG}]"),("[Lqb]","[Tqb steps:\n  - one Iqa\n  - two Iqb]"),("[Lqc]","[Tqc a formula $ y = 2 $ and Wqa words after it]"),("[Lqd]","[Tqd `code` and #link(\"https://example.org\")[a link]]")])+after,["line:α|Tqa","line:Lqb|Tqb","line:Lqc|Tqc","line:Lqd|Tqd","Nqa","Iqb","Wqa"])
+C["pair-in-item"]=(P+"- The symbols are\n  "+pairs(rows(4,3,SYM)).replace("\n","\n  ")+"\n- and that is all\n"+after,near(0,1,3))
+C["pair-in-cell"]=(P+"#figure(table(columns: 2, [Part], [Symbols], [One], ["+pairs(rows(3,2,SYM))+"]), caption: [Words.])"+after,near(0,1,2))
+C["pair-numbers"]=(P+pairs([("[1.]",f"[Tqa {LONG}]"),("[2.]","[Tqb short]"),("[3.]","[Tqc shorter]")],"columns: (2em, 1fr), gutter: .4em")+after,["line:1.|Tqa","line:2.|Tqb"])
+C["pair-not-columns"]=(P+f"#grid(columns: (1fr, 1fr), gutter: 1em, [*Before.* Qqa {LONG}.], [*After.* Qqb {LONG}.])\n"+after,["Qqa","Qqb"])
+C["pair-not-heads"]=(P+f"#grid(columns: (1fr, 1fr), gutter: 1em, [*Strengths*], [*Weaknesses*], [Qqa {LONG}.], [Qqb {LONG}.])\n"+after,["Qqa","Qqb","Strengths","Weaknesses"])
+C["pair-not-affiliations"]=("#align(center)[#text(17pt)[*A Paper on Things*]\\ Ada Smith#super[1], Bo Dahl#super[2]\n#grid(columns: (1em, 1fr), align: left, [1], [Institute of Oxen, University of Umeå, Sweden], [2], [Department of Yaks, Nordic Museum of Things, Oslo, Norway])]\n\n*Abstract.* We do it well.\n\n= Introduction\n\nSome words.\n",["Institute of Oxen"])
+C["pair-not-dates"]=(BEFORE%"#grid(columns: (6em, 1fr), row-gutter: .5em, [Keywords], [oxen, yaks, and things of that kind], [Received], [3 June 2025], [Correspondence], [ada\\@example.org])",["yaks"])

@@ -176,7 +176,7 @@ fn inside(block: &Block) -> f64 {
     };
     match block {
         Block::List(list) => widest(&mut list.items.iter().map(|i| i.body.as_slice())) + 2.0,
-        Block::Terms(terms) => terms
+        Block::Terms(terms) | Block::Pairs(terms) => terms
             .iter()
             .map(|(term, body)| inlines(term) + 1.0 + cell(body).0)
             .fold(0.0, f64::max),

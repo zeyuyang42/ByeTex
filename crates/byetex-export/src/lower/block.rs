@@ -1108,7 +1108,16 @@ fn around_code(
         _ => c.is::<TagElem>() || c.is::<RawElem>(),
     };
     if shown.iter().all(|(c, _)| own(c)) {
-        return Ok((false, None));
+        // The rule may still have put a number before each line.
+        let block = shown.iter().find(|(c, _)| !c.is::<TagElem>());
+        let numbered = match (elem.to_packed::<RawElem>(), block) {
+            (Some(raw), Some((_, styles))) => {
+                let mut locator = Locator::synthesize(at).split();
+                line_numbers(ctx, raw, *styles, &mut locator)?
+            }
+            _ => false,
+        };
+        return Ok((numbered, None));
     }
     // A name laid over the code would make it a drawing.
     let figures = std::mem::take(&mut ctx.figures);

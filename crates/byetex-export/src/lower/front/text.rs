@@ -364,7 +364,7 @@ pub fn visit_block(block: &mut Block, f: &mut dyn FnMut(&mut Inlines)) {
                 visit_lines(&mut item.body, f);
             }
         }
-        Block::Terms(items) => {
+        Block::Terms(items) | Block::Pairs(items) => {
             for (term, body) in items {
                 f(term);
                 visit_lines(body, f);

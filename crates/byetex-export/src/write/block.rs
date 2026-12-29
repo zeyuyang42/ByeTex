@@ -172,6 +172,7 @@ impl Writer<'_> {
                 out.push_str("\n\n");
             }
             Block::List(list) => self.list(list, out),
+            Block::Pairs(items) => self.pairs(items, out),
             Block::Terms(items) if self.in_list >= 6 => {
                 for (term, body) in items {
                     let term = self.inlines(term);
@@ -347,7 +348,12 @@ impl Writer<'_> {
         let text = |b: &Block| {
             matches!(
                 b,
-                Block::Par(_) | Block::Graphic(_) | Block::Rule | Block::List(_) | Block::Terms(_)
+                Block::Par(_)
+                    | Block::Graphic(_)
+                    | Block::Rule
+                    | Block::List(_)
+                    | Block::Terms(_)
+                    | Block::Pairs(_)
             )
         };
         let body = super::float::join_rules(body);
@@ -389,6 +395,62 @@ impl Writer<'_> {
                 "\\end{LaTeXdescription}",
             ),
         }
+    }
+
+    /// Labels in a column of their own, which may run over columns and pages.
+    fn pairs(&mut self, items: &[(Inlines, Vec<Block>)], out: &mut String) {
+        let lines = self.in_table || self.in_argument || self.in_list >= 6;
+        let is_head = |body: &[Block]| body.is_empty();
+        if !lines {
+            self.define(PAIRS);
+            // Notes and targets in a label are not to be set twice.
+            let bare = |label: &&(Inlines, Vec<Block>)| {
+                !label.0.iter().any(|i| {
+                    matches!(
+                        i,
+                        Inline::Footnote { .. } | Inline::Anchor(_) | Inline::Cite(_)
+                    )
+                })
+            };
+            let widest = items
+                .iter()
+                .filter(|(_, body)| !is_head(body))
+                .filter(bare)
+                .max_by(|a, b| {
+                    super::measure::inlines(&a.0).total_cmp(&super::measure::inlines(&b.0))
+                });
+            let widest = widest.map(|(label, _)| label.clone()).unwrap_or_default();
+            let widest = self.pair_label(&widest);
+            out.push_str(&format!("\\begin{{pairlist}}{{{widest}}}\n"));
+            self.in_list += 1;
+        }
+        for (label, body) in items {
+            let fits = super::measure::inlines(label) * 10.0 < self.page().line * 0.8;
+            let head = is_head(body) && fits;
+            let label = self.pair_label(label);
+            let body = self.blocks(body);
+            let body = body.trim();
+            out.push_str(&match (lines, head) {
+                (true, _) if body.is_empty() => format!("{label}\n\n"),
+                (true, _) => format!("{label}\\quad {body}\n\n"),
+                (_, true) => format!("\\item[{{\\makebox[0pt][l]{{{label}}}}}] \\leavevmode\n"),
+                _ if body.is_empty() => format!("\\item[] {label}\n"),
+                _ => format!("\\item[{{{label}}}] {body}\n"),
+            });
+        }
+        if !lines {
+            self.in_list -= 1;
+            out.push_str("\\end{pairlist}\n\n");
+        }
+    }
+
+    fn pair_label(&mut self, label: &Inlines) -> String {
+        let around = std::mem::replace(&mut self.roman, false);
+        let one = std::mem::replace(&mut self.one_paragraph, true);
+        let label = self.inlines(label);
+        self.roman = around;
+        self.one_paragraph = one;
+        label.trim().to_string()
     }
 
     fn list(&mut self, list: &List, out: &mut String) {
@@ -544,6 +606,16 @@ impl Writer<'_> {
         format!("[{}]", options.join(","))
     }
 }
+
+/// A list whose labels stand in a column as wide as the widest of them.
+const PAIRS: &str = "\\newenvironment{pairlist}[1]{\\begin{list}{}{%\n  \
+    \\settowidth{\\labelwidth}{#1}\\setlength{\\labelsep}{0.8em}%\n  \
+    \\ifdim\\labelwidth>0.4\\linewidth \\setlength{\\labelwidth}{0.4\\linewidth}\\fi\n  \
+    \\setlength{\\leftmargin}{\\labelwidth}\\addtolength{\\leftmargin}{\\labelsep}%\n  \
+    \\setlength{\\itemindent}{0pt}\\setlength{\\listparindent}{0pt}%\n  \
+    \\setlength{\\itemsep}{2pt}\\setlength{\\parsep}{0pt}%\n  \
+    \\renewcommand{\\makelabel}[1]{\\parbox[t]{\\labelwidth}{\\raggedright ##1}}}}%\n  \
+    {\\end{list}}";
 
 /// Whether there is a picture right in this body.
 pub(crate) fn has_graphic(body: &[Block]) -> bool {

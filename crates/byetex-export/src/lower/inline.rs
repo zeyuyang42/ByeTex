@@ -671,6 +671,15 @@ pub fn flatten(blocks: Vec<crate::ir::Block>) -> Inlines {
                         .chain([Inline::Text(" ".into())])
                 })
                 .collect(),
+            Block::Pairs(items) => items
+                .into_iter()
+                .flat_map(|(label, body)| {
+                    (label.into_iter())
+                        .chain([Inline::Text(" ".into())])
+                        .chain(flatten(body))
+                        .chain([Inline::Break])
+                })
+                .collect(),
             Block::Terms(items) => items
                 .into_iter()
                 .flat_map(|(term, body)| {

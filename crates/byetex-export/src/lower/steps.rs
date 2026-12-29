@@ -123,13 +123,28 @@ fn comment(mut line: AlgorithmLine) -> AlgorithmLine {
 const SIGNS: &[char] = &['▷', '▹', '⊳', '►', '▸', '▶', '▻'];
 
 fn is_sign(tex: &str) -> bool {
-    [
+    // A gray sign is wrapped in commands.
+    let bare = tex.split(['{', '}']).map(str::trim);
+    let mut bare = bare.filter(|part| {
+        let look = [
+            "\\mathbin",
+            "\\mathrel",
+            "\\mathord",
+            "\\textcolor",
+            "\\color",
+        ];
+        !part.is_empty()
+            && !look.iter().any(|l| part.starts_with(l))
+            && !(part.len() == 6 && part.chars().all(|c| c.is_ascii_hexdigit()))
+            && !(part.starts_with("text") && part.chars().all(char::is_alphanumeric))
+    });
+    let signs = [
         "\\triangleright",
         "\\rhd",
         "\\vartriangleright",
         "\\blacktriangleright",
-    ]
-    .contains(&tex.trim())
+    ];
+    bare.next().is_some_and(|part| signs.contains(&part)) && bare.next().is_none()
 }
 
 /// Where a comment starts in `inline`.

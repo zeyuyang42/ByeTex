@@ -49,7 +49,9 @@ pub const NOTE: usize = usize::MAX;
 pub fn children(block: &mut Block) -> Vec<&mut Vec<Block>> {
     match block {
         Block::List(list) => list.items.iter_mut().map(|i| &mut i.body).collect(),
-        Block::Terms(items) => items.iter_mut().map(|(_, body)| body).collect(),
+        Block::Terms(items) | Block::Pairs(items) => {
+            items.iter_mut().map(|(_, body)| body).collect()
+        }
         Block::Quote { body, .. } | Block::Align(_, body) | Block::Boxed(body) => vec![body],
         Block::Figure(figure) => std::iter::once(&mut figure.body)
             .chain(figure.panels.iter_mut().map(|p| &mut p.body))
@@ -165,7 +167,7 @@ impl Walk<'_> {
                     self.blocks(i, &item.body);
                 }
             }
-            Block::Terms(items) => {
+            Block::Terms(items) | Block::Pairs(items) => {
                 for (i, (term, body)) in items.iter().enumerate() {
                     self.line(term, false);
                     self.blocks(i, body);
