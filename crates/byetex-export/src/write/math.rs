@@ -485,7 +485,7 @@ impl Writer<'_> {
                     // brackets: rather a little smaller.
                     Some(b)
                         if row.width <= b.widest * 5 / 4
-                            && (b.wide || row.width <= room * 5 / 4)
+                            && (b.wide || row.width <= room * 23 / 20)
                             || b.inner && row.width <= room * 23 / 20 =>
                     {
                         (shrunk(&row.tex, numbered), "equation")

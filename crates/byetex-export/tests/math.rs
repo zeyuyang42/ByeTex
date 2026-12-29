@@ -1959,3 +1959,15 @@ fn indices_one_after_the_other_stay_so() {
         "{tex}"
     );
 }
+
+#[test]
+fn a_formula_far_too_long_breaks_rather_than_shrinks() {
+    let tex = body(
+        "far-too-long",
+        "#set math.equation(numbering: \"(1)\")\n$ u(t, x) = (p_t * u_0)(x) + integral_0^t integral_(RR^d) p_(t-s)(x - y) u(s, y) thin delta W(s, y) quad \"a.s.\" $",
+    );
+    assert!(
+        tex.contains("\\begin{split}") && !tex.contains("adjustbox"),
+        "{tex}"
+    );
+}
