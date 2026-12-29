@@ -944,9 +944,9 @@ fn is_quotation(ctx: &Ctx, inner: &[Block], in_text: bool) -> bool {
     let head = match shown.next() {
         Some(Inline::Strong(_) | Inline::SmallCaps(_)) => true,
         Some(Inline::Emph(b)) => {
-            let closed = super::front::text::plain(b)
-                .trim_end()
-                .ends_with(['.', ':']);
+            let words = super::front::text::plain(b);
+            let closed =
+                words.trim_end().ends_with(['.', ':']) && words.split_whitespace().count() <= 8;
             match shown.next() {
                 Some(Inline::Text(t)) => closed || t.trim_start().starts_with(['.', ':']),
                 next => closed && next.is_some(),

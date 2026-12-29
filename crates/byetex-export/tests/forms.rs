@@ -28,6 +28,7 @@ fn text_set_in_is_a_quotation_right_from_the_start() {
     for set_in in [
         format!("#pad(x: 2em)[{SAID}]"),
         format!("#block(inset: (x: 2em))[{SAID}]"),
+        format!("#block(inset: (x: 2em))[_{SAID}_ \\ — Woman, 77]"),
         format!("#block(width: 100%, inset: (left: 1.5cm, right: 1.5cm), text(9pt)[{SAID}])"),
         format!("#align(center, block(width: 80%, align(left)[{SAID}]))"),
     ] {
