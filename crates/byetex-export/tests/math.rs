@@ -2001,3 +2001,22 @@ fn a_condition_does_not_line_up_as_a_statement() {
     );
     assert!(tex.contains("\\forall u \\in H"), "{tex}");
 }
+
+#[test]
+fn nabla_and_its_dot_stay_together() {
+    let tex = body(
+        "nabla-dot",
+        "$ integral_(cal(C)_g) (bold(z) - bold(mu)_i)^top bold(h)_g (bold(z)) phi(bold(z)) dif bold(z) = integral_(cal(C)_g) nabla dot bold(h)_g (bold(z)) phi(bold(z) - bold(mu)_i) dif bold(z) + a_1 $\n\nA star$\"\"^*$ here.",
+    );
+    assert!(!tex.contains("\\nabla \\\\"), "{tex}");
+    assert!(tex.contains("star$^*$"), "{tex}");
+}
+
+#[test]
+fn a_centred_word_in_a_box_does_not_split_the_sentence() {
+    let tex = body(
+        "centred-word",
+        "= One\nThe column #box(width: 20pt, stack(dir: ttb, spacing: 3pt, [top], align(center)[low])) stands in the line.",
+    );
+    assert!(!tex.contains("{center}"), "{tex}");
+}

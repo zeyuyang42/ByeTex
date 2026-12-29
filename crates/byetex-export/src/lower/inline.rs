@@ -633,7 +633,7 @@ fn holding(
     let title = ctx.watch.before_headings();
     let small = |b: &Block| match b {
         Block::Par(_) | Block::Graphic(_) => true,
-        Block::Align(..) => title,
+        Block::Align(_, inner) => title || !inner.iter().any(is_display),
         _ => false,
     };
     if hold && !blocks.iter().all(small) {
@@ -642,6 +642,24 @@ fn holding(
         out.extend(flatten(blocks));
     }
     Ok(())
+}
+
+/// Whether a block is a formula set apart, not a line of words or a drawing.
+fn is_display(block: &crate::ir::Block) -> bool {
+    use crate::ir::Block;
+    match block {
+        Block::Par(p) => {
+            let mut full = p.iter().filter(|i| match i {
+                Inline::Text(t) => !t.trim().is_empty(),
+                Inline::Break | Inline::NoBreakSpace => false,
+                _ => true,
+            });
+            full.clone().next().is_some() && full.all(|i| matches!(i, Inline::Math(_)))
+        }
+        Block::Align(_, inner) => inner.iter().any(is_display),
+        Block::Graphic(_) => false,
+        _ => true,
+    }
 }
 
 /// Text of block content where only a line fits, e.g. a caption.

@@ -859,6 +859,12 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                     // An ordinary symbol for LaTeX.
                     item.body = Body::Tex("\\mathbin{\\triangle}".into());
                 }
+                if let (true, None, Body::Tex(tex)) = (item.bare, prev, &mut item.body) {
+                    // Nothing before it: `$^*$`.
+                    *tex = tex.trim_start_matches("{}").to_string();
+                }
+                // `∇ ⋅ u` is one thing.
+                let infix = infix.filter(|_| prev.is_none_or(|p| p.symbol != Some('∇')));
                 let gap = if wide { 0.3 } else { gap };
                 out.push(Token {
                     raw: Raw::Item(item),

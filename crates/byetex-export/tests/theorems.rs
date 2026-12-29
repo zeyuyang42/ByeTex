@@ -846,6 +846,10 @@ fn any_sign_alone_after_the_last_sentence_ends_the_proof() {
         &run("_Proof._ By induction on $n$. #h(1fr) $tack.l$\n\nText."),
         &["$\\dashv$"],
     );
+    has(
+        &run("_Proof._ By induction on $n$. #h(1fr) $triangle.stroked.t$\n\nText."),
+        &["$\\triangle$"],
+    );
     // A result is no end mark.
     has(
         &run("_Proof._ We show $A$. So $A = infinity$.\n\nText."),

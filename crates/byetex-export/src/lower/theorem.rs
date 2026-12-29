@@ -811,7 +811,7 @@ fn is_ornament(inline: &Inline) -> bool {
                         && !super::math::symbols::is_letter(name)
                         && !matches!(name, "infty" | "ell" | "emptyset" | "varnothing" | "hbar")
                         // Logicians end with it, and the class cannot.
-                        && name != "dashv"
+                        && !matches!(name, "dashv" | "triangle" | "triangleleft" | "lhd")
                 })
         }
         Inline::Text(t) => {
