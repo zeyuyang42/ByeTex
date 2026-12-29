@@ -1975,7 +1975,14 @@ fn scripts(
             tex = format!("\\operatorname*{{{name}}}");
         }
         // `x^2` cannot take another superscript as it is.
-        if (sup && item.scripts.0) || (sub && item.scripts.1) || item.native == Native::Stacked {
+        if tex.is_empty() {
+            // `T_a ""^b`: the indices do not stand above each other.
+            tex.push_str("{}");
+            item.bare = true;
+        } else if (sup && item.scripts.0)
+            || (sub && item.scripts.1)
+            || item.native == Native::Stacked
+        {
             tex = format!("{{{tex}}}");
             item.scripts = (false, false);
         }

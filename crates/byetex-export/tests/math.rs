@@ -1937,3 +1937,25 @@ fn a_formula_that_nearly_fits_does_not_leave_a_piece_alone() {
     );
     assert!(!tex.contains("\\begin{split}"), "{tex}");
 }
+
+#[test]
+fn fractions_in_a_table_do_not_touch() {
+    let tex = body(
+        "table-fractions",
+        "= One\n#align(center, table(columns: 2, [Rule], [Name], $(A tack B)/(A tack C)$, [cut], $a/b$, [weak]))",
+    );
+    assert_eq!(tex.matches("\\roomy{$\\frac{").count(), 2, "{tex}");
+}
+
+#[test]
+fn indices_one_after_the_other_stay_so() {
+    let tex = body(
+        "staggered",
+        "#let tensor(T, ..i) = { $#T$; for (p, x) in i.pos() { if p == \"u\" { $attach(zws, t: #x)$ } else { $attach(zws, b: #x)$ } } }\n\
+         = One\n$ tensor(G, #(\"d\", $mu$), #(\"u\", $nu$)) + R^mu\"\"_nu + S_a^b $",
+    );
+    assert!(
+        tex.contains("G_\\mu{}^\\nu + R^\\mu{}_\\nu + S_a^b"),
+        "{tex}"
+    );
+}

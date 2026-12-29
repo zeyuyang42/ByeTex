@@ -115,6 +115,8 @@ pub struct Item {
     pub stretched: bool,
     /// How long the author wants an arrow, in em.
     pub length: f32,
+    /// Scripts that belong to nothing, as in `""^b`.
+    pub bare: bool,
 }
 
 impl Item {
@@ -136,6 +138,7 @@ impl Item {
             middle: false,
             stretched: false,
             length: 0.0,
+            bare: false,
         }
     }
 
@@ -1101,8 +1104,36 @@ fn join(out: &mut [Token], item: &Item, space: bool) -> bool {
     true
 }
 
+/// `G ""_a ""^b` reads `G_a{}^b`.
+fn first_index(out: &mut [Token], item: &Item) -> bool {
+    let Some(Token {
+        raw: Raw::Item(prev),
+        ..
+    }) = out.last_mut()
+    else {
+        return false;
+    };
+    let scripts = item.tex();
+    let Some(scripts) = scripts.strip_prefix("{}") else {
+        return false;
+    };
+    let letter = prev.symbol.is_some_and(char::is_alphanumeric)
+        && matches!(prev.class, MathClass::Normal | MathClass::Alphabetic);
+    if !letter || prev.scripts != (false, false) || prev.primes > 0 || prev.color != item.color {
+        return false;
+    }
+    prev.body = Body::Tex(format!("{}{scripts}", prev.tex()));
+    prev.scripts = item.scripts;
+    prev.symbol = None;
+    prev.extent.beside(item.extent);
+    true
+}
+
 /// A degree sign is a superscript of what it follows, and so is a stray prime.
 fn degree(out: &mut [Token], item: &Item) -> bool {
+    if item.bare {
+        return first_index(out, item);
+    }
     let raised = match &item.body {
         Body::Tex(tex) if item.symbol.is_some() => tex.strip_prefix("{}"),
         _ => None,
