@@ -4,7 +4,7 @@
 use typst::diag::SourceResult;
 use typst::engine::Engine;
 use typst::foundations::{Content, NativeElement, Packed, Smart, StyleChain, Value};
-use typst::introspection::{Location, Locator, SplitLocator};
+use typst::introspection::{Location, Locator, SplitLocator, TagElem};
 use typst::layout::{AlignElem, Alignment, PlacementScope};
 use typst::math::EquationElem;
 use typst::model::{FigureElem, FigureKind, Refable, TableElem};
@@ -195,7 +195,7 @@ pub fn shown_head(
     elem: &Packed<FigureElem>,
     shown: &[Pair],
 ) -> SourceResult<(Option<Inlines>, Option<String>)> {
-    let own = |c: &Content| c.is::<typst::introspection::TagElem>() || c.is::<FigureElem>();
+    let own = |c: &Content| c.is::<TagElem>() || c.is::<FigureElem>();
     let Some(at) = elem
         .location()
         .filter(|_| !shown.iter().all(|(c, _)| own(c)))
@@ -419,11 +419,17 @@ pub fn example(
     if !own_kind
         || elem.caption.get_ref(styles).is_some()
         || matches!(role(elem), Role::Algorithm)
-        || shown.iter().any(|(c, _)| c.is::<FigureElem>())
         || elem.body.plain_text().trim().is_empty()
     {
         return Ok(None);
     }
+    // Rules that only set something leave the figure as it is.
+    let mut as_is = shown.iter().filter(|(c, _)| !c.is::<TagElem>());
+    let as_is = match (as_is.next(), as_is.next()) {
+        (Some((c, styles)), None) if c.is::<FigureElem>() => Some(*styles),
+        _ if shown.iter().any(|(c, _)| c.is::<FigureElem>()) => return Ok(None),
+        _ => None,
+    };
     let Some(number) = printed_number(ctx, elem, styles) else {
         return Ok(None);
     };
@@ -435,7 +441,11 @@ pub fn example(
         return Ok(None);
     };
     attempt(ctx, |ctx| {
-        let mut blocks = super::block::blocks(ctx, shown, &mut Locator::link(&link).split())?;
+        let mut locator = Locator::link(&link).split();
+        let mut blocks = match as_is {
+            Some(styles) => ctx.blocks(&elem.body, &mut locator, styles)?,
+            None => super::block::blocks(ctx, shown, &mut locator)?,
+        };
         blocks.retain(|b| !is_blank(b));
         while let [Block::Align(_, inner)] = blocks.as_mut_slice() {
             blocks = std::mem::take(inner);

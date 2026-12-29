@@ -1285,3 +1285,20 @@ fn notes_that_the_text_counts_keep_their_numbers() {
         out.tex
     );
 }
+
+#[test]
+fn text_set_far_in_from_the_left_is_a_quotation() {
+    let said = "The calendar comes from town, nice and in colour, and I look at October and know that there will be no child here.";
+    let head = "#set heading(numbering: \"1.\")\n= One\nWe asked the people who teach there and this is what one of them had to say about it.\n\n";
+    for block in [
+        format!("#let cite-long(body) = block(inset: (left: 4cm), above: 1.6em)[\n#set text(9.5pt)\n#set par(leading: 0.5em)\n#body\n]\n#cite-long[{said} (Head of school)]"),
+        format!("#pad(left: 4cm, text(9pt)[{said}])"),
+    ] {
+        let out = run(&format!("{head}{block}\n\nWe go on."));
+        assert!(
+            out.tex.contains("\\begin{quote}") || out.tex.contains("\\begin{quotation}"),
+            "{}",
+            out.tex
+        );
+    }
+}

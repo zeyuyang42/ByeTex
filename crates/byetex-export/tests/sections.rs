@@ -259,3 +259,31 @@ fn equations_follow_sections_of_any_kind() {
         assert_eq!(tex.matches("\\setcounter{section}").count(), 1, "{tex}");
     }
 }
+
+#[test]
+fn numbered_lines_in_italics_are_headings_too() {
+    let text = "We look at the oxen for a long time and write down what they do.";
+    let typed = format!(
+        "*1. Introduction*\n\n{text}\n\n*2. Data and Method*\n\n_2.1 Sample_\n\n{text}\n\n_2.2 Event study_\n\n{text}\n\n\
+         *3. Results*\n\n_3.1. First look_\n\n{text}\n\n*4. Conclusion*\n\n{text}\n"
+    );
+    let marked = format!(
+        "#set heading(numbering: \"1.\")\n= Introduction\n{text}\n\n= Data and Method\n\n*_2.1 Sample_*\n\n{text}\n\n*_2.2 Event study_*\n\n{text}\n\n\
+         = Results\n\n*3.1. First look*\n\n{text}\n\n= Conclusion\n{text}\n"
+    );
+    for source in [typed, marked] {
+        let tex = run("ieee", &source).tex;
+        for title in ["Sample", "Event study", "First look"] {
+            assert!(
+                tex.contains(&format!("\\subsection{{{title}}}")),
+                "{title}\n{tex}"
+            );
+        }
+    }
+    // Not the next number.
+    let source = format!(
+        "#set heading(numbering: \"1.\")\n= One\n{text}\n\n_1.5 metres_\n\n{text}\n\n= Two\n{text}"
+    );
+    let tex = run("ieee", &source).tex;
+    assert!(!tex.contains("subsection"), "{tex}");
+}

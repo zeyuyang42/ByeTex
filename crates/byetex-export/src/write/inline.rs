@@ -577,7 +577,15 @@ impl Writer<'_> {
                     // LaTeX loses the text of notes in floats and tables.
                     let label = label.as_ref().map(|l| self.label(l));
                     let label = label.map(|l| format!("\\label{{{l}}}")).unwrap_or_default();
-                    self.held_notes.push(format!("{}{label}", body.trim()));
+                    let note = format!("{}{label}", body.trim());
+                    // REVTeX marks them with letters of the table's own.
+                    if self.in_float && self.in_table && self.journal.class == "revtex4-2" {
+                        self.table_notes.push(note);
+                        let n = self.table_notes.len();
+                        out.push_str(&format!("{protect}\\footnotemark[{n}]"));
+                        return;
+                    }
+                    self.held_notes.push(note);
                     out.push_str(&format!("{protect}\\footnotemark{{}}"));
                     return;
                 }

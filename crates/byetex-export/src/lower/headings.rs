@@ -10,6 +10,7 @@ use crate::ir::{self, Block, Inline, Inlines, Ref, RefTarget};
 
 pub fn finish(paper: &mut ir::Paper) {
     bold_lines(paper);
+    numbered_lines(paper);
     let chapters = paper.body.iter().any(|b| {
         matches!(b, Block::Heading { body, .. } if front(body).is_some()
             && text::plain(body).split_whitespace().next().is_some_and(is_chapter))
@@ -174,6 +175,90 @@ fn bold_lines(paper: &mut ir::Paper) {
             };
         }
     }
+}
+
+/// `_2.1 Sample_` on a line of its own below section 2: a heading, if the
+/// number is the next one.
+fn numbered_lines(paper: &mut ir::Paper) {
+    let top = paper.body.iter().filter_map(|b| match b {
+        Block::Heading { level: l @ 1.., .. } => Some(*l),
+        _ => None,
+    });
+    let Some(top) = top.min() else { return };
+    // The section we are in, and what counts in it.
+    let mut now: Vec<u64> = Vec::new();
+    let mut counted = 0;
+    let mut found = Vec::new();
+    for (at, block) in paper.body.iter().enumerate() {
+        match block {
+            Block::AppendixStart => break,
+            Block::Heading {
+                level,
+                body,
+                numbered,
+                ..
+            } if *level == top => {
+                counted += u64::from(*numbered);
+                now = match (front(body), numbered) {
+                    (_, true) => vec![counted],
+                    (Some((count, _)), _) if count.len() == 1 => count,
+                    _ => Vec::new(),
+                };
+            }
+            // The author has headings for these.
+            Block::Heading { level: 1.., .. } => now.clear(),
+            Block::Par(line) => {
+                let Some(body) = styled_line(line) else {
+                    continue;
+                };
+                let Some((count, _)) = front(body) else {
+                    continue;
+                };
+                let size = count.len();
+                let due = now.get(size - 1).map_or(1, |n| n + 1);
+                let goes_on = !now.is_empty()
+                    && (2..=4).contains(&size)
+                    && size <= now.len() + 1
+                    && count[..size - 1] == now[..size - 1]
+                    && count[size - 1] == due;
+                if goes_on {
+                    now.clone_from(&count);
+                    found.push((at, body.clone(), count));
+                }
+            }
+            _ => {}
+        }
+    }
+    for (at, mut body, count) in found {
+        let len = front(&body).map_or(0, |(_, len)| len);
+        // Where the class counts the sections, it counts these as well.
+        let numbered = counted > 0 && strip(&mut body, len);
+        paper.body[at] = Block::Heading {
+            level: top + count.len() - 1,
+            body,
+            label: None,
+            numbered,
+            count: match numbered {
+                true => count,
+                false => Vec::new(),
+            },
+        };
+    }
+}
+
+/// The words of a short paragraph that is bold or italic as a whole.
+fn styled_line(line: &Inlines) -> Option<&Inlines> {
+    let mut body = match line.as_slice() {
+        [Inline::Strong(b) | Inline::Emph(b) | Inline::SmallCaps(b) | Inline::Underline(b)] => b,
+        _ => return None,
+    };
+    while let [Inline::Strong(b) | Inline::Emph(b) | Inline::SmallCaps(b)] = body.as_slice() {
+        body = b;
+    }
+    let words = text::plain(body);
+    let words = words.trim();
+    let short = words.chars().count() <= 90 && words.split_whitespace().count() <= 14;
+    (short && !words.ends_with(['.', ':', ',', ';', '!'])).then_some(body)
 }
 
 fn unnumbered(body: &Inlines) -> String {

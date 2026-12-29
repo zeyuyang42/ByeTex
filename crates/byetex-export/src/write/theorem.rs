@@ -169,6 +169,8 @@ impl Plan {
                 let own = counted
                     .iter()
                     .any(|&e| !plan.theirs.contains(&plan.envs[e].name.as_str()));
+                // `Corollary 3.4.1` hangs on Theorem 3.4.
+                let own = own || plan.envs.iter().any(|e| e.under.is_some());
                 let other = own || wrong > 0 || within != 1 || !shared;
                 if reworded || !counted.is_empty() && other {
                     plan.theirs = &[];

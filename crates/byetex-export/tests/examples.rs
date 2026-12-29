@@ -48,7 +48,11 @@ fn an_example_that_prints_its_number_stays_in_the_text() {
     let shown = "#let ex(body, label: none) = [#figure(kind: \"ex\", supplement: none, numbering: \"(1)\", body) #label]\n\
                  #show figure.where(kind: \"ex\"): it => block(width: 100%, align(left, grid(columns: (2.6em, 1fr), \
                  context it.counter.display(\"(1)\"), it.body)))\n";
-    for head in [ex, shown] {
+    // Rules that only set something.
+    let set = "#let ex(body, label: none) = { show figure: set align(left); show figure: set block(breakable: false)\n\
+               [#figure(kind: \"ex\", supplement: none, numbering: \"(1)\", outlined: false, \
+               grid(columns: (2.4em, 1fr), context counter(figure.where(kind: \"ex\")).display(\"(1)\"), body)) #label] }\n";
+    for head in [ex, shown, set] {
         let source = format!(
             "{GLOSS}{head}= Introduction\nAs @a and @b show.\n\
              #ex(label: <a>, gloss(\"qʼa arsi\", ([friend], [money])))\nBetween.\n\

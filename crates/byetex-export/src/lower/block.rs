@@ -579,7 +579,7 @@ pub fn block(
                             algorithm::shift(&mut inner, em(left, styles));
                         }
                     }
-                    let inset = side(sides.left).min(side(sides.right)) >= 0.5;
+                    let inset = is_set_in(side(sides.left), side(sides.right));
                     if !framed
                         && (inset && is_quotation(ctx, &inner, out)
                             || set_in && is_verse(ctx, &inner, out))
@@ -637,7 +637,7 @@ pub fn block(
             algorithm::shift(&mut inner, em(elem.left.get(styles), styles));
         }
         ctx.mark(out, BOX_OPEN);
-        let quoted = left.min(right) >= 0.5 && is_quotation(ctx, &inner, out)
+        let quoted = is_set_in(left, right) && is_quotation(ctx, &inner, out)
             || left >= 1.0 && is_verse(ctx, &inner, out);
         match quoted {
             true => out.push(Block::Quote {
@@ -855,7 +855,11 @@ fn is_verse(ctx: &Ctx, inner: &[Block], before: &[Block]) -> bool {
             .any(|b| matches!(b, Block::Par(p) if p.iter().any(is_break)))
 }
 
-/// What a block holds: a theorem, a box, or just its content.
+/// From both sides, or so far from the left that it is no list. In ems.
+fn is_set_in(left: f64, right: f64) -> bool {
+    left.min(right) >= 0.5 || left >= 2.8
+}
+
 /// Whether text set in from both sides is a quotation: whole sentences without
 /// a head such as `Proof.`, and not on the title page.
 fn is_quotation(ctx: &Ctx, inner: &[Block], before: &[Block]) -> bool {
@@ -901,6 +905,7 @@ fn is_quotation(ctx: &Ctx, inner: &[Block], before: &[Block]) -> bool {
         && said.split_whitespace().count() >= 8
 }
 
+/// What a block holds: a theorem, a box, or just its content.
 fn container(ctx: &Ctx, inner: Vec<Block>, framed: bool, out: &mut Vec<Block>) {
     if inner.is_empty() {
         return;
@@ -909,6 +914,13 @@ fn container(ctx: &Ctx, inner: Vec<Block>, framed: bool, out: &mut Vec<Block>) {
         out.extend(inner);
         return;
     }
+    let inner = match theorem::several(inner) {
+        Ok(statements) => {
+            out.extend(statements);
+            return;
+        }
+        Err(inner) => inner,
+    };
     match theorem::from_block(inner) {
         Ok(theorem) => out.push(Block::Theorem(theorem)),
         // The lines above and below are what is left of the box.

@@ -67,6 +67,8 @@ pub struct Writer<'a> {
     panel: Option<f64>,
     /// Footnotes waiting for the end of the float or table they stand in.
     held_notes: Vec<String>,
+    /// Notes that go below the table they are in.
+    table_notes: Vec<String>,
     numbers: numbers::Counter,
     /// Equations of the appendix count by its letter, followed by this.
     appendix_sep: Option<String>,
@@ -423,6 +425,7 @@ impl<'a> Writer<'a> {
             shrink: 1.0,
             panel: None,
             held_notes: Vec::new(),
+            table_notes: Vec::new(),
             numbers: Default::default(),
             appendix_sep: None,
             series: Default::default(),

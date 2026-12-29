@@ -850,3 +850,62 @@ fn a_statement_with_a_typed_number_keeps_it() {
     );
     assert!(!out.tex.contains("theorem*"), "{}", out.tex);
 }
+
+#[test]
+fn statements_in_one_block_stay_apart() {
+    let out = run(
+        "= One\nWe tested three:\n\n#block(inset: (left: 0.5in))[\n#set par(first-line-indent: 0pt)\n\
+         *Hypothesis 1.* Oxen eat grass in the evening.\n\nThey also drink.\n\n*Hypothesis 2.* Yaks do so in the morning.\n\n\
+         *Hypothesis 3.* Goats never stop.\n]\n\nWe go on.",
+    );
+    assert_eq!(
+        out.tex.matches("\\begin{hypothesis}").count(),
+        3,
+        "{}",
+        out.tex
+    );
+    assert!(
+        out.tex.contains("They also drink.\n\\end{hypothesis}"),
+        "{}",
+        out.tex
+    );
+}
+
+#[test]
+fn a_corollary_counted_under_its_theorem_stays_there_in_acmart() {
+    let tex = run_for(
+        "#set heading(numbering: \"1.\")\n#let c = counter(\"t\")\n#let k = counter(\"k\")\n\
+         #show heading.where(level: 1): it => { c.update(0); it }\n\
+         #let thm(w, b) = { c.step(); k.update(0); block[*#w #context [#counter(heading).get().at(0).#c.get().at(0)].* _#b _] }\n\
+         #let cor(b) = { k.step(); block[*Corollary #context [#counter(heading).get().at(0).#c.get().at(0).#k.get().at(0)].* _#b _] }\n\
+         = One\n#thm[Lemma][Oxen eat.]\n#thm[Theorem][Oxen stand.]\n#cor[Some oxen stand.]\n#cor[One ox stands.]\n= Two\n#thm[Theorem][Oxen go.]\n#cor[One goes.]",
+        "acm-sigconf",
+    )
+    .tex;
+    assert!(
+        tex.contains("\\newtheorem{corollary}{Corollary}[theorem]"),
+        "{tex}"
+    );
+}
+
+#[test]
+fn an_end_mark_of_any_size_is_printed_once() {
+    for mark in [
+        "$square.filled.tiny$",
+        "$square.filled.small$",
+        "text(8pt, $square.stroked$)",
+        "text(fill: gray, $square.filled$)",
+        "$script(square.filled)$",
+        "$ballot$",
+    ] {
+        let mark = mark.replace("text(", "#text(");
+        let out = run(&format!(
+            "= One\n#let Proof(body) = block[#emph[Proof.] #body #h(1fr) {mark}]\n#Proof[By counting the oxen.]\nNext."
+        ));
+        assert!(
+            out.tex.contains("By counting the oxen.\n\\end"),
+            "{mark}\n{}",
+            out.tex
+        );
+    }
+}

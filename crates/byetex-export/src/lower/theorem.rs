@@ -582,6 +582,33 @@ pub fn from_block(mut blocks: Vec<Block>) -> Result<Theorem, Vec<Block>> {
     }
 }
 
+/// Statements that follow each other in one block: each runs to the next.
+pub fn several(blocks: Vec<Block>) -> Result<Vec<Block>, Vec<Block>> {
+    let head = |block: &Block| {
+        let mut one = vec![block.clone()];
+        let head = take_head(&mut one, None).filter(|h| h.number.is_some())?;
+        Some((head, one))
+    };
+    let mut heads: Vec<Option<(Head, Vec<Block>)>> = blocks
+        .iter()
+        .map(|b| matches!(b, Block::Par(_)).then(|| head(b)).flatten())
+        .collect();
+    let named = heads.iter().flatten().count();
+    if named < 2 || heads[0].is_none() {
+        return Err(blocks);
+    }
+    let mut out: Vec<(Head, Vec<Block>)> = Vec::new();
+    for (block, head) in blocks.into_iter().zip(heads.iter_mut()) {
+        match (head.take(), out.last_mut()) {
+            (Some(head), _) => out.push(head),
+            (None, Some((_, body))) => body.push(block),
+            (None, None) => {}
+        }
+    }
+    let statements = out.into_iter().map(|(h, body)| statement(h, body));
+    Ok(statements.map(Block::Theorem).collect())
+}
+
 /// Whether a few words in a box of their own come first.
 pub fn has_title_bar(blocks: &[Block]) -> bool {
     matches!(blocks, [Block::Boxed(title), _, ..]
@@ -775,16 +802,7 @@ pub fn is_qed(inline: &Inline) -> bool {
             .and_then(|rest| rest.strip_prefix(crate::ir::MATH_PART))
             .and_then(|rest| rest.strip_suffix(crate::ir::MATH_PART_END))
             .is_some_and(|n| n.chars().all(|c| c.is_ascii_digit())),
-        Inline::Math(tex) => {
-            let core: String = tex
-                .replace("\\mathop", "")
-                .replace("\\ensuremath", "")
-                .replace("\\mathord", "")
-                .chars()
-                .filter(|c| !"\\{}$ ".contains(*c))
-                .collect();
-            QED_TEX.contains(&core.as_str()) || QED.contains(&core.as_str())
-        }
+        Inline::Math(tex) => is_qed_tex(tex),
         Inline::Text(t) => {
             let t = t.trim().trim_end_matches(SELECTORS);
             QED.contains(&t) || t.eq_ignore_ascii_case("q.e.d.") || t == "QED"
@@ -795,6 +813,42 @@ pub fn is_qed(inline: &Inline) -> bool {
         Inline::Graphic(g) => matches!(g.width, Some(crate::ir::Size::Points(w)) if w < 14.0),
         _ => false,
     }
+}
+
+/// An end mark in any size and colour.
+fn is_qed_tex(tex: &str) -> bool {
+    const LOOK: &[&str] = &[
+        "mathop",
+        "mathbin",
+        "mathrel",
+        "mathord",
+        "ensuremath",
+        "displaystyle",
+        "textstyle",
+        "scriptstyle",
+        "scriptscriptstyle",
+        "small",
+        "tiny",
+        "footnotesize",
+        "scriptsize",
+    ];
+    let mut tex = tex.to_string();
+    for command in [
+        "\\textcolor[HTML]{",
+        "\\textcolor{",
+        "\\color{",
+        "\\color[HTML]{",
+    ] {
+        while let Some(at) = tex.find(command) {
+            let end = tex[at + command.len()..].find('}');
+            let Some(end) = end else { break };
+            tex.replace_range(at..at + command.len() + end + 1, "");
+        }
+    }
+    let parts = tex.split(|c: char| "\\{}$ ".contains(c));
+    let mut core = parts.filter(|p| !p.is_empty() && !LOOK.contains(p));
+    let first = core.next();
+    core.next().is_none() && first.is_some_and(|c| QED_TEX.contains(&c) || QED.contains(&c))
 }
 
 /// What stands in `\mathbin{…}` and the like.
@@ -836,6 +890,12 @@ pub fn strip_qed(blocks: &mut Vec<Block>) -> bool {
                 let found = QED_TEX.iter().find_map(|q| {
                     let rest = row.tex.trim_end().strip_suffix(q)?.strip_suffix('\\')?;
                     Some(rest.trim_end().to_string())
+                });
+                let found = found.or_else(|| {
+                    // `{\scriptstyle\blacksquare}`
+                    let tex = row.tex.trim_end();
+                    let at = tex.ends_with('}').then(|| tex.rfind('{'))??;
+                    is_qed_tex(&tex[at..]).then(|| tex[..at].trim_end().to_string())
                 });
                 let hit = found.is_some();
                 if let Some(rest) = found {
