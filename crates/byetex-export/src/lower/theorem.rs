@@ -805,7 +805,7 @@ pub fn is_qed(inline: &Inline) -> bool {
         Inline::Math(tex) => is_qed_tex(tex),
         Inline::Text(t) => {
             let t = t.trim().trim_end_matches(SELECTORS);
-            QED.contains(&t) || t.eq_ignore_ascii_case("q.e.d.") || t == "QED"
+            QED.contains(&t) || without_qed_words(t) == Some("")
         }
         Inline::Strong(b) | Inline::Emph(b) | Inline::Colored(_, b) => {
             matches!(b.as_slice(), [one] if is_qed(one))
@@ -813,6 +813,32 @@ pub fn is_qed(inline: &Inline) -> bool {
         Inline::Graphic(g) => matches!(g.width, Some(crate::ir::Size::Points(w)) if w < 14.0),
         _ => false,
     }
+}
+
+/// What stands before `Q.E.D.` at the end of `text`, in the author's language.
+fn without_qed_words(text: &str) -> Option<&str> {
+    let words = [
+        "q.e.d.",
+        "qed",
+        "qed.",
+        "c.q.d.",
+        "c.q.f.d.",
+        "cqfd",
+        "w.z.b.w.",
+        "ч.т.д.",
+    ];
+    words.iter().find_map(|w| {
+        let mut at = text.len();
+        for c in w.chars().rev() {
+            let last = text[..at].chars().next_back()?;
+            if !last.to_lowercase().eq(c.to_lowercase()) {
+                return None;
+            }
+            at -= last.len_utf8();
+        }
+        let rest = &text[..at];
+        (!rest.ends_with(char::is_alphanumeric)).then(|| rest.trim_end())
+    })
 }
 
 /// An end mark in any size and colour.
@@ -914,6 +940,44 @@ pub fn strip_qed(blocks: &mut Vec<Block>) -> bool {
     found
 }
 
+fn take_qed_words(inline: &mut Inline) -> Option<String> {
+    match inline {
+        Inline::Text(t) => {
+            let rest = without_qed_words(t.trim_end())?.len();
+            let words = t[rest..].trim().to_string();
+            t.truncate(rest);
+            Some(words)
+        }
+        Inline::Emph(b) | Inline::Strong(b) | Inline::Colored(_, b) => {
+            take_qed_words(b.last_mut()?)
+        }
+        _ => None,
+    }
+}
+
+/// Takes `Q.E.D.` off the end of a proof.
+pub fn take_end_words(blocks: &mut Vec<Block>) -> Option<String> {
+    let (words, empty) = match blocks.last_mut()? {
+        Block::Par(body) => {
+            let words = take_qed_words(body.last_mut()?)?;
+            let blank = super::front::text::plain(body).trim().is_empty();
+            (
+                words,
+                blank && !body.iter().any(|i| matches!(i, Inline::Math(_))),
+            )
+        }
+        Block::Align(Align::Right, inner) => {
+            let words = take_end_words(inner)?;
+            (words, inner.is_empty())
+        }
+        _ => return None,
+    };
+    if empty {
+        blocks.pop();
+    }
+    Some(words)
+}
+
 fn strip_qed_inline(body: &mut Inlines) -> bool {
     let blank = |i: &Inline| match i {
         Inline::Text(t) => t.trim().is_empty(),
@@ -924,6 +988,10 @@ fn strip_qed_inline(body: &mut Inlines) -> bool {
     let Some(last) = end.checked_sub(1).and_then(|i| body.get_mut(i)) else {
         return false;
     };
+    // Words are printed as they are.
+    if take_qed_words(&mut last.clone()).is_some() {
+        return true;
+    }
     let found = if is_qed(last) {
         body.truncate(end - 1);
         true
@@ -931,7 +999,8 @@ fn strip_qed_inline(body: &mut Inlines) -> bool {
         match last {
             Inline::Text(t) => {
                 let text = t.trim_end().trim_end_matches(SELECTORS);
-                match QED.iter().find_map(|q| text.strip_suffix(q)) {
+                let found = QED.iter().find_map(|q| text.strip_suffix(q));
+                match found {
                     Some(rest) => {
                         *t = rest.trim_end().to_string();
                         true

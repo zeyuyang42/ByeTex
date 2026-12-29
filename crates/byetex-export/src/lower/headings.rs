@@ -164,7 +164,10 @@ fn bold_lines(paper: &mut ir::Paper) {
         return;
     }
     for block in &mut paper.body {
-        if let Some(body) = bold_line(block).cloned() {
+        if let Some(mut body) = bold_line(block).cloned() {
+            while let [Inline::Emph(b) | Inline::SmallCaps(b)] = body.as_mut_slice() {
+                body = std::mem::take(b);
+            }
             let level = front(&body).map_or(1, |(count, _)| count.len());
             *block = Block::Heading {
                 level,
@@ -211,7 +214,7 @@ fn numbered_lines(paper: &mut ir::Paper) {
                 let Some(body) = styled_line(line) else {
                     continue;
                 };
-                let Some((count, _)) = front(body) else {
+                let Some((count, _)) = front(&body) else {
                     continue;
                 };
                 let size = count.len();
@@ -223,7 +226,7 @@ fn numbered_lines(paper: &mut ir::Paper) {
                     && count[size - 1] == due;
                 if goes_on {
                     now.clone_from(&count);
-                    found.push((at, body.clone(), count));
+                    found.push((at, body, count));
                 }
             }
             _ => {}
@@ -246,16 +249,23 @@ fn numbered_lines(paper: &mut ir::Paper) {
     }
 }
 
-/// The words of a short paragraph that is bold or italic as a whole.
-fn styled_line(line: &Inlines) -> Option<&Inlines> {
-    let mut body = match line.as_slice() {
-        [Inline::Strong(b) | Inline::Emph(b) | Inline::SmallCaps(b) | Inline::Underline(b)] => b,
-        _ => return None,
+/// The words of a short paragraph, out of the style it has as a whole.
+fn styled_line(line: &Inlines) -> Option<Inlines> {
+    let mut body = line.clone();
+    let blank = |i: &Inline| matches!(i, Inline::Text(t) if t.trim().is_empty());
+    let styled = |i: &Inline| {
+        use Inline::{Emph, SmallCaps, Strong, Underline};
+        blank(i) || matches!(i, Emph(_) | SmallCaps(_) | Strong(_) | Underline(_))
     };
-    while let [Inline::Strong(b) | Inline::Emph(b) | Inline::SmallCaps(b)] = body.as_slice() {
-        body = b;
+    while !body.iter().all(blank) && body.iter().all(styled) {
+        let parts = body.into_iter().flat_map(|part| match part {
+            Inline::Emph(b) | Inline::SmallCaps(b) => b,
+            Inline::Strong(b) | Inline::Underline(b) => b,
+            space => vec![space],
+        });
+        body = parts.collect();
     }
-    let words = text::plain(body);
+    let words = text::plain(&body);
     let words = words.trim();
     let short = words.chars().count() <= 90 && words.split_whitespace().count() <= 14;
     (short && !words.ends_with(['.', ':', ',', ';', '!'])).then_some(body)

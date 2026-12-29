@@ -566,6 +566,7 @@ pub fn block(
                 }
             }
             Some(BlockBody::Content(body)) => {
+                let text = in_text(ctx, out);
                 let framed = has_frame(elem, styles);
                 let spare = elem.inset.get_cloned(styles).left;
                 let boxed = elem.inset.get_cloned(styles).unwrap_or_default() != Default::default()
@@ -592,10 +593,11 @@ pub fn block(
                             algorithm::shift(&mut inner, em(left, styles));
                         }
                     }
-                    let inset = is_set_in(side(sides.left), side(sides.right));
+                    let inset = is_set_in(side(sides.left), side(sides.right))
+                        || part < 0.95 && is_centred(styles) && !is_centred_inside(body);
                     if !framed
-                        && (inset && is_quotation(ctx, &inner, out)
-                            || set_in && is_verse(ctx, &inner, out))
+                        && (inset && is_quotation(ctx, &inner, text)
+                            || set_in && is_verse(ctx, &inner, text))
                     {
                         out.push(Block::Quote {
                             body: inner,
@@ -625,7 +627,10 @@ pub fn block(
     } else if let Some(elem) = child.to_packed::<AlignElem>() {
         let place = elem.alignment.get(styles);
         let body = elem.body.clone().set(AlignElem::alignment, place);
+        let in_text = in_text(ctx, out);
+        let before = std::mem::replace(&mut ctx.in_text, in_text);
         let inner = ctx.blocks(&body, locator, styles)?;
+        ctx.in_text = before;
         let align = match elem.alignment.get(styles).x() {
             Some(x) => match x.fix(typst::layout::Dir::LTR) {
                 FixedAlignment::Start => ir::Align::Left,
@@ -635,6 +640,8 @@ pub fn block(
             None => ir::Align::Left,
         };
         if align == ir::Align::Left {
+            out.extend(inner);
+        } else if matches!(inner.as_slice(), [Block::Quote { .. }]) {
             out.extend(inner);
         } else if !inner.is_empty() {
             out.push(Block::Align(align, inner));
@@ -646,12 +653,13 @@ pub fn block(
         ctx.spaced |= left >= 1.0 && has_gaps(&elem.body);
         let mut inner = ctx.blocks(&elem.body, locator, styles)?;
         ctx.spaced = spaced;
+        let text = in_text(ctx, out);
         if ctx.pseudocode {
             algorithm::shift(&mut inner, em(elem.left.get(styles), styles));
         }
         ctx.mark(out, BOX_OPEN);
-        let quoted = is_set_in(left, right) && is_quotation(ctx, &inner, out)
-            || left >= 1.0 && is_verse(ctx, &inner, out);
+        let quoted = is_set_in(left, right) && is_quotation(ctx, &inner, text)
+            || left >= 1.0 && is_verse(ctx, &inner, text);
         match quoted {
             true => out.push(Block::Quote {
                 body: inner,
@@ -836,19 +844,31 @@ fn has_gaps(body: &Content) -> bool {
 }
 
 /// Whether the title page is over: also behind a heading of any name and two
-/// real paragraphs.
+/// real paragraphs, or one if nothing on a title page has that name.
 fn in_text(ctx: &Ctx, before: &[Block]) -> bool {
     let long = |b: &&Block| matches!(b, Block::Par(p) if super::front::text::plain(p).len() > 200);
     let heading = before
         .iter()
         .rposition(|b| matches!(b, Block::Heading { .. }));
+    let section = |at: usize| match &before[at] {
+        Block::Heading { body, .. } => {
+            let name = super::front::text::plain(body);
+            use super::front::words::{head, lead};
+            at > 0 && lead(&name).is_none() && head(&name).is_none()
+        }
+        _ => false,
+    };
     ctx.sections > 0
+        || ctx.in_text
         || ctx.watch.in_text()
-        || heading.is_some_and(|at| before[at..].iter().filter(long).count() > 1)
+        || heading.is_some_and(|at| {
+            let said = before[at..].iter().filter(long).count();
+            said > 1 || section(at) && before[at..].iter().any(|b| matches!(b, Block::Par(_)))
+        })
 }
 
 /// Short lines divided by the author, as in a poem.
-fn is_verse(ctx: &Ctx, inner: &[Block], before: &[Block]) -> bool {
+fn is_verse(ctx: &Ctx, inner: &[Block], in_text: bool) -> bool {
     use ir::Inline;
     let is_break = |i: &Inline| matches!(i, Inline::Break);
     let short = |line: &[Inline]| {
@@ -861,11 +881,31 @@ fn is_verse(ctx: &Ctx, inner: &[Block], before: &[Block]) -> bool {
     };
     !ctx.pseudocode
         && !ctx.words_only
-        && in_text(ctx, before)
+        && in_text
         && inner.iter().all(|b| matches!(b, Block::Par(p) if verse(p)))
         && inner
             .iter()
             .any(|b| matches!(b, Block::Par(p) if p.iter().any(is_break)))
+}
+
+fn is_centred(styles: StyleChain) -> bool {
+    let x = styles.get(AlignElem::alignment).x();
+    x.is_some_and(|x| matches!(x.fix(typst::layout::Dir::LTR), FixedAlignment::Center))
+}
+
+/// Whether the text in a block in the middle is not set to the left again.
+fn is_centred_inside(body: &Content) -> bool {
+    let left = body.traverse(&mut |c: Content| {
+        let align = c
+            .to_packed::<AlignElem>()
+            .map(|a| a.alignment.get(StyleChain::default()));
+        let x = align.and_then(|a| a.x());
+        match x.map(|x| x.fix(typst::layout::Dir::LTR)) {
+            Some(FixedAlignment::Start) => std::ops::ControlFlow::Break(()),
+            _ => std::ops::ControlFlow::Continue(()),
+        }
+    });
+    left.is_continue()
 }
 
 /// From both sides, or so far from the left that it is no list. In ems.
@@ -875,7 +915,7 @@ fn is_set_in(left: f64, right: f64) -> bool {
 
 /// Whether text set in from both sides is a quotation: whole sentences without
 /// a head such as `Proof.`, and not on the title page.
-fn is_quotation(ctx: &Ctx, inner: &[Block], before: &[Block]) -> bool {
+fn is_quotation(ctx: &Ctx, inner: &[Block], in_text: bool) -> bool {
     use ir::Inline;
     let said: String = inner
         .iter()
@@ -906,7 +946,7 @@ fn is_quotation(ctx: &Ctx, inner: &[Block], before: &[Block]) -> bool {
     };
     !ctx.pseudocode
         && !ctx.words_only
-        && in_text(ctx, before)
+        && in_text
         && match inner {
             // Who said it stands at the right.
             [text @ .., Block::Align(ir::Align::Right, who)] => [text, who],

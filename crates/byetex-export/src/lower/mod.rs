@@ -88,6 +88,8 @@ pub struct Ctx<'a, 'e> {
     pub pseudocode: bool,
     /// Inside lines whose wide gaps belong to the text.
     pub spaced: bool,
+    /// What is read now stands behind the title page.
+    pub in_text: bool,
     /// What is lowered is read for its words; nothing in it is a drawing.
     pub words_only: bool,
     /// Inside a cell of a table.
@@ -217,6 +219,7 @@ pub fn document(
         hold: false,
         pseudocode: false,
         spaced: false,
+        in_text: false,
         words_only: false,
         in_cell: false,
         sections: 0,

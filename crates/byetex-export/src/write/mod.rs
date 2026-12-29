@@ -434,7 +434,10 @@ impl<'a> Writer<'a> {
             in_heading: false,
             one_paragraph: false,
             marks_only: false,
-            next_note: None,
+            // Behind a title page without notes they start at 1.
+            next_note: (paper.front.thanks.is_empty()
+                && paper.front.authors.iter().all(|a| a.note.is_none()))
+            .then_some(1),
             caseless: Vec::new(),
             refers_to_sections: false,
             deepest_section: 0,
