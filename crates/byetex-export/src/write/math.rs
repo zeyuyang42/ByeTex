@@ -1087,6 +1087,14 @@ fn broken(row: &EquationRow, limit: u32) -> Option<Broken> {
     if lines.len() < 2 {
         return None;
     }
+    // Formulas of their own that cannot line up at their relations start
+    // together, rather than one inside the other.
+    let own = lines.iter().skip(1).all(|l| l.kind == BreakKind::Clause)
+        && lines
+            .iter()
+            .skip(1)
+            .any(|l| l.aligned(row, limit).starts_with("&\\quad"));
+    let anchor = anchor.filter(|_| !own);
     let indent = anchor.map_or(0, |a| a.width);
     let widest = indent + widest_line(&lines, row);
     let wide = widest > limit * 51 / 50;

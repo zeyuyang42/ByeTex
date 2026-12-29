@@ -1971,3 +1971,12 @@ fn a_formula_far_too_long_breaks_rather_than_shrinks() {
         "{tex}"
     );
 }
+
+#[test]
+fn formulas_of_their_own_start_together() {
+    let tex = body(
+        "own-formulas",
+        "#set math.equation(numbering: \"(1)\")\n$ E{V/rho (Y - m) | x} = E(Y - m | x), quad E{(1 - V/rho)(tilde(Y) - overline(m)) | x} = 0. $",
+    );
+    assert!(tex.contains("& E") && !tex.contains("&\\quad"), "{tex}");
+}
