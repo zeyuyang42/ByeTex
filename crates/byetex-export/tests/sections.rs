@@ -293,7 +293,7 @@ fn words_that_a_rule_adds_to_a_title_are_kept() {
     let body = "#align(center)[#text(17pt)[*On Oxen*]\n\nAda Smith]\n\n#set heading(numbering: \"1.1\")\n#show heading.where(level: 2): it => RULE\n= Hills\nWords.\n== Oxen\nWords.\n== Cows\nWords.\n";
     let parent = "query(heading.where(level: 1).before(here())).last().body";
     for (rule, title) in [
-        (format!("block(context [#parent: #it.body])").replace("#parent", &format!("#{parent}")), "\\subsection{Hills: Oxen}"),
+        ("block(context [#parent: #it.body])".replace("#parent", &format!("#{parent}")), "\\subsection{Hills: Oxen}"),
         (format!("block[#context counter(heading).display() #it.body #text(8pt, context [in #{parent}])]"), "\\subsection{Oxen in Hills}"),
         ("block[Part #counter(heading).display(): #it.body]".into(), "\\subsection{Oxen}"),
         ("block[#counter(heading).display() | #upper(it.body)]".into(), "\\subsection{Oxen}"),
