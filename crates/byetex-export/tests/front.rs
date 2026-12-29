@@ -5012,3 +5012,27 @@ fn addresses_in_a_grid_find_their_authors() {
         );
     }
 }
+
+#[test]
+fn long_lists_of_who_is_with_whom() {
+    let who = "Ada Smith, _Fellow, IEEE_, Bo Dahl, Soo-min Ryu, Eve Fox, and Cleo Marsh";
+    let all = "Ada Smith, Bo Dahl, Soo-min Ryu, Eve Fox, and Cleo Marsh are with Lampworks, Oslo, Norway (e-mail: smith\\@x.org, dahl\\@x.org, ryu\\@x.org, fox\\@x.org, marsh\\@x.org).";
+    let title = "#text(20pt)[Fog and Lamps";
+    let rest = format!("*Abstract.* {LONG}\n\n= One\n{PROSE}");
+    for source in [
+        format!("#align(center)[{title}]\n\n{who}]\n\n#place(bottom, float: true)[#set text(8pt)\n{all}]"),
+        format!("#align(center)[{title}]\n\n{who}]\n\n#place(bottom, float: true)[#set text(8pt)\nThe work was paid by the town. {all}]"),
+        format!("#align(center)[{title}#footnote(numbering: \"*\")[{all}]]\n\n{who}]"),
+        format!("#align(center)[{title}]\n\n{who}#footnote(numbering: \"*\")[{all}]]"),
+    ] {
+        let p = one(&format!("{source}\n\n{rest}"));
+        assert_eq!(names(&p.front).len(), 5, "{source}");
+        for at in 0..5 {
+            assert_eq!(homes(&p, at), ["Lampworks, Oslo, Norway"], "{source}");
+            assert!(p.front.authors[at].email.is_some(), "{source}");
+        }
+        let tex = tex_of(&p, "ieee");
+        assert!(tex.contains("S.-M. Ryu"), "{tex}");
+        assert_eq!(tex.matches("Lampworks").count(), 1, "{tex}");
+    }
+}

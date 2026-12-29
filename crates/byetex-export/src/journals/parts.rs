@@ -444,7 +444,8 @@ fn initials_with(name: &str, mail: Option<&str>) -> String {
         .map(|part| {
             part.split('-')
                 .filter_map(|p| p.chars().next())
-                .map(|c| format!("{c}."))
+                // `Eun-ji` is `E.-J.`
+                .map(|c| format!("{}.", c.to_uppercase()))
                 .collect::<Vec<_>>()
                 .join("-")
         })

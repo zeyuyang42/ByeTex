@@ -4957,7 +4957,7 @@ pub fn is_with(text: &str) -> Option<(&str, &str)> {
     // `S.-M. Ryu is with Daehan Automation, Seoul`: the words say it.
     let house = place.starts_with(char::is_uppercase)
         && tokens(place).len() <= 12
-        && tokens(names).len() <= 12
+        && (tokens(names).len() <= 12 || are_names(names))
         && !is_sentence(place);
     ((is_place(place) || house) && names.len() < 200).then_some((names, place))
 }
@@ -4966,11 +4966,16 @@ pub fn is_with(text: &str) -> Option<(&str, &str)> {
 pub fn says_with(text: &str) -> bool {
     let text = text.trim_start_matches(|c: char| !c.is_alphabetic());
     is_with(text).is_some_and(|(names, _)| {
-        let list = names.replace(" and ", ", ").replace(" & ", ", ");
         let all = tokens(names).len() <= 4 && names.to_lowercase().contains("author");
-        let mut list = list.split(',').map(str::trim).filter(|n| !n.is_empty());
-        all || list.all(|n| is_name(without_title(n)))
+        all || are_names(names)
     })
+}
+
+/// `A. Bee, C. Dee, and E. Fox`
+fn are_names(names: &str) -> bool {
+    let list = names.replace(" and ", ", ").replace(" & ", ", ");
+    let mut list = list.split(',').map(str::trim).filter(|n| !n.is_empty());
+    list.all(|n| is_name(without_title(n)))
 }
 
 /// Where a list of names goes on with `(gemeinsam mit …`, `, joint work with …`

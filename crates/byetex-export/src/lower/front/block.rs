@@ -1079,6 +1079,19 @@ pub fn read(items: &[Item], looks: &[Look], tags: &[Tag], known: &Known) -> Opti
     if lines.iter().any(|&at| words::says_with(&items[at].text())) {
         return None;
     }
+    // `Ann Bee, Fellow, IEEE, Cid Dee`: a rank, but no place.
+    let ranked = |&at: &usize| {
+        let text = items[at].text();
+        let text = text.replace(", and ", ", ").replace(" and ", ", ");
+        let mut parts = text.split(", ").map(str::trim);
+        !words::is_place(&text)
+            && !text.contains('@')
+            && parts.clone().any(words::is_membership)
+            && parts.all(|p| words::is_membership(p) || p == "IEEE" || words::is_name(p))
+    };
+    if lines.iter().any(ranked) {
+        return None;
+    }
     let hints = Hints::new(items, looks, known);
     let mut out: Option<(f64, Vec<Piece>, Vec<bool>, Cut)> = None;
     for &how in CUTS {

@@ -104,6 +104,9 @@ pub fn take(items: &mut Vec<Item>, body: &mut [Block]) -> Vec<Own> {
         if !line.contains(':') || items[at].line().is_none() || tokens(line).len() > 120 {
             continue;
         }
+        if words::sentences(line).iter().any(|s| words::says_with(s)) {
+            continue;
+        }
         let family = |word: &str| {
             word.chars().count() > 2
                 && texts[..at].iter().any(|t| {

@@ -1537,6 +1537,8 @@ fn settle(front: &mut ir::Front) {
     }
     let kept = text::one_line(kept);
     front.title = crate::lower::inline::tidy(text::regular(kept));
+    // Such a note may hang on the title.
+    one_long_note(front);
     front.subtitle = {
         let subtitle = std::mem::take(&mut front.subtitle);
         text::one_line(text::unstyled(uncolored(subtitle)))

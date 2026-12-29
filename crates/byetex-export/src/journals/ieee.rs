@@ -77,7 +77,16 @@ fn whereabouts(w: &mut Writer, authors: &[Author]) -> Vec<String> {
         (Some(a), None) if a.corresponding => a.email.as_deref().map(parts::email),
         _ => None,
     };
-    let groups = parts::groups(authors);
+    // Who works at the same place is told once, wherever the names stand.
+    let mut groups: Vec<Vec<&Author>> = Vec::new();
+    for group in parts::groups(authors) {
+        let own = &group[0].affiliations;
+        let same = |g: &&mut Vec<&Author>| !own.is_empty() && g[0].affiliations == *own;
+        match groups.iter_mut().find(same) {
+            Some(other) => other.extend(group),
+            None => groups.push(group),
+        }
+    }
     let all = groups.len() == 1;
     for group in groups {
         let names: Vec<String> = group.iter().map(|a| parts::short_name(w, a)).collect();

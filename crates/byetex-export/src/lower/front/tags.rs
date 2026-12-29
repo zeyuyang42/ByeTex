@@ -1264,6 +1264,9 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
     if look.epigraph {
         return if tag == Extra { 9.0 } else { -4.0 };
     }
+    if look.with && !look.long {
+        return if tag == Place { 9.0 } else { -4.0 };
+    }
     if look.dedication || look.long {
         return if tag == Note { 9.0 } else { -4.0 };
     }

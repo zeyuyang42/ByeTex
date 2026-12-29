@@ -2534,7 +2534,7 @@ fn place(
         *open = None;
         return true;
     }
-    if by_name(people, &squeeze(&plain(body))) {
+    if !words::says_with(&whole) && by_name(people, &whole) {
         *open = None;
         return true;
     }

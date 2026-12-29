@@ -178,7 +178,7 @@ fn row(item: &Item, by: &str, usual: f64) -> Option<Row> {
         return None;
     }
     let all = plain(&line.body);
-    if words::head_prefix(&all).is_some() || words::is_sentence(&all) {
+    if words::head_prefix(&all).is_some() || words::is_sentence(&all) || words::says_with(&all) {
         return None;
     }
     let (name, rest) = all.split_once(by)?;
