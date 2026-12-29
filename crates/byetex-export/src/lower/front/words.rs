@@ -1689,6 +1689,47 @@ fn is_registration(line: &str) -> bool {
         && !is_place(line)
 }
 
+/// The heading over the places of the authors at the end of a paper.
+pub fn is_address_list(line: &str) -> bool {
+    const HEADS: &[&str] = &[
+        "anschriften der verfasser",
+        "anschriften der verfasserinnen und verfasser",
+        "anschriften der verfasserinnen",
+        "anschriften der autoren",
+        "anschriften der autorinnen und autoren",
+        "anschriften der autorinnen",
+        "anschrift des verfassers",
+        "anschrift der verfasserin",
+        "anschrift des autors",
+        "anschrift der autorin",
+        "autorenanschriften",
+        "authors addresses",
+        "author addresses",
+        "authors address",
+        "author address",
+        "addresses of the authors",
+        "address of the author",
+        "adresses des auteurs",
+        "adresse des auteurs",
+        "adresse de l auteur",
+        "adresse de l autrice",
+        "direcciones de los autores",
+        "dirección de los autores",
+        "dirección del autor",
+        "indirizzi degli autori",
+        "endereços dos autores",
+        "adressen van de auteurs",
+        "адреса авторов",
+    ];
+    let words: Vec<String> = tokens(&line.replace(['\'', '’'], " "));
+    let words: Vec<&str> = words
+        .iter()
+        .map(String::as_str)
+        .filter(|w| *w != "s")
+        .collect();
+    HEADS.contains(&words.join(" ").as_str())
+}
+
 /// The words behind `Running title:`.
 pub fn running(line: &str) -> Option<&str> {
     const LABELS: &[&str] = &[

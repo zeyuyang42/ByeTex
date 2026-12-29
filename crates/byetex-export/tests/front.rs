@@ -3981,6 +3981,45 @@ fn a_running_title_stays_one() {
     }
 }
 
+#[test]
+fn addresses_at_the_end_go_to_their_authors() {
+    for (head, mail) in [
+        ("*Anschriften der Verfasser*", "E-Mail:"),
+        ("*Authors’ addresses*", "Email:"),
+        ("= Authors' addresses", ""),
+    ] {
+        let p = one(&format!("#text(16pt)[*Fog Lamps in Harbour Towns*]\n\nAnn Bee-Hill, Jörn Uwe Dee and Milena Škoda\n\n*Abstract.* {LONG}\n\n{TEXT}\n\n#line(length: 30%)\n\n{head}\n\nDr. Ann Bee-Hill, Institut für Lampen, Am Speicher 4, 00001 Langwedde. {mail} beehill\\@x.org\n\nProf. Dr. Jörn Uwe Dee, Institut für Ur- und Frühgeschichte, Universität Holm. {mail} dee\\@x.org\n\nMilena Škoda, Kreisarchäologie Holm. {mail} skoda\\@x.org"));
+        assert_eq!(
+            names(&p.front),
+            ["Ann Bee-Hill", "Jörn Uwe Dee", "Milena Škoda"]
+        );
+        assert_eq!(
+            homes(&p, 0),
+            ["Institut für Lampen, Am Speicher 4, 00001 Langwedde"],
+            "{head}"
+        );
+        assert_eq!(
+            homes(&p, 1),
+            ["Institut für Ur- und Frühgeschichte, Universität Holm"]
+        );
+        assert_eq!(p.front.authors[2].email.as_deref(), Some("skoda@x.org"));
+        for name in FIVE {
+            let tex = tex_of(&p, name);
+            assert!(tex.contains("Speicher"), "{name}: {tex}");
+            assert_eq!(count(&tex, "skoda@"), 1, "{name}: {tex}");
+            assert!(!printed(&tex).contains("Anschriften"), "{name}: {tex}");
+        }
+    }
+    // Printed by a template
+    let template = "#let report(title: none, authors: (), doc) = {\n  text(16pt, strong(title))\n  par(authors.map(a => a.name).join(\", \"))\n  doc\n  line(length: 30%)\n  [*Anschriften der Verfasser*]\n  for a in authors { parbreak(); [#a.degree #a.name, #a.home. E-Mail: #a.mail] }\n}";
+    let p = with_template(template, &format!("#import \"template.typ\": report\n#show: report.with(title: [Fog Lamps in Harbour Towns], authors: ((name: \"Ann Bee-Hill\", degree: \"Dr.\", home: \"Institut für Lampen, Am Speicher 4, 00001 Langwedde\", mail: \"beehill@x.org\"), (name: \"Jörn Dee\", degree: \"\", home: \"Lampenlabor, Universität Holm\", mail: \"dee@x.org\")))\n\n*Abstract.* {LONG}\n\n{TEXT}"));
+    assert_eq!(
+        homes(&p, 0),
+        ["Institut für Lampen, Am Speicher 4, 00001 Langwedde"]
+    );
+    assert_eq!(homes(&p, 1), ["Lampenlabor, Universität Holm"]);
+}
+
 /// Dates, versions, numbers and what became of the paper: what a class has no
 /// command for stands in a note on its first page.
 #[test]

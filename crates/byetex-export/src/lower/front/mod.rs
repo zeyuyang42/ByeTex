@@ -362,7 +362,10 @@ pub fn resolve(
             .get(start)
             .filter(|i| i.from_body)
             .map_or(end, |i| i.top);
-        if !below_text(&mut front, &mut body, from, &reading.marks) {
+        if !address_list(&mut front, &mut body, from + 1)
+            && !address_list(&mut front, &mut after, 0)
+            && !below_text(&mut front, &mut body, from, &reading.marks)
+        {
             signature(&mut front, &mut body, from, &known, layout, &runs);
         }
     }
@@ -2081,6 +2084,70 @@ fn furniture(line: &str) -> String {
 /// `Yours sincerely,`
 fn is_bow(text: &str) -> bool {
     tokens(text).len() <= 4 && text.trim_end().ends_with(',')
+}
+
+/// `Authors' addresses` at the end: for each of them the name, the place and
+/// the e-mail.
+fn address_list(front: &mut ir::Front, body: &mut Vec<Block>, from: usize) -> bool {
+    let label = |b: &Block| match b {
+        Block::Heading { body, .. } => words::is_address_list(&plain(body)),
+        Block::Par(p) => words::is_address_list(&plain(p)),
+        _ => false,
+    };
+    let last = body.len().saturating_sub(2 * front.authors.len() + 6);
+    let Some(at) = (last.max(from)..body.len()).find(|&i| label(&body[i])) else {
+        return false;
+    };
+    let mut end = at + 1;
+    let mut found: Vec<(usize, String)> = Vec::new();
+    for block in &body[at + 1..] {
+        let Block::Par(p) = block else { break };
+        if !p.is_empty() {
+            for line in text::split(p, &|_| false, true) {
+                let line = squeeze(&plain(&line));
+                let bare = words::without_title(&line);
+                let whose = front.authors.iter().position(|a| {
+                    let rest = bare.strip_prefix(a.name.as_str());
+                    rest.is_some_and(|r| r.starts_with([',', ':']))
+                });
+                let Some(whose) = whose.filter(|w| found.iter().all(|(o, _)| o != w)) else {
+                    return false;
+                };
+                let place = &bare[front.authors[whose].name.len() + 1..];
+                found.push((whose, place.trim().to_string()));
+            }
+        }
+        end += 1;
+    }
+    if found.is_empty() || found.len() != front.authors.len() {
+        return false;
+    }
+    let read: Vec<(usize, Vec<String>, String)> = found
+        .into_iter()
+        .map(|(whose, line)| {
+            let (mails, rest) = page::line_mails(&vec![Inline::Text(line)]);
+            (whose, mails, rest)
+        })
+        .collect();
+    let place = |(_, _, place): &(usize, Vec<String>, String)| words::is_place(place);
+    if read.iter().any(|(_, _, place)| place.trim().is_empty()) || !read.iter().any(place) {
+        return false;
+    }
+    let mut people = people::People::default();
+    for (whose, mails, place) in read {
+        let place = words::affiliation(place.trim_matches([' ', '.', ',', ';']));
+        let place = people.affiliation(place, Vec::new());
+        let author = &mut front.authors[whose];
+        author.affiliations = vec![place];
+        author.email = author.email.take().or(mails.into_iter().next());
+    }
+    front.affiliations = people.affiliations;
+    let first = match at > 0 && matches!(body[at - 1], Block::Rule) {
+        true => at - 1,
+        false => at,
+    };
+    body.drain(first..end);
+    true
 }
 
 /// Addresses and notes below the text that go by the marks of the authors.
