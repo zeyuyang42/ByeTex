@@ -4405,23 +4405,43 @@ fn a_place_with_small_words_stays_a_place() {
 fn marks_and_addresses_in_cells_of_their_own() {
     let oxen = "Institute of Oxen, Northern College";
     let yaks = "Department of Yaks, University of Lorne";
-    for (a, b) in [("1", "2"), ("a", "b"), ("\\*", "†"), ("①", "②"), ("1)", "2)"), ("A", "B")] {
+    for (a, b) in [
+        ("1", "2"),
+        ("a", "b"),
+        ("\\*", "†"),
+        ("①", "②"),
+        ("1)", "2)"),
+        ("A", "B"),
+    ] {
         let [x, y] = [a, b].map(|m| m.trim_end_matches(')'));
         let link = |m: &str| format!("[#link(\"mailto:{m}@x.org\")[{m}\\@x.org]]");
         for cells in [
             format!("#grid(columns: 2, [{a}], [{oxen}], [{b}], [{yaks}])"),
             format!("#grid(columns: 4, [#super[{a}]], [{oxen}], [#super[{b}]], [{yaks}])"),
-            format!("#grid(columns: 3, [{a}], [{oxen}], {}, [{b}], [{yaks}], {})", link("dahl"), link("smith")),
+            format!(
+                "#grid(columns: 3, [{a}], [{oxen}], {}, [{b}], [{yaks}], {})",
+                link("dahl"),
+                link("smith")
+            ),
             format!("#table(columns: 2, [{a}], [{oxen}], [{b}], [{yaks}])"),
             format!("#stack(stack(dir: ltr, [{a}], [{oxen}]), stack(dir: ltr, [{b}], [{yaks}]))"),
         ] {
             // The second author stands at the first place.
             let p = one(&format!("#align(center)[#text(17pt)[*Fog and Lamps*]\n\nAda Smith#super[{y}], Bo Dahl#super[{x}]]\n\n{cells}\n\n*Abstract.* {LONG}\n\n= One\n{TEXT}"));
             let tex = tex_of(&p, "ieee");
-            assert!(tex.contains("A. Smith is with the Department of Yaks, University of Lorne"), "{cells}: {tex}");
-            assert!(tex.contains("B. Dahl is with the Institute of Oxen, Northern College"), "{cells}: {tex}");
+            assert!(
+                tex.contains("A. Smith is with the Department of Yaks, University of Lorne"),
+                "{cells}: {tex}"
+            );
+            assert!(
+                tex.contains("B. Dahl is with the Institute of Oxen, Northern College"),
+                "{cells}: {tex}"
+            );
             if cells.contains("mailto") {
-                assert!(tex.contains("Lorne (e-mail: \\texttt{smith@x.org})"), "{cells}: {tex}");
+                assert!(
+                    tex.contains("Lorne (e-mail: \\texttt{smith@x.org})"),
+                    "{cells}: {tex}"
+                );
             }
         }
     }
