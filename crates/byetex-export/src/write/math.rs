@@ -481,15 +481,20 @@ impl Writer<'_> {
             [row] => {
                 let room = if numbered { limit - NUMBER } else { limit };
                 match broken(row, room) {
-                    // One of the pieces has no place to break. What is left for
-                    // the next line may as well shrink with it.
-                    Some((_, Some(widest))) if row.width <= widest * 5 / 4 => {
+                    // Nearly all of it stands on one line, or it breaks inside
+                    // brackets: rather a little smaller.
+                    Some(b)
+                        if row.width <= b.widest * 5 / 4
+                            && (b.wide || row.width <= room * 5 / 4)
+                            || b.inner && row.width <= room * 23 / 20 =>
+                    {
                         (shrunk(&row.tex, numbered), "equation")
                     }
-                    Some((lines, Some(_))) => {
-                        (shrunk(&surround("aligned", &lines), numbered), "equation")
-                    }
-                    Some((lines, None)) => (surround("split", &lines), "equation"),
+                    // One of the pieces has no place to break.
+                    Some(Broken {
+                        lines, wide: true, ..
+                    }) => (shrunk(&surround("aligned", &lines), numbered), "equation"),
+                    Some(Broken { lines, .. }) => (surround("split", &lines), "equation"),
                     None if row.width > room => (shrunk(&row.tex, numbered), "equation"),
                     None => (row.tex.clone(), "equation"),
                 }
@@ -1026,9 +1031,18 @@ fn widest_line(lines: &[Line], row: &EquationRow) -> u32 {
     widths.max().unwrap_or(0)
 }
 
-/// Breaks a long one-line formula, for `split`, and tells the width of a line
-/// that is still too wide.
-fn broken(row: &EquationRow, limit: u32) -> Option<(Vec<String>, Option<u32>)> {
+/// A formula on several lines.
+struct Broken {
+    lines: Vec<String>,
+    widest: u32,
+    /// Whether a line is still too wide.
+    wide: bool,
+    /// Whether it breaks inside brackets.
+    inner: bool,
+}
+
+/// Breaks a long one-line formula, for `split`.
+fn broken(row: &EquationRow, limit: u32) -> Option<Broken> {
     if row.width <= limit || row.breaks.is_empty() {
         return None;
     }
@@ -1075,7 +1089,8 @@ fn broken(row: &EquationRow, limit: u32) -> Option<(Vec<String>, Option<u32>)> {
     }
     let indent = anchor.map_or(0, |a| a.width);
     let widest = indent + widest_line(&lines, row);
-    let wide = (widest > limit * 51 / 50).then_some(widest);
+    let wide = widest > limit * 51 / 50;
+    let inner = lines.iter().any(|l| l.kind == BreakKind::Inner);
     let lines = lines
         .iter()
         .enumerate()
@@ -1095,7 +1110,12 @@ fn broken(row: &EquationRow, limit: u32) -> Option<(Vec<String>, Option<u32>)> {
             },
         })
         .collect();
-    Some((lines, wide))
+    Some(Broken {
+        lines,
+        widest,
+        wide,
+        inner,
+    })
 }
 
 /// One line of a broken formula.

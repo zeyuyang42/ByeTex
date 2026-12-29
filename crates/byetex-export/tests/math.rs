@@ -1928,3 +1928,12 @@ fn no_break_between_the_letters_of_a_quantifier() {
     );
     assert!(tex.contains("\\forall y, z"), "{tex}");
 }
+
+#[test]
+fn a_formula_that_nearly_fits_does_not_leave_a_piece_alone() {
+    let tex = body(
+        "nearly",
+        "#set math.equation(numbering: \"(1)\")\n$ u(r) = cases(1/(4 k_1) (r_0^2 - r^2) + 1/(4 k_2) (1 - r_0^2) + (alpha r_0)/2 & quad r < r_0, 1/(4 k_2) (1 - r^2) & quad r > r_0) $",
+    );
+    assert!(!tex.contains("\\begin{split}"), "{tex}");
+}
