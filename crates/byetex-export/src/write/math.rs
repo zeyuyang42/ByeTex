@@ -1167,6 +1167,13 @@ impl Line {
                     .iter()
                     .find(|b| b.kind == BreakKind::Relation && b.at > self.from && b.at < self.to);
                 match own {
+                    // `∀ x ∈ X` is a condition of the statement before.
+                    _ if ["\\forall", "\\exists"]
+                        .iter()
+                        .any(|q| unspaced(text).starts_with(q)) =>
+                    {
+                        format!("&\\quad {}", unspaced(text))
+                    }
                     Some(b) if b.width.saturating_sub(self.before) < limit / 3 => format!(
                         "{} &{}",
                         unspaced(&row.tex[self.from..b.at]),

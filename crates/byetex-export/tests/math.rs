@@ -1992,3 +1992,12 @@ fn breaks_stand_before_terms_and_outside_brackets() {
         "{tex}"
     );
 }
+
+#[test]
+fn a_condition_does_not_line_up_as_a_statement() {
+    let tex = body(
+        "condition",
+        "$ integral_Omega abs(nabla u)^2 dif x >= (n - 2)^2/4 integral_Omega u^2/abs(x)^2 dif x + integral_Omega abs(u)^2 dif x, quad forall u in H_0^1 (Omega). $",
+    );
+    assert!(tex.contains("\\forall u \\in H"), "{tex}");
+}
