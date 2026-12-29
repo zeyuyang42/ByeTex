@@ -544,7 +544,11 @@ impl Writer<'_> {
                     out.push_str(&format!("\\phantomsection\\label{{{}}}", self.label(label)));
                 }
             }
-            Inline::Footnote { body, label } => {
+            Inline::Footnote {
+                body,
+                label,
+                number,
+            } => {
                 // Typst swallows the space before a note.
                 if out.ends_with(' ') && !out.ends_with("\\ ") {
                     out.truncate(out.trim_end_matches(' ').len());
@@ -562,11 +566,26 @@ impl Writer<'_> {
                 } else {
                     tex::one_paragraph(&body)
                 };
+                if let Some(n) = number.filter(|_| self.paper.counts_notes) {
+                    // The class may count those of the title page as well.
+                    if self.next_note != Some(n) && n > 0 && !self.in_argument {
+                        out.push_str(&format!("\\setcounter{{footnote}}{{{}}}", n - 1));
+                    }
+                    self.next_note = Some(n + 1);
+                }
                 if self.in_float || self.in_table || marks_only {
                     // LaTeX loses the text of notes in floats and tables.
                     let label = label.as_ref().map(|l| self.label(l));
                     let label = label.map(|l| format!("\\label{{{l}}}")).unwrap_or_default();
-                    self.held_notes.push(format!("{}{label}", body.trim()));
+                    let note = format!("{}{label}", body.trim());
+                    // REVTeX marks them with letters of the table's own.
+                    if self.in_float && self.in_table && self.journal.class == "revtex4-2" {
+                        self.table_notes.push(note);
+                        let n = self.table_notes.len();
+                        out.push_str(&format!("{protect}\\footnotemark[{n}]"));
+                        return;
+                    }
+                    self.held_notes.push(note);
                     out.push_str(&format!("{protect}\\footnotemark{{}}"));
                     return;
                 }

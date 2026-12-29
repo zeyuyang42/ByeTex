@@ -169,6 +169,8 @@ impl Plan {
                 let own = counted
                     .iter()
                     .any(|&e| !plan.theirs.contains(&plan.envs[e].name.as_str()));
+                // `Corollary 3.4.1` hangs on Theorem 3.4.
+                let own = own || plan.envs.iter().any(|e| e.under.is_some());
                 let other = own || wrong > 0 || within != 1 || !shared;
                 if reworded || !counted.is_empty() && other {
                     plan.theirs = &[];
@@ -731,12 +733,23 @@ impl Writer<'_> {
                 inner[0] = Block::Graphic(graphic.clone());
             }
         }
+        let ends = match env == "proof" && (ams || self.journal.class == "llncs") {
+            true => crate::lower::theorem::take_end_words(&mut inner),
+            false => None,
+        };
         let mut body = self.blocks(&inner);
         self.italic = around;
         body.truncate(body.trim_end().len());
+        if let (Some(words), true) = (&ends, ams) {
+            let words = self.text(words);
+            body.insert_str(0, &format!("\\renewcommand{{\\qedsymbol}}{{{words}}}%\n"));
+        }
         if env == "proof" && !ams {
             match self.journal.class {
-                "llncs" => body.push_str("\\qed"),
+                "llncs" => match ends {
+                    Some(words) => body.push_str(&format!("\\hfill {}", self.text(&words))),
+                    None => body.push_str("\\qed"),
+                },
                 "mnras" | "spie" => {
                     self.need("amssymb");
                     // babel knows the word in other languages.

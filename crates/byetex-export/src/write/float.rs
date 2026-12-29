@@ -102,7 +102,7 @@ impl Writer<'_> {
         let line = std::mem::replace(&mut self.wide, wide);
         let mut body = self.letters(figure);
         let (mut panels, mut columns) = (figure.panels.clone(), figure.panel_columns);
-        if !wide && self.squeezed(figure) {
+        if !wide && !figure.sided && self.squeezed(figure) {
             // One above the other they keep their size.
             panels.iter_mut().for_each(|p| p.width = 1.0);
             columns = 1;
@@ -500,6 +500,14 @@ impl Writer<'_> {
         self.used_assets.insert(graphic.asset);
         let line = self.room();
         let part = self.part(graphic, self.panel) * self.shrink;
+        if let Some((share, scale)) = self.cell_room {
+            let wanted = match graphic.width {
+                Some(Size::Points(pt)) => pt * scale,
+                Some(Size::Relative(f)) => f.min(1.0) * share * line,
+                None => share * line,
+            };
+            return format!("\\includegraphics[width={wanted:.0}bp]{{{path}}}");
+        }
         if self.in_table || self.in_list > 0 {
             if let Some(Size::Points(pt)) = graphic.width {
                 if pt < line {

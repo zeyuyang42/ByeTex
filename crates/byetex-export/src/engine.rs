@@ -8,7 +8,10 @@
 //! arguments (title, authors, abstract, …) reach us as values rather than as
 //! centred text.
 
+use std::cell::Cell;
+use std::collections::HashMap;
 use std::num::NonZeroUsize;
+use std::sync::Arc;
 use std::sync::LazyLock;
 
 use comemo::{Constraint, Track};
@@ -20,7 +23,8 @@ use typst::foundations::{
     StyleChain, Target, TargetElem,
 };
 use typst::introspection::{
-    DocumentPosition, EmptyIntrospector, Introspector, Location, MAX_ITERS,
+    CounterUpdateElem, DocumentPosition, EmptyIntrospector, Introspector, Location, PagedPosition,
+    StateUpdateElem, MAX_ITERS,
 };
 use typst::layout::{BlockElem, LayoutElem};
 use typst::math::EquationElem;
@@ -38,6 +42,7 @@ use typst::text::{
 use typst::utils::{LazyHash, Protected};
 use typst::{Library, World};
 use typst_html::{tag, HtmlElem, HtmlIntrospector};
+use typst_layout::PagedIntrospector;
 use typst_library::LibraryBuilder;
 
 use crate::lower::{self, Captured};
@@ -106,13 +111,18 @@ fn rules() -> NativeRuleMap {
     rules
 }
 
-/// `layout(size => …)` gets the size of an ordinary one-column text block.
+thread_local! {
+    /// The part of the column that the place being read has: a cell, a box.
+    pub static SHARE: Cell<f64> = const { Cell::new(1.0) };
+}
+
+/// `layout(size => …)` gets the size of a column of the paper.
 const LAYOUT_RULE: ShowFn<LayoutElem> = |elem, engine, styles| {
     use typst::foundations::{dict, Context};
     use typst::layout::Abs;
     let context = Context::new(elem.location(), Some(styles));
     let size = dict! {
-        "width" => Abs::pt(TEXT_WIDTH_PT),
+        "width" => Abs::pt(lower::graphic::column_width(styles) * SHARE.get()),
         "height" => Abs::pt(700.0),
     };
     Ok(elem.func.call(engine, context.track(), [size])?.display())
@@ -308,22 +318,53 @@ pub fn evaluate(world: &ExportWorld) -> Result<ir::Paper, Error> {
     let main = world
         .source(world.main())
         .map_err(|e| Error::Typst(vec![format!("{e}")]))?;
-    if let Some(marked) = mark(world, &main) {
-        let world = MarkedWorld {
-            inner: world,
-            changed: marked,
-        };
-        if let Ok(paper) = compile(&world) {
-            return Ok(paper);
-        }
-        // A template may trip over the markers; or the paper has an error,
-        // which is then reported for the file as the author wrote it.
-    }
-    compile(world).map_err(|errors| {
+    let marked = mark(world, &main).map(|changed| {
+        let inner = world;
+        compile(&MarkedWorld { inner, changed })
+    });
+    let marked = match marked {
+        Some(Ok(done)) if done.errors.is_empty() => return Ok(done.paper),
+        other => other.and_then(Result::ok),
+    };
+    // A template may trip over the markers; or the paper has an error, which is
+    // then reported for the file as the author wrote it.
+    let report = |errors: &[SourceDiagnostic]| {
         let mut lines: Vec<String> = errors.iter().map(|e| describe(world, e)).collect();
         lines.dedup();
-        Error::Typst(lines)
-    })
+        lines
+    };
+    let plain = match compile(world) {
+        Ok(done) if done.errors.is_empty() => return Ok(done.paper),
+        Ok(done) => Ok(done),
+        Err(errors) => Err(Error::Typst(report(&errors))),
+    };
+    let best = match (marked, plain) {
+        (Some(a), Ok(b)) if a.errors.len() > b.errors.len() => b,
+        (Some(a), _) => a,
+        (None, plain) => plain?,
+    };
+    let lines = report(&best.errors);
+    if !best.prints {
+        return Err(Error::Typst(lines));
+    }
+    // Typst prints the paper, so what fails here is ours to live with.
+    let mut paper = best.paper;
+    for line in lines {
+        paper.warnings.push(format!(
+            "A part of the paper asks Typst for something that is only known on its own pages \
+             ({line}); please compare that part with your PDF."
+        ));
+    }
+    Ok(paper)
+}
+
+/// What one reading of the paper gives.
+struct Compiled {
+    paper: ir::Paper,
+    /// What still fails when everything else has settled.
+    errors: EcoVec<SourceDiagnostic>,
+    /// Typst itself has no errors.
+    prints: bool,
 }
 
 fn describe(world: &dyn World, diag: &SourceDiagnostic) -> String {
@@ -337,7 +378,7 @@ fn describe(world: &dyn World, diag: &SourceDiagnostic) -> String {
     format!("{}{}", place.unwrap_or_default(), diag.message)
 }
 
-fn compile(world: &dyn World) -> SourceResult<ir::Paper> {
+fn compile(world: &dyn World) -> SourceResult<Compiled> {
     let library = world.library();
     let base = StyleChain::new(&library.styles);
     let target = TargetElem::target.set(TARGET).wrap();
@@ -365,6 +406,7 @@ fn compile(world: &dyn World) -> SourceResult<ir::Paper> {
     let empty = EmptyIntrospector;
     let untraced = Traced::default();
     let mut previous: Option<PaperIntrospector> = None;
+    let prints = captured.pages.layout().pages > 0;
     let pages = NonZeroUsize::new(captured.pages.layout().pages).unwrap_or(NonZeroUsize::MIN);
     // What Typst remembers of the pages is of little use below, and a paper that
     // measures nested boxes fills gigabytes with it.
@@ -385,29 +427,31 @@ fn compile(world: &dyn World) -> SourceResult<ir::Paper> {
             sink: sink.track_mut(),
             route: Route::default(),
         };
-        let (mut paper, nodes) = lower::document(&mut engine, &content, styles, &captured)?;
-        let next = PaperIntrospector(HtmlIntrospector::new(&nodes), pages);
+        let (paper, nodes, strays) = lower::document(&mut engine, &content, styles, &captured)?;
+        let next = PaperIntrospector {
+            elements: HtmlIntrospector::new(&nodes),
+            strays,
+            pages,
+            printed: None,
+            twins: HashMap::new(),
+        }
+        .placed(&captured.pages.layout().places);
         let stable = constraint.validate(&next as &dyn Introspector);
         let delayed = sink.delayed();
-        if stable {
-            if !delayed.is_empty() {
-                return Err(delayed);
-            }
-            print(&mut paper, captured.pages);
-            return Ok(paper);
-        }
         previous = Some(next);
         last = Some((paper, delayed));
+        if stable {
+            break;
+        }
     }
     // Some papers never settle; Typst prints those with a warning, and so do we.
-    match last {
-        Some((_, delayed)) if !delayed.is_empty() => Err(delayed),
-        Some((mut paper, _)) => {
-            print(&mut paper, captured.pages);
-            Ok(paper)
-        }
-        None => Ok(ir::Paper::default()),
-    }
+    let (mut paper, errors) = last.unwrap_or_default();
+    print(&mut paper, captured.pages);
+    Ok(Compiled {
+        paper,
+        errors,
+        prints,
+    })
 }
 
 /// Puts the printed pages beside the paper.
@@ -417,54 +461,146 @@ fn print(paper: &mut ir::Paper, pages: lower::front::layout::Pages) {
     paper.printed = printed;
 }
 
-/// Answers the paper's questions about itself. There are no pages, so every
-/// element reports page 1, which keeps `here().page()` working. How many there
-/// are is known, for papers that print it.
-struct PaperIntrospector(HtmlIntrospector, NonZeroUsize);
+/// Answers the paper's questions about itself. There are no pages here, so
+/// places are those on the pages that Typst prints.
+struct PaperIntrospector {
+    elements: HtmlIntrospector,
+    strays: lower::strays::Strays,
+    pages: NonZeroUsize,
+    /// The pages that Typst prints.
+    printed: Option<Arc<PagedIntrospector>>,
+    /// The elements on those pages that are the same as ours.
+    twins: HashMap<Location, Location>,
+}
+
+impl PaperIntrospector {
+    fn placed(mut self, places: &lower::front::layout::Places) -> Self {
+        let mut met = HashMap::new();
+        let mut near = None;
+        for elem in self.elements.elements().all() {
+            let n = met.entry((elem.func(), elem.span())).or_insert(0);
+            // What only we have stands behind what comes before it.
+            near = places.twin(elem, *n).or(near);
+            *n += 1;
+            if let (Some(at), Some(twin)) = (elem.location(), near) {
+                self.twins.insert(at, twin);
+            }
+        }
+        self.printed.clone_from(&places.printed);
+        self
+    }
+
+    /// The same place on the pages.
+    fn twin(&self, at: Location) -> Location {
+        let home = self.home(at);
+        self.twins.get(&home).copied().unwrap_or(home)
+    }
+
+    fn place(&self, at: Location) -> Option<PagedPosition> {
+        self.printed.as_ref()?.position(self.twin(at))
+    }
+
+    /// What the pages have where we have nothing: headers, hidden marks.
+    fn on_pages(&self, selector: &Selector) -> Option<(&PagedIntrospector, Selector)> {
+        let printed = self.printed.as_deref()?;
+        let selector = lower::strays::moved(selector, &|at| self.twin(at));
+        (!printed.query(&selector).is_empty()).then_some((printed, selector))
+    }
+
+    /// Whether we have nothing of what is asked for; or it is a counter or a
+    /// state of the author's whose steps we did not all meet, or met twice.
+    fn lacks(&self, selector: &Selector) -> bool {
+        let ours = self.elements.query(selector).len();
+        let own = matches!(selector, Selector::Elem(elem, Some(_))
+            if *elem == CounterUpdateElem::ELEM || *elem == StateUpdateElem::ELEM);
+        ours == 0
+            || own && {
+                let theirs = self.printed.as_ref().map(|p| p.query(selector).len());
+                theirs.is_some_and(|n| n > 0 && n != ours)
+            }
+    }
+
+    fn knows(&self, place: Location) -> bool {
+        self.elements.position(place).is_some()
+    }
+
+    fn home(&self, place: Location) -> Location {
+        self.strays.home(place, |l| self.knows(l))
+    }
+
+    fn settle(&self, selector: &Selector) -> Selector {
+        self.strays.settle(selector, &|l| self.knows(l))
+    }
+}
 
 impl Introspector for PaperIntrospector {
     fn query(&self, selector: &Selector) -> EcoVec<Content> {
-        self.0.query(selector)
+        let settled = self.settle(selector);
+        if self.lacks(&settled) {
+            if let Some((printed, selector)) = self.on_pages(selector) {
+                return printed.query(&selector);
+            }
+        }
+        self.elements.query(&settled)
     }
     fn query_first(&self, selector: &Selector) -> Option<Content> {
-        self.0.query_first(selector)
+        let found = self.elements.query_first(&self.settle(selector));
+        found.or_else(|| {
+            let (printed, selector) = self.on_pages(selector)?;
+            printed.query_first(&selector)
+        })
     }
     fn query_unique(&self, selector: &Selector) -> StrResult<Content> {
-        self.0.query_unique(selector)
+        let settled = self.settle(selector);
+        match self.elements.query_first(&settled) {
+            Some(_) => self.elements.query_unique(&settled),
+            None => match self.on_pages(selector) {
+                Some((printed, selector)) => printed.query_unique(&selector),
+                None => self.elements.query_unique(&settled),
+            },
+        }
     }
     fn query_label(&self, label: Label) -> StrResult<&Content> {
-        self.0.query_label(label)
+        match &self.printed {
+            Some(printed) if self.elements.label_count(label) == 0 => printed.query_label(label),
+            _ => self.elements.query_label(label),
+        }
     }
     fn query_labelled(&self) -> EcoVec<Content> {
-        self.0.query_labelled()
+        self.elements.query_labelled()
     }
     fn query_count_before(&self, selector: &Selector, end: Location) -> usize {
-        self.0.query_count_before(selector, end)
+        let settled = self.settle(selector);
+        if self.lacks(&settled) {
+            if let Some((printed, selector)) = self.on_pages(selector) {
+                return printed.query_count_before(&selector, self.twin(end));
+            }
+        }
+        self.elements.query_count_before(&settled, self.home(end))
     }
     fn label_count(&self, label: Label) -> usize {
-        self.0.label_count(label)
+        match (self.elements.label_count(label), &self.printed) {
+            (0, Some(printed)) => printed.label_count(label),
+            (count, _) => count,
+        }
     }
     fn locator(&self, key: u128, base: Location) -> Option<Location> {
-        self.0.locator(key, base)
+        self.elements.locator(key, self.home(base))
     }
     fn pages(&self, _: Location) -> Option<NonZeroUsize> {
-        Some(self.1)
+        Some(self.pages)
     }
-    fn page(&self, _: Location) -> Option<NonZeroUsize> {
-        Some(NonZeroUsize::MIN)
+    fn page(&self, at: Location) -> Option<NonZeroUsize> {
+        Some(self.place(at).map_or(NonZeroUsize::MIN, |p| p.page))
     }
     fn position(&self, location: Location) -> Option<DocumentPosition> {
-        self.0
-            .elements()
-            .position(location)
-            .cloned()
-            .map(DocumentPosition::Html)
+        self.place(location).map(DocumentPosition::Paged)
     }
-    fn page_numbering(&self, _: Location) -> Option<&Numbering> {
-        None
+    fn page_numbering(&self, at: Location) -> Option<&Numbering> {
+        self.printed.as_ref()?.page_numbering(self.twin(at))
     }
-    fn page_supplement(&self, _: Location) -> Option<&Content> {
-        None
+    fn page_supplement(&self, at: Location) -> Option<&Content> {
+        self.printed.as_ref()?.page_supplement(self.twin(at))
     }
     fn anchor(&self, _: Location) -> Option<&EcoString> {
         None

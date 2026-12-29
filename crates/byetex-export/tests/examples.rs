@@ -48,7 +48,11 @@ fn an_example_that_prints_its_number_stays_in_the_text() {
     let shown = "#let ex(body, label: none) = [#figure(kind: \"ex\", supplement: none, numbering: \"(1)\", body) #label]\n\
                  #show figure.where(kind: \"ex\"): it => block(width: 100%, align(left, grid(columns: (2.6em, 1fr), \
                  context it.counter.display(\"(1)\"), it.body)))\n";
-    for head in [ex, shown] {
+    // Rules that only set something.
+    let set = "#let ex(body, label: none) = { show figure: set align(left); show figure: set block(breakable: false)\n\
+               [#figure(kind: \"ex\", supplement: none, numbering: \"(1)\", outlined: false, \
+               grid(columns: (2.4em, 1fr), context counter(figure.where(kind: \"ex\")).display(\"(1)\"), body)) #label] }\n";
+    for head in [ex, shown, set] {
         let source = format!(
             "{GLOSS}{head}= Introduction\nAs @a and @b show.\n\
              #ex(label: <a>, gloss(\"qʼa arsi\", ([friend], [money])))\nBetween.\n\
@@ -454,4 +458,15 @@ fn the_parts_of_an_abstract_are_no_list_of_symbols() {
                   [*PARTICIPANTS*], [All the oxen that wanted to take part.], [*RESULTS*], [There are more oxen than we thought.], \
                   [*CONCLUSIONS*], [We need a larger barn for them.])\n\n= Introduction\nWords.";
     missing(&run("ieee", source).tex, &["pairlist"]);
+}
+
+#[test]
+fn an_example_that_is_a_formula_is_a_numbered_formula() {
+    let source = "#let ex(body, label: none) = [#figure(kind: \"example\", supplement: none, numbering: \"(1)\", \
+                  grid(columns: (2em, 1fr), context counter(figure.where(kind: \"example\")).display(\"(1)\"), body))#label]\n\
+                  #show ref: it => if it.element != none { link(it.element.location(), numbering(\"(1)\", ..counter(figure.where(kind: \"example\")).at(it.element.location()))) }\n\
+                  = Introduction\nWords.\n\n#ex(label: <a>)[The ox stands.]\n\nMore of @b here.\n\n#ex(label: <b>)[$ f(x) = lambda p. p $]\n\nWords.";
+    let tex = run("ieee", source).tex;
+    missing(&tex, &["{example}"]);
+    has(&tex, &["\\label{b}", "\\tag{2}", "\\eqref{b}"]);
 }

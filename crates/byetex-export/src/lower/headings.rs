@@ -9,7 +9,9 @@ use super::front::text;
 use crate::ir::{self, Block, Inline, Inlines, Ref, RefTarget};
 
 pub fn finish(paper: &mut ir::Paper) {
+    bold_items(paper);
     bold_lines(paper);
+    numbered_lines(paper);
     let chapters = paper.body.iter().any(|b| {
         matches!(b, Block::Heading { body, .. } if front(body).is_some()
             && text::plain(body).split_whitespace().next().is_some_and(is_chapter))
@@ -133,14 +135,20 @@ const PARTS: &[&str] = &[
 
 /// The words of a paragraph that is one bold line, as word processors leave
 /// headings behind.
-fn bold_line(block: &Block) -> Option<&Inlines> {
+pub fn bold_line(block: &Block) -> Option<Inlines> {
     let Block::Par(line) = block else {
         return None;
     };
-    let [Inline::Strong(body)] = line.as_slice() else {
-        return None;
-    };
-    let words = text::plain(body);
+    // The number may be bold on its own.
+    let mut body = Vec::new();
+    for part in line {
+        match part {
+            Inline::Strong(b) => body.extend(b.iter().cloned()),
+            Inline::Text(t) if t.trim().is_empty() && !body.is_empty() => body.push(part.clone()),
+            _ => return None,
+        }
+    }
+    let words = text::plain(&body);
     let words = words.trim();
     let short = words.chars().count() <= 90 && words.split_whitespace().count() <= 14;
     (short && !words.is_empty() && !words.ends_with(['.', ':', ',', ';', '?', '!'])).then_some(body)
@@ -154,7 +162,7 @@ fn bold_lines(paper: &mut ir::Paper) {
     {
         return;
     }
-    let lines: Vec<&Inlines> = paper.body.iter().filter_map(bold_line).collect();
+    let lines: Vec<Inlines> = paper.body.iter().filter_map(bold_line).collect();
     let known = lines
         .iter()
         .filter(|l| PARTS.contains(&unnumbered(l).to_lowercase().as_str()))
@@ -163,7 +171,10 @@ fn bold_lines(paper: &mut ir::Paper) {
         return;
     }
     for block in &mut paper.body {
-        if let Some(body) = bold_line(block).cloned() {
+        if let Some(mut body) = bold_line(block) {
+            while let [Inline::Emph(b) | Inline::SmallCaps(b)] = body.as_mut_slice() {
+                body = std::mem::take(b);
+            }
             let level = front(&body).map_or(1, |(count, _)| count.len());
             *block = Block::Heading {
                 level,
@@ -174,6 +185,169 @@ fn bold_lines(paper: &mut ir::Paper) {
             };
         }
     }
+}
+
+/// `#text(weight: "bold")[1. Hills]` is a list for Typst. Lists of one bold line
+/// that count through the paper are its headings.
+fn bold_items(paper: &mut ir::Paper) {
+    let line = |block: &Block| {
+        let Block::List(list) = block else {
+            return None;
+        };
+        let [item] = list.items.as_slice() else {
+            return None;
+        };
+        let [only] = item.body.as_slice() else {
+            return None;
+        };
+        let start = item.number.unwrap_or(list.start);
+        (list.ordered && item.label.is_none())
+            .then(|| bold_line(only).map(|b| (start, b)))
+            .flatten()
+    };
+    let body = &paper.body;
+    if body
+        .iter()
+        .any(|b| matches!(b, Block::Heading { level: 1.., .. }))
+    {
+        return;
+    }
+    let found: Vec<_> = body.iter().map(line).collect();
+    let numbers: Vec<u64> = found.iter().flatten().map(|(n, _)| *n).collect();
+    let apart = !found.windows(2).any(|w| w[0].is_some() && w[1].is_some());
+    if numbers.len() < 3 || !apart || !numbers.iter().zip(1..).all(|(n, due)| *n == due) {
+        return;
+    }
+    for (block, line) in paper.body.iter_mut().zip(found) {
+        if let Some((number, body)) = line {
+            let mut words = vec![Inline::Text(format!("{number}. "))];
+            words.extend(body);
+            *block = Block::Heading {
+                level: 1,
+                body: words,
+                label: None,
+                numbered: false,
+                count: Vec::new(),
+            };
+        }
+    }
+}
+
+/// `_2.1 Sample_` on a line of its own below section 2: a heading, if the
+/// number is the next one.
+fn numbered_lines(paper: &mut ir::Paper) {
+    let top = paper.body.iter().filter_map(|b| match b {
+        Block::Heading { level: l @ 1.., .. } => Some(*l),
+        _ => None,
+    });
+    let Some(top) = top.min() else { return };
+    // The section we are in, and what counts in it.
+    let mut now: Vec<u64> = Vec::new();
+    let mut counted = 0;
+    let mut found = Vec::new();
+    for (at, block) in paper.body.iter().enumerate() {
+        match block {
+            Block::AppendixStart => break,
+            Block::Heading {
+                level,
+                body,
+                numbered,
+                ..
+            } if *level == top => {
+                counted += u64::from(*numbered);
+                now = match (front(body), numbered) {
+                    (_, true) => vec![counted],
+                    (Some((count, _)), _) if count.len() == 1 => count,
+                    _ => Vec::new(),
+                };
+            }
+            // The author has headings for these.
+            Block::Heading { level: 1.., .. } => now.clear(),
+            Block::Par(line) => {
+                let Some(body) = styled_line(line) else {
+                    continue;
+                };
+                let Some((mut count, _)) = front(&body) else {
+                    continue;
+                };
+                // `A. Sites` below `II. The moor`.
+                let styled = !line
+                    .iter()
+                    .any(|i| matches!(i, Inline::Text(t) if !t.trim().is_empty()));
+                if let ([n], [section, ..], true) = (count.as_slice(), now.as_slice(), styled) {
+                    let letter = text::plain(&body).trim_start().chars().next();
+                    if letter.map(|c| c as u64) == Some(u64::from(b'A') + n - 1) {
+                        count = vec![*section, *n];
+                    }
+                }
+                let size = count.len();
+                let due = now.get(size - 1).map_or(1, |n| n + 1);
+                let goes_on = !now.is_empty()
+                    && (2..=4).contains(&size)
+                    && size <= now.len() + 1
+                    && count[..size - 1] == now[..size - 1]
+                    && count[size - 1] == due;
+                if goes_on {
+                    now.clone_from(&count);
+                    found.push((at, body, count));
+                }
+            }
+            _ => {}
+        }
+    }
+    // Who types these by hand has typed `*Acknowledgements*`, too.
+    if !found.is_empty() {
+        for block in &mut paper.body {
+            let known = bold_line(block)
+                .filter(|l| PARTS.contains(&text::plain(l).trim().to_lowercase().as_str()));
+            if let Some(body) = known {
+                *block = Block::Heading {
+                    level: top,
+                    body,
+                    label: None,
+                    numbered: false,
+                    count: Vec::new(),
+                };
+            }
+        }
+    }
+    for (at, mut body, count) in found {
+        let len = front(&body).map_or(0, |(_, len)| len);
+        // Where the class counts the sections, it counts these as well.
+        let numbered = counted > 0 && strip(&mut body, len);
+        paper.body[at] = Block::Heading {
+            level: top + count.len() - 1,
+            body,
+            label: None,
+            numbered,
+            count: match numbered {
+                true => count,
+                false => Vec::new(),
+            },
+        };
+    }
+}
+
+/// The words of a short paragraph, out of the style it has as a whole.
+fn styled_line(line: &Inlines) -> Option<Inlines> {
+    let mut body = line.clone();
+    let blank = |i: &Inline| matches!(i, Inline::Text(t) if t.trim().is_empty());
+    let styled = |i: &Inline| {
+        use Inline::{Emph, SmallCaps, Strong, Underline};
+        blank(i) || matches!(i, Emph(_) | SmallCaps(_) | Strong(_) | Underline(_))
+    };
+    while !body.iter().all(blank) && body.iter().all(styled) {
+        let parts = body.into_iter().flat_map(|part| match part {
+            Inline::Emph(b) | Inline::SmallCaps(b) => b,
+            Inline::Strong(b) | Inline::Underline(b) => b,
+            space => vec![space],
+        });
+        body = parts.collect();
+    }
+    let words = text::plain(&body);
+    let words = words.trim();
+    let short = words.chars().count() <= 90 && words.split_whitespace().count() <= 14;
+    (short && !words.ends_with(['.', ':', ',', ';', '!'])).then_some(body)
 }
 
 fn unnumbered(body: &Inlines) -> String {
@@ -249,7 +423,8 @@ fn front(body: &Inlines) -> Option<(Vec<u64>, usize)> {
         .split([' ', '\u{a0}', '\t', '\u{2003}', '\u{2002}'])
         .next()?;
     let after = &rest[number.len()..];
-    let title = after.trim_start();
+    // `1 — Hills`, `2 | Rivers`
+    let title = after.trim_start_matches(|c: char| c.is_whitespace() || "—–|:·".contains(c));
     let digits = number.chars().all(|c| c.is_ascii_digit() || c == '.');
     // `I think` and `A model` are words.
     let closed = number.ends_with(['.', ')', ':']) || digits;

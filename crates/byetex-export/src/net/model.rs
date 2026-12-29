@@ -125,6 +125,11 @@ impl Walk<'_> {
         for text in front.asides.iter().chain(&front.lines) {
             self.push(text.clone(), true);
         }
+        for text in &front.page {
+            if crate::lower::front::says_where(front, text) {
+                self.push(text.clone(), true);
+            }
+        }
         let w = &front.wording;
         for text in [&w.keywords, &w.corresponding, &w.equal]
             .into_iter()

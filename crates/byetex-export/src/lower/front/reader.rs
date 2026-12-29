@@ -182,10 +182,16 @@ pub fn tidy(items: &mut Vec<Item>) {
         at += 1;
     }
     // `–` in the cell of an address that somebody does not have.
-    items.retain(|i| {
-        let empty = i.cell.is_some() && i.text().chars().all(|c| "–—-/ ".contains(c));
-        i.line().is_none() || !empty
-    });
+    let empty = |i: &Item| {
+        i.line().is_some() && i.cell.is_some() && i.text().chars().all(|c| "–—-/ ".contains(c))
+    };
+    for at in 1..items.len() {
+        let dash = empty(&items[at]) && !items[at].text().trim().is_empty();
+        if dash && items[at - 1].cell == items[at].cell {
+            items[at - 1].homeless = words::is_name(&items[at - 1].text());
+        }
+    }
+    items.retain(|i| !empty(i));
     let texts: Vec<String> = items.iter().map(|i| fold_words(&i.text())).collect();
     let size = |i: &Item| i.line().map_or(0.0, |l| l.size);
     // Two people may work at the same place.
@@ -833,8 +839,16 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
     title_note(front, items, &tags, start);
 
     let (people, doubt) = authors(front, items, &looks, &tags, known);
-    let marks = people.persons.iter().map(|p| p.marks.clone()).collect();
+    let marks: Vec<Vec<String>> = people.persons.iter().map(|p| p.marks.clone()).collect();
     merge(front, people, linked);
+    if marks.iter().all(Vec::is_empty) {
+        for item in items.iter().filter(|i| i.homeless) {
+            let name = squeeze(&item.text());
+            for author in front.authors.iter_mut().filter(|a| a.name == name) {
+                author.affiliations.clear();
+            }
+        }
+    }
     // `Oslo, 5 May 2026`: the town is told with the address.
     for at in 1..start {
         let town = items[at - 1].text();
@@ -1096,6 +1110,26 @@ fn title_note(front: &mut ir::Front, items: &mut [Item], tags: &[Tag], start: us
     front.thanks.push(text::one_line(note));
 }
 
+/// What the page says in the paragraph of the abstract once the abstract that the
+/// author gave has ended.
+fn behind(blocks: &[Block], given: &[Vec<String>]) -> Option<String> {
+    let (Some(Block::Par(body)), Some(given)) = (blocks.last(), given.last()) else {
+        return None;
+    };
+    let text = squeeze(&plain(body));
+    let words = tokens(&text);
+    let size = given.len();
+    if size < 5 || words.len() <= size {
+        return None;
+    }
+    let from = words.windows(size).position(|w| w == given.as_slice())? + size;
+    let left = words.len() - from;
+    let starts = text.char_indices().map(|(at, _)| at);
+    let mut tails = starts.map(|at| &text[at..]);
+    let tail = tails.find(|t| tokens(t).len() <= left && t.starts_with(char::is_alphanumeric))?;
+    (left > 0).then(|| tail.to_string())
+}
+
 /// A line without the mark at its end.
 fn without_end(mut line: Inlines, mark: &str) -> Inlines {
     while let Some(last) = line.pop() {
@@ -1306,6 +1340,20 @@ fn abstracts(
             }
         }
         items[at..end].iter_mut().for_each(|i| i.used = true);
+        // `*Abstract.* #abstract Parts: wicks and oil.` in a template
+        if let (true, true, Some(tail)) = (told, title.is_empty(), behind(&blocks, &printed)) {
+            let there = super::front_texts(front);
+            let words = tokens(&tail);
+            let new = words.len() > 1
+                && super::coverage(&words, &there) < words.len()
+                && words::lead(&tail).is_none();
+            match front.abstract_.last_mut() {
+                Some(Block::Par(body)) if new => {
+                    body.push(Inline::Text(format!(" {tail}")));
+                }
+                _ => {}
+            }
+        }
         if told {
             // `Abstract / Lamps in the fog. We show …` came in with the rest.
             let printed = super::front_texts(front);
@@ -2575,18 +2623,21 @@ fn place(
         return true;
     }
     // `J. Doe is with X University`, as IEEE authors write it.
-    if let Some((names, place)) = words::is_with(&line) {
+    let parts: Vec<&str> = words::sentences(&line);
+    let several = parts.len() > 1 && parts.iter().all(|p| words::says_with(p));
+    let parts = if several { parts } else { vec![line.as_str()] };
+    let mut any = false;
+    for (names, place) in parts.into_iter().filter_map(words::is_with) {
         let a = people.affiliation(words::affiliation(place), Vec::new());
-        let mut any = false;
         for person in &mut people.persons {
             if words::mentions(names, &person.author.name) {
                 person.author.affiliations.push(a);
                 any = true;
             }
         }
-        if any {
-            return true;
-        }
+    }
+    if any {
+        return true;
     }
     if words::is_phone(&line) && !words::is_place(&line) {
         people.asides.push(line);

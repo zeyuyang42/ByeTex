@@ -4,7 +4,7 @@
 use typst::diag::SourceResult;
 use typst::engine::Engine;
 use typst::foundations::{Content, NativeElement, Packed, Smart, StyleChain, Value};
-use typst::introspection::{Location, Locator, SplitLocator};
+use typst::introspection::{Location, Locator, SplitLocator, TagElem};
 use typst::layout::{AlignElem, Alignment, PlacementScope};
 use typst::math::EquationElem;
 use typst::model::{FigureElem, FigureKind, Refable, TableElem};
@@ -195,7 +195,7 @@ pub fn shown_head(
     elem: &Packed<FigureElem>,
     shown: &[Pair],
 ) -> SourceResult<(Option<Inlines>, Option<String>)> {
-    let own = |c: &Content| c.is::<typst::introspection::TagElem>() || c.is::<FigureElem>();
+    let own = |c: &Content| c.is::<TagElem>() || c.is::<FigureElem>();
     let Some(at) = elem
         .location()
         .filter(|_| !shown.iter().all(|(c, _)| own(c)))
@@ -280,7 +280,8 @@ pub fn figure(
             out.push(Block::Theorem(ir::Theorem {
                 name: theorem.name.or(caption),
                 label,
-                numbered: numbered && theorem.kind != "proof",
+                // A number typed in the heading counts as well.
+                numbered: (numbered || theorem.number.is_some()) && theorem.kind != "proof",
                 ..theorem
             }));
         }
@@ -317,6 +318,7 @@ pub fn figure(
                 placement: ir::Placement::Here,
                 panels: Vec::new(),
                 panel_columns: 0,
+                sided: false,
                 letters: ir::Letters::Lower,
             }));
         }
@@ -394,6 +396,7 @@ pub fn figure(
                 placement,
                 panels,
                 panel_columns,
+                sided: false,
                 letters,
             }));
         }
@@ -416,11 +419,17 @@ pub fn example(
     if !own_kind
         || elem.caption.get_ref(styles).is_some()
         || matches!(role(elem), Role::Algorithm)
-        || shown.iter().any(|(c, _)| c.is::<FigureElem>())
         || elem.body.plain_text().trim().is_empty()
     {
         return Ok(None);
     }
+    // Rules that only set something leave the figure as it is.
+    let mut as_is = shown.iter().filter(|(c, _)| !c.is::<TagElem>());
+    let as_is = match (as_is.next(), as_is.next()) {
+        (Some((c, styles)), None) if c.is::<FigureElem>() => Some(*styles),
+        _ if shown.iter().any(|(c, _)| c.is::<FigureElem>()) => return Ok(None),
+        _ => None,
+    };
     let Some(number) = printed_number(ctx, elem, styles) else {
         return Ok(None);
     };
@@ -432,10 +441,21 @@ pub fn example(
         return Ok(None);
     };
     attempt(ctx, |ctx| {
-        let mut blocks = super::block::blocks(ctx, shown, &mut Locator::link(&link).split())?;
+        let mut locator = Locator::link(&link).split();
+        let mut blocks = match as_is {
+            Some(styles) => ctx.blocks(&elem.body, &mut locator, styles)?,
+            None => super::block::blocks(ctx, shown, &mut locator)?,
+        };
         blocks.retain(|b| !is_blank(b));
         while let [Block::Align(_, inner)] = blocks.as_mut_slice() {
             blocks = std::mem::take(inner);
+        }
+        // An example that is only a formula is a numbered formula.
+        if let [Block::Equation(eq)] = blocks.as_mut_slice() {
+            if own_number(eq, &number) {
+                eq.label = eq.label.take().or(label);
+                return Ok(Some(blocks));
+            }
         }
         Ok(match own_mark(&mut blocks, &number) {
             Some(item) => {
@@ -447,13 +467,29 @@ pub fn example(
     })
 }
 
+fn bare(mark: &str) -> &str {
+    let mark = mark.trim().trim_end_matches('.');
+    mark.trim_matches(['(', ')', '[', ']'])
+}
+
+fn own_number(eq: &ir::Equation, number: &str) -> bool {
+    let [row] = eq.rows.as_slice() else {
+        return false;
+    };
+    let own = row.tag.as_ref().or(row.number.as_ref());
+    let own = own.or(eq.number.as_ref());
+    own.is_some_and(|n| {
+        let n = n
+            .strip_prefix("\\tag{")
+            .and_then(|n| n.strip_suffix('}'))
+            .unwrap_or(n);
+        bare(n) == bare(number)
+    })
+}
+
 /// The list item at the start that has this number for its mark. A paragraph
 /// that starts with the number becomes one.
 fn own_mark<'a>(blocks: &'a mut Vec<Block>, number: &str) -> Option<&'a mut ir::ListItem> {
-    let bare = |t: &str| {
-        let t = t.trim().trim_end_matches('.');
-        t.trim_matches(['(', ')', '[', ']']).to_string()
-    };
     if let Some(Block::Par(line)) = blocks.first_mut() {
         let Some(Inline::Text(text)) = line.first_mut() else {
             return None;
@@ -577,7 +613,7 @@ fn printed_title(body: &mut Vec<Block>, word: &str) -> Option<Inlines> {
 // ---------------------------------------------------------------- drawings
 
 /// What a lowering may have added, so that it can be taken back.
-struct Mark {
+pub struct Mark {
     nodes: usize,
     assets: usize,
     warnings: usize,
@@ -587,7 +623,7 @@ struct Mark {
 }
 
 impl Mark {
-    fn set(ctx: &Ctx) -> Self {
+    pub fn set(ctx: &Ctx) -> Self {
         Self {
             nodes: ctx.nodes.len(),
             assets: ctx.assets.len(),
@@ -598,8 +634,8 @@ impl Mark {
         }
     }
 
-    fn undo(self, ctx: &mut Ctx) {
-        ctx.nodes.truncate(self.nodes);
+    pub fn undo(self, ctx: &mut Ctx) {
+        ctx.forget(self.nodes);
         ctx.assets.truncate(self.assets);
         ctx.warnings.truncate(self.warnings);
         ctx.drawn.retain(|_, index| *index < self.assets);
@@ -692,6 +728,7 @@ pub fn or_draw<T>(
     let assets = ctx.assets.len();
     match graphic::draw(ctx, child, styles, locator)? {
         Some(graphic) => {
+            ctx.strand(&kept);
             // Pictures of the parts stay in the list; only used ones ship.
             ctx.seen = mark.seen;
             ctx.seen.shapes += 1;

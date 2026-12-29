@@ -4,6 +4,7 @@
 use std::cell::Cell;
 
 use super::page::{self, Item, What};
+use super::people;
 use super::text::{self, plain, squeeze};
 use super::words;
 use crate::ir::{Inline, Inlines};
@@ -73,6 +74,74 @@ pub fn split(items: &mut Vec<Item>, usual: f64) {
         }
     }
     *items = out;
+}
+
+/// `Ann Bee #h(1fr) Cid Dee` over a line with their colleges and one with their
+/// towns, spaced alike: a cell for each of them.
+pub fn columns(items: &mut Vec<Item>) {
+    let parts = |item: &Item| -> Vec<Inlines> {
+        let line = item.line().filter(|l| l.heading.is_none());
+        let line = line.filter(|_| item.cell.is_none());
+        let parts = line.map(|l| text::split(&l.body, &|c| c == text::GAP, false));
+        let parts = parts.unwrap_or_default().into_iter();
+        parts.map(|p| text::trim(p, &[])).collect()
+    };
+    let person = |p: &Inlines| {
+        let people = people::persons(p);
+        matches!(people.as_slice(), [one] if one.marks.is_empty() && words::is_name(&one.author.name))
+            && !words::is_place(&plain(p))
+    };
+    let mut cell = items.iter().filter_map(|i| i.cell).max().unwrap_or(0);
+    let mut at = 0;
+    while at < items.len() {
+        let names = parts(&items[at]);
+        if names.len() < 2 || !names.iter().all(person) {
+            at += 1;
+            continue;
+        }
+        let places = |row: &Vec<Inlines>| {
+            let places = row.iter().filter(|p| words::is_place(&plain(p))).count();
+            places * 2 >= row.len()
+        };
+        let mut rows = vec![names];
+        while let Some(next) = items.get(at + rows.len()).map(parts) {
+            // `Oslo` and `New York` are towns, unless a row of places follows.
+            let more = items.get(at + rows.len() + 1).map(parts);
+            let more = more.is_some_and(|r| r.len() == next.len() && places(&r));
+            if next.len() != rows[0].len() || more && next.iter().all(person) {
+                break;
+            }
+            rows.push(next);
+        }
+        let height = rows.len();
+        if !rows[1..].iter().any(places) {
+            at += height;
+            continue;
+        }
+        let mut out = Vec::new();
+        for column in 0..rows[0].len() {
+            cell += 1;
+            for (n, row) in rows.iter().enumerate() {
+                if text::is_blank(&row[column]) {
+                    continue;
+                }
+                let mut item = items[at + n].clone();
+                item.cell = Some(cell);
+                item.par += column;
+                item.glued = false;
+                if let What::Line(line) = &mut item.what {
+                    line.body = row[column].clone();
+                }
+                out.push(item);
+            }
+        }
+        let size = out.len();
+        for item in &mut items[at + height..] {
+            item.par += rows[0].len();
+        }
+        items.splice(at..at + height, out);
+        at += size;
+    }
 }
 
 /// The name may be larger than the rest, and that tells the size of a line.

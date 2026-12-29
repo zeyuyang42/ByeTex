@@ -455,3 +455,19 @@ fn a_mark_beside_a_sentence_stays_on_its_line() {
         }
     }
 }
+
+#[test]
+fn notes_in_a_table_of_revtex_stand_below_it_with_the_same_mark() {
+    let tex = run_for(
+        "= One\nText.#footnote[First.]\n#figure(table(columns: 2, [Hill], [Error#footnote[Largest one.]], [North#footnote[Cold.]], [2]), caption: [All.])\nMore.#footnote[Last.]",
+        "prl",
+    )
+    .tex;
+    for part in [
+        "Error\\footnotemark[1]",
+        "North\\footnotemark[2]",
+        "\\footnotetext[1]{Largest one.}\n\\footnotetext[2]{Cold.}\n\\end{table}",
+    ] {
+        assert!(tex.contains(part), "{part}\n{tex}");
+    }
+}

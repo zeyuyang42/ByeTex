@@ -1075,6 +1075,10 @@ pub fn read(items: &[Item], looks: &[Look], tags: &[Tag], known: &Known) -> Opti
     if lines.is_empty() || lines.len() > 60 {
         return None;
     }
+    // `A. Bee is with the Grid Institute` says itself whose place it is.
+    if lines.iter().any(|&at| words::says_with(&items[at].text())) {
+        return None;
+    }
     let hints = Hints::new(items, looks, known);
     let mut out: Option<(f64, Vec<Piece>, Vec<bool>, Cut)> = None;
     for &how in CUTS {

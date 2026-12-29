@@ -220,6 +220,7 @@ pub fn resolve(
         title: info.title.as_deref(),
         authors: &info.author,
     };
+    heading::typed_sections(&mut body, by_template && !front.title.is_empty());
     heading::people_as_lines(&mut body, &info.author);
     title_in_box(&mut body, &runs, &called);
     let end = front_end(&body);
@@ -334,6 +335,7 @@ pub fn resolve(
     });
     reader::locate(&mut items, layout, sample.as_deref());
     reader::tidy(&mut items);
+    rows::columns(&mut items);
     rows::split(&mut items, usual.unwrap_or(10.0));
     let owned = owned::take(&mut items, &mut body);
     let raw: Vec<Vec<Inlines>> = items.iter().map(with_notes).collect();
@@ -365,7 +367,10 @@ pub fn resolve(
         for block in &mut body[..from] {
             let Block::Par(line) = block else { continue };
             line.retain(|inline| {
-                let Inline::Footnote { body, label: None } = inline else {
+                let Inline::Footnote {
+                    body, label: None, ..
+                } = inline
+                else {
                     return true;
                 };
                 let note = text::footnote_text(body);
@@ -1720,6 +1725,39 @@ fn is_new_link(line: &str, printed: &[Vec<String>]) -> bool {
             .any(|t| t.windows(words.len().max(1)).any(|w| w == words))
 }
 
+/// `A. Bee is with North College. C. Dee is with the Lamp Institute.`, all of
+/// which stands in the fields: the classes write such sentences themselves.
+pub fn says_where(front: &ir::Front, line: &str) -> bool {
+    let (mails, rest) = words::emails(line);
+    let own = |m: &String| front.authors.iter().any(|a| a.email.as_ref() == Some(m));
+    let parts: Vec<&str> = words::sentences(&rest)
+        .into_iter()
+        .filter(|s| !tokens(s).is_empty())
+        .collect();
+    let places: Vec<String> = front.affiliations.iter().map(people::describe).collect();
+    let printed = front_texts(front);
+    let known = |s: &&str| {
+        let Some((names, place)) = words::is_with(s) else {
+            let words = tokens(s);
+            let dates = words::history(s).is_some_and(|(before, steps)| {
+                tokens(&before).len() <= 1 && steps.iter().all(|s| front.history.contains(s))
+            });
+            return dates || coverage(&words, &printed) >= words.len();
+        };
+        let place = tokens(place);
+        // `(e-mail:`
+        let over = s.split_once('(').map(|(_, t)| tokens(t).len());
+        names_all(front, names)
+            && over.unwrap_or(0) <= 3
+            && places.iter().any(|p| {
+                let there = tokens(p);
+                place.iter().all(|w| there.contains(w))
+            })
+    };
+    let says = parts.iter().any(|s| words::is_with(s).is_some());
+    says && mails.iter().all(own) && parts.iter().all(known)
+}
+
 /// Lines that were read, but of which more than a word is nowhere now: they
 /// stay as comments, because no word of the title page may get lost.
 fn lost(front: &mut ir::Front, items: &[Item], kept: &[Block], body: &[String]) {
@@ -1788,6 +1826,9 @@ fn lost(front: &mut ir::Front, items: &[Item], kept: &[Block], body: &[String]) 
         let from = from
             .or(words::head_prefix(&bare).map(|(_, at)| at))
             .unwrap_or(0);
+        if says_where(front, &bare) {
+            continue;
+        }
         let words: Vec<String> = tokens(bare.get(from..).unwrap_or(&bare));
         let unmarked = |w: &str| {
             let sign = |c: char| !c.is_alphabetic() || ('Ⓐ'..='ⓩ').contains(&c);
@@ -2261,7 +2302,13 @@ fn furniture(line: &str) -> String {
     if !word || page || note || words.len() > 60 {
         return String::new();
     }
-    line.trim().to_string()
+    // `Accepted May, 2024 1` ends in the number of the page.
+    let line = line.trim();
+    let year = |t: &str| t.len() == 4 && t.starts_with(['1', '2']) && t.parse::<u32>().is_ok();
+    match line.rsplit_once(' ') {
+        Some((rest, "1")) if rest.split(' ').next_back().is_some_and(year) => rest.to_string(),
+        _ => line.to_string(),
+    }
 }
 
 /// `Yours sincerely,`
@@ -2807,13 +2854,27 @@ fn one_long_note(front: &mut ir::Front) {
     if front.authors.is_empty() || front.authors.iter().any(|a| !a.affiliations.is_empty()) {
         return;
     }
-    let Some(at) = front.thanks.iter().position(|note| {
+    let with = |note: &Inlines, front: &ir::Front| {
         let line = squeeze(&plain(note));
         let mut parts = words::sentences(&line).into_iter();
         parts.any(|s| words::is_with(s).is_some_and(|(names, _)| names_all(front, names)))
-    }) else {
-        return;
     };
+    // `Ann Bee¹` with `A. Bee and C. Dee are with …` at the foot of the page
+    for at in 0..front.authors.len() {
+        let note = front.authors[at].note.take();
+        match note {
+            Some(note) if with(&note, front) => front.thanks.push(note),
+            note => front.authors[at].note = note,
+        }
+    }
+    for at in (0..front.thanks.len()).rev() {
+        if with(&front.thanks[at], front) {
+            long_note(front, at);
+        }
+    }
+}
+
+fn long_note(front: &mut ir::Front, at: usize) {
     let line = squeeze(&plain(&front.thanks[at])).replace(".) ", ".). ");
     let mut left: Vec<&str> = Vec::new();
     for sentence in words::sentences(&line) {
@@ -2846,6 +2907,9 @@ fn one_long_note(front: &mut ir::Front) {
             continue;
         }
         let bare = sentence.trim_matches(['(', ')', '.', ' ']);
+        if bare.is_empty() {
+            continue;
+        }
         let writes = words::says_corresponding(bare)
             && tokens(bare).len() <= 12
             && front
@@ -3094,11 +3158,11 @@ fn lower_inlines(
 ) -> SourceResult<Inlines> {
     let (nodes, open) = (ctx.nodes.len(), std::mem::take(&mut ctx.open));
     let again = std::mem::replace(&mut ctx.numbers.again, true);
-    let out = ctx.plain_inlines(content, locator, styles);
+    let out = ctx.lenient(|ctx| ctx.plain_inlines(content, locator, styles));
     ctx.numbers.again = again;
-    ctx.nodes.truncate(nodes);
+    ctx.forget(nodes);
     ctx.open = open;
-    out
+    Ok(out.unwrap_or_default())
 }
 
 fn lower_blocks(
@@ -3109,9 +3173,9 @@ fn lower_blocks(
 ) -> SourceResult<Vec<Block>> {
     let (nodes, open) = (ctx.nodes.len(), std::mem::take(&mut ctx.open));
     let again = std::mem::replace(&mut ctx.numbers.again, true);
-    let out = ctx.blocks(content, locator, styles);
+    let out = ctx.lenient(|ctx| ctx.blocks(content, locator, styles));
     ctx.numbers.again = again;
-    ctx.nodes.truncate(nodes);
+    ctx.forget(nodes);
     ctx.open = open;
-    out
+    Ok(out.unwrap_or_default())
 }

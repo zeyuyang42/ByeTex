@@ -259,3 +259,50 @@ fn equations_follow_sections_of_any_kind() {
         assert_eq!(tex.matches("\\setcounter{section}").count(), 1, "{tex}");
     }
 }
+
+#[test]
+fn numbered_lines_in_italics_are_headings_too() {
+    let text = "We look at the oxen for a long time and write down what they do.";
+    let typed = format!(
+        "*1. Introduction*\n\n{text}\n\n*2. Data and Method*\n\n_2.1 Sample_\n\n{text}\n\n_2.2 Event study_\n\n{text}\n\n\
+         *3. Results*\n\n_3.1. First look_\n\n{text}\n\n*4. Conclusion*\n\n{text}\n"
+    );
+    let marked = format!(
+        "#set heading(numbering: \"1.\")\n= Introduction\n{text}\n\n= Data and Method\n\n*_2.1 Sample_*\n\n{text}\n\n*_2.2 Event study_*\n\n{text}\n\n\
+         = Results\n\n*3.1. First look*\n\n{text}\n\n= Conclusion\n{text}\n"
+    );
+    for source in [typed, marked] {
+        let tex = run("ieee", &source).tex;
+        for title in ["Sample", "Event study", "First look"] {
+            assert!(
+                tex.contains(&format!("\\subsection{{{title}}}")),
+                "{title}\n{tex}"
+            );
+        }
+    }
+    // Not the next number.
+    let source = format!(
+        "#set heading(numbering: \"1.\")\n= One\n{text}\n\n_1.5 metres_\n\n{text}\n\n= Two\n{text}"
+    );
+    let tex = run("ieee", &source).tex;
+    assert!(!tex.contains("subsection"), "{tex}");
+}
+
+#[test]
+fn words_that_a_rule_adds_to_a_title_are_kept() {
+    let body = "#align(center)[#text(17pt)[*On Oxen*]\n\nAda Smith]\n\n#set heading(numbering: \"1.1\")\n#show heading.where(level: 2): it => RULE\n= Hills\nWords.\n== Oxen\nWords.\n== Cows\nWords.\n";
+    let parent = "query(heading.where(level: 1).before(here())).last().body";
+    for (rule, title) in [
+        ("block(context [#parent: #it.body])".replace("#parent", &format!("#{parent}")), "\\subsection{Hills: Oxen}"),
+        (format!("block[#context counter(heading).display() #it.body #text(8pt, context [in #{parent}])]"), "\\subsection{Oxen in Hills}"),
+        ("block[Part #counter(heading).display(): #it.body]".into(), "\\subsection{Oxen}"),
+        ("block[#counter(heading).display() | #upper(it.body)]".into(), "\\subsection{Oxen}"),
+    ] {
+        let source = body.replace("RULE", &rule);
+        let dir = tempfile::tempdir().unwrap();
+        let paper = dir.path().join("paper.typ");
+        std::fs::write(&paper, source).unwrap();
+        let out = byetex_export::export(&paper, &byetex_export::Options::default()).unwrap();
+        assert!(out.tex.contains(title), "{rule}\n{}", out.tex);
+    }
+}

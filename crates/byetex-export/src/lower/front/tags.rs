@@ -103,6 +103,10 @@ pub struct Look {
     pub names: f64,
     pub known_names: bool,
     pub place: bool,
+    /// `A. Bee is with North College`
+    pub with: bool,
+    /// Such a sentence among others.
+    pub long: bool,
     pub country: bool,
     pub mail: bool,
     /// Nothing but addresses and who they are for.
@@ -222,7 +226,12 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
             super::page::without_head(&mut without);
             // `ORCID iDs: Ann Bee 0000-…; Cid Dee 0000-…` tells more of them.
             let ids = tokens(&text).first().is_some_and(|w| w == "orcid");
-            let names = if ids { 0.0 } else { name_share(&without) };
+            // `S.-M. Ryu is with Daehan Automation, Seoul.`
+            let parts = words::sentences(&text);
+            let with = parts.len() == 1 && words::says_with(&text);
+            // `Received 3 May. A. Bee is with North College. C. Dee is …`
+            let long = parts.len() > 1 && parts.iter().any(|p| words::says_with(p));
+            let names = if ids || with || long { 0.0 } else { name_share(&without) };
             // `By Suharto`
             let by = plain(&without) != all && words::is_name(plain(&without).trim());
             let names = if by && names > 0.0 { 1.0 } else { names };
@@ -337,7 +346,9 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 listed: is_listed(&text),
                 head,
                 known_names: known_names.iter().any(|n| folded.contains(n.as_str())),
-                place: words::is_place(&rest) && !is_web(&text),
+                with: with || long,
+                long,
+                place: (with || !long && words::is_place(&rest)) && !is_web(&text),
                 country: ends_in_country(&rest) && !words::names_meeting(&text),
                 mail: !mails.is_empty(),
                 only_mail: !mails.is_empty() && people::only_filler(&names_out(&rest)),
@@ -1253,7 +1264,7 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
     if look.epigraph {
         return if tag == Extra { 9.0 } else { -4.0 };
     }
-    if look.dedication {
+    if look.dedication || look.long {
         return if tag == Note { 9.0 } else { -4.0 };
     }
     // One such paragraph above the first section is a summary, several are
@@ -1452,6 +1463,7 @@ fn points(item: &Item, look: &Look, tag: Tag, known: &Known, sure: Option<bool>)
                 - flag(look.date && words < 12.0, 4.0)
                 - flag(look.thanks && words < 60.0, 1.0)
                 - flag(look.dated, 9.0)
+                - flag(look.with, 12.0)
                 - flag(heading, 6.0)
         }
         Keywords | Codes => {

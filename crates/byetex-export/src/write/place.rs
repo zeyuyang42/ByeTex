@@ -194,7 +194,8 @@ impl Writer<'_> {
         figure.wide
             || tables.any(|t| self.fit(t, true, false).wide)
             || self.has_wide_drawing(figure)
-            || figure.panels.len() > 2 && self.squeezed(figure)
+            || (figure.panels.len() > 2 || figure.sided && !self.is_letter())
+                && self.squeezed(figure)
     }
 
     /// The pictures of a figure, with the share of the line that each may
@@ -228,10 +229,15 @@ impl Writer<'_> {
         scales.into_iter().min_by(f64::total_cmp)
     }
 
+    /// Too short for a page after the first figure.
+    fn is_letter(&self) -> bool {
+        matches!(self.journal.id, "prl" | "apl") || self.is_short()
+    }
+
     /// Small pictures that a letter sets in one column: it may have no later
     /// page to take a wide figure. Nor has any other paper that short.
     fn fits_column(&self, figure: &Figure) -> bool {
-        if !matches!(self.journal.id, "prl" | "apl") && !self.is_short() {
+        if !self.is_letter() {
             return false;
         }
         // Shares of the page say nothing about the size.

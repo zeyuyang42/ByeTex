@@ -4418,7 +4418,11 @@ pub fn is_section(text: &str) -> bool {
         "background and motivation",
     ];
     let bare = text.trim().trim_start_matches(|c: char| {
-        c.is_ascii_digit() || matches!(c, '.' | ')' | ' ' | 'I' | '§' | '\u{a0}')
+        c.is_ascii_digit()
+            || matches!(
+                c,
+                '.' | ')' | ' ' | 'I' | '§' | '\u{a0}' | '—' | '–' | '|' | ':'
+            )
     });
     let whole = text.trim().to_lowercase();
     let bare = bare.to_lowercase();
@@ -4950,7 +4954,23 @@ pub fn is_with(text: &str) -> Option<(&str, &str)> {
     let place = place.trim_start_matches("the ");
     let place = place.split(" (").next().unwrap_or(place);
     let place = place.trim_matches(|c: char| c.is_whitespace() || matches!(c, '.' | ',' | '('));
-    (is_place(place) && names.len() < 200).then_some((names, place))
+    // `S.-M. Ryu is with Daehan Automation, Seoul`: the words say it.
+    let house = place.starts_with(char::is_uppercase)
+        && tokens(place).len() <= 12
+        && tokens(names).len() <= 12
+        && !is_sentence(place);
+    ((is_place(place) || house) && names.len() < 200).then_some((names, place))
+}
+
+/// Whether the sentence starts with people and tells whom they are with.
+pub fn says_with(text: &str) -> bool {
+    let text = text.trim_start_matches(|c: char| !c.is_alphabetic());
+    is_with(text).is_some_and(|(names, _)| {
+        let list = names.replace(" and ", ", ").replace(" & ", ", ");
+        let all = tokens(names).len() <= 4 && names.to_lowercase().contains("author");
+        let mut list = list.split(',').map(str::trim).filter(|n| !n.is_empty());
+        all || list.all(|n| is_name(without_title(n)))
+    })
 }
 
 /// Where a list of names goes on with `(gemeinsam mit …`, `, joint work with …`

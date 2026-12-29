@@ -37,6 +37,8 @@ pub struct Item {
     pub set_off: bool,
     /// Set as the text of the paper is, from margin to margin.
     pub flush: bool,
+    /// The table shows that this person has no address.
+    pub homeless: bool,
     /// It went into the front matter.
     pub used: bool,
 }
@@ -179,6 +181,7 @@ impl Lines {
             spot: None,
             set_off: false,
             flush: false,
+            homeless: false,
             used: false,
         });
     }
@@ -845,6 +848,18 @@ fn people_cells(table: &ir::Table) -> Option<Vec<Vec<Inlines>>> {
         let cells: Option<Vec<_>> = row.cells.iter().map(|c| cell_lines(&c.body)).collect();
         rows.push(cells?);
     }
+    // An address beside several names is that of each.
+    for (y, row) in table.rows.iter().enumerate() {
+        for cell in row.cells.iter().filter(|c| c.rowspan > 1 && c.x > 0) {
+            let Some(lines) = cell_lines(&cell.body).filter(|l| has_address(l, 0)) else {
+                continue;
+            };
+            for below in rows.iter_mut().skip(y + 1).take(cell.rowspan - 1) {
+                let at = cell.x.min(below.len());
+                below.insert(at, lines.clone());
+            }
+        }
+    }
     let is_word = |cell: &Vec<Inlines>| {
         cell.is_empty() || cell.len() == 1 && words::head(&plain(&cell[0])).is_some()
     };
@@ -901,14 +916,26 @@ fn people_cells(table: &ir::Table) -> Option<Vec<Vec<Inlines>>> {
     if alike && worded() && cells().all(|c| person(c) && full(c)) {
         return Some(cells().cloned().collect());
     }
-    if let Some(columns) = in_columns(&rows) {
+    let spanned = |r: &Vec<Vec<Inlines>>| -> Vec<Spanned> {
+        let cells = r.iter().cloned().enumerate();
+        cells.map(|(x, c)| (x..x + 1, c)).collect()
+    };
+    if let Some(columns) = in_columns(&rows.iter().map(spanned).collect::<Vec<_>>()) {
         return Some(columns);
     }
     let first: Vec<&Vec<Inlines>> = rows.iter().filter_map(|r| r.first()).collect();
     let rest = rows.iter().flat_map(|r| r.iter().skip(1));
+    // `Lampworks` between two colleges is a place.
+    let strangers = |at: usize| {
+        let cells = || rows.iter().filter_map(|r| r.get(at));
+        let cells = || cells().filter(|c| !c.is_empty());
+        let places = cells().filter(|c| address(c, 0)).count();
+        places * 2 < cells().count() && cells().any(|c| person(c) && !address(c, 0))
+    };
+    let width = rows.iter().map(Vec::len).max().unwrap_or(0);
     if first.iter().all(|c| person(c))
         && rest.clone().any(|c| address(c, 0))
-        && !rest.clone().any(|c| person(c) && !address(c, 0))
+        && !(1..width).any(strangers)
     {
         return Some(rows.iter().map(|r| r.concat()).collect());
     }
@@ -932,32 +959,57 @@ fn has_address(cell: &[Inlines], from: usize) -> bool {
 /// The authors side by side with their addresses in the rows below; and once
 /// more below that, if they are many.
 pub fn columns_of_people(table: &ir::Table) -> Option<Vec<Vec<Inlines>>> {
-    let row = |row: &ir::Row| -> Option<Vec<Vec<Inlines>>> {
-        row.cells.iter().map(|c| cell_lines(&c.body)).collect()
+    let row = |row: &ir::Row| -> Option<Vec<Spanned>> {
+        let cell = |c: &ir::Cell| Some((c.x..c.x + c.colspan.max(1), cell_lines(&c.body)?));
+        row.cells.iter().map(cell).collect()
     };
     let rows: Option<Vec<_>> = table.rows.iter().map(row).collect();
-    let rows = rows?;
+    let mut rows = rows?;
     // Where a cell says everything about its person, rows are only rows.
-    let whole = |c: &Vec<Inlines>| c.len() > 1 && opens_with_person(c);
-    if rows.iter().flatten().any(whole) {
+    let whole = |(_, c): &Spanned| c.len() > 1 && opens_with_person(c);
+    let (first, below) = rows.split_first()?;
+    // `Ann Bee \\ ann@x.org` over a row of addresses
+    let mailed = |(_, c): &Spanned| {
+        let mut rest = c.iter().skip(1).map(|l| plain(l));
+        !rest.any(|l| words::is_place(&l) || !l.contains('@'))
+    };
+    let person = |(_, c): &Spanned| opens_with_person(c) && !has_address(c, 0);
+    let strange = |r: &Vec<Spanned>| {
+        let places = r.iter().filter(|(_, c)| has_address(c, 0)).count();
+        places * 2 < r.len() && r.iter().any(person)
+    };
+    let named = first.iter().all(mailed) && !below.iter().any(strange);
+    if below.iter().flatten().any(whole) || first.iter().any(whole) && !named {
         return None;
     }
+    rows.retain(|r| r.iter().any(|(_, c)| !c.is_empty()));
     in_columns(&rows).filter(|c| c.len() > 1)
 }
 
-fn in_columns(rows: &[Vec<Vec<Inlines>>]) -> Option<Vec<Vec<Inlines>>> {
+/// The columns a cell reaches over, and its lines.
+type Spanned = (Range<usize>, Vec<Inlines>);
+
+/// Somebody without an address among others who have one.
+const NOWHERE: &str = "–";
+
+fn in_columns(rows: &[Vec<Spanned>]) -> Option<Vec<Vec<Inlines>>> {
     let person = |c: &Vec<Inlines>| opens_with_person(c);
     let address = |c: &Vec<Inlines>| has_address(c, 0);
-    let filled = |r: &Vec<Vec<Inlines>>, is: &dyn Fn(&Vec<Inlines>) -> bool| {
-        r.iter().any(|c| !c.is_empty()) && r.iter().all(|c| c.is_empty() || is(c))
+    let filled = |r: &Vec<Spanned>, is: &dyn Fn(&Vec<Inlines>) -> bool| {
+        r.iter().any(|(_, c)| !c.is_empty()) && r.iter().all(|(_, c)| c.is_empty() || is(c))
     };
-    let names = |r: &Vec<Vec<Inlines>>| filled(r, &|c| person(c) && !address(c));
+    let names = |r: &Vec<Spanned>| filled(r, &|c| person(c) && !address(c));
     // `TU Split` may be a name, too, but not with an address in every row.
     let first = rows.first()?;
-    if rows.len() < 2 || !first.iter().all(person) {
+    if rows.len() < 2 || !first.iter().all(|(_, c)| person(c)) {
         return None;
     }
-    let homes = |rows: &[Vec<Vec<Inlines>>]| rows.iter().any(|r| filled(r, &address));
+    // `Lampworks` between two colleges is a place.
+    let housed = |r: &Vec<Spanned>| {
+        let places = r.iter().filter(|(_, c)| address(c)).count();
+        places > 0 && places * 2 >= r.iter().filter(|(_, c)| !c.is_empty()).count()
+    };
+    let homes = |rows: &[Vec<Spanned>]| rows.iter().any(housed);
     let mut starts: Vec<usize> = (0..rows.len())
         .filter(|&i| i == 0 || names(&rows[i]))
         .collect();
@@ -971,7 +1023,7 @@ fn in_columns(rows: &[Vec<Vec<Inlines>>]) -> Option<Vec<Vec<Inlines>>> {
         starts.truncate(1);
         ends = vec![rows.len()];
     }
-    let mut below = rows[1..].iter().flatten();
+    let mut below = rows[1..].iter().flatten().map(|(_, c)| c);
     let one = starts.len() == 1;
     if one && !below.clone().any(address) {
         return None;
@@ -981,12 +1033,40 @@ fn in_columns(rows: &[Vec<Vec<Inlines>>]) -> Option<Vec<Vec<Inlines>>> {
     }
     let mut out = Vec::new();
     for (from, to) in starts.into_iter().zip(ends) {
-        for at in 0..rows[from].len() {
-            let cells = rows[from..to].iter().filter_map(|r| r.get(at));
-            out.push(cells.flatten().cloned().collect::<Vec<_>>());
+        let names = rows[from].iter().filter(|(_, c)| !c.is_empty());
+        let meets = |a: &Range<usize>, b: &Range<usize>| a.start < b.end && b.start < a.end;
+        let mut columns: Vec<Vec<Inlines>> = names
+            .clone()
+            .map(|(place, name)| {
+                let below = rows[from + 1..to].iter().flatten();
+                let below = below.filter(|(own, _)| meets(own, place));
+                let mut lines = name.clone();
+                lines.extend(below.flat_map(|(_, c)| c.iter().cloned()));
+                lines
+            })
+            .collect();
+        // One address in the middle is everybody's.
+        let heights = names.map(|(_, c)| c.len()).collect::<Vec<_>>();
+        let at_home = |(c, n): (&Vec<Inlines>, &usize)| has_address(c, *n);
+        let lodged: Vec<bool> = columns.iter().zip(&heights).map(at_home).collect();
+        let housed = lodged.iter().filter(|h| **h).count();
+        let middle = columns.len() > 2 && housed == 1 && !lodged[0];
+        let shared = lodged.iter().position(|h| *h).filter(|_| middle);
+        let shared = shared.map(|at| columns[at][heights[at]..].to_vec());
+        for ((lines, name), at_home) in columns.iter_mut().zip(&heights).zip(&lodged) {
+            if *at_home || housed == 0 {
+                continue;
+            }
+            match &shared {
+                Some(place) => lines.extend(place.iter().cloned()),
+                None if housed > 1 && lines.len() == *name => {
+                    lines.push(vec![Inline::Text(NOWHERE.into())]);
+                }
+                None => {}
+            }
         }
+        out.append(&mut columns);
     }
-    out.retain(|c| !c.is_empty());
     Some(out)
 }
 
@@ -1056,7 +1136,10 @@ fn pairs(table: &ir::Table) -> Option<Vec<Vec<Inlines>>> {
 /// A footnote that hangs on nothing and says who works where.
 fn hanging(line: &Inlines) -> Option<Vec<Inlines>> {
     let line = text::trim(line.clone(), &[]);
-    let [Inline::Footnote { body, label: None }] = line.as_slice() else {
+    let [Inline::Footnote {
+        body, label: None, ..
+    }] = line.as_slice()
+    else {
         return None;
     };
     let note = text::footnote_text(body);

@@ -19,6 +19,95 @@ pub struct Title {
     pub sections_below: bool,
 }
 
+/// `*Early Lamps*` and `*Late Fog*`, each over its text, in a paper without any
+/// heading: sections, though they may look like names. `titled` says that the
+/// title stands elsewhere.
+pub fn typed_sections(body: &mut Vec<Block>, titled: bool) {
+    if body.iter().any(|b| super::heading_level(b).is_some()) {
+        return;
+    }
+    let full: Vec<usize> = (0..body.len()).filter(|&i| !nothing(&body[i])).collect();
+    let mut found = Vec::new();
+    let mut names = false;
+    let mut before = None;
+    for (n, &at) in full.iter().enumerate() {
+        let above = before.replace(at);
+        if n == 0 && !titled {
+            continue;
+        }
+        let (line, text) = match bold_opening(&body[at]) {
+            Some((line, rest)) => (line, plain(&rest)),
+            None => {
+                let line = super::super::headings::bold_line(&body[at]);
+                let next = full.get(n + 1).map(|&i| &body[i]);
+                let (Some(line), Some(Block::Par(next))) = (line, next) else {
+                    continue;
+                };
+                (line, plain(next))
+            }
+        };
+        let name = squeeze(&plain(&line));
+        let text = squeeze(&text);
+        // A part of the abstract, or what somebody is told to have done
+        let part = above.is_some_and(|i| words::lead(&super::all_text(&body[i])).is_some());
+        let last = tokens(&name).pop().unwrap_or_default();
+        let life = words::is_name(&name) && tokens(&text).contains(&last);
+        let prose = tokens(&text).len() > 4
+            && text.ends_with(['.', '!', '?', '…', '”', '"', '»', ')'])
+            && !text.contains('@')
+            && !(tokens(&text).len() < 20 && words::is_place(&text))
+            && super::super::headings::bold_line(&Block::Par(vec![Inline::Text(text.clone())]))
+                .is_none();
+        let known = words::lead(&name).is_some() || words::head(&name).is_some();
+        if part || life || known || !prose || words::is_place(&name) {
+            if part || life {
+                return;
+            }
+            continue;
+        }
+        // The author's numbers are read later, and tell of the levels.
+        if name.starts_with(|c: char| c.is_ascii_digit()) {
+            return;
+        }
+        names |= words::is_name(&name);
+        found.push(at);
+    }
+    if found.len() < 2 || !names {
+        return;
+    }
+    for at in found.into_iter().rev() {
+        let heading = |body| Block::Heading {
+            level: 1,
+            body,
+            label: None,
+            numbered: false,
+            count: Vec::new(),
+        };
+        if let Some((line, rest)) = bold_opening(&body[at]) {
+            body[at] = Block::Par(rest);
+            body.insert(at, heading(line));
+        } else if let Some(line) = super::super::headings::bold_line(&body[at]) {
+            body[at] = heading(line);
+        }
+    }
+}
+
+/// `*Early Lamps* \\ The town …`: the bold line and the rest.
+fn bold_opening(block: &Block) -> Option<(Vec<Inline>, Vec<Inline>)> {
+    let Block::Par(line) = block else { return None };
+    let mut parts = text::split(line, &|_| false, true).into_iter();
+    let first = Block::Par(text::trim(parts.next()?, &[]));
+    let mut rest = Vec::new();
+    for part in parts.filter(|p| !text::is_blank(p)) {
+        if !rest.is_empty() {
+            rest.push(Inline::Text(" ".into()));
+        }
+        rest.extend(text::trim(part, &[]));
+    }
+    let line = super::super::headings::bold_line(&first)?;
+    (!rest.is_empty()).then_some((line, rest))
+}
+
 /// Whether two titles are one, or one is the other without its subtitle.
 fn related(a: &str, b: &str) -> bool {
     let [a, b] = [a, b].map(layout::letters);

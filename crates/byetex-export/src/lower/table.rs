@@ -742,31 +742,124 @@ pub fn is_plain(table: &ir::Table) -> bool {
             .all(|r| *r == ir::RowRule::None)
 }
 
-/// Lines with their numbers in a column of their own.
-pub fn pseudocode_rows(table: ir::Table, out: &mut Vec<Block>) {
-    let is_number = |i: usize, body: &[Block]| {
-        let mut body = body;
+/// Pictures side by side, with a few words to each: a table for its author
+/// only.
+pub fn is_gallery(table: &ir::Table) -> bool {
+    let plain = table.rules.iter().all(|r| *r == ir::RowRule::None)
+        && !table.vrules.iter().any(|v| *v)
+        && table.header_rows == 0;
+    let is_picture = |cell: &&ir::Cell| {
+        let mut body = cell.body.as_slice();
         while let [Block::Align(_, inner)] = body {
             body = inner;
         }
-        i == 0 && is_mark(body).is_some_and(|m| m.chars().any(|c| c.is_ascii_digit()))
+        // Signs and logos belong into the text of a cell.
+        let large = |g: &ir::Graphic| !matches!(g.width, Some(ir::Size::Points(pt)) if pt < 50.0);
+        body.iter().any(|b| match b {
+            Block::Graphic(g) => large(g),
+            Block::Par(p) => p
+                .iter()
+                .any(|i| matches!(i, Inline::Graphic(g) if large(g))),
+            _ => false,
+        })
+    };
+    let filled = |cell: &&ir::Cell| !cell.body.is_empty();
+    let mut rows = table.rows.iter().map(|r| {
+        let cells = r.cells.iter().filter(filled);
+        (cells.clone().count(), cells.filter(is_picture).count())
+    });
+    // Every row has only pictures, or only what stands below them.
+    let whole = rows
+        .clone()
+        .all(|(all, pictures)| pictures == 0 || pictures == all);
+    let count: usize = rows.clone().map(|(_, pictures)| pictures).sum();
+    let words = rows
+        .clone()
+        .filter(|(all, pictures)| *pictures == 0 && *all > 0);
+    let pictures = rows.clone().filter(|(_, pictures)| *pictures > 0);
+    plain
+        && whole
+        && count > 1
+        && words.count() <= pictures.count()
+        && rows.next().is_some_and(|(_, pictures)| pictures > 0)
+}
+
+/// Lines with their numbers in a column of their own.
+pub fn pseudocode_rows(table: ir::Table, out: &mut Vec<Block>) {
+    fn bare(mut body: &[Block]) -> &[Block] {
+        let blank = |b: &Block| match b {
+            Block::Par(p) => p.iter().all(|i| match i {
+                Inline::Text(t) => {
+                    let gap = |c: char| c.is_whitespace() || c == algorithm::INDENT;
+                    t.chars().all(gap)
+                }
+                _ => false,
+            }),
+            _ => false,
+        };
+        // A gap beside the number.
+        while let [rest @ .., gap] = body {
+            if rest.is_empty() || !blank(gap) {
+                break;
+            }
+            body = rest;
+        }
+        while let [Block::Align(_, inner)] = body {
+            body = inner;
+        }
+        body
+    }
+    let last = table.columns.len().saturating_sub(1);
+    let alone = table.rows.len() == 1;
+    // Numbers in any look, if they count.
+    let counts = |x: usize| {
+        let cells = table.rows.iter().flat_map(|r| &r.cells);
+        let cells = cells.filter(|c| c.x == x && !c.body.is_empty());
+        let numbers: Option<Vec<u64>> = cells
+            .map(|c| match bare(&c.body) {
+                [Block::Par(line)] => algorithm::line_number(line),
+                _ => None,
+            })
+            .collect();
+        // Each line may be a grid of its own.
+        let alone = alone && x == 0 && last > 0;
+        numbers.is_some_and(|n| {
+            n.len() > usize::from(!alone) && n.windows(2).all(|w| w[1] == w[0] + 1)
+        })
+    };
+    // An empty column with a width sets the line in. In ems of usual text.
+    let set_in = |x: usize| -> f64 {
+        let before = table.columns.iter().take(x).skip(1);
+        before.filter_map(|c| c.width).sum::<f64>() * 45.0
+    };
+    let set_in: Vec<f64> = (0..=last).map(set_in).collect();
+    let counting = [0, last].into_iter().find(|x| counts(*x));
+    let is_number = |cell: &ir::Cell| match counting {
+        Some(x) => cell.x == x,
+        None => {
+            cell.x == 0
+                && is_mark(bare(&cell.body)).is_some_and(|m| m.chars().any(|c| c.is_ascii_digit()))
+        }
     };
     // Where each line starts, if columns stand for indents.
     let starts: Vec<Vec<usize>> = (table.rows.iter())
         .map(|row| {
-            let cells = row.cells.iter().enumerate();
+            let cells = row.cells.iter();
             cells
-                .filter(|(i, c)| !c.body.is_empty() && !is_number(*i, &c.body))
-                .map(|(_, c)| c.x)
+                .filter(|c| !c.body.is_empty() && !is_number(c))
+                .map(|c| c.x)
                 .collect()
         })
         .collect();
     let stepped = starts.iter().all(|s| s.len() <= 1);
     let left = starts.iter().flatten().min().copied().unwrap_or(0);
-    for (row, start) in table.rows.into_iter().zip(starts) {
+    let heads = table.header_rows;
+    for (y, (row, start)) in table.rows.into_iter().zip(starts).enumerate() {
+        let gap = if y < heads { ' ' } else { algorithm::FILL };
         let mut line: Vec<Inline> = Vec::new();
         let mut more = Vec::new();
         for (i, cell) in row.cells.into_iter().enumerate() {
+            let number = !cell.body.is_empty() && is_number(&cell);
             let mut body = cell.body;
             while let [Block::Align(_, inner)] = &mut body[..] {
                 body = std::mem::take(inner);
@@ -774,19 +867,20 @@ pub fn pseudocode_rows(table: ir::Table, out: &mut Vec<Block>) {
             if i == 0 && body.is_empty() {
                 continue;
             }
-            if is_number(i, &body) {
-                line.push(Inline::Text(algorithm::NUMBERED.to_string()));
+            if number {
+                line.insert(0, Inline::Text(algorithm::NUMBERED.to_string()));
                 continue;
             }
             if stepped && start.first() == Some(&cell.x) {
-                algorithm::shift(&mut body, (cell.x - left) as f64 * 1.5);
+                let columns = (cell.x - left) as f64 * 1.5;
+                algorithm::shift(&mut body, if alone { set_in[cell.x] } else { columns });
             }
             if let Some(Block::Par(first)) = body.first_mut() {
                 if line
                     .iter()
                     .any(|i| !matches!(i, Inline::Text(t) if t == "\u{e002}"))
                 {
-                    line.push(Inline::Text(algorithm::FILL.to_string()));
+                    line.push(Inline::Text(gap.to_string()));
                 }
                 line.append(first);
                 body.remove(0);

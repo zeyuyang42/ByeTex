@@ -1048,6 +1048,12 @@ pub fn missing(paper: &Paper, tex: &str) -> Vec<Lost> {
     for head in heads {
         other.push(head, 0, false);
     }
+    // `A. Bee is with North College.`, which only some classes say in words.
+    for line in &paper.front.page {
+        if crate::lower::front::says_where(&paper.front, line) {
+            other.push(line, 0, false);
+        }
+    }
     other.push(&tex.text, 0, false);
     other.push(&tex.aside, 0, false);
     // Numbers, statements' names and what is drawn: no words of the author's in

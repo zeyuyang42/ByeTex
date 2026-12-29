@@ -48,6 +48,8 @@ pub struct Writer<'a> {
     /// How deep we are in lists, floats and the like.
     in_float: bool,
     in_table: bool,
+    /// Share of the line that a cell has, and how much its pictures shrink.
+    cell_room: Option<(f64, f64)>,
     /// The background is coloured, so white text can be read.
     on_fill: bool,
     in_list: usize,
@@ -65,6 +67,8 @@ pub struct Writer<'a> {
     panel: Option<f64>,
     /// Footnotes waiting for the end of the float or table they stand in.
     held_notes: Vec<String>,
+    /// Notes that go below the table they are in.
+    table_notes: Vec<String>,
     numbers: numbers::Counter,
     /// Equations of the appendix count by its letter, followed by this.
     appendix_sep: Option<String>,
@@ -79,6 +83,8 @@ pub struct Writer<'a> {
     one_paragraph: bool,
     /// Notes here only leave their mark; their text follows.
     marks_only: bool,
+    /// The number that LaTeX gives the next footnote, where that counts.
+    next_note: Option<u64>,
     /// Parts of headings that no change of case may touch.
     caseless: Vec<String>,
     /// Some reference prints a section number.
@@ -409,6 +415,7 @@ impl<'a> Writer<'a> {
             told: Vec::new(),
             in_float: false,
             in_table: false,
+            cell_room: None,
             on_fill: false,
             in_list: 0,
             in_enum: 0,
@@ -418,6 +425,7 @@ impl<'a> Writer<'a> {
             shrink: 1.0,
             panel: None,
             held_notes: Vec::new(),
+            table_notes: Vec::new(),
             numbers: Default::default(),
             appendix_sep: None,
             series: Default::default(),
@@ -426,6 +434,10 @@ impl<'a> Writer<'a> {
             in_heading: false,
             one_paragraph: false,
             marks_only: false,
+            // Behind a title page without notes they start at 1.
+            next_note: (paper.front.thanks.is_empty()
+                && paper.front.authors.iter().all(|a| a.note.is_none()))
+            .then_some(1),
             caseless: Vec::new(),
             refers_to_sections: false,
             deepest_section: 0,

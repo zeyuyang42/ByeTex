@@ -152,14 +152,10 @@ pub fn blocks(
                 } else if is_semantic(elem) {
                     match elem.location().and_then(|loc| end_of(pairs, i + 1, loc)) {
                         Some(end) if elem.is::<EquationElem>() => {
-                            super::math::block(
-                                ctx,
-                                elem,
-                                &pairs[i + 1..end],
-                                styles,
-                                locator,
-                                &mut out,
-                            )?;
+                            ctx.lenient_blocks(elem, styles, &mut out, |ctx, out| {
+                                let inside = &pairs[i + 1..end];
+                                super::math::block(ctx, elem, inside, styles, locator, out)
+                            });
                             // Its end tag is next.
                             i = end;
                             continue;
@@ -167,7 +163,10 @@ pub fn blocks(
                         Some(end) => {
                             if let Some(heading) = elem.to_packed::<HeadingElem>() {
                                 let inside = &pairs[i + 1..end];
-                                ctx.shown = shown_number(ctx, heading, inside, styles, locator)?;
+                                let shown = ctx.lenient(|ctx| {
+                                    shown_number(ctx, heading, inside, styles, locator)
+                                });
+                                ctx.shown = shown.unwrap_or_default();
                             }
                             // Lower the element itself; keep the tags inside.
                             let from = ctx.nodes.len();
@@ -183,8 +182,9 @@ pub fn blocks(
                             }
                             if let Some(figure) = elem.to_packed::<FigureElem>() {
                                 let inside = &pairs[i + 1..end];
-                                let example = figure::example(ctx, figure, inside, styles)?;
-                                if let Some(blocks) = example {
+                                let example =
+                                    ctx.lenient(|ctx| figure::example(ctx, figure, inside, styles));
+                                if let Some(Some(blocks)) = example {
                                     ctx.place = None;
                                     ctx.uncounted = false;
                                     out.extend(blocks);
@@ -206,7 +206,9 @@ pub fn blocks(
                                 Some(numbers) => styles.chain(numbers),
                                 None => styles,
                             };
-                            block(ctx, elem, styles, locator, &mut out)?;
+                            ctx.lenient_blocks(elem, styles, &mut out, |ctx, out| {
+                                block(ctx, elem, styles, locator, out)
+                            });
                             if let (Some(elem), Some(Block::Theorem(t))) =
                                 (elem.to_packed::<FigureElem>(), out.last_mut())
                             {
@@ -215,7 +217,9 @@ pub fn blocks(
                                 let short = t.number.as_ref().is_some_and(|n| !n.contains('.'));
                                 if (nameless || short) && t.kind != "proof" {
                                     let shown = &pairs[i + 1..end];
-                                    let (name, number) = figure::shown_head(ctx, elem, shown)?;
+                                    let head =
+                                        ctx.lenient(|ctx| figure::shown_head(ctx, elem, shown));
+                                    let (name, number) = head.unwrap_or_default();
                                     if nameless {
                                         t.name = name;
                                     }
@@ -239,14 +243,16 @@ pub fn blocks(
                             {
                                 if raw.block.get(styles) {
                                     let shown = &pairs[i + 1..end];
-                                    let (numbers, name) = around_code(ctx, elem, shown, text)?;
+                                    let around =
+                                        ctx.lenient(|ctx| around_code(ctx, elem, shown, text));
+                                    let (numbers, name) = around.unwrap_or_default();
                                     *numbered |= numbers;
                                     *title = name;
                                 }
                             }
                             ctx.tags_once(from, &pairs[i + 1..=end]);
                             if elem.is::<HeadingElem>() {
-                                resets(ctx, elem, &pairs[i + 1..end])?;
+                                ctx.lenient(|ctx| resets(ctx, elem, &pairs[i + 1..end]));
                             }
                             i = end + 1;
                             continue;
@@ -266,7 +272,9 @@ pub fn blocks(
             i += 1;
             continue;
         }
-        block(ctx, child, styles, locator, &mut out)?;
+        ctx.lenient_blocks(child, styles, &mut out, |ctx, out| {
+            block(ctx, child, styles, locator, out)
+        });
         i += 1;
     }
     super::table::rejoin(&mut out);
@@ -331,7 +339,20 @@ fn rule(
     if !fits {
         return Ok(None);
     }
-    super::math::rules::read(ctx, child, styles, locator)
+    let part = if let Some(grid) = child.to_packed::<GridElem>() {
+        1.0 / grid.columns.get_ref(styles).0.len().max(1) as f64
+    } else {
+        let width = child.to_packed::<BlockElem>().map(|b| b.width.get(styles));
+        match width.unwrap_or_default() {
+            Smart::Custom(width) => super::graphic::part(ctx, Some(width), styles),
+            Smart::Auto => 1.0,
+        }
+    };
+    let share = ctx.share;
+    ctx.share *= part;
+    let read = super::math::rules::read(ctx, child, styles, locator);
+    ctx.share = share;
+    read
 }
 
 /// Lowers one block-level element.
@@ -342,7 +363,12 @@ pub fn block(
     locator: &mut SplitLocator,
     out: &mut Vec<Block>,
 ) -> SourceResult<()> {
-    if let Some(elem) = child.to_packed::<ParElem>() {
+    let alone = child
+        .to_packed::<ParElem>()
+        .and_then(|p| only_block(&p.body));
+    if let Some(inner) = alone {
+        block(ctx, inner, styles, locator, out)?;
+    } else if let Some(elem) = child.to_packed::<ParElem>() {
         // A paragraph all in one font has nothing to stand out from.
         let mono = std::mem::replace(&mut ctx.base.mono, Look::of(styles).mono);
         let done = par(ctx, out, |ctx| ctx.inlines(&elem.body, locator, styles));
@@ -358,7 +384,14 @@ pub fn block(
         let own = elem.numbering.get_ref(styles).as_ref();
         let numbering = own.filter(|_| shown == Shown::Usual);
         let numbered = numbering.is_some() || matches!(shown, Shown::Extra { .. });
-        let body = ctx.plain_inlines(&elem.body, locator, heading_styles(styles))?;
+        let mut body = ctx.plain_inlines(&elem.body, locator, heading_styles(styles))?;
+        let (before, after) = std::mem::take(&mut ctx.around);
+        if !before.is_empty() {
+            body.insert(0, ir::Inline::Text(before + " "));
+        }
+        if !after.is_empty() {
+            body.push(ir::Inline::Text(format!(" {after}")));
+        }
         let mut count = match (elem.location(), numbering.is_some()) {
             (Some(at), true) => {
                 let context = Context::new(Some(at), Some(styles));
@@ -467,6 +500,9 @@ pub fn block(
             Some(table) if ctx.pseudocode && super::table::is_plain(&table) => {
                 super::table::pseudocode_rows(table, out);
             }
+            Some(table) if super::table::is_gallery(&table) => {
+                out.push(Block::Grid(super::table::side_by_side(table)));
+            }
             table => out.extend(table.map(Block::Table)),
         }
     } else if let Some(elem) = child.to_packed::<GridElem>() {
@@ -542,6 +578,7 @@ pub fn block(
                 }
             }
             Some(BlockBody::Content(body)) => {
+                let text = in_text(ctx, out);
                 let framed = has_frame(elem, styles);
                 let spare = elem.inset.get_cloned(styles).left;
                 let boxed = elem.inset.get_cloned(styles).unwrap_or_default() != Default::default()
@@ -568,10 +605,11 @@ pub fn block(
                             algorithm::shift(&mut inner, em(left, styles));
                         }
                     }
-                    let inset = side(sides.left).min(side(sides.right)) >= 0.5;
+                    let inset = is_set_in(side(sides.left), side(sides.right))
+                        || part < 0.95 && is_centred(styles) && !is_centred_inside(body);
                     if !framed
-                        && (inset && is_quotation(ctx, &inner, out)
-                            || set_in && is_verse(ctx, &inner, out))
+                        && (inset && is_quotation(ctx, &inner, text)
+                            || set_in && is_verse(ctx, &inner, text))
                     {
                         out.push(Block::Quote {
                             body: inner,
@@ -601,7 +639,10 @@ pub fn block(
     } else if let Some(elem) = child.to_packed::<AlignElem>() {
         let place = elem.alignment.get(styles);
         let body = elem.body.clone().set(AlignElem::alignment, place);
+        let in_text = in_text(ctx, out);
+        let before = std::mem::replace(&mut ctx.in_text, in_text);
         let inner = ctx.blocks(&body, locator, styles)?;
+        ctx.in_text = before;
         let align = match elem.alignment.get(styles).x() {
             Some(x) => match x.fix(typst::layout::Dir::LTR) {
                 FixedAlignment::Start => ir::Align::Left,
@@ -610,7 +651,7 @@ pub fn block(
             },
             None => ir::Align::Left,
         };
-        if align == ir::Align::Left {
+        if align == ir::Align::Left || matches!(inner.as_slice(), [Block::Quote { .. }]) {
             out.extend(inner);
         } else if !inner.is_empty() {
             out.push(Block::Align(align, inner));
@@ -622,12 +663,13 @@ pub fn block(
         ctx.spaced |= left >= 1.0 && has_gaps(&elem.body);
         let mut inner = ctx.blocks(&elem.body, locator, styles)?;
         ctx.spaced = spaced;
+        let text = in_text(ctx, out);
         if ctx.pseudocode {
             algorithm::shift(&mut inner, em(elem.left.get(styles), styles));
         }
         ctx.mark(out, BOX_OPEN);
-        let quoted = left.min(right) >= 0.5 && is_quotation(ctx, &inner, out)
-            || left >= 1.0 && is_verse(ctx, &inner, out);
+        let quoted = is_set_in(left, right) && is_quotation(ctx, &inner, text)
+            || left >= 1.0 && is_verse(ctx, &inner, text);
         match quoted {
             true => out.push(Block::Quote {
                 body: inner,
@@ -812,19 +854,31 @@ fn has_gaps(body: &Content) -> bool {
 }
 
 /// Whether the title page is over: also behind a heading of any name and two
-/// real paragraphs.
+/// real paragraphs, or one if nothing on a title page has that name.
 fn in_text(ctx: &Ctx, before: &[Block]) -> bool {
     let long = |b: &&Block| matches!(b, Block::Par(p) if super::front::text::plain(p).len() > 200);
     let heading = before
         .iter()
         .rposition(|b| matches!(b, Block::Heading { .. }));
+    let section = |at: usize| match &before[at] {
+        Block::Heading { body, .. } => {
+            let name = super::front::text::plain(body);
+            use super::front::words::{head, lead};
+            at > 0 && lead(&name).is_none() && head(&name).is_none()
+        }
+        _ => false,
+    };
     ctx.sections > 0
+        || ctx.in_text
         || ctx.watch.in_text()
-        || heading.is_some_and(|at| before[at..].iter().filter(long).count() > 1)
+        || heading.is_some_and(|at| {
+            let said = before[at..].iter().filter(long).count();
+            said > 1 || section(at) && before[at..].iter().any(|b| matches!(b, Block::Par(_)))
+        })
 }
 
 /// Short lines divided by the author, as in a poem.
-fn is_verse(ctx: &Ctx, inner: &[Block], before: &[Block]) -> bool {
+fn is_verse(ctx: &Ctx, inner: &[Block], in_text: bool) -> bool {
     use ir::Inline;
     let is_break = |i: &Inline| matches!(i, Inline::Break);
     let short = |line: &[Inline]| {
@@ -837,17 +891,41 @@ fn is_verse(ctx: &Ctx, inner: &[Block], before: &[Block]) -> bool {
     };
     !ctx.pseudocode
         && !ctx.words_only
-        && in_text(ctx, before)
+        && in_text
         && inner.iter().all(|b| matches!(b, Block::Par(p) if verse(p)))
         && inner
             .iter()
             .any(|b| matches!(b, Block::Par(p) if p.iter().any(is_break)))
 }
 
-/// What a block holds: a theorem, a box, or just its content.
+fn is_centred(styles: StyleChain) -> bool {
+    let x = styles.get(AlignElem::alignment).x();
+    x.is_some_and(|x| matches!(x.fix(typst::layout::Dir::LTR), FixedAlignment::Center))
+}
+
+/// Whether the text in a block in the middle is not set to the left again.
+fn is_centred_inside(body: &Content) -> bool {
+    let left = body.traverse(&mut |c: Content| {
+        let align = c
+            .to_packed::<AlignElem>()
+            .map(|a| a.alignment.get(StyleChain::default()));
+        let x = align.and_then(|a| a.x());
+        match x.map(|x| x.fix(typst::layout::Dir::LTR)) {
+            Some(FixedAlignment::Start) => std::ops::ControlFlow::Break(()),
+            _ => std::ops::ControlFlow::Continue(()),
+        }
+    });
+    left.is_continue()
+}
+
+/// From both sides, or so far from the left that it is no list. In ems.
+fn is_set_in(left: f64, right: f64) -> bool {
+    left.min(right) >= 0.5 || left >= 2.8
+}
+
 /// Whether text set in from both sides is a quotation: whole sentences without
 /// a head such as `Proof.`, and not on the title page.
-fn is_quotation(ctx: &Ctx, inner: &[Block], before: &[Block]) -> bool {
+fn is_quotation(ctx: &Ctx, inner: &[Block], in_text: bool) -> bool {
     use ir::Inline;
     let said: String = inner
         .iter()
@@ -866,9 +944,9 @@ fn is_quotation(ctx: &Ctx, inner: &[Block], before: &[Block]) -> bool {
     let head = match shown.next() {
         Some(Inline::Strong(_) | Inline::SmallCaps(_)) => true,
         Some(Inline::Emph(b)) => {
-            let closed = super::front::text::plain(b)
-                .trim_end()
-                .ends_with(['.', ':']);
+            let words = super::front::text::plain(b);
+            let closed =
+                words.trim_end().ends_with(['.', ':']) && words.split_whitespace().count() <= 8;
             match shown.next() {
                 Some(Inline::Text(t)) => closed || t.trim_start().starts_with(['.', ':']),
                 next => closed && next.is_some(),
@@ -878,7 +956,7 @@ fn is_quotation(ctx: &Ctx, inner: &[Block], before: &[Block]) -> bool {
     };
     !ctx.pseudocode
         && !ctx.words_only
-        && in_text(ctx, before)
+        && in_text
         && match inner {
             // Who said it stands at the right.
             [text @ .., Block::Align(ir::Align::Right, who)] => [text, who],
@@ -890,6 +968,7 @@ fn is_quotation(ctx: &Ctx, inner: &[Block], before: &[Block]) -> bool {
         && said.split_whitespace().count() >= 8
 }
 
+/// What a block holds: a theorem, a box, or just its content.
 fn container(ctx: &Ctx, inner: Vec<Block>, framed: bool, out: &mut Vec<Block>) {
     if inner.is_empty() {
         return;
@@ -898,6 +977,13 @@ fn container(ctx: &Ctx, inner: Vec<Block>, framed: bool, out: &mut Vec<Block>) {
         out.extend(inner);
         return;
     }
+    let inner = match theorem::several(inner) {
+        Ok(statements) => {
+            out.extend(statements);
+            return;
+        }
+        Err(inner) => inner,
+    };
     match theorem::from_block(inner) {
         Ok(theorem) => out.push(Block::Theorem(theorem)),
         // The lines above and below are what is left of the box.
@@ -1063,6 +1149,7 @@ fn resets(ctx: &mut Ctx, elem: &Content, shown: &[Pair]) -> SourceResult<()> {
         Ok(ctx.nodes.split_off(from))
     })?;
     let mut inside = Vec::new();
+    ctx.strand(&nodes);
     for node in nodes {
         let typst_html::HtmlNode::Tag(tag) = &node else {
             continue;
@@ -1389,7 +1476,12 @@ fn split(body: ir::Inlines) -> Vec<Result<ir::Inlines, Vec<Block>>> {
         }
         for part in parts.drain(..) {
             push(match part {
-                Err(blocks) => Err(blocks),
+                Err(mut blocks) => {
+                    if matches!(inline, Inline::Strong(_)) {
+                        embolden(&mut blocks);
+                    }
+                    Err(blocks)
+                }
                 Ok(b) => Ok(match &inline {
                     Inline::Strong(_) => Inline::Strong(b),
                     Inline::Emph(_) => Inline::Emph(b),
@@ -1406,6 +1498,20 @@ fn split(body: ir::Inlines) -> Vec<Result<ir::Inlines, Vec<Block>>> {
         }
     }
     out
+}
+
+/// Bold around a list is bold in every item.
+fn embolden(blocks: &mut [Block]) {
+    for block in blocks {
+        match block {
+            Block::Par(body) if !body.is_empty() => {
+                *body = vec![ir::Inline::Strong(std::mem::take(body))];
+            }
+            Block::List(list) => list.items.iter_mut().for_each(|i| embolden(&mut i.body)),
+            Block::Align(_, inner) => embolden(inner),
+            _ => {}
+        }
+    }
 }
 
 fn push_par(out: &mut Vec<Block>, body: ir::Inlines) {
@@ -1643,7 +1749,7 @@ fn shown_number(
         None => blocks(ctx, inside, locator),
     };
     let title = ctx.plain_inlines(&elem.body, locator, heading_styles(styles));
-    ctx.nodes.truncate(nodes);
+    ctx.forget(nodes);
     ctx.watch = watch;
     (ctx.seen, ctx.open) = (seen, open);
     (ctx.sections, ctx.in_appendix) = (sections, in_appendix);
@@ -1663,6 +1769,7 @@ fn shown_number(
         return Ok(Shown::Usual);
     }
     let printed = text(&printed);
+    ctx.around = around(&printed, &title);
     if numbered {
         let hidden = bare(&printed) == bare(&title);
         return Ok(if hidden { Shown::Hidden } else { Shown::Usual });
@@ -1692,6 +1799,42 @@ fn shown_number(
     } else {
         Shown::Usual
     })
+}
+
+/// The words that are printed before and after a title, without its number.
+fn around(printed: &str, title: &str) -> (String, String) {
+    let title = title.trim();
+    let parts: Vec<&str> = printed.split(title).collect();
+    let [before, after] = parts.as_slice() else {
+        return Default::default();
+    };
+    let mut words: Vec<&str> = before.split_whitespace().collect();
+    // `Chapter 2 |`
+    for n in [2, 1] {
+        if words.len() >= n && !count_of(&words[..n].join(" ")).is_empty() {
+            words.drain(..n);
+            break;
+        }
+    }
+    let said = |text: &str| {
+        let mut words = text.split(|c: char| !c.is_alphabetic());
+        words.any(|w| w.chars().count() > 2) && text.chars().count() <= 60
+    };
+    let keep = |text: String| if said(&text) { text } else { String::new() };
+    let after = after.split_whitespace().collect::<Vec<_>>().join(" ");
+    (keep(words.join(" ")), keep(after))
+}
+
+/// The one block that is all there is in a paragraph.
+fn only_block(body: &Content) -> Option<&Content> {
+    use typst::foundations::SequenceElem;
+    let Some(all) = body.to_packed::<SequenceElem>() else {
+        return (body.is::<PadElem>() || body.is::<BlockElem>()).then_some(body);
+    };
+    let mut all = all.children.iter();
+    let one = all.find(|c| !c.is::<typst::text::SpaceElem>())?;
+    let rest = all.all(|c| c.is::<typst::text::SpaceElem>());
+    rest.then(|| only_block(one)).flatten()
 }
 
 /// The numbers in `§2.1`, `IV.` or `Appendix B:`, or nothing if that is not

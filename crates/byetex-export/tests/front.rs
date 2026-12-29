@@ -4711,7 +4711,7 @@ fn a_note_on_the_author_does_not_count() {
     let p = one(&format!("#align(center)[#text(17pt)[*Fog and Lamps*]\n\nAda Smith#footnote(numbering: \"*\")[Associate Professor of Law. I am indebted to the town.]\n\nNorthern College]\n\n*Abstract.* {LONG}\n#counter(footnote).update(0)\n\n= One\nThe town.#footnote[First.] The lamps.#footnote[See note 1.]"));
     for journal in ["elsevier", "elsevier-3p"] {
         let tex = tex_of(&p, journal);
-        assert!(tex.contains("\\def\\thefnote{\\ifcase"), "{tex}");
+        assert!(tex.contains("reversenotenum"), "{tex}");
         assert!(
             tex.contains("\\end{frontmatter}\n\\setcounter{footnote}{0}"),
             "{tex}"
@@ -4881,4 +4881,134 @@ fn an_overview_with_a_colon_is_the_abstract() {
     let p = one(&format!("#align(center)[#text(16pt)[*Fog and Lamps*]]\n\n#align(center)[Ada Smith#super[\\*] (Institute of Oxen, Northern College)]\n\n#text(8pt)[#super[\\*] Korrespondierende Autorin]\n\nÜberblick: {LONG}\n\n*Stichwörter*: Wind; Rost\n\n= One\n{PROSE}"));
     assert!(!p.front.abstract_.is_empty());
     assert!(p.front.authors[0].corresponding);
+}
+
+#[test]
+fn a_firm_that_somebody_is_with() {
+    let p = one(&format!("#place(top, scope: \"parent\", float: true)[#align(center)[#text(20pt)[Fog and Lamps]\n\nAda Smith, _Student Member_, and Soo-Min Ryu]]\n\n#place(bottom, float: true)[#set text(8pt)\n#line(length: 35%)\nA. Smith is with the Institute of Oxen, Northern College (e-mail: smith\\@x.org).\n\nS.-M. Ryu is with Daehan Automation, Seoul.]\n\n*_Abstract_---{LONG}*\n\n= One\n{PROSE}"));
+    assert_eq!(homes(&p, 1), ["Daehan Automation, Seoul"]);
+}
+
+#[test]
+fn the_number_of_the_page_is_no_part_of_a_date() {
+    let p = one(&format!("#set page(header: text(7pt, upper[Lamp Letters. Preprint version. Accepted May, 2024] + h(1fr) + context counter(page).display()))\n#align(center)[#text(20pt)[Fog and Lamps]\n\nAda Smith]\n\n#place(bottom, float: true)[#set text(8pt)\nManuscript received February 9, 2024; accepted May 21, 2024.]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+    let tex = tex_of(&p, "ieee");
+    assert!(
+        tex.contains("MAY, 2024") && !tex.contains("2024 1"),
+        "{tex}"
+    );
+}
+
+#[test]
+fn bold_lines_over_their_text_are_sections() {
+    let head = "#align(center)[#text(17pt)[*Fog and Lamps*]]";
+    let names_line = "#align(center)[Ada Smith, Bo Dahl \\ Northern College, Oslo]";
+    let sections = [
+        "*Early Lamps*\n\nThe town lies on a river.\n\n*Late Fog*\n\nThe town lies on a lake.",
+        "*Early Lamps* \\\nThe town lies on a river.\n\n*Late Fog* \\\nThe town lies on a lake.",
+    ];
+    for text in sections {
+        for summary in ["".to_string(), format!("*Abstract.* {LONG}")] {
+            let p = one(&format!("{head}\n\n{names_line}\n\n{summary}\n\n{text}"));
+            assert_eq!(names(&p.front), ["Ada Smith", "Bo Dahl"], "{text}");
+            assert_eq!(homes(&p, 0), ["Northern College, Oslo"], "{text}");
+            assert!(said(&p.body).contains("Early Lamps"), "{text}");
+        }
+        let p = one(&format!("{head}\n\n{text}"));
+        assert!(names(&p.front).is_empty(), "{text}");
+    }
+    // People over a line on each of them are none.
+    let p = one(&format!("{head}\n\n*Ada Smith* \\\nNorthern College, Oslo\n\n*Bo Dahl* \\\nSouthern College, Bergen\n\n*Abstract.* {LONG}\n\n{PROSE}"));
+    assert_eq!(names(&p.front), ["Ada Smith", "Bo Dahl"]);
+}
+
+#[test]
+fn a_line_behind_the_abstract_that_the_template_adds() {
+    let template = "#let paper(title: none, authors: (), abstract: [], doc) = {\n  align(center)[#text(17pt, title) \\ #authors.join(\", \")]\n  [*Abstract.* #abstract]\n  context [Parts: #query(heading).map(h => h.body).join(\" and \"), all of them short.]\n  doc\n}\n";
+    let p = one(&format!("{template}#show: paper.with(title: [Fog and Lamps], authors: (\"Ada Smith\",), abstract: [{LONG}])\n= One\n{PROSE}"));
+    assert!(
+        said(&p.front.abstract_).contains("Parts: One, all of them short."),
+        "{:?}",
+        p.front.abstract_
+    );
+}
+
+#[test]
+fn sentences_on_who_is_with_whom() {
+    let head = "#place(top, scope: \"parent\", float: true)[#align(center)[#text(20pt)[Fog and Lamps]\n\nAda Smith, Bo Dahl and Soo-Min Ryu]]";
+    let foot = |text: &str| {
+        one(&format!("{head}\n\n#place(bottom, float: true)[#set text(8pt)\n{text}]\n\n*_Abstract_---{LONG}*\n\n= One\n{PROSE}"))
+    };
+    let first =
+        "A. Smith and B. Dahl are with Lampworks, Oslo (e-mail: smith\\@x.org; dahl\\@x.org).";
+    let second = "S.-M. Ryu is with Daehan Automation, Seoul (e-mail: ryu\\@d.kr).";
+    let paid = "The work was paid by the town of Oslo.";
+    let texts = [
+        format!("{first}\n\n{second}"),
+        format!("{first} \\\n{second}"),
+        format!("{first} {second}"),
+        format!("{first} \\\n{second} \\\n{paid}"),
+        format!("{paid} {first} {second}"),
+        format!("Received 3 May 2024. {first} {second}"),
+    ];
+    for text in texts {
+        let p = foot(&text);
+        assert_eq!(homes(&p, 0), ["Lampworks, Oslo"], "{text}");
+        assert_eq!(homes(&p, 1), ["Lampworks, Oslo"], "{text}");
+        assert_eq!(homes(&p, 2), ["Daehan Automation, Seoul"], "{text}");
+        assert_eq!(
+            p.front.authors[2].email.as_deref(),
+            Some("ryu@d.kr"),
+            "{text}"
+        );
+        for journal in ["ieee", "elsevier"] {
+            let tex = tex_of(&p, journal);
+            assert_eq!(tex.matches("Daehan").count(), 1, "{text}: {tex}");
+        }
+    }
+}
+
+#[test]
+fn addresses_in_a_grid_find_their_authors() {
+    let homes_of = |source: &str| {
+        let p = one(&format!("#align(center)[#text(17pt)[*Fog and Lamps*]]\n\n{source}\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+        let front = &p.front;
+        let all: Vec<String> = (0..front.authors.len())
+            .map(|i| format!("{}: {}", front.authors[i].name, homes(&p, i).join("; ")))
+            .collect();
+        all.join(" | ")
+    };
+    let three = "[Ada Smith], [Bo Dahl], [Cleo Marsh]";
+    let cases = [
+        // One address under several names
+        (format!("#grid(columns: 3, {three}, grid.cell(colspan: 3)[Northern College, Oslo])"),
+         "Ada Smith: Northern College, Oslo | Bo Dahl: Northern College, Oslo | Cleo Marsh: Northern College, Oslo"),
+        (format!("#grid(columns: 3, {three}, grid.cell(colspan: 2)[Northern College, Oslo], [University of Leeds])"),
+         "Ada Smith: Northern College, Oslo | Bo Dahl: Northern College, Oslo | Cleo Marsh: University of Leeds"),
+        (format!("#grid(columns: 3, {three}, [], [Northern College], [])"),
+         "Ada Smith: Northern College | Bo Dahl: Northern College | Cleo Marsh: Northern College"),
+        // Somebody without one
+        (format!("#grid(columns: 3, {three}, [Northern College], [], [University of Leeds])"),
+         "Ada Smith: Northern College | Bo Dahl:  | Cleo Marsh: University of Leeds"),
+        // A house whose name could be somebody's
+        (format!("#grid(columns: 3, {three}, [Northern College], [Lampworks], [University of Leeds])"),
+         "Ada Smith: Northern College | Bo Dahl: Lampworks | Cleo Marsh: University of Leeds"),
+        ("#table(columns: 2, stroke: none, [Ada Smith], [Northern College], [Bo Dahl], [Lampworks], [Cleo Marsh], [University of Leeds])".to_string(),
+         "Ada Smith: Northern College | Bo Dahl: Lampworks | Cleo Marsh: University of Leeds"),
+        ("#grid(columns: 2, [Ada Smith \\ smith\\@x.org], [Bo Dahl \\ dahl\\@y.org], [Northern College, Oslo], [Lampworks, Ghent])".to_string(),
+         "Ada Smith: Northern College, Oslo | Bo Dahl: Lampworks, Ghent"),
+        ("#table(columns: 2, stroke: none, [Ada Smith], table.cell(rowspan: 2)[Northern College], [Bo Dahl], [Cleo Marsh], [Lampworks, Ghent])".to_string(),
+         "Ada Smith: Northern College | Bo Dahl: Northern College | Cleo Marsh: Lampworks, Ghent"),
+        // Without a grid
+        ("Ada Smith #h(1fr) Bo Dahl \\ Northern College #h(1fr) University of Leeds \\ Oslo #h(1fr) Leeds".to_string(),
+         "Ada Smith: Northern College, Oslo | Bo Dahl: University of Leeds, Leeds"),
+    ];
+    for (source, want) in cases {
+        assert_eq!(homes_of(&source), want, "{source}");
+        assert_eq!(
+            homes_of(&format!("#align(center)[{source}]")),
+            want,
+            "centred {source}"
+        );
+    }
 }

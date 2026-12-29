@@ -2,13 +2,18 @@
 //! compiler sets them, and the place of a line among them.
 
 use std::cell::OnceCell;
+use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
+use typst::foundations::{Content, Element};
+use typst::introspection::Location;
 use typst::layout::{Frame, FrameItem, Point};
 use typst::model::Destination;
+use typst::syntax::Span;
 use typst::text::FontStyle;
 use typst::World;
-use typst_layout::PagedDocument;
+use typst_layout::{PagedDocument, PagedIntrospector};
 
 use super::text::fold;
 use crate::net::Printed;
@@ -74,6 +79,38 @@ pub struct Layout {
     /// Where lines of ordinary text begin, by page side or column.
     margins: Vec<f64>,
     pub print: Printed,
+    pub places: Places,
+}
+
+/// The elements of the paper as they are on its pages.
+#[derive(Debug, Default)]
+pub struct Places {
+    of: HashMap<(Element, Span), Vec<Location>>,
+    pub printed: Option<Arc<PagedIntrospector>>,
+}
+
+impl Places {
+    fn read(document: &PagedDocument) -> Self {
+        let introspector = document.introspector();
+        let mut of: HashMap<_, Vec<_>> = HashMap::new();
+        for elem in introspector.elements().all() {
+            let key = (elem.func(), elem.span());
+            of.entry(key).or_default().extend(elem.location());
+        }
+        Self {
+            of,
+            printed: Some(introspector.clone()),
+        }
+    }
+
+    /// The `n`th element on the pages that comes from the same source.
+    pub fn twin(&self, elem: &Content, n: usize) -> Option<Location> {
+        if elem.span().is_detached() {
+            return None;
+        }
+        let all = self.of.get(&(elem.func(), elem.span()))?;
+        all.get(n).or(all.last()).copied()
+    }
 }
 
 /// Prints on one line at the edge of the page.
@@ -95,6 +132,7 @@ impl Layout {
             return out;
         };
         out.print = Printed::read(&document);
+        out.places = Places::read(&document);
         out.pages = document.pages().len();
         for (page, sheet) in document.pages().iter().take(PAGES).enumerate() {
             out.walk(&sheet.frame, Point::zero(), page);

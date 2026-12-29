@@ -1,0 +1,193 @@
+//! What authors set by hand keeps its form.
+
+use byetex_export::{export, Options};
+
+const HEAD: &str =
+    "#align(center)[#text(17pt)[*On Oxen*]\n\nAda Smith]\n\n= Hills\nWe count the oxen.\n\n";
+const SAID: &str = "The oxen were standing on the hill as they had stood there every morning.";
+
+fn tex(journal: &str, body: &str) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let paper = dir.path().join("paper.typ");
+    std::fs::write(&paper, format!("{HEAD}{body}")).unwrap();
+    let options = Options {
+        journal: journal.into(),
+        ..Options::default()
+    };
+    export(&paper, &options).unwrap().tex
+}
+
+fn has(tex: &str, parts: &[&str]) {
+    for part in parts {
+        assert!(tex.contains(part), "missing {part}\n{tex}");
+    }
+}
+
+#[test]
+fn text_set_in_is_a_quotation_right_from_the_start() {
+    for set_in in [
+        format!("#pad(x: 2em)[{SAID}]"),
+        format!("#block(inset: (x: 2em))[{SAID}]"),
+        format!("#block(inset: (x: 2em))[_{SAID}_ \\ — Woman, 77]"),
+        format!("#block(width: 100%, inset: (left: 1.5cm, right: 1.5cm), text(9pt)[{SAID}])"),
+        format!("#align(center, block(width: 80%, align(left)[{SAID}]))"),
+    ] {
+        has(
+            &tex("ieee", &format!("{set_in}\n\nMore.")),
+            &["\\begin{quote}"],
+        );
+    }
+    // In the middle it is something else.
+    let shown = tex(
+        "ieee",
+        &format!("#align(center, block(width: 80%)[{SAID}])"),
+    );
+    has(&shown, &["\\begin{center}"]);
+}
+
+#[test]
+fn end_marks_in_words_end_the_proof() {
+    for mark in ["Q.E.D.", "q. e. d.", "QED", "c.q.d.", "CQFD", "w.z.b.w."] {
+        let proof = format!("*Theorem 1.* _Oxen stand._\n\n_Proof._ We look, and they stand. #h(1fr) {mark}\n\nMore.");
+        let symbol = format!("\\qedsymbol}}{{{mark}}}");
+        has(&tex("ieee", &proof), &["and they stand.\n\\end{", &symbol]);
+        has(
+            &tex("lncs", &proof),
+            &[&format!("and they stand.\\hfill {mark}\n\\end{{")],
+        );
+    }
+    let not = "*Theorem 1.* _Oxen stand._\n\n_Proof._ We look at them and at the aqed.\n\nMore.";
+    has(&tex("ieee", not), &["aqed"]);
+}
+
+#[test]
+fn numbered_lines_of_any_look_are_headings() {
+    for [a, b] in [
+        ["#text(12pt)[2.1 Sample]", "#text(12pt)[2.2 Method]"],
+        ["_2.1_ #h(0.5em) _Sample_", "_2.2_ #h(0.5em) _Method_"],
+        ["*_2.1 Sample_*", "*_2.2 Method_*"],
+        ["*2.1 — Sample*", "*2.2 — Method*"],
+        ["*2.1* #h(1em) *Sample*", "*2.2* #h(1em) *Method*"],
+    ] {
+        let body = format!(
+            "#align(center)[#text(17pt)[*On Oxen*]\n\nAda Smith]\n\n*1 Introduction*\n\n{SAID}\n\n*2 The study*\n\n\
+             {SAID}\n\n{a}\n\n{SAID}\n\n{b}\n\n{SAID}\n\n*3 Results*\n\n{SAID}"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let paper = dir.path().join("paper.typ");
+        std::fs::write(&paper, body).unwrap();
+        let out = export(&paper, &Options::default()).unwrap();
+        has(&out.tex, &["\\subsection{Sample}", "\\subsection{Method}"]);
+    }
+}
+
+#[test]
+fn steps_set_line_by_line_are_steps() {
+    let source = "#figure(kind: \"algo\", supplement: \"Algorithm\", caption: [Walk])[\n#set align(left)\n\
+                  #let l(n, d, b) = block(grid(columns: (1.5em, d * 1.2em, 1fr), text(gray)[#n], [], b))\n\
+                  #l(1, 0)[*input* oxen $O$]\n#l(2, 0)[*for* $o in O$ *do*]\n#l(3, 1)[$g <- \"next\"()$]\n#l(4, 0)[*return* $w$]\n]";
+    let shown = tex("ieee", source);
+    has(
+        &shown,
+        &["\\begin{algorithmic}[1]", "\\For{$o \\in O$}\n  \\State $g"],
+    );
+    assert!(!shown.contains("\\Comment"), "{shown}");
+}
+
+#[test]
+fn bold_items_that_count_through_the_paper_are_headings() {
+    let dir = tempfile::tempdir().unwrap();
+    let paper = dir.path().join("paper.typ");
+    let mut source = String::from("#align(center)[#text(17pt)[*On Oxen*]\n\nAda Smith]\n\n");
+    for name in ["1. Hills", "2. Rivers", "_2.1. Fords_", "3. Ends"] {
+        source += &format!("#text(13pt, weight: \"bold\")[{name}]\n\n{SAID} {SAID}\n\n");
+    }
+    std::fs::write(
+        &paper,
+        source.replace("\"bold\")[_2.1. Fords_]", "\"regular\")[_2.1. Fords_]"),
+    )
+    .unwrap();
+    let out = export(&paper, &Options::default()).unwrap();
+    has(
+        &out.tex,
+        &[
+            "\\section{Hills}",
+            "\\section{Rivers}",
+            "\\subsection{Fords}",
+            "\\section{Ends}",
+        ],
+    );
+}
+
+#[test]
+fn a_gap_beside_the_number_of_a_step_does_not_matter() {
+    let source = "#let step = counter(\"step\")\n#let line(b, i: 0) = { step.step(); grid(columns: (2em, 1fr), \
+                  align(right, text(8pt, fill: gray, context step.display())) + h(4pt), pad(left: i * 1em, b)) }\n\
+                  #figure(kind: \"algorithm\", supplement: [Algorithm], caption: [Counting], block(align(left)[\n\
+                  #line[*for* $s in S$ *do*]\n#line(i: 1)[$n <- n + 1$]\n#line[*return* $n$]\n]))";
+    has(
+        &tex("ieee", source),
+        &["\\begin{algorithmic}[1]\n\\For{$s \\in S$}\n  \\State $n"],
+    );
+}
+
+#[test]
+fn a_block_alone_in_a_paragraph_is_a_block() {
+    let source =
+        format!("#par(first-line-indent: 0pt)[#pad(x: 1cm, emph[{SAID} (Man, 81)])]\n\nMore.");
+    has(&tex("ieee", &source), &["\\begin{quote}"]);
+}
+
+#[test]
+fn a_list_in_bold_stays_bold() {
+    let shown = tex("ieee", "#strong[- one\n- two]");
+    has(&shown, &["\\item \\textbf{one}"]);
+    // A heading function may get its number and title like this.
+    let dir = tempfile::tempdir().unwrap();
+    let paper = dir.path().join("paper.typ");
+    let mut source = String::from(
+        "#let h1(t) = block(text(13pt, strong(t)))\n#align(center)[#text(17pt)[*On Oxen*]\n\nAda Smith]\n\n",
+    );
+    for name in ["1. Introduction", "2. Hills", "3. Ends"] {
+        source += &format!("#h1[{name}]\n\n{SAID} {SAID}\n\n");
+    }
+    std::fs::write(&paper, source).unwrap();
+    let out = export(&paper, &Options::default()).unwrap();
+    has(&out.tex, &["\\section{Hills}"]);
+}
+
+#[test]
+fn letters_count_below_sections() {
+    let dir = tempfile::tempdir().unwrap();
+    let paper = dir.path().join("paper.typ");
+    let mut source = String::from("#align(center)[#text(17pt)[*On Oxen*]\n\nAda Smith]\n\n");
+    for name in [
+        "*I. Introduction*",
+        "*II. Hills*",
+        "_A. Fords_",
+        "_B. Mills_",
+        "*III. Results*",
+    ] {
+        source += &format!("{name}\n\n{SAID} {SAID}\n\n");
+    }
+    std::fs::write(&paper, source).unwrap();
+    let out = export(&paper, &Options::default()).unwrap();
+    has(
+        &out.tex,
+        &[
+            "\\section{Hills}",
+            "\\subsection{Fords}",
+            "\\subsection{Mills}",
+        ],
+    );
+}
+
+#[test]
+fn acknowledgements_typed_like_the_subheadings_are_a_heading() {
+    let body = "= Oxen\n\nWe count.\n\n*1.1 Fords*\n\nWe wade.\n\n*Acknowledgements*\n\nWe thank the oxen.";
+    let shown = tex("ieee", &format!("#set heading(numbering: \"1.\")\n{body}"));
+    has(
+        &shown,
+        &["\\subsection{Fords}", "\\section*{Acknowledgements}"],
+    );
+}

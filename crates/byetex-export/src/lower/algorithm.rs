@@ -169,6 +169,7 @@ fn count(blocks: &[Block]) -> usize {
 fn line(part: &[Inline], base: f64, mut numbered: bool, next: &mut u64) -> Line {
     let mut body = part.to_vec();
     let mut indent = base + take_indent(&mut body);
+    plain_number(&mut body, *next);
     if let Some(Inline::Text(text)) = body.first_mut() {
         if let Some(rest) = text.strip_prefix(NUMBERED) {
             *text = rest.to_string();
@@ -187,6 +188,35 @@ fn line(part: &[Inline], base: f64, mut numbered: bool, next: &mut u64) -> Line 
         indent,
         numbered,
         body: super::inline::tidy(body),
+    }
+}
+
+/// What `03`, `L3:` or a gray `3` counts, if that is all there is.
+pub fn line_number(body: &[Inline]) -> Option<u64> {
+    let text = match body {
+        [Inline::Math(tex)] => tex.clone(),
+        _ => super::front::text::plain(body),
+    };
+    let text = text.replace([INDENT, NUMBERED], "");
+    let text = text.trim().trim_end_matches([':', '.', ')', '|']);
+    let digits = text.trim_start_matches(|c: char| c.is_ascii_alphabetic() || c == '(');
+    let short = text.len() - digits.len() <= 1 && (1..=3).contains(&digits.len());
+    let fits = short && digits.chars().all(|c| c.is_ascii_digit());
+    digits.parse().ok().filter(|_| fits)
+}
+
+/// Takes the look off the number of a line.
+fn plain_number(body: &mut Inlines, due: u64) {
+    let (first, rest) = match body.as_slice() {
+        [] | [Inline::Text(_) | Inline::Math(_), ..] => return,
+        [first, rest @ ..] => (first, rest),
+    };
+    let apart = match rest.first() {
+        Some(Inline::Text(t)) => t.starts_with([' ', '\u{a0}', '\u{2003}', INDENT]),
+        _ => false,
+    };
+    if apart && line_number(std::slice::from_ref(first)) == Some(due) {
+        body[0] = Inline::Text(NUMBERED.to_string());
     }
 }
 
