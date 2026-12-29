@@ -808,3 +808,10 @@ fn passages_beside_references_are_still_missed() {
         assert!(told.iter().any(|t| t.contains(part)), "{part}: {told:?}");
     }
 }
+
+#[test]
+fn marks_that_the_font_sets_on_their_own_are_no_second_letters() {
+    let words = "The words ọmọ and ẹ̀kọ́ stand in it, with ẹ̀kọ́ once more at the end, and ọmọ too.";
+    let source = format!("{HEAD}{BODY}\n\n{words}#footnote[The note says ẹ̀kọ́ and ọmọ ẹ̀kọ́ again.]");
+    assert_eq!(alarms(&source), Vec::<String>::new());
+}

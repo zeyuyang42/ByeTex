@@ -350,6 +350,28 @@ impl Writer<'_> {
         }
     }
 
+    /// The word of one caption among others with another word, for the inside
+    /// of its float.
+    pub(super) fn word_inside(&self, env: &str, figure: &Figure) -> String {
+        let word = figure.word.trim();
+        let own = matches!(env, "figure" | "table")
+            && has_number(figure)
+            && !is_other_series(word)
+            && super::preamble::is_own_word(word, self.lang(), env)
+            && super::preamble::float_word(&self.paper.body, env).is_none();
+        if !own {
+            return String::new();
+        }
+        let name = crate::tex::escape(word);
+        match self.journal.class {
+            "acmart" => format!("\\captionsetup{{name={{{name}}}}}\n"),
+            "mnras" => {
+                format!("\\makeatletter\\def\\fnum@{env}{{{name} \\the{env}}}\\makeatother\n")
+            }
+            _ => format!("\\renewcommand{{\\{env}name}}{{{name}}}\n"),
+        }
+    }
+
     /// Brings the counter of a float to the number that the paper prints.
     pub(super) fn count_float(&mut self, env: &str, figure: &Figure) -> String {
         let mut out = String::new();
@@ -377,6 +399,7 @@ impl Writer<'_> {
         if !word.is_empty()
             && word != count.word
             && (is_other_series(word) || is_other_series(&count.word))
+            && self.word_inside(env, figure).is_empty()
             && matches!(env, "figure" | "table")
         {
             let name = self.text(word);

@@ -108,6 +108,28 @@ fn same_word(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 
+/// `Abb.` for `Abbildung`
+fn is_short_for(short: &str, word: &str) -> bool {
+    let stem = short.strip_suffix('.').unwrap_or_default().to_lowercase();
+    !stem.is_empty() && word.to_lowercase().starts_with(&stem)
+}
+
+/// Whether a caption word says something else than that this is a figure or a
+/// table: `Map`, `Plate`, `Chart`.
+pub(super) fn is_own_word(word: &str, lang: &str, kind: &str) -> bool {
+    let [figure, table] = babel_floats(lang);
+    let (theirs, plain) = match kind {
+        "table" => (table, ["table", "tables", "tab", "tbl"]),
+        _ => (figure, ["figure", "figures", "fig", "figs"]),
+    };
+    let word = word.trim();
+    let bare = word.trim_end_matches('.').to_lowercase();
+    !bare.is_empty()
+        && !plain.contains(&bare.as_str())
+        && !same_word(word, theirs)
+        && !is_short_for(word, theirs)
+}
+
 /// The word before the numbers of figures or tables, if it is always the same.
 pub(super) fn float_word(blocks: &[Block], kind: &str) -> Option<String> {
     let mut words: Vec<&str> = blocks
@@ -279,6 +301,7 @@ impl Writer<'_> {
             ));
         }
         self.class_words();
+        self.float_words();
         let floats = |b: &&crate::ir::Block| matches!(b, crate::ir::Block::Figure(_));
         // The defaults of LaTeX date from when figures were few and small.
         if journal.columns == 1
@@ -386,6 +409,14 @@ impl Writer<'_> {
         self.load_for(&text.replace('\n', " "));
         let lines = extras.lines.join(" ");
         self.load_for(&lines);
+        // Formulas in the titles of the reference list.
+        let formulas = bibs.iter().flat_map(|b| b.split('$').skip(1).step_by(2));
+        let formulas = formulas.collect::<Vec<_>>().join(" ");
+        if formulas.contains('\\') {
+            self.need("amsmath");
+            self.load_for(&formulas);
+            self.load_symbols(&formulas);
+        }
         if lines.contains("\\ensuremath") {
             self.need("amsmath");
             self.load_symbols(&lines);
@@ -830,11 +861,22 @@ impl Writer<'_> {
                 "\\providecommand{{\\{name}}}{meaning} % for apacite"
             ));
         }
+        self.setup.extend(lines);
+    }
+
+    /// `Map` or `Tavola`, when all figures or tables of the paper have it.
+    fn float_words(&mut self) {
+        let lang = self.lang().to_string();
+        let mut lines = Vec::new();
         let floats = babel_floats(&lang);
         for (kind, theirs) in ["figure", "table"].into_iter().zip(floats) {
             let Some(own) = float_word(&self.paper.body, kind) else {
                 continue;
             };
+            // Each journal has its own form of the plain English words.
+            if lang == "en" && !is_own_word(&own, &lang, kind) {
+                continue;
+            }
             // The class's own word comes from the caption package.
             if self.journal.class == "acmart" && self.paper.cjk.is_none() && kind == "figure" {
                 let own = crate::tex::escape(&own);
@@ -843,8 +885,7 @@ impl Writer<'_> {
                 ));
                 continue;
             }
-            // An abbreviation stands for the same word.
-            if self.paper.cjk.is_some() || own.ends_with('.') || same_word(&own, theirs) {
+            if self.paper.cjk.is_some() || same_word(&own, theirs) || is_short_for(&own, theirs) {
                 continue;
             }
             let own = crate::tex::escape(&own);
@@ -852,7 +893,7 @@ impl Writer<'_> {
             let own_switch = self.journal.class == "smfart"
                 || self.journal.class == "llncs" && (lang == "fr" || lang == "de");
             lines.push(match babel_name(&lang) {
-                Some(name) if self.journal.babel && !own_switch => {
+                Some(name) if self.journal.babel && !own_switch && lang != "en" => {
                     format!("\\setlocalecaption{{{name}}}{{{kind}}}{{{own}}} % as in the text")
                 }
                 _ => format!(

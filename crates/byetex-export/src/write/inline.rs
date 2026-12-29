@@ -1,5 +1,6 @@
 //! Text-level printing.
 
+use super::preamble::is_own_word;
 use super::Writer;
 use crate::ir::{Cite, CiteForm, CiteItem, Color, FigureKind, Inline, Ref, RefTarget};
 use crate::journals::Citations;
@@ -904,6 +905,11 @@ impl Writer<'_> {
             RefTarget::Equation if self.in_heading => None,
             // `Extended Data Fig. 1`, `Appendix S1`
             RefTarget::Figure(_) if super::zones::is_other_series(&supplement) => None,
+            // `Map 1`
+            RefTarget::Figure(FigureKind::Image) if is_own_word(&supplement, "en", "figure") => {
+                None
+            }
+            RefTarget::Figure(FigureKind::Table) if is_own_word(&supplement, "en", "table") => None,
             RefTarget::Heading { .. } | RefTarget::Appendix { .. }
                 if own_series && !supplement.eq_ignore_ascii_case("section") =>
             {

@@ -148,6 +148,15 @@ impl Printed {
 }
 
 impl Reader {
+    fn is_loose_mark(&self, text: &typst::text::TextItem) -> bool {
+        text.width().to_pt() < 0.01
+            && self
+                .out
+                .pieces
+                .last()
+                .is_some_and(|p| !text.text.is_empty() && p.text.ends_with(text.text.as_str()))
+    }
+
     fn frame(&mut self, frame: &Frame, at: Point, page: usize) {
         for (point, item) in frame.items() {
             let at = at + *point;
@@ -156,6 +165,8 @@ impl Reader {
                     let moved = Point::new(group.transform.tx, group.transform.ty);
                     self.frame(&group.frame, at + moved, page);
                 }
+                // A mark without a slot of its own comes with its letter again.
+                FrameItem::Text(text) if self.is_loose_mark(text) => {}
                 FrameItem::Text(text) => {
                     let variant = text.font.info().variant;
                     let x = at.x.to_pt();

@@ -92,7 +92,8 @@ impl Writer<'_> {
             (tables.as_slice(), figure.body.as_slice(), fits.as_slice())
         {
             if let Some(pieces) = self.pieces(table, fit) {
-                self.continued(&pieces, wide, &env, caption, out);
+                let word = self.word_inside(&env, figure);
+                self.continued(&pieces, wide, &env, (word, caption), out);
                 self.in_float = false;
                 return;
             }
@@ -216,14 +217,15 @@ impl Writer<'_> {
         } else {
             (body, caption)
         };
+        let word = self.word_inside(&env, figure);
         if self.in_table {
             // Some classes make captions as wide as the column of the page.
             out.push_str(&format!(
-                "\\begin{{minipage}}{{\\linewidth}}\n\\centering\n{first}{second}\\end{{minipage}}\n\n"
+                "\\begin{{minipage}}{{\\linewidth}}\n{word}\\centering\n{first}{second}\\end{{minipage}}\n\n"
             ));
         } else if self.in_box {
             out.push_str(&format!(
-                "\\begin{{center}}\n{first}{second}\\end{{center}}\n\n"
+                "\\begin{{center}}\n{word}{first}{second}\\end{{center}}\n\n"
             ));
         } else {
             let star = if wide { "*" } else { "" };
@@ -242,7 +244,7 @@ impl Writer<'_> {
                 _ => format!("[{place}]"),
             };
             out.push_str(&format!(
-                "\\begin{{{env}{star}}}{place}\n\\centering\n{first}{second}\\end{{{env}{star}}}\n\n"
+                "\\begin{{{env}{star}}}{place}\n{word}\\centering\n{first}{second}\\end{{{env}{star}}}\n\n"
             ));
         }
     }
@@ -253,7 +255,7 @@ impl Writer<'_> {
         pieces: &[crate::ir::Table],
         wide: bool,
         env: &str,
-        caption: String,
+        (own, caption): (String, String),
         out: &mut String,
     ) {
         let star = if wide { "*" } else { "" };
@@ -281,7 +283,7 @@ impl Writer<'_> {
             let fit = self.fit(piece, wide, wide);
             let body = self.table(piece, &fit);
             out.push_str(&format!(
-                "\\begin{{{env}{star}}}{place}\n\\centering\n{caption}{body}\\end{{{env}{star}}}\n\n"
+                "\\begin{{{env}{star}}}{place}\n{own}\\centering\n{caption}{body}\\end{{{env}{star}}}\n\n"
             ));
             caption.clear();
         }

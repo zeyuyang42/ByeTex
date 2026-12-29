@@ -2190,7 +2190,7 @@ fn signature(
                 .skip(1)
                 .any(|p| p.get(4..5) == Some(")") && p[..4].bytes().all(|b| b.is_ascii_digit()));
             // `[3] Lab manual, 2025.`
-            let listed = listed || text.starts_with('[');
+            let listed = listed || text.starts_with('[') || is_work(&line.body);
             let short = tokens(&text).len() <= 16 && line.heading.is_none() && !listed;
             short && (mail || here || name || is_bow(&text) || words::history(&text).is_some())
         });
@@ -2218,6 +2218,32 @@ fn signature(
         }
     }
     body.splice(first..=last, left);
+}
+
+/// `Bee, A. _The Art of Toast_. Oslo, 1999.`, `Bee, A. Toast. London, UK.`
+fn is_work(line: &[Inline]) -> bool {
+    let text = plain(line);
+    let text = text.trim();
+    if text.contains('@') {
+        return false;
+    }
+    let end = text.trim_end_matches(['.', ')']);
+    let year = end.rsplit([' ', '\u{a0}', '(']).next().unwrap_or_default();
+    let year = year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit());
+    let mut rest = line.iter().skip(1);
+    let title = rest.any(|i| matches!(i, Inline::Emph(_) | Inline::Quoted(_)));
+    // The family name, then initials, then a sentence.
+    let turned = text.split_once(", ").is_some_and(|(name, rest)| {
+        let mut words = rest.split([' ', '\u{a0}']);
+        let initial = |w: &str| {
+            let mut letters = w.trim_end_matches(',').chars();
+            letters.next().is_some_and(char::is_uppercase) && letters.next() == Some('.')
+        };
+        name.split(' ').count() <= 3
+            && words.next().is_some_and(initial)
+            && words.any(|w| w.ends_with('.') && !initial(w))
+    });
+    turned || title && year
 }
 
 /// `(Words: 71)` below the abstract is for the editor.

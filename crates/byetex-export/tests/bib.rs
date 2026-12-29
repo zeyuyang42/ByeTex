@@ -479,3 +479,19 @@ fn the_translator_of_a_book_is_named() {
     let out = yaml("a:\n  type: book\n  title: One\n  author: Bee, Ann\n  affiliated:\n    - role: translator\n      names: Lee, Bo\n");
     has(&out, &["note = {Translated by Bo Lee}"]);
 }
+
+#[test]
+fn formulas_in_titles_have_their_packages() {
+    let d = dir(&[
+        ("p.typ", "= Introduction\nSee @a.\n#bibliography(\"r.bib\")"),
+        ("r.bib", "@book{a, title={Groups over {$\\mathbb{Q}$} and {$\\mathfrak{g}$}}, author={Bee, A.}, year={1931}}"),
+    ]);
+    let options = byetex_export::Options {
+        journal: "ieee".into(),
+        ..Default::default()
+    };
+    let tex = byetex_export::export(&d.path().join("p.typ"), &options)
+        .unwrap()
+        .tex;
+    has(&tex, &["\\usepackage{amsmath}", "amssymb}"]);
+}

@@ -1,0 +1,69 @@
+"""Compares words on the pages of Typst and LaTeX: caption words and those of references,
+letters of panels, letters outside Latin-1, and entries and headings of reference lists.
+
+  python pages.py --typst TYPST --bin BYETEX --out DIR [--only REGEX] [--journals a,b]
+
+Needs pdftotext and a TeX installation. For some letters pdfTeX's fonts name no character, so
+they are looked for in the .tex."""
+import sys,re,subprocess,os,json,argparse,shutil,unicodedata
+from concurrent.futures import ThreadPoolExecutor
+from cases import C
+a=argparse.ArgumentParser(); a.add_argument("--bin",required=True); a.add_argument("--only",default="."); a.add_argument("--journals",default="ieee,acm-sigconf,prl,elsevier,lncs"); a.add_argument("--out",required=True); a.add_argument("--typst",default="typst"); a.add_argument("--packages",default="/nonexistent"); a.add_argument("--json"); a=a.parse_args()
+def text(pdf):
+    t=subprocess.run(["pdftotext",pdf,"-"],capture_output=True,text=True).stdout
+    t=unicodedata.normalize("NFKC",t).replace("’","'").replace("\f","\n").replace("–","-")
+    return re.sub(r"-\n(?=[a-z])","",t)
+def flat(t): return re.sub(r"\s+","",t)
+# A class prints its own form of `Figure`; babel has the whole word for `Abb.`
+PLAIN=[{"fig","figure","figura","figur","figuur","abb","abbildung","rys","rysunek","obr","obrázek"},{"tab","tabl","tbl","table","tableau","tablica","tabela","tabulka","tabel"}]
+ROMAN={"1":"I","2":"II","3":"III"}
+def word(t,mark):
+    t=re.sub(r"\s+"," ",t).replace("T ABLE","TABLE").replace("C Q","CQ").replace("İ","I"); i=t.lower().find(mark.lower())
+    if i<0: return None
+    b=re.sub(r"[\W_]*$","",t[max(0,i-60):i])
+    m=re.search(r"([^\W\d_]+)\W*([\dIVX]+(?:\.\d+)*)$",b) or re.search(r"(?P<n>[\dI]+)\. ([^\W\d_]+)$",b)
+    return None if not m else (m[2].lower(),m[1]) if re.fullmatch("[\\dI]+",m[1]) else (m[1].lower(),m[2])
+def ref(t,k):
+    m=re.search(rf"Rq{k}\s(.*?)\s?Zq",re.sub(r"\s+"," ",t)); m=m and re.match(r"(\D*?)\s*([\dIVX]+)$",m[1])
+    return (m[1].strip(" .").lower(),m[2]) if m else None
+def same(o,l):
+    if o is None or l is None: return False
+    fold=lambda w: next((i for i,p in enumerate(PLAIN) if w in p),w)
+    return (o[1]==l[1] or ROMAN.get(o[1])==l[1]) and fold(o[0])==fold(l[0])
+def one(k):
+    src,probes,*refs=C[k]; d=f"{a.out}/{k}"; os.makedirs(d,exist_ok=True); open(d+"/paper.typ","w").write(src)
+    if refs: open(d+"/refs.bib","w").write(refs[0])
+    r=subprocess.run([a.typst,"compile",d+"/paper.typ",d+"/o.pdf"],capture_output=True,text=True)
+    if r.returncode: return [(k,"-",["TYPST "+r.stderr[:300]])]
+    o=text(d+"/o.pdf"); res=[]
+    for j in a.journals.split(","):
+        e=f"{d}/{j}"; shutil.rmtree(e,ignore_errors=True)
+        r=subprocess.run([a.bin,"export",d+"/paper.typ","-j",j,"-o",e,"--force"],capture_output=True,text=True)
+        if not os.path.exists(e+"/paper.tex"): res.append((k,j,["EXPORT "+r.stderr[:200]])); continue
+        def tex(p): subprocess.run([p]+(["-interaction=nonstopmode"] if p!="bibtex" else [])+["paper"],cwd=e,capture_output=True,timeout=120)
+        tex("pdflatex")
+        if refs: tex("bibtex"); tex("pdflatex")
+        tex("pdflatex")
+        log=open(e+"/paper.log",errors="replace").read(); bad=["ERROR "+x[:80] for x in re.findall(r"^! (.*)",log,re.M)[:2]]+["MISSING "+x for x in sorted(set(re.findall(r"Missing character: (.*)",log)))[:2]]
+        if re.search(r"undefined (references|citations)",log): bad.append("undefined reference")
+        l=text(e+"/paper.pdf") if os.path.exists(e+"/paper.pdf") else ""; source=unicodedata.normalize("NFC",open(e+"/paper.tex").read()+(open(e+"/paper.bbl").read() if os.path.exists(e+"/paper.bbl") else ""))
+        for p in probes:
+            if p.startswith("word:"): x,y=word(o,p[5:]),word(l,p[5:]); ok=same(x,y)
+            elif p.startswith("ref:"): x,y=ref(o,p[4:]),ref(l,p[4:]); ok=same(x,y)
+            elif p.startswith("tex:"):
+                x=src.count(p[4:]) or refs[0].count(p[4:]); y=max(unicodedata.normalize("NFC",source).count(unicodedata.normalize("NFC",p[4:])),flat(l).count(p[4:])); ok=y>=x
+            else:
+                f=(lambda s:flat(s).lower()) if p[0]=="~" else flat
+                x,y=f(o).count(f(p.lstrip("~"))),f(l).count(f(p.lstrip("~"))); ok=x==y and x>0
+            if not ok: bad.append(f"{p} {x} -> {y}")
+        if "figures/" in source and k.startswith("let-"):
+            n=len(set(re.findall(r"figures/drawing[\w.-]*",source)))
+            if n>2: bad.append(f"{n} drawings")
+        res.append((k,j,bad))
+    return res
+ks=[k for k in C if re.search(a.only,k)]
+with ThreadPoolExecutor(2) as ex: R=[x for r in ex.map(one,ks) for x in r]
+for k,j,b in R:
+    if b: print(f"{k:16} {j:12}"," | ".join(b))
+print("cases",len(R),"with a fault",sum(bool(r[2]) for r in R),"faults",sum(len(r[2]) for r in R))
+if a.json: json.dump(R,open(a.json,"w"))

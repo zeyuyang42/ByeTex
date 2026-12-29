@@ -207,3 +207,91 @@ fn a_formula_after_words_in_a_numbered_statement_ends() {
         &["We have\n\\begin{equation*}\nx = y\n\\end{equation*}\nhere."],
     );
 }
+
+#[test]
+fn works_listed_by_hand_at_the_end_are_no_addresses() {
+    let source = "#align(center)[#text(17pt)[*A Paper on Herds*]\\ Ada Smith]\n\n*Abstract.* We count them.\n\n= Introduction\nAs in Berg.\n\n= Primary Sources\n\nBerg, A. _Quiet herds_. Oslo, 1999.\n\n\
+                  = Secondary Works\n\nDahl, B. _Old herds_. Oslo, 2004.\n\nEk, C. _New herds_. Oslo, 2005.";
+    for journal in ["ieee", "acm-sigconf", "prl", "elsevier", "lncs"] {
+        has(
+            &run(journal, source).tex,
+            &["\\section*{Secondary Works}\n\nDahl, B. \\emph{Old herds}. Oslo, 2004.\n\nEk, C. \\emph{New herds}. Oslo, 2005."],
+        );
+    }
+    for last in [
+        "Ek, C. New herds. Paris, France.",
+        "Ek, C.-J. New herds. London: Oxen House.",
+        "Carl Ek, _New herds_ (Paris 1999).",
+    ] {
+        let source = source.replace("Ek, C. _New herds_. Oslo, 2005.", last);
+        let tex = run("lncs", &source).tex;
+        let end = tex.split("Old herds").nth(1).unwrap();
+        assert!(end.contains("New herds"), "{tex}");
+    }
+}
+
+#[test]
+fn a_caption_word_that_is_no_figure_or_table_stays() {
+    let source = "= Introduction\nSee @a, @b, @c and @d.\n\
+        #figure(rect(), supplement: [Plate], caption: [One.]) <a>\n\
+        #figure(table(columns: 2)[a][b][c][d], supplement: [Chart], caption: [Two.]) <b>\n\
+        #figure(rect(), caption: [Three.]) <c>\n#figure(table(columns: 2)[a][b][c][d], caption: [Four.]) <d>";
+    for (journal, set) in [
+        (
+            "ieee",
+            "\\begin{figure}[htbp]\n\\renewcommand{\\figurename}{Plate}",
+        ),
+        (
+            "lncs",
+            "\\begin{figure}[htbp]\n\\renewcommand{\\figurename}{Plate}",
+        ),
+        (
+            "acm-sigconf",
+            "\\begin{figure}[htbp]\n\\captionsetup{name={Plate}}",
+        ),
+    ] {
+        let tex = run(journal, source).tex;
+        has(&tex, &[set, "Plate~\\ref{a}", "Chart~\\ref{b}"]);
+        assert_eq!(tex.matches("Plate").count(), 2, "{tex}");
+    }
+    // All of them: said once.
+    let source =
+        "= Introduction\nSee @a.\n#figure(rect(), supplement: [Map], caption: [One.]) <a>\n\
+                  #figure(rect(), supplement: [Map], caption: [Two.])";
+    has(
+        &run("lncs", source).tex,
+        &["\\def\\figurename{Map}", "Map~\\ref{a}"],
+    );
+    // The same word, written otherwise.
+    let source = source.replace("Map", "Fig.");
+    assert!(!run("lncs", &source).tex.contains("figurename"));
+}
+
+#[test]
+fn accents_on_letters_that_are_pictures_stand_over_them() {
+    let tex = run(
+        "lncs",
+        "= Introduction\nThe words mɛ̃ and ɔ̃́ and ọ̃ and ɔ̣ here.",
+    )
+    .tex;
+    has(
+        &tex,
+        &[
+            "m\\letteraccent{\\~}{ɛ} and \\letteraccent[.25em]{\\'}{\\letteraccent{\\~}{ɔ}} and \\d{\\~{o}} and \\d{ɔ} here",
+            "\\DeclareRobustCommand{\\letteraccent}",
+        ],
+    );
+    missing(
+        &run("lncs", "= Introduction\nThe words mẽ here.").tex,
+        &["letteraccent"],
+    );
+}
+
+#[test]
+fn eng_comes_from_a_font_that_has_it() {
+    for journal in ["ieee", "lncs"] {
+        let tex = run(journal, "= Introduction\nThe word ŋa here.").tex;
+        has(&tex, &["\\DeclareUnicodeCharacter{014B}{{\\fontencoding{T1}\\fontfamily{lmr}\\selectfont\\ng}}", "word ŋa"]);
+        missing(&tex, &["{014A}"]);
+    }
+}

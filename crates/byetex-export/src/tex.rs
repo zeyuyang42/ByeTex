@@ -872,6 +872,10 @@ fn accents(base: String, marks: &[char]) -> Option<String> {
     if base.starts_with('$') {
         return None;
     }
+    // LaTeX puts accents on letters of a font alone.
+    let drawn = |c: char| !c.is_ascii() && !KNOWN.contains(c) && !is_greek(c);
+    let drawn = base.chars().next().is_some_and(drawn) && cyrillic(base.chars().next()?).is_none();
+    let mut above = 0;
     let mut out = base;
     let below = |m: &char| matches!(m, '\u{323}' | '\u{327}' | '\u{328}' | '\u{331}' | '\u{332}');
     for mark in marks
@@ -879,7 +883,13 @@ fn accents(base: String, marks: &[char]) -> Option<String> {
         .filter(|m| !below(m))
         .chain(marks.iter().filter(|m| below(m)))
     {
-        out = format!("{}{{{out}}}", lookup(ACCENTS, *mark)?);
+        let accent = lookup(ACCENTS, *mark)?;
+        out = match above {
+            _ if !drawn || below(mark) => format!("{accent}{{{out}}}"),
+            0 => format!("\\letteraccent{{{accent}}}{{{out}}}"),
+            n => format!("\\letteraccent[.{}em]{{{accent}}}{{{out}}}", 25 * n),
+        };
+        above += usize::from(!below(mark));
     }
     Some(out)
 }
@@ -1510,6 +1520,22 @@ pub fn extras(
                     .push(format!("\\DeclareTextSymbolDefault{{\\{name}}}{{T1}}"));
             }
         }
+    }
+    // The PostScript fonts have a black box in the place of this letter.
+    for (letter, name) in &LATE_LATIN[..2] {
+        if texts.iter().any(|t| t.contains(*letter)) {
+            extras.lines.push(format!(
+                "\\DeclareUnicodeCharacter{{{:04X}}}{{{{\\fontencoding{{T1}}\\fontfamily{{lmr}}\\selectfont\\{name}}}}}",
+                *letter as u32
+            ));
+        }
+    }
+    if texts.iter().any(|t| t.contains("\\letteraccent")) {
+        extras.lines.push(
+            "\\DeclareRobustCommand{\\letteraccent}[3][0pt]{\\leavevmode\
+             {\\ooalign{\\hidewidth\\raisebox{#1}[0pt][0pt]{#2{}}\\hidewidth\\cr#3\\crcr}}} % accents on pictures of letters"
+                .into(),
+        );
     }
     let mut drawn = false;
     let mut beyond = false;
