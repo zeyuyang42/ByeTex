@@ -586,7 +586,7 @@ pub fn element(
             let size = styles.resolve(TextElem::size).to_pt();
             let em = rel.abs.resolve(styles).to_pt() / size.max(1.0);
             let quads = (em.max(0.0) + 0.2).min(6.0) as usize;
-            push_raw(out, if quads > 0 { &"\u{2003}"[..] } else { " " });
+            push_raw(out, if quads > 0 { "\u{2003}" } else { " " });
             (1..quads).for_each(|_| push_raw(out, "\u{2003}"));
         } else if ctx.watch.open && wide {
             push_raw(out, &super::front::text::GAP.to_string());

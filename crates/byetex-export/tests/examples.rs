@@ -325,3 +325,13 @@ fn line_breaks_work_in_every_kind_of_cell() {
     .tex;
     has(&tex, &["page \\linebreak{} end &", "page \\newline end"]);
 }
+
+#[test]
+fn a_note_below_panels_goes_with_them() {
+    let source = "= Introduction\nSee @a.\n#figure(grid(columns: 2, [#image(\"a.svg\") (a) Entry rate], [#image(\"a.svg\") (b) Exit rate]), caption: [Effects.]) <a>\n\
+                  #block(width: 100%, text(9pt)[_Notes:_ Each panel plots the effects.])\n\nMore words.";
+    let tex = run("ieee", source).tex;
+    let note = tex.find("Each panel plots").unwrap();
+    assert!(note < tex.find("\\end{figure}").unwrap(), "{tex}");
+    assert!(note > tex.find("Exit rate").unwrap(), "{tex}");
+}

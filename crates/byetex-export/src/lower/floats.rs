@@ -178,10 +178,9 @@ fn notes(body: &mut Vec<Block>) {
     let mut out: Vec<Block> = Vec::with_capacity(body.len());
     for block in std::mem::take(body) {
         if let (Some(Block::Figure(f)), Some(note)) = (out.last_mut(), line(&block)) {
-            let has_note = f.body.len() > 1;
+            let has_note = f.body.len() > usize::from(f.panels.is_empty());
             let more = has_note && f.kind == FigureKind::Table;
-            if f.caption.is_some() && f.panels.is_empty() && (!has_note || more) && is_note(note, f)
-            {
+            if f.caption.is_some() && (!has_note || more) && is_note(note, f) {
                 let note = note.clone();
                 f.body.push(Block::Par(note));
                 continue;
