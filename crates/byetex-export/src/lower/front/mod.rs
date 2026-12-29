@@ -1854,7 +1854,7 @@ fn subtitled(rest: &[Block]) -> usize {
             found => found,
         }
     }
-    let skip = rest.iter().take_while(|b| blank(b)).count();
+    let skip = rest.iter().take_while(blank).count();
     let Some(Block::Heading {
         level,
         body,
@@ -2306,7 +2306,7 @@ fn address_list(front: &mut ir::Front, body: &mut Vec<Block>, from: usize) -> bo
                     place = rest.trim_start();
                 }
                 found.push((whose, place.to_string()));
-                said.push(line.clone());
+                said.push(bare.to_string());
             }
         }
         end += 1;

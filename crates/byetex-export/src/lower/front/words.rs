@@ -1186,7 +1186,15 @@ fn one_lead(text: &str) -> Option<Lead> {
 /// Returns the lead and the byte length of the word with its mark.
 pub fn lead_prefix(line: &str) -> Option<(Lead, usize)> {
     // Alone on a line it would be a section.
-    if let Some(rest) = line.strip_prefix("Übersicht") {
+    let words = [
+        "Übersicht",
+        "Überblick",
+        "Overview",
+        "Oversigt",
+        "Översikt",
+        "Oversikt",
+    ];
+    if let Some(rest) = words.iter().find_map(|w| line.strip_prefix(w)) {
         let mark = rest.len() - rest.trim_start_matches([':', '.', ' ']).len();
         if mark > 1 {
             return Some((Lead::Abstract, line.len() - rest.len() + mark));

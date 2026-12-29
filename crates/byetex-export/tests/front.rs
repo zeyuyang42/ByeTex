@@ -4875,3 +4875,10 @@ fn a_name_with_the_family_name_first_is_no_subtitle() {
     assert!(p.front.subtitle.is_empty());
     assert!(names(&p.front)[0].ends_with("Ada Smith"));
 }
+
+#[test]
+fn an_overview_with_a_colon_is_the_abstract() {
+    let p = one(&format!("#align(center)[#text(16pt)[*Fog and Lamps*]]\n\n#align(center)[Ada Smith#super[\\*] (Institute of Oxen, Northern College)]\n\n#text(8pt)[#super[\\*] Korrespondierende Autorin]\n\nÜberblick: {LONG}\n\n*Stichwörter*: Wind; Rost\n\n= One\n{PROSE}"));
+    assert!(!p.front.abstract_.is_empty());
+    assert!(p.front.authors[0].corresponding);
+}
