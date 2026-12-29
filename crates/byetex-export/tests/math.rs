@@ -1884,7 +1884,14 @@ fn a_frame_around_a_formula_in_the_line() {
 
 #[test]
 fn a_coloured_operator_keeps_its_limits() {
-    let tex = body("red-sum", "$ #text(red)[$sum$]_i^n a_i $");
+    let tex = body(
+        "red-sum",
+        "$ #text(red)[$sum$]_i^n a_i + #text(red)[$integral$]_0^1 x $",
+    );
+    assert!(
+        tex.contains("+ \\mathop{\\textcolor[HTML]{FF4136}{\\int}}\\nolimits_0^1"),
+        "{tex}"
+    );
     assert!(
         tex.contains("\\mathop{\\textcolor[HTML]{FF4136}{\\sum}}_i^n a_i"),
         "{tex}"

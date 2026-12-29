@@ -1857,7 +1857,8 @@ fn scripts(
         // The colour is that of the base alone.
         let tex = coloured(&item.tex(), item.color);
         item.body = Body::Tex(match item.native {
-            Native::Operator(_) => format!("\\mathop{{{tex}}}"),
+            Native::Operator(true) => format!("\\mathop{{{tex}}}"),
+            Native::Operator(false) => format!("\\mathop{{{tex}}}\\nolimits"),
             _ => tex,
         });
         item.color = env(styles).color;
