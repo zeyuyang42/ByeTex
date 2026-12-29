@@ -5036,3 +5036,14 @@ fn long_lists_of_who_is_with_whom() {
         assert_eq!(tex.matches("Lampworks").count(), 1, "{tex}");
     }
 }
+
+#[test]
+fn houses_over_their_people() {
+    let p = one(&format!("#align(center)[#text(17pt)[*Fog and Lamps*]]\n\nNorthern College \\ Ada Smith, Bo Dahl \\ Quay Institute \\ Cleo Marsh\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+    assert_eq!(names(&p.front), ["Ada Smith", "Bo Dahl", "Cleo Marsh"]);
+    assert_eq!(homes(&p, 0), ["Northern College"]);
+    assert_eq!(homes(&p, 1), ["Northern College"]);
+    assert_eq!(homes(&p, 2), ["Quay Institute"]);
+    let p = one(&format!("#align(center)[#text(17pt)[*Fog and Lamps*] \\ by Ada Smith and Bo Dahl \\ from the University of Oslo]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+    assert_eq!(homes(&p, 1), ["University of Oslo"]);
+}

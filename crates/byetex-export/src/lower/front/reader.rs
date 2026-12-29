@@ -1664,7 +1664,8 @@ fn authors(
     tags: &[Tag],
     known: &Known,
 ) -> (People, bool) {
-    let Some(block) = block::read(items, looks, tags, known) else {
+    let block = block::read(items, looks, tags, known).filter(|_| !places_over(items, tags));
+    let Some(block) = block else {
         let people = crowd(front, items, looks, tags, known, None);
         notes_on_places(front, items, tags);
         return (people, false);
@@ -1728,6 +1729,30 @@ fn notes_on_places(front: &mut ir::Front, items: &[Item], tags: &[Tag]) {
             }
         }
     }
+}
+
+/// Whether each house stands over its people: `North College`, `Ann Bee`,
+/// `Lamp Institute`, `Cid Dee`.
+fn places_over(items: &[Item], tags: &[Tag]) -> bool {
+    let mut runs: Vec<Tag> = Vec::new();
+    for (item, tag) in items.iter().zip(tags) {
+        let marked = || item.line().is_some_and(|l| !text::is_blank(&l.body));
+        if matches!(tag, Tag::Names | Tag::Place) && marked() {
+            if item.cell.is_some() {
+                return false;
+            }
+            let bare = item.line().map(|l| page::marked_parts(&l.body));
+            if bare.is_some_and(|parts| parts.iter().any(|(mark, _)| mark.is_some())) {
+                return false;
+            }
+            if runs.last() != Some(tag) {
+                runs.push(*tag);
+            }
+        } else if matches!(tag, Tag::Contact | Tag::Note) {
+            return false;
+        }
+    }
+    runs.len() > 3 && runs[0] == Tag::Place && runs.last() == Some(&Tag::Names)
 }
 
 /// Everybody that the page names, with their addresses and notes.
@@ -1980,6 +2005,7 @@ fn crowd(
     }
 
     let marked_names = people.persons.iter().any(|p| !p.marks.is_empty());
+    let below = !marked_names && places_over(items, tags);
     let title = tags.iter().position(|t| *t == Tag::Title).unwrap_or(0);
     let mut letterhead: Vec<usize> = Vec::new();
     let mut house: Vec<usize> = Vec::new();
@@ -2034,7 +2060,11 @@ fn crowd(
             open = None;
             continue;
         }
-        let owner = owner(&groups, item, at, items);
+        let owner = match below {
+            true => groups.iter().position(|g| g.at > at),
+            false => None,
+        };
+        let owner = owner.unwrap_or_else(|| self::owner(&groups, item, at, items));
         let who = groups[owner].who.clone();
         let mut post = None;
         let used = match tag {

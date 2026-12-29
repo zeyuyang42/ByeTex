@@ -350,7 +350,10 @@ pub fn role(name: &str) -> Option<Role> {
             // `kivonat: […]`, in the language of the paper
             _ => match lead(&parts.join(" ")) {
                 Some(Lead::Abstract) => Some(Role::Abstract),
-                Some(Lead::Keywords) => Some(Role::Keywords),
+                // `tags: (…)` is often for a catalogue only, and not printed.
+                Some(Lead::Keywords) if !["tags", "topics", "subjects"].contains(&key.as_str()) => {
+                    Some(Role::Keywords)
+                }
                 _ => None,
             },
         }
@@ -4892,6 +4895,13 @@ pub fn affiliation(text: &str) -> Affiliation {
     let mut text = text.trim_matches(|c: char| {
         c.is_whitespace() || matches!(c, ',' | ';' | '·' | '|' | '—' | '–')
     });
+    // `by Ann Bee from the University of Oslo`
+    for word in ["from the ", "from ", "at the ", "of the "] {
+        if let Some(rest) = text.strip_prefix(word).filter(|r| is_place(r)) {
+            text = rest;
+            break;
+        }
+    }
     // `Ann Bee, M.A., North College`: her degree is no part of it.
     while let Some((degree, rest)) = text.split_once(", ") {
         if !is_degree(degree) || !is_place(rest) {
@@ -6147,6 +6157,7 @@ mod tests {
 
     #[test]
     fn argument_names() {
+        assert_eq!(role("tags"), None);
         assert_eq!(role("index-terms"), Some(Role::Keywords));
         assert_eq!(role("mots_clés"), Some(Role::Keywords));
         assert_eq!(role("paper-authors"), Some(Role::Authors));
