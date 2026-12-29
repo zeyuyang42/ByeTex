@@ -279,7 +279,7 @@ fn when_and_where(event: &mut Event, short: &str, line: &str) -> bool {
         digit && p.split(' ').count() <= 6 && words::is_date_without_year(p)
     };
     let short_year = short.rsplit_once('\'').map(|(_, y)| format!("20{y}"));
-    let (at, told) = match (full, parts.iter().rposition(|p| day(p))) {
+    let (at, told) = match (full, parts.iter().rposition(day)) {
         (Some(at), _) => (at, parts[at].split(' ').next_back().map(str::to_string)),
         (None, Some(at)) => (at, short_year),
         _ => return false,
