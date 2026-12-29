@@ -597,14 +597,6 @@ pub fn resolve(
     Ok((front, body))
 }
 
-fn shortened(list: String) -> String {
-    if list.chars().count() > 200 {
-        list.chars().take(200).collect::<String>() + "…"
-    } else {
-        list
-    }
-}
-
 /// The size most of these were set in.
 fn usual_size(runs: &[Run]) -> Option<f64> {
     let mut sizes: Vec<(f64, usize)> = Vec::new();
@@ -2140,7 +2132,7 @@ fn address_list(front: &mut ir::Front, body: &mut Vec<Block>, from: usize) -> bo
     let read: Vec<(usize, Vec<String>, String)> = found
         .into_iter()
         .map(|(whose, line)| {
-            let (mails, rest) = page::line_mails(&vec![Inline::Text(line)]);
+            let (mails, rest) = page::line_mails(&[Inline::Text(line)]);
             (whose, mails, rest)
         })
         .collect();
