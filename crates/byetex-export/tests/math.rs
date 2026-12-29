@@ -1906,3 +1906,25 @@ fn a_drawn_square_at_the_end_of_a_formula() {
     );
     assert!(tex.contains("includegraphics"), "{tex}");
 }
+
+#[test]
+fn a_grid_of_fractions_with_judgements_is_a_set_of_rules() {
+    let tex = body(
+        "fraction-rules",
+        "#let rule(name, concl, ..prem) = $frac(#prem.pos().join($quad$), #concl) thick #name$\n= One\n\
+         #align(center, grid(columns: 2, column-gutter: 3em, row-gutter: 1em,\n\
+         rule([(id)], $A => A$, $$), rule([(con)], $A => C$, $A, A => C$) + $#h(0.4em) (A \"not a box\")$,\n\
+         rule($(→\"L\")$, $B => C$, $A => A$, $B => C$), rule($(→\"R\")$, $C => B$, $A => B$)))",
+    );
+    assert_eq!(tex.matches("$\\dfrac{").count(), 4, "{tex}");
+    assert!(!tex.contains("tabular"), "{tex}");
+}
+
+#[test]
+fn no_break_between_the_letters_of_a_quantifier() {
+    let tex = body(
+        "quantifier",
+        "$ x models A -> B + C + D quad <==> quad forall y, z (R x y z \"and\" y models A \"imply\" z models B + C) $",
+    );
+    assert!(tex.contains("\\forall y, z"), "{tex}");
+}

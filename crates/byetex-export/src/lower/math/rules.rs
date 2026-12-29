@@ -79,6 +79,36 @@ pub fn are_rules(body: &[Inline]) -> bool {
         })
 }
 
+/// A rule that the author wrote as a fraction with judgements, and its name
+/// behind it.
+pub fn from_fraction(body: &[Inline]) -> Option<Vec<Inline>> {
+    let mut whole = String::new();
+    for inline in body {
+        match inline {
+            Inline::Math(tex) => whole.push_str(tex),
+            Inline::Text(t) => {
+                let plain = |c: char| c.is_alphanumeric() || " (),.:-".contains(c);
+                if !t.chars().all(plain) {
+                    return None;
+                }
+                whole.push_str(&format!("\\text{{{t}}}"));
+            }
+            _ => return None,
+        }
+    }
+    let rest = whole.strip_prefix("\\frac{")?;
+    let judged = [
+        "\\vdash",
+        "\\Rightarrow",
+        "\\vDash",
+        "\\Vdash",
+        "\\longrightarrow",
+    ]
+    .iter()
+    .any(|sign| rest.contains(sign));
+    judged.then(|| vec![Inline::Math(format!("\\dfrac{{{rest}"))])
+}
+
 /// Parts side by side that are rules, as one paragraph.
 pub fn in_a_row(parts: &[impl AsRef<[Block]>]) -> Option<Vec<Inline>> {
     let mut row = Vec::new();

@@ -309,6 +309,8 @@ pub struct Group {
     pub unit: bool,
     /// Ends in something tall, such as a fraction or grown brackets.
     pub after_tall: bool,
+    /// Among the letters behind a quantifier.
+    pub bound: bool,
 }
 
 impl Group {
@@ -1330,7 +1332,17 @@ fn write(out: &mut Group, token: &Token, compact: bool, depth: &mut usize) {
                     });
                 }
             }
-            if item.class == MathClass::Punctuation && !compact && *depth == 0 {
+            // `∀ x, y : …`
+            match item.symbol {
+                Some('∀' | '∃' | '∄') => out.bound = true,
+                Some(c) if c != ',' && item.class == MathClass::Punctuation => out.bound = false,
+                Some(':' | '.' | '|') => out.bound = false,
+                _ if matches!(item.class, MathClass::Opening | MathClass::Fence) => {
+                    out.bound = false;
+                }
+                _ => {}
+            }
+            if item.class == MathClass::Punctuation && !compact && *depth == 0 && !out.bound {
                 comma = true;
             }
             // `\left( … \right) \exp( … )`

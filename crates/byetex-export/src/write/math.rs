@@ -443,11 +443,8 @@ impl Writer<'_> {
             out.push_str(&format!("${tex}${number}\n"));
             return;
         }
-        let limit = if self.journal.columns > 1 {
-            COLUMN
-        } else {
-            PAGE
-        };
+        let page = self.page();
+        let limit = ((page.line / page.base - 0.2) * 1000.0) as u32;
         if eq.per_row && eq.numbered && eq.rows.len() > 1 {
             self.numbered_rows(eq, limit, out);
             return;
@@ -777,9 +774,6 @@ fn closing(tex: &str) -> Option<usize> {
 /// From this width on, in em, a formula in running text may not fit the line.
 const LONG: f64 = 6.0;
 
-/// Room for a formula, in thousandths of an em.
-const COLUMN: u32 = 24_400;
-const PAGE: u32 = 34_000;
 /// Room for the number next to it.
 const NUMBER: u32 = 2_500;
 
@@ -963,7 +957,7 @@ fn stiff(rows: &[EquationRow], limit: u32) -> bool {
             [point] => widest_line(&fold(r, point + 1, left(r), room), r),
             _ => return false,
         };
-        widest + rest > limit * 21 / 20
+        widest + rest > limit * 51 / 50
     })
 }
 
@@ -1081,7 +1075,7 @@ fn broken(row: &EquationRow, limit: u32) -> Option<(Vec<String>, Option<u32>)> {
     }
     let indent = anchor.map_or(0, |a| a.width);
     let widest = indent + widest_line(&lines, row);
-    let wide = (widest > limit * 21 / 20).then_some(widest);
+    let wide = (widest > limit * 51 / 50).then_some(widest);
     let lines = lines
         .iter()
         .enumerate()
