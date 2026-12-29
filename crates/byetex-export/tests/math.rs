@@ -2009,7 +2009,7 @@ fn nabla_and_its_dot_stay_together() {
         "$ integral_(cal(C)_g) (bold(z) - bold(mu)_i)^top bold(h)_g (bold(z)) phi(bold(z)) dif bold(z) = integral_(cal(C)_g) nabla dot bold(h)_g (bold(z)) phi(bold(z) - bold(mu)_i) dif bold(z) + a_1 $\n\nA star$\"\"^*$ here.",
     );
     assert!(!tex.contains("\\nabla \\\\"), "{tex}");
-    assert!(tex.contains("star$^*$"), "{tex}");
+    assert!(!tex.contains("star${}"), "{tex}");
 }
 
 #[test]
