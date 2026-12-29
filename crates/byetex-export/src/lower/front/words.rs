@@ -2051,6 +2051,19 @@ pub fn names_meeting(line: &str) -> bool {
 
 /// `Technical Report 2024-03`, `Discussion Paper No. 11`
 pub fn is_paper_number(line: &str) -> bool {
+    // `SU-ICS-2025-07`
+    let code = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-' || c == '/';
+    let parts: Vec<&str> = line.trim().split(['-', '/']).collect();
+    let digits = |p: &&str| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit());
+    if (3..=5).contains(&parts.len())
+        && line.trim().chars().all(code)
+        && parts[0].len() > 1
+        && parts[0].chars().all(|c| c.is_ascii_uppercase())
+        && parts.last().is_some_and(digits)
+        && !line.contains("ISSN")
+    {
+        return true;
+    }
     let words = tokens(line);
     let two: Vec<&str> = words.iter().take(2).map(String::as_str).collect();
     let kind = matches!(

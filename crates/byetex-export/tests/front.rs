@@ -4039,6 +4039,7 @@ fn lines_about_the_paper_are_printed_in_every_class() {
         "Work in progress. Comments welcome!",
         "Report no. 2025-03",
         "Discussion Paper 2024/11",
+        "SU-ICS-2025-07",
         "This version: 3 October. First draft: February of the previous year.",
         "This chapter is based on a manuscript submitted for publication.",
         "Registered at the national trial registry, NCT-00000000, 4 February 2021",
