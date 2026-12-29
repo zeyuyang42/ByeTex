@@ -1038,7 +1038,7 @@ pub fn missing(paper: &Paper, tex: &str) -> Vec<Lost> {
     let acm = tex.contains("{acmart}");
     let rights = |l: &&String| {
         use crate::lower::front::words;
-        acm && (words::is_permission(l) || words::is_citation(l))
+        acm && (words::is_acm_text(l) || words::is_citation(l))
     };
     let asides = paper.front.asides.iter();
     let heads: Vec<&String> = asides.filter(|l| told(l) || rights(l)).collect();

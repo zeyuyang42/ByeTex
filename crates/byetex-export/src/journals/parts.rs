@@ -1282,7 +1282,7 @@ pub fn old_text(w: &mut Writer, printed: &str) -> String {
     let mut more = untold(&format!("{printed}\n{}", lines.join("\n")), &front.page);
     if w.journal.class == "acmart" {
         // The class prints its own.
-        more.retain(|l| !words::is_permission(l));
+        more.retain(|l| !words::is_acm_text(l));
     }
     // `LAMP '26, March 2–3, Tromsø, Norway` below the permission, though the way
     // to cite the paper says it too
@@ -1369,7 +1369,7 @@ pub fn old_text(w: &mut Writer, printed: &str) -> String {
             let has = |t: &String| own.contains(&t.as_str()) || there.contains(t);
             bare.is_none() || !words.iter().all(has)
         });
-        lines.retain(|l| !words::is_permission(l));
+        lines.retain(|l| !words::is_acm_text(l));
     }
     // `\received{3 de junio}` has the date, if not the word.
     let dated = |w: &mut Writer, line: &str| {

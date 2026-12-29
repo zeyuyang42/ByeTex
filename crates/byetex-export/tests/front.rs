@@ -4265,3 +4265,13 @@ fn a_running_head_like_the_title_is_told() {
     );
     assert!(!tex.contains("not in this file"), "{tex}");
 }
+
+#[test]
+fn another_holder_of_the_rights_is_told_in_acm_too() {
+    let p = one(&format!("#align(center)[#text(16pt)[*Fog Lamps*]\n\nAnn Bee]\n\n*Abstract.* {LONG}\n\n#place(bottom, text(7pt)[LAMP '26, March 2--3, 2026, Tromsø. \\ © 2026 Copyright held by the authors.])\n\n= One\n{TEXT}"));
+    let tex = tex_of(&p, "acm-sigconf");
+    assert!(
+        tex.contains("page: © 2026 Copyright held by the authors"),
+        "{tex}"
+    );
+}

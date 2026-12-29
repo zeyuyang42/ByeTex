@@ -910,6 +910,12 @@ pub fn is_permission(text: &str) -> bool {
             && (line.contains("copyright held by") || text.contains("reserved"))
 }
 
+/// Whether ACM's class prints such words itself: `© 2026 The Lamp Trust.` names
+/// another holder than its own.
+pub fn is_acm_text(text: &str) -> bool {
+    is_permission(text) && (!text.trim_start().starts_with('©') || text.contains("owner/author"))
+}
+
 /// Whether some text tells who may do what with the paper.
 pub fn is_licence(text: &str) -> bool {
     let lower = text.to_lowercase();
