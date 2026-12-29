@@ -484,7 +484,7 @@ impl Writer<'_> {
                     // Nearly all of it stands on one line, or it breaks inside
                     // brackets: rather a little smaller.
                     Some(b)
-                        if row.width <= b.widest * 5 / 4
+                        if row.width <= b.widest * 23 / 20
                             && (b.wide || row.width <= room * 23 / 20)
                             || b.inner && row.width <= room * 23 / 20 =>
                     {
