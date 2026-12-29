@@ -383,6 +383,11 @@ impl Lines {
         }
         let mut body = body;
         for inline in &mut body {
+            if let Inline::Text(text) = inline {
+                if let Some(round) = round_brackets(text) {
+                    *text = round;
+                }
+            }
             if let Inline::Math(tex) = inline {
                 if let Some(mark) = people::raised(tex) {
                     *inline = Inline::Super(vec![Inline::Text(mark)]);
@@ -401,6 +406,31 @@ impl Lines {
         };
         self.push(What::Line(line), top, from_body, centered);
     }
+}
+
+/// `Ann Bee [North College, Oslo]` as others write it, in round brackets.
+fn round_brackets(text: &str) -> Option<String> {
+    if !text.contains(" [") {
+        return None;
+    }
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some((before, (inside, after))) = rest
+        .split_once(" [")
+        .and_then(|(b, r)| Some((b, r.split_once(']')?)))
+    {
+        let whole = format!("{out}{before}");
+        let name = whole.rsplit([',', ';', ')']).next().unwrap_or_default();
+        let name = name.trim();
+        // The name may be set in another way and stand before this text.
+        let named = name.is_empty() || words::is_name(name) || tokens(name).len() == 1;
+        if !named || !words::is_place(inside) {
+            return None;
+        }
+        out = format!("{whole} ({inside})");
+        rest = after;
+    }
+    (!out.is_empty()).then(|| out + rest)
 }
 
 /// Addresses in a numbered list, each with its number as the mark.
@@ -1383,7 +1413,12 @@ pub fn without_head(body: &mut Inlines) {
     let small = ["di", "de", "av", "af", "door", "przez", "od", "van"].contains(&first);
     if (two.is_some()
         || small
-        || ["by", "von", "par", "por"].contains(&first.to_lowercase().as_str()))
+        || ["by", "von", "par", "por"].contains(&first.to_lowercase().as_str())
+        // `Door Jan de Wit`, but `Di Zhang`
+        || ["Door", "Av", "Af", "Od", "Przez", "Di"].contains(&first)
+            && next.split([',', '&']).next().is_some_and(|n| {
+                n.split_whitespace().filter(|w| w.starts_with(char::is_uppercase)).count() > 1
+            }))
         && next.starts_with(char::is_uppercase)
     {
         text::trim_start(body, &[]);

@@ -4446,3 +4446,112 @@ fn marks_and_addresses_in_cells_of_their_own() {
         }
     }
 }
+
+#[test]
+fn marks_set_as_maths_are_marks() {
+    let oxen = "Institute of Oxen, Northern College";
+    let yaks = "Department of Yaks, University of Lorne";
+    for (names_, a, b) in [
+        (
+            "Ada Smith $\"\"^(\"a\",*)$, Bo Dahl $\"\"^\"b\"$",
+            "$\"\"^\"a\"$",
+            "$\"\"^\"b\"$",
+        ),
+        (
+            "$\"Ada Smith\"^(1,*)$, $\"Bo Dahl\"^2$",
+            "$zws^1$",
+            "$zws^2$",
+        ),
+        (
+            "Ada $\"Smith\"^(a,*)$, Bo $\"Dahl\"^b$",
+            "#super[a]",
+            "#super[b]",
+        ),
+        (
+            "Ada Smith$\"\"^bold(1)$, Bo Dahl$\"\"^#text(red)[2]$",
+            "$\"\"^bold(1)$",
+            "$\"\"^#text(red)[2]$",
+        ),
+    ] {
+        let p = one(&format!("#text(16pt, weight: \"bold\")[Fog and Lamps: a relaxed approach]\n#v(6pt)\n#text(11pt)[{names_}]\n#v(2pt)\n#text(8.5pt)[\n{a} {oxen} \\\n{b} {yaks} \\\n]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+        assert_eq!(
+            words(&p.front.title),
+            "Fog and Lamps: a relaxed approach",
+            "{names_}"
+        );
+        assert_eq!(names(&p.front), ["Ada Smith", "Bo Dahl"], "{names_}");
+        assert_eq!(
+            homes(&p, 0),
+            ["Institute of Oxen, Northern College"],
+            "{names_}"
+        );
+        assert_eq!(
+            homes(&p, 1),
+            ["Department of Yaks, University of Lorne"],
+            "{names_}"
+        );
+    }
+}
+
+#[test]
+fn a_heading_is_the_title_whatever_the_document_is_called() {
+    let info = |t: &str| {
+        format!("#set document(title: \"{t}\", author: (\"Ada Smith\", \"Bo Dahl\"))\n#set heading(numbering: \"1.1\")\n")
+    };
+    let title = "The Borrowed Drill. How Neighbours Become Helpers";
+    let people = "*Ada Smith* and *Bo Dahl*\n\n#text(9pt)[Dr. Ada Smith, Institute of Oxen, Northern College, #link(\"mailto:smith@x.org\") \\\nBo Dahl, M.A., Department of Yaks, University of Lorne, #link(\"mailto:dahl@x.org\")]";
+    for named in ["The Borrowed Drill", title, "thesis-final"] {
+        for centered in [false, true] {
+            let mut heading = format!("#heading(level: 1, numbering: none)[{title}]");
+            if centered {
+                heading = format!("#align(center)[{heading}]");
+            }
+            let p = one(&format!("{}{heading}\n\n{people}\n\n#heading(level: 2, numbering: none)[Abstract]\n{LONG}\n\n= One\n{PROSE}\n\n= Two\n{PROSE}", info(named)));
+            assert_eq!(words(&p.front.title), title, "{named}");
+            assert_eq!(names(&p.front), ["Ada Smith", "Bo Dahl"], "{named}");
+            assert_eq!(homes(&p, 0), ["Institute of Oxen, Northern College"]);
+            assert_eq!(homes(&p, 1), ["Department of Yaks, University of Lorne"]);
+            assert_eq!(p.front.authors[1].email.as_deref(), Some("dahl@x.org"));
+            assert!(!p.front.abstract_.is_empty(), "{named}");
+        }
+    }
+}
+
+#[test]
+fn a_chapter_with_its_title_as_a_heading() {
+    let text = format!("#set document(title: \"Nothing to Remark: Logbooks, 1861–1880\", author: \"Ada Smith\")\n#counter(heading).update(2)\n#set heading(numbering: \"1.1\")\n#show heading.where(level: 1): it => {{ v(2cm); text(16pt)[Chapter #counter(heading).display()]; v(2mm); text(22pt, it.body) }}\n\n= Nothing to Remark: Logbooks, 1861–1880\n\n#text(9pt)[_{LONG}_\n\n#h(1fr) Ada Smith, University of Lorne]\n\n{PROSE}\n\n== The first years\n{PROSE}\n\n== The circular\n{PROSE}\n\n#set heading(numbering: none)\n= Abbreviations\nL.B. is a logbook.");
+    let p = one(&text);
+    assert_eq!(
+        words(&p.front.title),
+        "Nothing to Remark: Logbooks, 1861–1880"
+    );
+    assert_eq!(names(&p.front), ["Ada Smith"]);
+    assert_eq!(homes(&p, 0), ["University of Lorne"]);
+    assert!(!p.front.abstract_.is_empty());
+    let tex = tex_of(&p, "ieee");
+    assert!(tex.contains("\\section{The first years}"), "{tex}");
+    assert!(!tex.contains("Anonymous"), "{tex}");
+}
+
+#[test]
+fn an_abstract_at_the_end_of_the_paper() {
+    for word in ["*Summary.* ", "*Abstract:* ", "_Zusammenfassung._ "] {
+        let p = one(&format!("#align(center)[#text(16pt)[A Lament Without Words]\n\n#smallcaps[Ada Smith]]\n\n{PROSE}\n\n= One\n{PROSE}\n\n= Conclusion\n{PROSE}\n\n#align(center)[\\* #h(1em) \\* #h(1em) \\*]\n\n#text(9pt)[{word}{LONG}]\n\n*Keywords:* lamps, fog"));
+        assert!(
+            words_of(&p.front.abstract_).starts_with(&LONG[..20]),
+            "{word}"
+        );
+        assert_eq!(keywords(&p.front), ["lamps", "fog"], "{word}");
+        assert!(!said(&p.body).contains(&LONG[..20]), "{word}");
+    }
+    // The last section of a paper is not its abstract.
+    let p = one(&format!("#align(center)[#text(16pt)[A Lament Without Words]\n\n#smallcaps[Ada Smith]]\n\n= One\n{PROSE}\n\n= Summary\n{LONG}"));
+    assert!(p.front.abstract_.is_empty());
+    assert!(said(&p.body).contains("Summary"));
+}
+
+fn words_of(blocks: &[Block]) -> String {
+    said(blocks)
+}
+
+const PROSE: &str = "The town lies on a river and has a market on every day but one. We came there by chance and stayed for eleven winters.";

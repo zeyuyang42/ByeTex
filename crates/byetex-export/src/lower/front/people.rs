@@ -107,6 +107,68 @@ impl People {
         (at < self.affiliations.len()).then_some(at)
     }
 
+    /// Names first, then `Dr. Ann Bee, North College, ann@x.org`: whoever is
+    /// listed twice is one person.
+    pub fn once(&mut self) {
+        let key = |p: &Person| {
+            let name = words::without_title(&p.author.name);
+            let bare: Vec<&str> = name
+                .split_whitespace()
+                .filter(|w| !words::is_degree(w))
+                .collect();
+            fold(&bare.join(" ").replace(',', ""))
+        };
+        let keys: Vec<String> = self.persons.iter().map(key).collect();
+        let first = |i: usize| {
+            let same = keys[..i].iter().position(|k| *k == keys[i]);
+            same.filter(|_| keys[i].contains(' ')).unwrap_or(i)
+        };
+        let first: Vec<usize> = (0..keys.len()).map(first).collect();
+        if first.iter().enumerate().all(|(i, f)| i == *f) {
+            return;
+        }
+        let place = |i: usize| (0..first[i]).filter(|&o| first[o] == o).count();
+        let places: Vec<usize> = (0..keys.len()).map(place).collect();
+        let mut kept: Vec<Person> = Vec::new();
+        for (i, person) in std::mem::take(&mut self.persons).into_iter().enumerate() {
+            if first[i] == i {
+                kept.push(person);
+                continue;
+            }
+            let old = &mut kept[places[i]];
+            old.joined &= person.joined;
+            old.marks.extend(person.marks);
+            let (old, new) = (&mut old.author, person.author);
+            old.email = old.email.take().or(new.email);
+            old.orcid = old.orcid.take().or(new.orcid);
+            old.url = old.url.take().or(new.url);
+            old.note = old.note.take().or(new.note);
+            old.membership = old.membership.take().or(new.membership);
+            old.corresponding |= new.corresponding;
+            old.equal_contribution |= new.equal_contribution;
+            for a in new.affiliations {
+                if !old.affiliations.contains(&a) {
+                    old.affiliations.push(a);
+                }
+            }
+        }
+        self.persons = kept;
+        for (who, a) in std::mem::take(&mut self.groups) {
+            let mut to: Vec<usize> = who.map(|i| places[i]).collect();
+            to.sort_unstable();
+            to.dedup();
+            let (from, end) = match (to.first(), to.last()) {
+                (Some(from), Some(end)) => (*from, end + 1),
+                _ => continue,
+            };
+            if end - from == to.len() {
+                self.groups.push((from..end, a));
+            } else {
+                self.groups.extend(to.into_iter().map(|i| (i..i + 1, a)));
+            }
+        }
+    }
+
     /// Takes an affiliation out, whoever had it.
     pub fn remove(&mut self, at: usize) {
         self.affiliations.remove(at);
@@ -1442,6 +1504,89 @@ fn cut(body: &[Inline], out: &mut Vec<Piece>) {
     }
 }
 
+/// Names and marks that were typed as maths, `$"Ann Bee"^(1, *)$`, as the text
+/// they are. `parts` are the words that stand in formulas.
+pub fn unmath(tex: &str, parts: &[Inlines]) -> Option<Inlines> {
+    const STYLES: &[&str] = &["text", "mathrm", "textrm", "mathit", "mathbf", "mathsf"];
+    let mut rest = tex.trim();
+    let mut out = Inlines::new();
+    let mut word = Inlines::new();
+    // The end of a group in braces that `text` begins with.
+    fn group(text: &str) -> Option<(&str, &str)> {
+        let mut depth = 0;
+        for (at, c) in text.char_indices() {
+            depth += i32::from(c == '{') - i32::from(c == '}');
+            if depth == 0 {
+                return (c == '}').then(|| (&text[1..at], &text[at + 1..]));
+            }
+        }
+        None
+    }
+    let mut marks = 0;
+    while let Some(c) = rest.chars().next() {
+        if let Some(after) = rest.strip_prefix('^') {
+            let (mark, after) = match after.chars().next()? {
+                '{' => group(after)?,
+                '\\' => {
+                    let end = after[1..]
+                        .find(|c: char| !c.is_ascii_alphabetic())
+                        .map_or(after.len(), |e| e + 1);
+                    after.split_at(end)
+                }
+                c => after.split_at(c.len_utf8()),
+            };
+            let mark = raised(&format!("^{{{mark}}}"))?;
+            // Whoever carries it is a word of a name, or nobody.
+            let name = squeeze(&text::plain(&word));
+            let last = name.split(' ').next_back().unwrap_or_default();
+            let named = last.chars().count() > 1
+                && last.chars().next().is_some_and(char::is_alphabetic)
+                && !last.chars().all(char::is_lowercase);
+            if !name.is_empty() && !named && !name.ends_with([',', '.', '&']) {
+                return None;
+            }
+            out.append(&mut word);
+            out.push(Inline::Super(vec![Inline::Text(mark)]));
+            marks += 1;
+            rest = after;
+            continue;
+        }
+        let styled = rest.strip_prefix('\\').and_then(|r| {
+            let after = STYLES.iter().find_map(|s| r.strip_prefix(s))?;
+            after.starts_with('{').then(|| group(after))?
+        });
+        if let Some((inner, after)) = styled {
+            let part = inner
+                .strip_prefix(ir::MATH_PART)
+                .and_then(|n| n.strip_suffix(ir::MATH_PART_END));
+            match part {
+                Some(n) => word.extend(parts.get(n.parse::<usize>().ok()?)?.iter().cloned()),
+                None if inner.contains(['\\', '$', '^', '_', '{']) => return None,
+                None => word.push(Inline::Text(inner.to_string())),
+            }
+            rest = after;
+            continue;
+        }
+        let space = ["{}", "\\hspace{0pt}", "\\,", "\\;", "\\ "];
+        if let Some(space) = space.iter().find(|s| rest.starts_with(**s)) {
+            if space.len() == 2 && *space != "{}" {
+                word.push(Inline::Text(" ".into()));
+            }
+            rest = &rest[space.len()..];
+            continue;
+        }
+        match c {
+            '\u{200b}' | '\u{200d}' | '\u{2060}' => {}
+            '~' => word.push(Inline::Text(" ".into())),
+            ' ' | ',' => word.push(Inline::Text(c.to_string())),
+            _ => return None,
+        }
+        rest = &rest[c.len_utf8()..];
+    }
+    out.append(&mut word);
+    (marks > 0).then_some(out)
+}
+
 /// The mark in maths that is nothing but raised: `$""^1$`, `$zws^(a, *)$`.
 pub fn raised(tex: &str) -> Option<String> {
     let (base, mark) = tex.trim().split_once('^')?;
@@ -1470,6 +1615,17 @@ pub fn raised(tex: &str) -> Option<String> {
 
 /// `^{1}`, `{}^{*}`, `^\dagger` as a plain mark.
 pub fn math_mark(tex: &str) -> String {
+    let mut tex = tex.to_string();
+    // The style of a mark says nothing: `^{\mathrm{a}, *}`.
+    while let Some(at) = tex.find("\\textcolor") {
+        let end = tex[at..].find("}{").map_or(tex.len(), |e| at + e + 1);
+        tex.replace_range(at..end, "");
+    }
+    for style in [
+        "\\mathrm", "\\mathbf", "\\mathit", "\\mathsf", "\\textrm", "\\text",
+    ] {
+        tex = tex.replace(&format!("{style}{{"), "{");
+    }
     let tex = tex
         .replace("\\dagger", "†")
         .replace("\\ddagger", "‡")

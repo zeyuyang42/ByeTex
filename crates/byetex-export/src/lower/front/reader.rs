@@ -2123,6 +2123,7 @@ fn crowd(
             person.author.name = squeeze(same);
         }
     }
+    people.once();
     people
 }
 
