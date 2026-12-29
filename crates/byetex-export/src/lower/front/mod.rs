@@ -589,12 +589,10 @@ pub fn resolve(
         }
         !told
     });
-    let rights = venue::read(&mut front);
-    if !rights.is_empty() {
-        let list = shortened(rights.join("; "));
-        ctx.warn(format!(
-            "The publisher's text about rights is left out: {list}"
-        ));
+    for line in venue::read(&mut front) {
+        if !front.asides.contains(&line) {
+            front.asides.push(line);
+        }
     }
     Ok((front, body))
 }
@@ -2376,6 +2374,9 @@ fn extra(front: &mut ir::Front, out: &mut Vec<Block>, run: &[Item], printed: &[V
         blocks.push(Block::Par(rest));
     }
     blocks.extend(restore(&run[1..]));
+    if head.is_empty() && tags::is_motto(run) {
+        blocks = motto(run);
+    }
     let words: Vec<String> = blocks.iter().flat_map(text::block_words).collect();
     if words.is_empty() || coverage(&words, printed) >= words.len() {
         return;
@@ -2450,6 +2451,24 @@ fn take_out(body: &mut [Block], items: &[Item], start: usize) {
             };
         }
     }
+}
+
+/// Verses keep their lines, and who wrote them stands to the right.
+fn motto(run: &[Item]) -> Vec<Block> {
+    let mut lines = run.iter().filter_map(Item::line).map(|l| l.body.clone());
+    let source = lines.next_back().unwrap_or_default();
+    let mut verses = Inlines::new();
+    for line in lines {
+        if !verses.is_empty() {
+            verses.push(Inline::Break);
+        }
+        verses.extend(line);
+    }
+    let source = Block::Align(ir::Align::Right, vec![Block::Par(source)]);
+    vec![Block::Quote {
+        body: vec![Block::Par(verses), source],
+        attribution: None,
+    }]
 }
 
 /// Turns lines back into paragraphs.

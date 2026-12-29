@@ -631,6 +631,7 @@ fn field(key: &str) -> Option<Field> {
         }
         "region" | "state" | "province" | "stateprovince" => Field::Region,
         "postcode" | "zip" | "zipcode" | "postalcode" | "plz" => Field::Postcode,
+        "postal" | "postaladdress" => Field::Address,
         "country" | "land" | "pays" | "país" | "nation" => Field::Country,
         _ => return None,
     })

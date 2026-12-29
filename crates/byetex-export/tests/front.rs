@@ -1564,7 +1564,11 @@ fn the_small_print_of_a_proceedings_paper() {
     let p = one("#align(center)[#text(16pt)[*A Fine Title*]\n\nAnn Bee]\n\n*Abstract---*Something short.\n\n= One\nText.\n\
          #place(bottom)[#text(7pt)[Permission to make digital or hard copies of all or part of this work is granted without fee.]]");
     // The converter says so in a note.
-    assert!(!format!("{:?}{:?}", p.body, p.front).contains("Permission"));
+    let front = &p.front;
+    let shown = format!("{:?}{:?}{:?}", p.body, front.abstract_, front.unplaced);
+    assert!(!shown.contains("Permission"));
+    assert!(tex_of(&p, "ieee").contains("page: Permission to make"));
+    assert!(!tex_of(&p, "acm").contains("Permission to make"));
 }
 
 #[test]
@@ -4032,6 +4036,9 @@ fn lines_about_the_paper_are_printed_in_every_class() {
         "(Dated: 17 August 2026)",
         "Preprint, version 2 – September 2022",
         "Preprint ITSM-23-07",
+        "Work in progress. Comments welcome!",
+        "Report no. 2025-03",
+        "Una versión anterior fue presentada en un congreso.",
         "Accepted version, 11th Workshop on Lamps in Unstructured Fog",
         "Received 9 March 2026; accepted 30 June 2026",
     ] {
@@ -4043,7 +4050,7 @@ fn lines_about_the_paper_are_printed_in_every_class() {
             let Some(journal) = find(name) else { continue };
             let tex = byetex_export::write::write(&p, journal).tex;
             let own = printed(&tex).to_lowercase().replace('~', " ");
-            let bare = line.trim_matches(['(', ')']).replace("Dated: ", "");
+            let bare = line.trim_matches(['(', ')', '.']).replace("Dated: ", "");
             for word in bare
                 .to_lowercase()
                 .split([' ', ',', ';', ':'])
@@ -4065,5 +4072,18 @@ fn lines_about_the_paper_are_printed_in_every_class() {
                 "{line} twice in {name}: {tex}"
             );
         }
+    }
+}
+
+#[test]
+fn a_motto_with_its_source_on_the_right_is_printed() {
+    let template = "#let review(title: none, author: none, abstract: [], motto: none, body) = {\n  text(18pt, title)\n  parbreak()\n  author\n  block(stroke: (y: .4pt), width: 100%, text(9pt)[*Abstract* --- #abstract])\n  if motto != none { align(right, block(width: 58%, { set align(left); set text(9.5pt); motto })) }\n  body\n}\n";
+    let p = with_template(template, &format!("#import \"template.typ\": *\n#show: review.with(title: [The White Comma], author: [Ann Bee], abstract: [{LONG}], motto: [I put no comma I breathe\\\n and they will see where.\n #align(right)[É. Vaucresson, notebook VII]])\n\n= One\n{TEXT}"));
+    for journal in FIVE {
+        let tex = printed(&tex_of(&p, journal));
+        let head = tex.find("{One}").unwrap();
+        assert!(tex[..head].contains("I put no comma I breathe"), "{tex}");
+        assert!(tex[..head].contains("Vaucresson, notebook VII"), "{tex}");
+        assert!(tex[..head].contains("\\begin{quote}"), "{tex}");
     }
 }

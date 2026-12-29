@@ -183,6 +183,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
     } else {
         short_count
     };
+    let signed = signed(items);
     let mut looks: Vec<Look> = items
         .iter()
         .enumerate()
@@ -202,20 +203,14 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
             let text = squeeze(&plain(&line.body));
             let count = text::count(&text);
             let found = lead(line);
-            let source = |i: &Item| {
-                let text = i.text();
-                i.line().is_some()
-                    && text.starts_with(['—', '–', '―'])
-                    // `― In Two Parts ―` is a subtitle.
-                    && !text.ends_with(['—', '–', '―'])
-                    && text.chars().any(char::is_alphabetic)
-            };
+            let source = is_source;
             let next = items.get(at + 1);
             let beside = next.filter(|n| n.par == item.par || n.boxes == item.boxes);
             let epigraph = count <= 60
                 && (set_off(item) || count < 12)
                 && found.is_none()
-                && (source(item) && at > 0 || beside.is_some_and(source));
+                && (source(item) && at > 0 || beside.is_some_and(source))
+                || signed.iter().any(|run| run.contains(&at));
             let all = plain(&line.body);
             let head = match words::head(&all) {
                 Some(head) => Some((head, true)),
@@ -351,7 +346,11 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                     || text.contains('年') && text.chars().count() < 16 && words::date(&text).is_some(),
                 old: words::is_kind_of_text(&text)
                     || words::submission(&text).is_some()
-                    || words::is_request(&text) && !ordinary(item)
+                    || words::is_request(&text) && (!ordinary(item) || {
+                        // Over the abstract no text has begun.
+                        let mut below = items[at + 1..].iter().filter_map(Item::line);
+                        below.any(|l| lead(l).is_some_and(|(what, _)| what == Lead::Abstract))
+                    })
                     // `*CITATION* Bee, A. (2025). …`
                     || matches!(line.body.first(), Some(Inline::Strong(b))
                         if line.body.len() > 1 && words::is_about_text(&plain(b))),
@@ -1810,6 +1809,65 @@ pub fn alike(a: &Item, b: &Item) -> bool {
 }
 
 /// Whether a paragraph is set apart as abstracts are.
+/// `— A keeper of lamps`
+fn is_source(item: &Item) -> bool {
+    let text = item.text();
+    item.line().is_some()
+        && text.starts_with(['—', '–', '―'])
+        // `― In Two Parts ―` is a subtitle.
+        && !text.ends_with(['—', '–', '―'])
+        && text.chars().any(char::is_alphabetic)
+}
+
+/// Whether the last of these lines says whose words the others are.
+pub fn is_motto(run: &[Item]) -> bool {
+    is_signed(run)
+        || run.len() > 1
+            && run.last().is_some_and(is_source)
+            && run.iter().all(|i| text::count(&i.text()) <= 60)
+}
+
+fn is_signed(run: &[Item]) -> bool {
+    let Some((last, above)) = run.split_last() else {
+        return false;
+    };
+    let fits = |i: &Item| {
+        i.line().is_some_and(|l| lead(l).is_none() && !l.bold)
+            && set_off(i)
+            && text::count(&i.text()) <= 40
+    };
+    let right = above.iter().all(|i| match (&i.spot, &last.spot) {
+        (Some(a), Some(b)) => b.x.start > a.x.start + 3.0 * b.size && b.y.start > a.y.start,
+        _ => false,
+    });
+    (1..=6).contains(&above.len())
+        && right
+        && run.iter().all(fits)
+        && text::count(&last.text()) <= 8
+}
+
+/// A few lines in a box of their own below the abstract, the last of which
+/// stands to the right: a motto and who said it.
+fn signed(items: &[Item]) -> Vec<std::ops::Range<usize>> {
+    let mut out = Vec::new();
+    let Some(from) = items.iter().position(|i| {
+        let named = i.line().and_then(lead);
+        named.is_some_and(|(what, _)| what == Lead::Abstract)
+    }) else {
+        return out;
+    };
+    let mut at = from + 1;
+    while at < items.len() {
+        let same = |i: &&Item| !i.boxes.is_empty() && i.boxes == items[at].boxes;
+        let end = at + items[at..].iter().take_while(same).count().max(1);
+        if is_signed(&items[at..end]) {
+            out.push(at..end);
+        }
+        at = end;
+    }
+    out
+}
+
 fn set_off(item: &Item) -> bool {
     item.set_off
 }

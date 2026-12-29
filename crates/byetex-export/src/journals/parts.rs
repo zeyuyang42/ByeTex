@@ -1198,7 +1198,11 @@ pub fn old_text(w: &mut Writer, printed: &str) -> String {
             lines.push(line.clone());
         }
     }
-    let told = |lines: &[String], part: &str| lines.iter().any(|l| l.contains(part));
+    let straight = |t: &str| t.replace(['‘', '’'], "'");
+    let told = |lines: &[String], part: &str| {
+        let part = straight(part);
+        lines.iter().any(|l| straight(l).contains(&part))
+    };
     if printed.contains("\\acmSubmissionID{") {
         lines.retain(|l| words::submission(l).is_none());
     }

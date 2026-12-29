@@ -1785,6 +1785,10 @@ pub fn is_request(line: &str) -> bool {
     const THEN: &[&str] = &[
         "or", "and", "without", "before", "please", "not", "do", "ohne", "sans",
     ];
+    let parts = sentences(line);
+    if parts.len() > 1 && parts.iter().all(|p| is_request(p)) {
+        return true;
+    }
     let asked = tokens(line);
     let whole = asked.join(" ");
     let rest = ASKS.iter().filter_map(|w| whole.strip_prefix(w));
@@ -2018,6 +2022,17 @@ fn is_fate(line: &str) -> bool {
         "aceito",
         "aceite",
         "ingediend",
+        "présenté",
+        "vorgestellt",
+        "präsentiert",
+        "presentado",
+        "presentada",
+        "presentato",
+        "apresentado",
+        "apresentada",
+        "apareció",
+        "erschien",
+        "gepresenteerd",
         "geaccepteerd",
     ];
     let words = tokens(line);
@@ -2071,7 +2086,9 @@ pub fn is_about_version(line: &str) -> bool {
         let two: Vec<&str> = words.iter().take(2).map(String::as_str).collect();
         matches!(
             two.as_slice(),
-            ["technical" | "research" | "internal", "report"] | ["working" | "discussion", "paper"]
+            ["technical" | "research" | "internal", "report"]
+                | ["working" | "discussion", "paper"]
+                | ["report", "no" | "number"]
         )
     };
     let numbered = whole.contains(|c: char| c.is_ascii_digit());
@@ -2153,7 +2170,12 @@ pub fn is_kind_of_text(line: &str) -> bool {
                     "final",
                 ]
                 .contains(&w[0].as_str())
-        });
+        })
+        // `Report no. 2025-03`
+        || words.len() <= 6
+            && words.first().is_some_and(|w| w == "report")
+            && words.iter().skip(1).any(|w| w == "no" || w == "number")
+            && line.contains(|c: char| c.is_ascii_digit());
     let degree = [
         "zur erlangung ",
         "geboren am ",
@@ -4891,6 +4913,16 @@ pub fn is_version(text: &str) -> bool {
         "version",
         "updated",
         "revision",
+        "revised",
+        "modified",
+        "geändert",
+        "überarbeitet",
+        "aktualisiert",
+        "révisé",
+        "révisée",
+        "actualizado",
+        "actualizada",
+        "aggiornato",
         "released",
         "posted",
         "preprint",
