@@ -335,7 +335,7 @@ pub fn resolve(
     reader::locate(&mut items, layout, sample.as_deref());
     reader::tidy(&mut items);
     rows::split(&mut items, usual.unwrap_or(10.0));
-    let owned = owned::take(&mut items);
+    let owned = owned::take(&mut items, &mut body);
     let raw: Vec<Vec<Inlines>> = items.iter().map(with_notes).collect();
     let reading = reader::read(&mut front, &mut items, &known, linked);
     let start = reading.start;
@@ -439,6 +439,7 @@ pub fn resolve(
         }
     }
     owned::give(&mut front, owned);
+    name_as_subtitle(&mut front);
     contacts(&mut front, &mut items[..start]);
     page::translations(&mut front, &mut items[..start], &reading);
     front.abstract_.extend(heading::as_text(foreign));
@@ -1821,6 +1822,23 @@ fn heading_level(block: &Block) -> Option<usize> {
         Block::Heading { level, .. } => Some(*level),
         Block::Align(_, inner) => inner.iter().find_map(heading_level),
         _ => None,
+    }
+}
+
+/// `Dahl, Bo` right below the title is the author who is told of further down.
+fn name_as_subtitle(front: &mut ir::Front) {
+    let words = |t: &str| {
+        let mut all = tokens(t);
+        all.sort();
+        all
+    };
+    let own = words(&plain(&front.subtitle));
+    let same = |a: &ir::Author| {
+        let all = tokens(&a.name);
+        words(&a.name) == own || all.len() > own.len() && words(&all[1..].join(" ")) == own
+    };
+    if own.len() > 1 && front.authors.iter().any(same) {
+        front.subtitle.clear();
     }
 }
 

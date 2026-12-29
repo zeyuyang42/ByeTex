@@ -4035,6 +4035,10 @@ pub fn is_name(text: &str) -> bool {
     if words.len() <= 2 && says_corresponding(text) {
         return false;
     }
+    // `Überblick` over the summary
+    if words.len() == 1 && matches!(role(text), Some(Role::Abstract | Role::Keywords)) {
+        return false;
+    }
     // `Dear Editor,` opens a letter.
     if words.len() > 1 && matches!(words[0], "Dear" | "Sehr" | "Liebe" | "Chère" | "Cher") {
         return false;
@@ -4043,7 +4047,10 @@ pub fn is_name(text: &str) -> bool {
     const OPENERS: &[&str] = &[
         "zur", "zum", "zu", "über", "vom", "beim", "eine", "ein", "wie", "warum", "the", "on",
         "how", "why", "what", "when", "towards", "toward", "from", "sur", "sobre", "sulla", "sul",
-        "une", "una", "comment", "cómo", "hacia", "verso", "vers",
+        "une", "una", "comment", "cómo", "hacia", "verso", "vers", "bir", "nasıl", "neden", "een",
+        "het", "hoe", "waarom", "jak", "dlaczego", "proč", "hur", "varför", "hvordan", "hvorfor",
+        "egy", "hogyan", "miért", "kuinka", "miten", "miksi", "kako", "zašto", "uma", "como",
+        "perché", "perchè", "pourquoi", "wer", "wo", "wann", "där", "når",
     ];
     if words.len() > 2 && OPENERS.contains(&words[0].to_lowercase().as_str()) && !is_group(text) {
         return false;

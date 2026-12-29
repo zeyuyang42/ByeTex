@@ -4849,3 +4849,29 @@ fn by_alone_on_its_line_in_other_languages() {
         );
     }
 }
+
+#[test]
+fn a_subtitle_with_an_article_is_nobody() {
+    let p = one(&format!("#text(19pt, weight: \"bold\")[Makas Kulübesinde Kar]\n\n#text(12pt, style: \"italic\")[Bir Demiryolu Beklemeyi Öğreniyor]\n\n#align(center)[Mouse Laboratory, Lakeside Polytechnic, Canada]\n\n#align(center)[Ada Smith#super[\\*], Bo Dahl ve Eva Fox]\n\n#text(8.5pt)[#super[\\*] Sorumlu yazar]\n\n*Özet.* {LONG}\n\n= One\n{PROSE}"));
+    assert_eq!(names(&p.front), ["Ada Smith", "Bo Dahl", "Eva Fox"]);
+    assert!(p.front.authors[0].corresponding);
+    assert_eq!(
+        words(&p.front.subtitle),
+        "Bir Demiryolu Beklemeyi Öğreniyor"
+    );
+}
+
+#[test]
+fn a_line_on_each_author_below_a_rule_is_not_printed_twice() {
+    let p = one(&format!("#align(center, text(17pt)[*Fog and Lamps*])\n\n#align(center)[Ada Smith, Bo Dahl]\n\n*Abstract.* {LONG}\n\n*Keywords:* fog, lamps\n\n#line(length: 30%)\n#text(size: 10pt)[Smith: Institute of Oxen, Northern College, #link(\"mailto:smith@x.org\")[smith\\@x.org]. Dahl (corresponding author): Department of Yaks, University of Lorne.]\n\n= One\n{PROSE}"));
+    assert_eq!(homes(&p, 0), ["Institute of Oxen, Northern College"]);
+    assert_eq!(homes(&p, 1), ["Department of Yaks, University of Lorne"]);
+    assert!(!said(&p.body).contains("Oxen"));
+}
+
+#[test]
+fn a_name_with_the_family_name_first_is_no_subtitle() {
+    let p = one(&format!("#align(center)[#text(16pt)[#upper[Lamps on the Old Quay]]]\n\n#align(center)[Smith, Ada]\n\n#align(center)[#text(9pt)[Dr. Ada Smith, PhD, Institute of Oxen, Northern College]]\n\n= One\n{PROSE}\n\n= Two\n{PROSE}\n\n= Abstract\n{LONG}"));
+    assert!(p.front.subtitle.is_empty());
+    assert!(names(&p.front)[0].ends_with("Ada Smith"));
+}

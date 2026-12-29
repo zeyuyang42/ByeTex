@@ -4,7 +4,7 @@
 use super::page::Item;
 use super::text::{self, plain, squeeze, tokens, GAP};
 use super::{people, words};
-use crate::ir;
+use crate::ir::{self, Block};
 
 pub struct Own {
     /// What stood on the page, to tell it if nobody has this name
@@ -83,8 +83,9 @@ fn parts(line: &str, family: &dyn Fn(&str) -> bool) -> Vec<Own> {
     out
 }
 
-/// Takes such lines off the page, before the others are read.
-pub fn take(items: &mut Vec<Item>) -> Vec<Own> {
+/// Takes such lines off the page, before the others are read, and out of the
+/// text, which may begin with them.
+pub fn take(items: &mut Vec<Item>, body: &mut [Block]) -> Vec<Own> {
     let texts: Vec<String> = items
         .iter()
         .map(|i| match i.line() {
@@ -126,7 +127,12 @@ pub fn take(items: &mut Vec<Item>) -> Vec<Own> {
         return Vec::new();
     }
     for at in found.into_iter().rev() {
-        items.remove(at);
+        let item = items.remove(at);
+        if item.from_body && !items.iter().any(|i| i.from_body && i.top == item.top) {
+            if let Some(block) = body.get_mut(item.top) {
+                *block = Block::Par(Vec::new());
+            }
+        }
     }
     all
 }
