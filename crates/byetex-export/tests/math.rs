@@ -1250,7 +1250,7 @@ fn a_frame_around_a_large_formula_in_the_line() {
 
 #[test]
 fn a_long_row_beside_a_long_left_side_goes_under_it() {
-    let source = "$ integral_0^infinity t^(alpha-2) v^2 dif t &= 2/(1-alpha) integral_0^infinity t^(alpha-1) v v' dif t \\\n &<= 2/(1-alpha) (integral_0^infinity t^(alpha-2) v^2 dif t)^(1/2) (integral_0^infinity t^alpha |v'|^2 dif t)^(1/2), $ <eq>\n@eq";
+    let source = "$ integral_0^infinity t^(alpha-2) v^2 (1 + t^2) v^2 dif t &= 2/(1-alpha) integral_0^infinity t^(alpha-1) v v' dif t \\\n &<= 2/(1-alpha) (integral_0^infinity t^(alpha-2) v^2 dif t)^(1/2) (integral_0^infinity t^alpha |v'|^2 dif t)^(1/2), $ <eq>\n@eq";
     let source = format!("#set math.equation(numbering: \"(1)\")\n= One\n{source}");
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("paper.typ");

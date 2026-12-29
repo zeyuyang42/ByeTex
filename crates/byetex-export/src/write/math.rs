@@ -779,7 +779,7 @@ const PAGE: u32 = 34_000;
 const NUMBER: u32 = 2_500;
 
 /// How wide a formula with fractions is, in em.
-fn rule_width(tex: &str) -> f64 {
+pub fn rule_width(tex: &str) -> f64 {
     let Some((before, rest)) = tex.split_once("\\dfrac{") else {
         return super::measure::math(tex);
     };

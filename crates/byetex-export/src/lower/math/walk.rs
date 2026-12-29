@@ -986,6 +986,9 @@ fn character(c: char, rest: &[char], styles: StyleChain) -> Option<Item> {
     }
     classify(&mut item, c, class);
     item.extent = letter_extent(c, &item, unit);
+    if styles.get(EquationElem::bold) && c.is_alphabetic() {
+        item.extent.width *= 1.13;
+    }
     Some(item)
 }
 
@@ -999,7 +1002,32 @@ fn classify(item: &mut Item, c: char, class: MathClass) {
     }
 }
 
-/// Widths of Computer Modern letters, roughly.
+/// Widths of the letters of Computer Modern, in em.
+fn letter_width(c: char) -> Option<f32> {
+    const WIDTHS: &[(&str, f32)] = &[
+        ("l", 0.280),
+        ("itι", 0.360),
+        ("jϵℓ", 0.400),
+        ("bcqrIδζξτ", 0.440),
+        ("egosvyzηθνε", 0.480),
+        ("adkpγρ∂", 0.520),
+        ("fhuxJβκπσυ", 0.560),
+        ("nSTVYλμϕ", 0.600),
+        ("FPαφχψωΓ", 0.640),
+        ("LUZΛΞ", 0.680),
+        ("wCEΣΦΩ", 0.720),
+        ("ABORΘΠΨ", 0.760),
+        ("GNQ", 0.800),
+        ("DHKXΔ∇", 0.840),
+        ("m", 0.880),
+        ("MW", 0.960),
+        ("()⟨⟩", 0.380),
+        ("∞", 1.0),
+    ];
+    WIDTHS.iter().find(|(set, _)| set.contains(c)).map(|w| w.1)
+}
+
+/// The size of a sign, roughly.
 fn letter_extent(c: char, item: &Item, unit: f32) -> Extent {
     if item.class == MathClass::Large {
         let big = if item.size == MathSize::Display {
@@ -1009,7 +1037,7 @@ fn letter_extent(c: char, item: &Item, unit: f32) -> Extent {
         };
         let integral = matches!(item.limits, Limits::Never);
         let half = if integral { 0.8 * big } else { 0.5 * big };
-        let width = if integral { 0.5 } else { 0.95 };
+        let width = if integral { 0.6 } else { 1.0 };
         return Extent::new(
             width * big * unit,
             (AXIS + half) * unit,
@@ -1033,10 +1061,17 @@ fn letter_extent(c: char, item: &Item, unit: f32) -> Extent {
         ) =>
         {
             let long = matches!(c, '⟵'..='⟿');
-            (if long { 1.6 } else { 0.8 }, 0.6, 0.1)
+            let arrow = matches!(c, '←'..='⇿');
+            let width = match (long, arrow) {
+                (true, _) => 1.6,
+                (_, true) => 1.0,
+                _ => 0.8,
+            };
+            (width, 0.6, 0.1)
         }
         _ => (0.55, 0.7, 0.2),
     };
+    let width = letter_width(c).unwrap_or(width);
     Extent::new(width * unit, up * unit, down * unit)
 }
 
@@ -1133,7 +1168,13 @@ fn text(ctx: &mut Ctx, content: &str, styles: StyleChain, out: &mut Out) {
             return;
         }
     }
-    let width = content.chars().count() as f32 * 0.5 * unit;
+    let letter = |c: char| match c {
+        'i' | 'l' | 't' | 'j' | 'f' | 'I' | '.' | ',' | ' ' => 0.32,
+        'm' | 'w' | 'M' | 'W' => 0.85,
+        _ if c.is_uppercase() => 0.72,
+        _ => 0.5,
+    };
+    let width = content.chars().map(letter).sum::<f32>() * unit;
     let extent = Extent::new(width, 0.7 * unit, 0.2 * unit);
     if number {
         let plain = !bold && variant.is_none();
@@ -1433,7 +1474,7 @@ fn stacked(num: &Group, den: &[Group], unit: f32) -> Extent {
     }
     let shift = if unit < 1.0 { 0.4 } else { 0.55 } * unit;
     Extent::new(
-        num.extent.width.max(below.width) + 0.3 * unit,
+        num.extent.width.max(below.width) + 0.2 * unit,
         shift + num.extent.down + num.extent.up,
         shift + below.up + below.down - 0.1,
     )
@@ -1965,7 +2006,7 @@ fn scripts(
             extent.up = extent.up.max(shift + g.extent.up);
         }
         let wide = |g: &Option<Group>| g.as_ref().map_or(0.0, |g| g.extent.width);
-        extent.width += wide(&tr).max(wide(&br)) + 0.05;
+        extent.width += wide(&tr).max(wide(&br)) + 0.1;
     }
     item.scripts = (item.scripts.0 || sup, item.scripts.1 || sub);
 
@@ -2325,13 +2366,9 @@ fn boxed(
         return Ok(());
     };
     if let Some(tex) = super::rules::read(ctx, elem.pack_ref(), styles, locator)? {
-        push(
-            out,
-            tex,
-            MathClass::Normal,
-            styles,
-            Extent::new(8.0, 1.6, 1.0),
-        );
+        let width = crate::write::rule_width(&tex) as f32;
+        let extent = Extent::new(width.max(3.0), 1.6, 1.0);
+        push(out, tex, MathClass::Normal, styles, extent);
         return Ok(());
     }
     // Things put at a position make one picture, such as a diagram.

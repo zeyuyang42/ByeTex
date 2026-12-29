@@ -16,6 +16,8 @@ mod table;
 mod theorem;
 mod zones;
 
+pub(crate) use math::rule_width;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::ir::{self, Paper};
