@@ -2095,7 +2095,21 @@ pub fn is_about_version(line: &str) -> bool {
         "submitted by",
         "eingereicht von",
     ];
+    // `Revista de Gravitación, borrador septiembre de 2024`
+    const JOURNAL: &[&str] = &[
+        "journal",
+        "annals",
+        "transactions",
+        "proceedings",
+        "zeitschrift",
+        "revue",
+        "annales",
+        "revista",
+        "rivista",
+        "tijdschrift",
+    ];
     if words.len() > 30
+        || first.is_some_and(|w| JOURNAL.contains(&w))
         || names_meeting(line)
         || line.contains(['@', '©'])
         || is_licence(line)

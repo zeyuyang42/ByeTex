@@ -4192,6 +4192,19 @@ fn an_epigraph_whose_author_stands_at_the_right() {
 }
 
 #[test]
+fn a_draft_for_another_journal_is_told() {
+    let p = one(&format!("#set page(header: [Revista de Gravitación y Campos, borrador septiembre de 2024])\n#align(center)[#text(16pt)[*Fog Lamps*]\n\nAnn Bee]\n\n*Abstract.* {LONG}\n\n= One\n{TEXT}"));
+    for journal in FIVE {
+        let tex = tex_of(&p, journal);
+        assert!(!printed(&tex).contains("Revista"), "{tex}");
+        assert!(
+            tex.contains("% From the original title page: Revista"),
+            "{tex}"
+        );
+    }
+}
+
+#[test]
 fn a_hand_made_proceedings_page_is_told_line_by_line() {
     let p = one(&format!("#align(center)[#text(16pt)[*Fog Lamps*]\n\nAnn Bee\n\nNorth University, Leeds, UK]\n\n*Abstract.* {LONG}\n\n#text(8pt)[*ACM Reference Format:* \\ Ann Bee. 2026. Fog Lamps. In _Proceedings of the 4th Workshop on Lamps (LAMP '26), March 2--3, Tromsø, Norway._ #link(\"https://doi.org/10.0000/example.4417\")]\n#place(bottom, float: true, text(7pt)[Permission to make digital or hard copies of part or all of this work for personal or classroom use is granted without fee. \\ _LAMP '26, March 2--3, Tromsø, Norway_ \\ © 2026 Copyright held by the owner/author(s).])\n\n= One\n{TEXT}"));
     for journal in ["ieee", "prl", "elsevier", "lncs"] {
