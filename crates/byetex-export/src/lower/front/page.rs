@@ -866,18 +866,8 @@ fn people_cells(table: &ir::Table) -> Option<Vec<Vec<Inlines>>> {
         let columns = first.iter().enumerate().filter(|(_, c)| !is_word(c));
         others.extend(columns.filter_map(|(i, c)| Some((i, plain(c.first()?)))));
     }
-    let person = |cell: &Vec<Inlines>| {
-        cell.first().is_some_and(|l| {
-            let found = people::persons(l);
-            !found.is_empty() && found.iter().all(|p| words::is_name(&p.author.name))
-        })
-    };
-    let address = |cell: &Vec<Inlines>, from: usize| {
-        cell.iter().skip(from).any(|l| {
-            let line = plain(l);
-            line.contains('@') || words::is_place(&line) || words::is_street(&line)
-        })
-    };
+    let person = |cell: &Vec<Inlines>| opens_with_person(cell);
+    let address = |cell: &Vec<Inlines>, from: usize| has_address(cell, from);
     let cells = || rows.iter().flatten().filter(|c| !c.is_empty());
     if cells().count() == 0 {
         return None;
@@ -911,21 +901,8 @@ fn people_cells(table: &ir::Table) -> Option<Vec<Vec<Inlines>>> {
     if alike && worded() && cells().all(|c| person(c) && full(c)) {
         return Some(cells().cloned().collect());
     }
-    let first_row = rows.first()?;
-    let below = rows.iter().skip(1).flatten();
-    // A whole row of addresses leaves no doubt: `TU Split` may be a name.
-    let row_of_homes = rows.iter().skip(1).any(|r| r.iter().all(|c| address(c, 0)));
-    if rows.len() > 1
-        && first_row.iter().all(person)
-        && below.clone().any(|c| address(c, 0))
-        && (row_of_homes || !below.clone().any(|c| person(c) && !address(c, 0)))
-    {
-        let width = first_row.len();
-        let column = |at: usize| {
-            let cells = rows.iter().filter_map(|r| r.get(at));
-            cells.flatten().cloned().collect::<Vec<_>>()
-        };
-        return Some((0..width).map(column).collect());
+    if let Some(columns) = in_columns(&rows) {
+        return Some(columns);
     }
     let first: Vec<&Vec<Inlines>> = rows.iter().filter_map(|r| r.first()).collect();
     let rest = rows.iter().flat_map(|r| r.iter().skip(1));
@@ -936,6 +913,81 @@ fn people_cells(table: &ir::Table) -> Option<Vec<Vec<Inlines>>> {
         return Some(rows.iter().map(|r| r.concat()).collect());
     }
     None
+}
+
+fn opens_with_person(cell: &[Inlines]) -> bool {
+    cell.first().is_some_and(|l| {
+        let found = people::persons(l);
+        !found.is_empty() && found.iter().all(|p| words::is_name(&p.author.name))
+    })
+}
+
+fn has_address(cell: &[Inlines], from: usize) -> bool {
+    cell.iter().skip(from).any(|l| {
+        let line = plain(l);
+        line.contains('@') || words::is_place(&line) || words::is_street(&line)
+    })
+}
+
+/// The authors side by side with their addresses in the rows below; and once
+/// more below that, if they are many.
+pub fn columns_of_people(table: &ir::Table) -> Option<Vec<Vec<Inlines>>> {
+    let row = |row: &ir::Row| -> Option<Vec<Vec<Inlines>>> {
+        row.cells.iter().map(|c| cell_lines(&c.body)).collect()
+    };
+    let rows: Option<Vec<_>> = table.rows.iter().map(row).collect();
+    let rows = rows?;
+    // Where a cell says everything about its person, rows are only rows.
+    let whole = |c: &Vec<Inlines>| c.len() > 1 && opens_with_person(c);
+    if rows.iter().flatten().any(whole) {
+        return None;
+    }
+    in_columns(&rows).filter(|c| c.len() > 1)
+}
+
+fn in_columns(rows: &[Vec<Vec<Inlines>>]) -> Option<Vec<Vec<Inlines>>> {
+    let person = |c: &Vec<Inlines>| opens_with_person(c);
+    let address = |c: &Vec<Inlines>| has_address(c, 0);
+    let filled = |r: &Vec<Vec<Inlines>>, is: &dyn Fn(&Vec<Inlines>) -> bool| {
+        r.iter().any(|c| !c.is_empty()) && r.iter().all(|c| c.is_empty() || is(c))
+    };
+    let names = |r: &Vec<Vec<Inlines>>| filled(r, &|c| person(c) && !address(c));
+    // `TU Split` may be a name, too, but not with an address in every row.
+    let first = rows.first()?;
+    if rows.len() < 2 || !first.iter().all(person) {
+        return None;
+    }
+    let homes = |rows: &[Vec<Vec<Inlines>>]| rows.iter().any(|r| filled(r, &address));
+    let mut starts: Vec<usize> = (0..rows.len())
+        .filter(|&i| i == 0 || names(&rows[i]))
+        .collect();
+    let mut ends = starts[1..].to_vec();
+    ends.push(rows.len());
+    if !starts
+        .iter()
+        .zip(&ends)
+        .all(|(a, b)| homes(&rows[a + 1..*b]))
+    {
+        starts.truncate(1);
+        ends = vec![rows.len()];
+    }
+    let mut below = rows[1..].iter().flatten();
+    let one = starts.len() == 1;
+    if one && !below.clone().any(address) {
+        return None;
+    }
+    if one && !homes(&rows[1..]) && below.any(|c| person(c) && !address(c)) {
+        return None;
+    }
+    let mut out = Vec::new();
+    for (from, to) in starts.into_iter().zip(ends) {
+        for at in 0..rows[from].len() {
+            let cells = rows[from..to].iter().filter_map(|r| r.get(at));
+            out.push(cells.flatten().cloned().collect::<Vec<_>>());
+        }
+    }
+    out.retain(|c| !c.is_empty());
+    Some(out)
 }
 
 /// A table of marks and what they stand for: `1 | North College, Oslo`.

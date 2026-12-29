@@ -12,7 +12,7 @@ mod data;
 mod heading;
 pub mod layout;
 mod owned;
-mod page;
+pub mod page;
 pub mod people;
 mod reader;
 mod rows;

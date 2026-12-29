@@ -1060,6 +1060,67 @@ pub fn says_thanks(text: &str) -> bool {
         "eskertzen",
         "dedicated to",
         "in memory of",
+        "gesteund door",
+        "ondersteund door",
+        "met steun van",
+        "mogelijk gemaakt door",
+        "gefinancierd",
+        "gesubsidieerd",
+        "støttet af",
+        "støttet av",
+        "støtte fra",
+        "finansieret af",
+        "finansiert av",
+        "finansierats av",
+        "finansierad",
+        "stöttats av",
+        "med stöd av",
+        "med støtte",
+        "støttes af",
+        "tukema",
+        "rahoitta",
+        "rahoituks",
+        "sfinansowan",
+        "finansowan",
+        "wsparci",
+        "dofinansowan",
+        "podpořen",
+        "podpory",
+        "financován",
+        "finanční podpor",
+        "támogat",
+        "finanțat",
+        "sprijinul",
+        "podržan",
+        "financiran",
+        "podpora ",
+        "podprl",
+        "desteklen",
+        "desteğiyle",
+        "finançat",
+        "amb el suport",
+        "apoiado",
+        "com o apoio",
+        "con el apoyo",
+        "con il sostegno",
+        "avec le soutien",
+        "avec l’appui",
+        "χρηματοδοτ",
+        "υποστηρ",
+        "фінансу",
+        "за підтримки",
+        "финансир",
+        "поддержк",
+        "styrkt af",
+        "toetatud",
+        "rahasta",
+        "finansuo",
+        "finansē",
+        "atbalst",
+        "được tài trợ",
+        "cảm ơn",
+        "didanai",
+        "terima kasih",
         "gewidmet",
         "dédié",
         "dedicado",
@@ -2989,12 +3050,22 @@ pub fn head(text: &str) -> Option<Head> {
     if text.len() > 60 {
         return None;
     }
-    let text = squeeze(text).to_lowercase().replace(['\'', '’'], "");
+    let own = squeeze(text);
+    let small = own.as_str();
+    let text = own.to_lowercase().replace(['\'', '’'], "");
     let text = text.trim_matches(|c: char| !c.is_alphanumeric());
     let text = text
         .strip_suffix("(s)")
         .or(text.strip_suffix("(s"))
         .unwrap_or(text);
+    // `door`, `przez` alone over the names; `Di` may be somebody.
+    if [
+        "di", "de", "av", "af", "door", "przez", "od", "napsal", "napisał",
+    ]
+    .contains(&small)
+    {
+        return Some(Head::Names);
+    }
     HEADS
         .iter()
         .find(|(_, words)| words.contains(&text))
@@ -3960,6 +4031,10 @@ pub fn is_name(text: &str) -> bool {
     if words.is_empty() || words.len() > 7 || text.chars().count() > 70 {
         return false;
     }
+    // `Korrespondenzautorin` alone below the names
+    if words.len() <= 2 && says_corresponding(text) {
+        return false;
+    }
     // `Dear Editor,` opens a letter.
     if words.len() > 1 && matches!(words[0], "Dear" | "Sehr" | "Liebe" | "Chère" | "Cher") {
         return false;
@@ -4223,6 +4298,22 @@ const PLACES: &[&str] = &[
     "deild",
     "prifysgol",
     "osakond",
+    "faculdade",
+    "facultate",
+    "fakultet",
+    "fakulta",
+    "teaduskond",
+    "inistitut",
+    "politécn",
+    "hogskole",
+    "akademia",
+    "akadémia",
+    "egyetemi",
+    "kollégium",
+    "szkoła",
+    "škola",
+    "skola",
+    "koulu",
     "yliopisto",
     "egyetem",
     "arbeitsgemeinschaft",

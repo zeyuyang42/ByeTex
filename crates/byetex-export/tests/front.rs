@@ -4805,3 +4805,47 @@ fn a_subtitle_that_looks_like_a_name() {
     assert_eq!(names(&p.front), ["Ada Smith"]);
     assert_eq!(words(&p.front.subtitle), "Harbour Towns Awake");
 }
+
+#[test]
+fn a_row_of_names_over_a_row_of_addresses() {
+    let (a, b) = (
+        "Faculdade de Ciências, Universidade do Alto Rio, Portugal",
+        "Vakgroep Deegkunde, Universiteit Oosterdam, The Netherlands",
+    );
+    for form in ["grid", "table"] {
+        let p = one(&format!("#align(center, text(17pt)[Fog and Lamps])\n\n#{form}(columns: 3, align: center, [*Ada Smith*], strong[Bo Dahl], [Eva Fox], [{a}], [{b}], [{a}])\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+        assert_eq!(names(&p.front), ["Ada Smith", "Bo Dahl", "Eva Fox"]);
+        for (at, home) in [a, b, a].into_iter().enumerate() {
+            assert_eq!(homes(&p, at), [home], "{form} {at}");
+        }
+        // Four people in two such bands
+        let p = one(&format!("#align(center, text(17pt)[Fog and Lamps])\n\n#{form}(columns: 2, stroke: none, [Ada Smith], [Bo Dahl], [{a}], [{b}], [Eva Fox], [Gil Hume], [{b}], [Northern College, Oslo])\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+        assert_eq!(
+            names(&p.front),
+            ["Ada Smith", "Bo Dahl", "Eva Fox", "Gil Hume"]
+        );
+        assert_eq!(homes(&p, 2), [b], "{form}");
+        assert_eq!(homes(&p, 3), ["Northern College, Oslo"], "{form}");
+    }
+}
+
+#[test]
+fn who_answers_letters_in_one_word_is_nobody() {
+    let p = one(&format!("#align(center, text(17pt)[Fog and Lamps])\n\n*Ada Smith*#super[\\*] --- Northern College, Oslo --- smith\\@x.org\n\n#text(8pt)[#super[\\*] Korrespondenzautorin]\n\n#text(12pt, weight: \"bold\")[Kurzfassung]\n\n{LONG}\n\n= One\n{PROSE}"));
+    assert_eq!(names(&p.front), ["Ada Smith"]);
+    assert!(p.front.authors[0].corresponding);
+}
+
+#[test]
+fn by_alone_on_its_line_in_other_languages() {
+    for word in ["door", "di", "av", "przez", "by"] {
+        let p = one(&format!("#align(center, text(17pt)[FOG AND LAMPS])\n\n#align(center)[_{word}_ \\\nAda Smith, Bo Dahl \\\n#text(9pt)[Institute of Oxen, Northern College]]\n\n#text(8.5pt)[Dit werk werd gesteund door het Meelfonds.]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+        assert!(p.front.subtitle.is_empty(), "{word}");
+        assert_eq!(names(&p.front), ["Ada Smith", "Bo Dahl"], "{word}");
+        assert_eq!(
+            homes(&p, 0),
+            ["Institute of Oxen, Northern College"],
+            "{word}"
+        );
+    }
+}

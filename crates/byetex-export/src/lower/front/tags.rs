@@ -1657,7 +1657,10 @@ fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 
             _ => -12.0,
         },
         (Title | Subtitle, Subtitle) => {
-            if before == Subtitle && !same_look {
+            if matches!(lb.head, Some((words::Head::Names, true))) {
+                // `by` alone on its line
+                -12.0
+            } else if before == Subtitle && !same_look {
                 -6.0
             } else if before == Subtitle && near && la.names < 0.5 && !la.place && !lb.place {
                 2.0

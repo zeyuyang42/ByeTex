@@ -561,6 +561,16 @@ pub fn grid(
         });
         return Ok(());
     }
+    // A row of names over a row of addresses is read column by column.
+    let columns = super::front::page::columns_of_people(&table).filter(|_| title);
+    if let Some(columns) = columns {
+        for lines in columns {
+            ctx.mark(out, super::front::CELL);
+            out.extend(lines.into_iter().map(Block::Par));
+        }
+        ctx.mark(out, super::front::CELLS_END);
+        return Ok(());
+    }
     for cell in table.rows.into_iter().flat_map(|r| r.cells) {
         ctx.mark(out, super::front::CELL);
         out.extend(cell.body);
