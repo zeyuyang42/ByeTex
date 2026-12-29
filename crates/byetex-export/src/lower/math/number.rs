@@ -39,7 +39,7 @@ pub fn shown(
     if body.is_empty() {
         return Ok(Some(String::new()));
     }
-    let text = text_of(&body);
+    let text = named(&body).unwrap_or_else(|| text_of(&body));
     // `（1）`
     let text = text.replace('（', "(").replace('）', ")");
     Ok(Some(text.trim().to_string()).filter(|t| !t.is_empty()))
@@ -295,6 +295,54 @@ fn collect(blocks: Vec<Block>, equations: &mut Vec<ir::Equation>, words: &mut Ve
             _ => {}
         }
     }
+}
+
+/// A name with an index or in small capitals, such as `(U#sub[S])`, as maths.
+fn named(inlines: &[Inline]) -> Option<String> {
+    let special =
+        |i: &Inline| matches!(i, Inline::Sub(_) | Inline::Super(_) | Inline::SmallCaps(_));
+    let plain = text_of(inlines);
+    let first = plain.chars().find(|c| c.is_alphanumeric())?;
+    // `(3a)` counts.
+    if !first.is_alphabetic() || !inlines.iter().any(special) {
+        return None;
+    }
+    let mut out = String::new();
+    for inline in inlines {
+        match inline {
+            Inline::Text(t) => {
+                for part in t.split_inclusive(['(', ')', '[', ']']) {
+                    let word = part.trim_end_matches(['(', ')', '[', ']']);
+                    if !word.trim().is_empty() {
+                        out.push_str(&format!("\\text{{{}}}", crate::tex::escape(word)));
+                    }
+                    out.push_str(&part[word.len()..]);
+                }
+            }
+            Inline::SmallCaps(b) => {
+                let words = text_of(b);
+                let bare = words.trim_matches(['(', ')', '[', ']']);
+                let (before, after) = words.split_once(bare).filter(|_| !bare.is_empty())?;
+                let bare = crate::tex::escape(bare);
+                out.push_str(&format!("{before}\\text{{\\textsc{{{bare}}}}}{after}"));
+            }
+            Inline::Sub(b) | Inline::Super(b) => {
+                let sign = if matches!(inline, Inline::Sub(_)) {
+                    '_'
+                } else {
+                    '^'
+                };
+                let inner = match b.as_slice() {
+                    [Inline::Math(tex)] => tex.replace("{}'", "\\prime"),
+                    b => format!("\\text{{{}}}", crate::tex::escape(&text_of(b))),
+                };
+                out.push_str(&format!("{sign}{{{inner}}}"));
+            }
+            Inline::Math(tex) => out.push_str(tex),
+            _ => return None,
+        }
+    }
+    Some(out)
 }
 
 pub fn text_of(inlines: &[Inline]) -> String {

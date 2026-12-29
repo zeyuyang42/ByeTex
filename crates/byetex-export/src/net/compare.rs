@@ -76,9 +76,10 @@ impl Text {
 pub fn letters(text: &str) -> impl Iterator<Item = char> {
     let plain: String = text.nfkd().collect();
     let folded = crate::lower::front::text::fold(&plain);
-    // LaTeX prints the letter apostrophe as the sign.
-    let keep = |c: &char| c.is_alphanumeric() && !matches!(c, 'ʼ' | 'ʻ' | 'ʹ' | 'ʺ');
-    let letters: Vec<char> = folded.chars().filter(keep).collect();
+    // `ʼ` and `ː` count as letters, but LaTeX has commands for them.
+    let modifier = |c: &char| matches!(c, '\u{2b0}'..='\u{2ff}');
+    let letter = |c: &char| c.is_alphanumeric() && !modifier(c);
+    let letters: Vec<char> = folded.chars().filter(letter).collect();
     letters.into_iter()
 }
 

@@ -350,6 +350,7 @@ impl Writer<'_> {
                 Block::Par(_) | Block::Graphic(_) | Block::Rule | Block::List(_) | Block::Terms(_)
             )
         };
+        let body = super::float::join_rules(body);
         for run in body.chunk_by(|a, b| text(a) == text(b)) {
             let inner = self.blocks(run);
             if text(&run[0]) && inner.starts_with("\\begin{center}") && run.len() == 1 {

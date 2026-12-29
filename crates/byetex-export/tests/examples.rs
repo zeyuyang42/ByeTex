@@ -277,13 +277,13 @@ fn accents_on_letters_that_are_pictures_stand_over_them() {
     has(
         &tex,
         &[
-            "m\\letteraccent{\\~}{ɛ} and \\letteraccent[.25em]{\\'}{\\letteraccent{\\~}{ɔ}} and \\d{\\~{o}} and \\d{ɔ} here",
-            "\\DeclareRobustCommand{\\letteraccent}",
+            "m\\accentover{\\~}{ɛ} and \\accentover{\\'}{\\accentover{\\~}{ɔ}} and \\d{\\~{o}} and \\d{ɔ} here",
+            "\\DeclareRobustCommand{\\accentover}",
         ],
     );
     missing(
         &run("lncs", "= Introduction\nThe words mẽ here.").tex,
-        &["letteraccent"],
+        &["accentover"],
     );
 }
 

@@ -1997,3 +1997,52 @@ fn references_to_sections_at_the_asce() {
         "{linked}"
     );
 }
+
+#[test]
+fn rare_signs_keep_their_shape() {
+    let tex = run(
+        "ieee",
+        "= One\nThe note 𝅘𝅥 and ♥ or ♦, but ♡ or ♢.\nA ‽ and a ȷ.",
+    )
+    .tex;
+    has(
+        &tex,
+        &[
+            "\\ding{170}",
+            "\\ding{169}",
+            "$\\heartsuit$",
+            "$\\diamondsuit$",
+            "$\\jmath$",
+        ],
+    );
+    // As one sign, for which a picture is drawn.
+    has(&tex, &["𝅘𝅥"]);
+    assert!(tex.contains("DeclareUnicodeCharacter{203D}"), "{tex}");
+}
+
+#[test]
+fn an_accent_on_a_letter_with_an_accent() {
+    let tex = run(
+        "ieee",
+        "= One\nThe words *h\u{1e53}* and l\u{1d8} and \u{1ebf}.\n",
+    )
+    .tex;
+    has(
+        &tex,
+        &[
+            "\\accentover{\\'}{\\={o}}",
+            "\\'{\\\"{u}}",
+            "\\'{\\^{e}}",
+            "\\DeclareRobustCommand{\\accentover}",
+        ],
+    );
+}
+
+#[test]
+fn letters_of_maths_fonts_in_running_text() {
+    let tex = text("ieee", "= One\nHere 𝕜 and ℊ, 𝜙 or 𝜑, 𝜖 or 𝜀, 𝜚 and 𝐱.\n");
+    has(
+        &tex,
+        &["$\\Bbbk$ and $\\mathpzc{g}$, $\\phi$ or $\\varphi$, $\\epsilon$ or $\\varepsilon$, $\\varrho$ and $\\mathbf{x}$"],
+    );
+}

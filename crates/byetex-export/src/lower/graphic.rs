@@ -8,7 +8,8 @@ use typst::foundations::{
 };
 use typst::introspection::SplitLocator;
 use typst::layout::{
-    Abs, Axes, Dir, Frame, FrameItem, PageElem, Point, Region, Rel, Sides, Size, Sizing, Transform,
+    Abs, Axes, Dir, Frame, FrameItem, PageElem, Point, Ratio, Region, Rel, Sides, Size, Sizing,
+    Transform,
 };
 use typst::loading::DataSource;
 use typst::model::DocumentInfo;
@@ -435,7 +436,7 @@ pub fn glyphs(
                 ),
             )?;
             if has_glyphs(&frame) && frame.width().to_pt() >= 0.1 {
-                drawn = Some(frame);
+                drawn = Some(fitted(frame));
                 break;
             }
         }
@@ -468,10 +469,45 @@ pub fn glyphs(
     Ok((cjk, Some(glyphs)))
 }
 
+/// Makes a sign smaller that is too tall for its page.
+fn fitted(frame: Frame) -> Frame {
+    let line = Abs::pt(10.0);
+    let (mut up, mut down) = (line, Abs::pt(2.5));
+    reach(&frame, -line, &mut up, &mut down);
+    let share = (line / up).min(Abs::pt(2.5) / down);
+    if !(0.05..0.97).contains(&share) {
+        return frame;
+    }
+    let mut out = Frame::soft(Size::new(frame.width() * share, frame.height()));
+    let mut inner = frame;
+    inner.transform(Transform::scale(Ratio::new(share), Ratio::new(share)));
+    out.push_frame(Point::with_y(line * (1.0 - share)), inner);
+    out
+}
+
+/// How far the letters of a frame reach above and below the line.
+fn reach(frame: &Frame, at: Abs, up: &mut Abs, down: &mut Abs) {
+    for (pos, item) in frame.items() {
+        match item {
+            FrameItem::Text(text) => {
+                // Its `max` is the top.
+                let ink = text.bbox();
+                up.set_max(-(at + pos.y + ink.max.y));
+                down.set_max(at + pos.y + ink.min.y);
+            }
+            FrameItem::Group(group) => reach(&group.frame, at + pos.y, up, down),
+            _ => {}
+        }
+    }
+}
+
 /// Whether some font had all the characters of a drawn text.
 fn has_glyphs(frame: &Frame) -> bool {
     frame.items().all(|(_, item)| match item {
-        FrameItem::Text(text) => text.glyphs.iter().all(|g| g.id != 0),
+        // Some fonts have an empty box for signs that they lack.
+        FrameItem::Text(text) => {
+            text.glyphs.iter().all(|g| g.id != 0) && !text.bbox().size().y.approx_eq(Abs::zero())
+        }
         FrameItem::Group(group) => has_glyphs(&group.frame),
         _ => true,
     })

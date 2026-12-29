@@ -15,7 +15,7 @@ use typst::routines::Pair;
 use typst::text::SpaceElem;
 use typst::visualize::LineElem;
 
-use crate::ir::Inline;
+use crate::ir::{Block, Inline};
 use crate::lower::{end_of, figure, started, Ctx, Kind};
 
 /// What a drawing of a rule is made of.
@@ -71,10 +71,27 @@ pub fn are_rules(body: &[Inline]) -> bool {
     body.iter().any(|i| matches!(i, Inline::Math(_)))
         && body.iter().all(|i| match i {
             Inline::Math(tex) => is_rule(tex),
-            Inline::Text(t) => t.trim().is_empty(),
+            Inline::Text(_) => crate::lower::front::text::is_blank(std::slice::from_ref(i)),
             Inline::Break | Inline::NoBreakSpace => true,
             _ => false,
         })
+}
+
+/// Parts side by side that are rules, as one paragraph.
+pub fn in_a_row(parts: &[impl AsRef<[Block]>]) -> Option<Vec<Inline>> {
+    let mut row = Vec::new();
+    for part in parts {
+        match part.as_ref() {
+            [Block::Par(body)] if are_rules(body) => {
+                if !row.is_empty() {
+                    row.push(Inline::Text(" ".into()));
+                }
+                row.extend(body.iter().cloned());
+            }
+            _ => return None,
+        }
+    }
+    (parts.len() > 1).then_some(row)
 }
 
 /// Whether a line stands somewhere in it, so that a closer look pays.
@@ -93,12 +110,11 @@ fn has_line(content: &Content, styles: StyleChain, depth: usize) -> bool {
         blocks.into_iter().any(next)
     } else if let Some(elem) = content.to_packed::<GridElem>() {
         // Its rows are only known once it is realized.
-        elem.grid.as_ref().is_none_or(|grid| {
-            let (rows, lines) = crate::lower::table::rows_and_lines(grid);
-            lines.contains(&true) || rows.iter().flatten().any(next)
-        })
+        elem.grid.as_ref().is_none_or(|grid| lined(grid, next))
     } else if let Some(elem) = content.to_packed::<TableElem>() {
-        elem.grid.as_ref().is_none_or(|grid| is_narrow(grid))
+        elem.grid.as_ref().is_none_or(|grid| lined(grid, next))
+    } else if let Some(elem) = content.to_packed::<PlaceElem>() {
+        next(&elem.body)
     } else if let Some(elem) = content.to_packed::<BoxElem>() {
         edge(&elem.stroke.get_cloned(styles)).is_some()
             || elem.body.get_ref(styles).as_ref().is_some_and(next)
@@ -119,6 +135,11 @@ fn has_line(content: &Content, styles: StyleChain, depth: usize) -> bool {
         // What it is comes out later.
         content.is::<typst::foundations::ContextElem>() || content.is::<typst::layout::LayoutElem>()
     }
+}
+
+fn lined(grid: &CellGrid, next: impl Fn(&Content) -> bool) -> bool {
+    let (rows, lines) = crate::lower::table::rows_and_lines(grid);
+    lines.contains(&true) || rows.iter().flatten().any(next)
 }
 
 /// What a protocol or an algorithm has all around it is no part of a rule.
@@ -175,11 +196,39 @@ fn part(ctx: &mut Ctx, content: &Content, styles: StyleChain, locator: &mut Spli
             Axis::Y => Part::Column(parts),
         }));
     }
-    if let Some(elem) = content.to_packed::<GridElem>() {
-        let Some(grid) = &elem.grid else {
+    let grid = match (
+        content.to_packed::<GridElem>(),
+        content.to_packed::<TableElem>(),
+    ) {
+        (Some(elem), _) => Some(&elem.grid),
+        // With more columns it has numbers or words.
+        (_, Some(elem)) => Some(&elem.grid)
+            .filter(|g| g.as_ref().is_some_and(|g| g.non_gutter_column_count() == 1)),
+        _ => None,
+    };
+    if let Some(grid) = grid {
+        let Some(grid) = grid else {
             return Ok(None);
         };
-        return cells(ctx, grid, styles, locator);
+        let (rows, lines) = crate::lower::table::rows_and_lines(grid);
+        let mut parts = Vec::new();
+        for (y, row) in rows.iter().enumerate() {
+            if lines.get(y) == Some(&true) {
+                parts.push(Part::Line);
+            }
+            let mut cells = Vec::new();
+            for cell in row {
+                let Some(part) = inside(ctx, cell, styles, locator)? else {
+                    return Ok(None);
+                };
+                cells.push(part);
+            }
+            parts.push(Part::Row(cells));
+        }
+        if lines.get(rows.len()) == Some(&true) {
+            parts.push(Part::Line);
+        }
+        return Ok(Some(Part::Column(parts)));
     }
     if let Some(elem) = content.to_packed::<LineElem>() {
         let level = elem.end.get(styles).is_none()
@@ -205,7 +254,11 @@ fn part(ctx: &mut Ctx, content: &Content, styles: StyleChain, locator: &mut Spli
         return match elem.body.get_ref(styles) {
             // A formula whose tag stands in the paragraph before: its show
             // rule would give this block again and again.
-            Some(BlockBody::Content(body)) if is_shown(body) => Ok(None),
+            Some(BlockBody::Content(body))
+                if body.is::<EquationElem>() && body.location().is_some() =>
+            {
+                Ok(None)
+            }
             Some(BlockBody::Content(body)) => {
                 let edge = edge(&elem.stroke.get_cloned(styles));
                 Ok(inside(ctx, body, styles, locator)?.map(|p| with_edge(p, edge)))
@@ -246,38 +299,6 @@ fn part(ctx: &mut Ctx, content: &Content, styles: StyleChain, locator: &mut Spli
     Ok(blank.then_some(Part::Nothing))
 }
 
-fn is_shown(body: &Content) -> bool {
-    body.is::<EquationElem>() && body.location().is_some()
-}
-
-/// A table of one column, with a line in it.
-fn is_narrow(grid: &CellGrid) -> bool {
-    let (rows, lines) = crate::lower::table::rows_and_lines(grid);
-    rows.iter().all(|r| r.len() == 1) && lines.contains(&true)
-}
-
-fn cells(ctx: &mut Ctx, grid: &CellGrid, styles: StyleChain, locator: &mut SplitLocator) -> Read {
-    let (rows, lines) = crate::lower::table::rows_and_lines(grid);
-    let mut parts = Vec::new();
-    for (y, row) in rows.iter().enumerate() {
-        if lines.get(y) == Some(&true) {
-            parts.push(Part::Line);
-        }
-        let mut cells = Vec::new();
-        for cell in row {
-            let Some(part) = inside(ctx, cell, styles, locator)? else {
-                return Ok(None);
-            };
-            cells.push(part);
-        }
-        parts.push(Part::Row(cells));
-    }
-    if lines.get(rows.len()) == Some(&true) {
-        parts.push(Part::Line);
-    }
-    Ok(Some(Part::Column(parts)))
-}
-
 /// Reads what a container holds.
 fn inside(ctx: &mut Ctx, body: &Content, styles: StyleChain, locator: &mut SplitLocator) -> Read {
     let locator = locator.next(&body.span());
@@ -290,6 +311,10 @@ fn inside(ctx: &mut Ctx, body: &Content, styles: StyleChain, locator: &mut Split
             if inline {
                 return run(ctx, pairs, locator);
             }
+            // Things put at positions of their own stand beside each other: the
+            // line and the name of the rule.
+            let mut seen = pairs.iter().filter(|(c, _)| !c.is::<TagElem>());
+            let placed = seen.all(|(c, _)| c.is::<PlaceElem>());
             let mut parts = Vec::new();
             let mut at = 0;
             while at < pairs.len() {
@@ -309,12 +334,15 @@ fn inside(ctx: &mut Ctx, body: &Content, styles: StyleChain, locator: &mut Split
                 };
                 parts.push(part);
             }
-            Ok(Some(Part::Column(parts)))
+            Ok(Some(match placed {
+                true => Part::Row(parts),
+                false => Part::Column(parts),
+            }))
         },
     )
 }
 
-/// The formula or small table that begins at a place, and where it ends.
+/// The formula that begins at a place, and where it ends.
 fn equation(
     ctx: &mut Ctx,
     pairs: &[Pair],
@@ -322,19 +350,6 @@ fn equation(
     locator: &mut SplitLocator,
 ) -> SourceResult<Option<(Part, usize)>> {
     let (child, styles) = pairs[at];
-    if let Some(elem) = started(child).and_then(|e| e.to_packed::<TableElem>()) {
-        let end = elem.location().and_then(|l| end_of(pairs, at + 1, l));
-        let (Some(end), Some(grid)) = (end, &elem.grid) else {
-            return Ok(None);
-        };
-        if !is_narrow(grid) {
-            return Ok(None);
-        }
-        let from = ctx.nodes.len();
-        let part = cells(ctx, grid, styles, locator)?;
-        ctx.tags_once(from, &pairs[at..=end]);
-        return Ok(part.map(|p| (p, end)));
-    }
     let Some(elem) = started(child).and_then(|e| e.to_packed::<EquationElem>()) else {
         return Ok(None);
     };

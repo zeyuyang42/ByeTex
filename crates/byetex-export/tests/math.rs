@@ -1492,6 +1492,185 @@ fn rules_set_as_small_tables_are_fractions_too() {
         "{tex}"
     );
     assert_eq!(tex.matches("\\begin{tabular}").count(), 1, "{tex}");
-    // Lines that hold two may have to be divided at any place.
-    assert!(tex.contains("{\\centering\\lineskiplimit"), "{tex}");
+}
+
+/// The ways in which packages and authors draw inference rules.
+const TREES: &str = "\
+    #let rule(name: none, ..prem, concl) = box(baseline: 30%, context {\n\
+      let top = stack(dir: ltr, spacing: 1em, ..prem.pos())\n\
+      let w = calc.max(measure(top).width, measure(concl).width)\n\
+      let mark = if name == none { [] } else { name }\n\
+      stack(dir: ttb, spacing: 3pt, box(width: w, align(center, top)),\n\
+        box(width: w, height: 0pt, { place(line(length: w, stroke: .4pt)); place(dx: w + 3pt, dy: -4pt, mark) }),\n\
+        box(width: w, align(center, concl)))\n\
+    })\n\
+    #let infer(name: none, ..prem, concl) = box(baseline: 40%, grid(columns: (auto, auto), align: horizon,\n\
+      table(columns: 1, stroke: none, align: center, prem.pos().join(h(1.2em)), table.hline(stroke: .5pt), concl),\n\
+      if name != none { text(.8em, smallcaps(name)) }))\n";
+
+#[test]
+fn a_bar_and_a_name_at_positions_of_their_own_make_a_rule() {
+    let tex = body(
+        "placed-bar",
+        &format!(
+            "{TREES}$ #rule(name: $sans(\"mix\")$, $A tack B$, $B tack C$, $A tack C$) $\n\n\
+             $ #rule(name: $sans(\"cut\")$, rule(name: $sans(\"L\")$, $D$, $A$), $B$, $C$) quad \"if\" A in B $\n\n\
+             In a line #rule($A$, $B$) stands one."
+        ),
+    );
+    assert!(
+        tex.contains("\\dfrac{A \\vdash B \\quad B \\vdash C}{A \\vdash C} \\; \\mathsf{mix}"),
+        "{tex}"
+    );
+    assert!(
+        tex.contains(
+            "\\dfrac{\\dfrac{D}{A} \\; \\mathsf{L} \\quad B}{C} \\; \\mathsf{cut} \\quad \\text{if } A \\in B"
+        ),
+        "{tex}"
+    );
+    assert!(
+        tex.contains("In a line $\\dfrac{A}{B}$ stands one."),
+        "{tex}"
+    );
+    assert!(!tex.contains("includegraphics"), "{tex}");
+}
+
+#[test]
+fn a_table_of_one_column_with_a_line_is_a_rule() {
+    let tex = body(
+        "table-rule",
+        &format!(
+            "{TREES}= One\n\n#align(center, block({{ box(infer(name: \"T-Gen\", $A$, $B$, $C$)); h(1.8em); box(infer($D$, $E$)) }}))\n\n\
+             #figure({{ infer(name: \"T-One\", $A$, $B$); linebreak(); infer(name: \"T-Two\", $C$, $D$) }}, kind: image, caption: [Rules.])"
+        ),
+    );
+    for rule in [
+        "\\dfrac{A \\quad B}{C} \\; \\textsc{T-Gen}$\\qquad\n$\\dfrac{D}{E}$",
+        "\\dfrac{A}{B} \\; \\textsc{T-One}$ \\\\\n$\\dfrac{C}{D} \\; \\textsc{T-Two}$",
+    ] {
+        assert!(tex.contains(rule), "{rule}: {tex}");
+    }
+    assert!(!tex.contains("tabular"), "{tex}");
+}
+
+#[test]
+fn a_framed_figure_of_rules_stays_text() {
+    let rule = |name: &str| {
+        format!("#box(math.equation(block: false, math.display[$frac(A tack B quad B tack C, A tack C)$] + h(.3em) + smallcaps[{name}]))")
+    };
+    let tex = body(
+        "framed-rules",
+        &format!(
+            "= One\n\n#figure(block(width: 100%, stroke: .4pt, inset: 8pt)[#set align(center)\n{} #h(2em) {}\n#linebreak()\n{}], caption: [Rules.])",
+            rule("One"),
+            rule("Two"),
+            rule("Three")
+        ),
+    );
+    assert_eq!(tex.matches("frac{A \\vdash B").count(), 3, "{tex}");
+    assert!(
+        tex.contains("{\\centering\n") && !tex.contains("includegraphics"),
+        "{tex}"
+    );
+}
+
+#[test]
+fn what_is_placed_in_a_box_in_a_formula_is_drawn() {
+    let tex = body(
+        "placed-in-box",
+        "$ x = #box(context { box(width: 2em, height: 1em, { place(line(length: 2em)); place(dy: 4pt, circle(radius: 2pt)); place(dx: 1em, dy: 5pt)[a] }) }) $",
+    );
+    assert!(tex.contains("includegraphics"), "{tex}");
+}
+
+#[test]
+fn text_in_two_styles_keeps_both() {
+    check(
+        "two-styles",
+        &[
+            (
+                "x sans(\"in\") bold(sans(\"each\")) y",
+                "x \\text{ \\textsf{in} \\textbf{\\textsf{each}} } y",
+            ),
+            (
+                "x bold(sans(\"T-App 2\")) y",
+                "x \\textbf{\\textsf{ T-App 2 }} y",
+            ),
+            (
+                "x bold(italic(\"of a\")) y",
+                "x \\textbf{\\textit{ of a }} y",
+            ),
+            ("x_bold(italic(\"up\"))", "x_{\\boldsymbol{\\mathit{up}}}"),
+        ],
+    );
+}
+
+#[test]
+fn letters_that_latex_has_not_in_an_alphabet_are_drawn() {
+    for letter in ["bb(2)", "bb(gamma)", "bb(Pi)"] {
+        let tex = body("rare-letters", &format!("$ x + {letter} $"));
+        assert!(tex.contains("includegraphics"), "{letter}: {tex}");
+    }
+    let tex = body("rare-letters", "$ bb(1) + bb(k) + bb(R) $");
+    assert!(!tex.contains("includegraphics"), "{tex}");
+}
+
+#[test]
+fn brackets_that_latex_has_only_tall_are_drawn_when_small() {
+    let tex = body("small-brackets", "$ ⟬x⟭ + ❲y❳ + ⎰ z ⎱ $");
+    assert!(
+        !tex.contains("group") && !tex.contains("moustache"),
+        "{tex}"
+    );
+    assert!(tex.contains("includegraphics"), "{tex}");
+}
+
+#[test]
+fn centred_rules_one_below_the_other_have_room_between_them() {
+    let tex = body(
+        "rules-below",
+        &format!(
+            "{TREES}= One\n\n#align(center)[\n#infer(name: \"One\", $A$, $B$)\n\n#infer(name: \"Two\", $C$, $D$)]"
+        ),
+    );
+    assert!(tex.contains("\\lineskip=8pt"), "{tex}");
+    assert!(tex.contains("\\textsc{One}$ \\\\\n$"), "{tex}");
+}
+
+#[test]
+fn names_of_equations_keep_their_index() {
+    let tex = body(
+        "index-names",
+        "#set math.equation(numbering: \"(1)\")\n\
+         #let ax(name, body) = math.equation(block: true, numbering: _ => [(#name)], body)\n\
+         #ax([U#sub[S]], $a = 1$) <us>\n#ax($upright(M)_1$, $b = 1$) <mone>\n\
+         #ax([MT#super[$prime$]], $c = 1$) <mt>\n#ax(smallcaps[Assoc], $d = 1$) <as>\n\
+         By @us, @mone, @mt and @as.\n",
+    );
+    for tag in [
+        "\\tag{$\\text{U}_{\\text{S}}$}\\label{us}",
+        "\\tag{$\\mathrm{M}_1$}\\label{mone}",
+        "\\tag{$\\text{MT}^{\\prime}$}\\label{mt}",
+        "\\tag{$\\text{\\textsc{Assoc}}$}\\label{as}",
+    ] {
+        assert!(tex.contains(tag), "{tag}: {tex}");
+    }
+}
+
+#[test]
+fn rows_of_rules_in_a_framed_figure_stay_rows_in_the_middle() {
+    let tex = body(
+        "framed-rows",
+        &format!(
+            "{TREES}= One\n#let row(..x) = align(center, stack(dir: ltr, spacing: 2em, ..x))\n\
+             #figure(block(stroke: 1pt, inset: 9pt, width: 100%, stack(dir: ttb, spacing: 1em,\n\
+             row(rule(name: $sans(\"a\")$, $A$, $B$), rule(name: $sans(\"b\")$, $C$, $D$)),\n\
+             row(rule(name: $sans(\"c\")$, $E$, $F$), rule(name: $sans(\"d\")$, $G$, $H$)))), caption: [Rules.])"
+        ),
+    );
+    assert!(
+        tex.contains("\\centering\n{\\lineskiplimit=8pt \\lineskip=8pt\n$\\dfrac{A}{B} \\; \\mathsf{a}$\\qquad\n"),
+        "{tex}"
+    );
+    assert!(tex.contains("\\mathsf{b}$ \\\\\n$\\dfrac{E}{F}"), "{tex}");
 }

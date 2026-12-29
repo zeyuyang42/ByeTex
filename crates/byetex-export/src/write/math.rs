@@ -356,7 +356,7 @@ impl Writer<'_> {
                 Inline::Math(tex) => {
                     let mut rule = format!("${}$", self.math(tex));
                     // Names of rules and gaps are wider than estimated.
-                    if rule_width(tex) > room * 0.7 {
+                    if rule_width(tex) > room * 0.6 {
                         self.need("adjustbox");
                         rule = format!("\\adjustbox{{max width=\\linewidth}}{{{rule}}}");
                     }
@@ -377,7 +377,7 @@ impl Writer<'_> {
         let lines: Vec<String> = lines.iter().map(|l| l.join("\\qquad\n")).collect();
         // Rules are too tall for the usual distance of lines.
         format!(
-            "{{\\centering\\lineskiplimit=8pt \\lineskip=8pt\n{}\\par}}\n",
+            "{{\\lineskiplimit=8pt \\lineskip=8pt\n{}\\par}}\n",
             lines.join(" \\\\\n")
         )
     }
@@ -1192,7 +1192,8 @@ fn tag(number: &str) -> Option<&str> {
         return Some(typed);
     }
     let bare = bare(number);
-    let counted = bare.ends_with(|c: char| c.is_ascii_alphanumeric())
+    let counted = !bare.contains('\\')
+        && bare.ends_with(|c: char| c.is_ascii_alphanumeric())
         && bare.chars().any(|c| c.is_ascii_digit());
     (!bare.is_empty() && !counted).then_some(bare)
 }
