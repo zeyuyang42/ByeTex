@@ -328,10 +328,7 @@ Text.
         ],
     );
     let (tex, _) = moved(source, "acm");
-    has(
-        &tex,
-        &["[acmsmall,anonymous]{acmart}", "\\ccsdesc[500]"],
-    );
+    has(&tex, &["[acmsmall,anonymous]{acmart}", "\\ccsdesc[500]"]);
     assert!(!tex.contains("\\acmConference"), "{tex}");
     let (tex, _) = moved(source, "ieee");
     assert!(!tex.contains("ccsdesc"), "{tex}");

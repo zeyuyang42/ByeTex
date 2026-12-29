@@ -81,9 +81,12 @@ fn marked(
     format!("{}\n\n{}", names.join(by), homes.join(below))
 }
 
+/// How a name is set.
+type Style<'a> = (&'a str, &'a dyn Fn(&str) -> String);
+
 /// Every layout with its name.
 fn layouts(team: &[Who]) -> Vec<(String, String)> {
-    let styles: [(&str, &dyn Fn(&str) -> String); 3] = [
+    let styles: [Style; 3] = [
         ("plain", &|n| n.to_string()),
         ("strong", &|n| format!("#strong[{n}]")),
         ("large", &|n| format!("#text(12pt)[{n}]")),

@@ -23,8 +23,7 @@ pub fn export(input: &Path, options: &mut Options) -> Result<Export> {
         notes,
         source,
         origin,
-    } = plan_for_export(input, false)
-        .with_context(|| format!("converting {}", input.display()))?;
+    } = plan_for_export(input, false).with_context(|| format!("converting {}", input.display()))?;
     let project = tempfile::tempdir().context("making a temporary folder")?;
     let base = match input.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir,
