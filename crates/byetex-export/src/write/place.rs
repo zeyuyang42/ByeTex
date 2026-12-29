@@ -136,7 +136,9 @@ impl Writer<'_> {
             Block::Par(body) => text(body),
             Block::Equation(eq) => 2.5 * eq.rows.len() as f64,
             Block::List(list) => list.items.iter().map(|i| all(&i.body)).sum(),
-            Block::Terms(items) => items.iter().map(|(_, body)| all(body)).sum(),
+            Block::Terms(items) | Block::Pairs(items) => {
+                items.iter().map(|(_, body)| all(body)).sum()
+            }
             Block::Quote { body, .. } | Block::Align(_, body) | Block::Boxed(body) => all(body),
             Block::Theorem(t) => 1.0 + all(&t.body),
             Block::Algorithm(a) => 3.0 + a.lines.len() as f64,

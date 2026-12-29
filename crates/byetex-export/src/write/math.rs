@@ -1324,7 +1324,9 @@ impl Seen {
                 }
                 Block::Theorem(theorem) => self.blocks(&theorem.body),
                 Block::Figure(figure) => self.blocks(&figure.body),
-                Block::Terms(items) => items.iter().for_each(|i| self.blocks(&i.1)),
+                Block::Terms(items) | Block::Pairs(items) => {
+                    items.iter().for_each(|i| self.blocks(&i.1))
+                }
                 Block::Grid(grid) => grid.cells.iter().for_each(|c| self.blocks(&c.body)),
                 Block::Par(body) => {
                     for inline in body {

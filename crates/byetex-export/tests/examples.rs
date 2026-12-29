@@ -346,3 +346,112 @@ fn the_plain_word_in_small_capitals_is_still_the_plain_word() {
                   #figure(rect(), supplement: smallcaps[Fig.], caption: [One.]) <a>";
     has(&run("ieee", source).tex, &["We see it in Fig.~\\ref{a}"]);
 }
+
+#[test]
+fn labels_keep_their_text_beside_them() {
+    let grid =
+        "grid(columns: (3em, 1fr), $A$, [the area of all the fins together, in square metres], \
+                $c_p$, [specific heat], [_Greek_], [], $rho$, [density], $mu$, [viscosity])";
+    let wanted = [
+        "\\begin{pairlist}{$c_p$}\n",
+        "\\item[{$A$}] the area of all",
+        "\\item[{\\makebox[0pt][l]{\\emph{Greek}}}] \\leavevmode",
+        "\\item[{$\\mu$}] viscosity\n\\end{pairlist}",
+    ];
+    let text = format!("= Introduction\nWords.\n\n#{grid}\n\nMore.");
+    has(&run("ieee", &text).tex, &wanted);
+    // Before the first heading, too, and in columns.
+    let front = format!("#align(center)[#text(17pt)[*A Paper*]\\ Ada Smith]\n\n*Abstract.* We do it.\n\n*Notation*\n\n#columns(2, {grid})\n\n= Introduction\nWords.");
+    has(&run("acm-sigconf", &front).tex, &wanted);
+}
+
+#[test]
+fn two_lists_of_symbols_side_by_side_follow_each_other() {
+    let long = "a text of many words that would never fit in a narrow column of a table, whatever its size, and that goes on and on";
+    let grid = |a: [&str; 4]| {
+        let cells: Vec<String> = a.iter().map(|l| format!("[{l}], [{long} {l}]")).collect();
+        let source = format!(
+            "= Introduction\nWords.\n\n#grid(columns: (2em, 1fr, 2em, 1fr), {})\n\nMore.",
+            cells.join(", ")
+        );
+        let tex = run("lncs", &source).tex;
+        let at = |l: &str| {
+            tex.find(&format!("\\item[{{{l}}}]"))
+                .unwrap_or_else(|| panic!("{tex}"))
+        };
+        assert!(["Aa", "Bb", "Cc", "Dd"].map(at).is_sorted(), "{tex}");
+    };
+    grid(["Aa", "Cc", "Bb", "Dd"]);
+    grid(["Aa", "Bb", "Cc", "Dd"]);
+}
+
+#[test]
+fn columns_of_prose_are_no_list_of_labels() {
+    let long = "Words that go on for a while and fill a column. ".repeat(4);
+    let source = format!("= Introduction\nWords.\n\n#grid(columns: (1fr, 1fr), [*Strengths*], [*Weaknesses*], [{long}], [{long}])\n\nMore.");
+    missing(&run("ieee", &source).tex, &["pairlist", "tabular"]);
+}
+
+#[test]
+fn a_comment_has_one_sign() {
+    for sign in [
+        "$triangle.r$",
+        "▷",
+        "⊳",
+        "\\/\\/",
+        "\\#",
+        "%",
+        "#text(gray)[$triangle.r$]",
+    ] {
+        let source = format!(
+            "#let cmt(x) = h(1fr) + text(gray.darken(30%), 0.9em)[{sign} _#x _]\n= Introduction\nWords.\n\n\
+             #figure(kind: \"algorithm\", supplement: [Algorithm], caption: [One.], align(left)[+ Take $x$. #cmt[half a period]\n+ Return $y$.])"
+        );
+        let tex = run("ieee", &source).tex;
+        let line = tex.lines().find(|l| l.contains("half a period")).unwrap();
+        assert!(line.contains("\\Comment"), "{sign}: {line}");
+        for gone in ["triangle", "▷", "⊳", "//", "\\#", "\\%"] {
+            assert!(!line.contains(gone), "{sign}: {line}");
+        }
+    }
+}
+
+#[test]
+fn line_numbers_that_a_rule_puts_in_a_box_are_kept() {
+    let rule = "#show raw.where(block: true): it => {\n  set text(7pt)\n  \
+        show raw.line: l => { box(width: 1.6em, align(right, text(fill: gray, str(l.number)))); h(.7em); l.body }\n  \
+        block(width: 100%, inset: 5pt, stroke: .3pt + gray, it)\n}\n";
+    let source = format!(
+        "{rule}= Introduction\nWords.\n\n#figure(\n```c\nint x;\nint y;\n```,\n  caption: [Code.])"
+    );
+    has(&run("ieee", &source).tex, &["numbers=left"]);
+}
+
+#[test]
+fn numbers_in_boxes_keep_their_side_of_the_cell() {
+    let source = "= Introduction\nWords.\n\n#figure(table(columns: 3, align: center, [A], [B], [C],\n\
+                  [#box(width: 2em, align(right)[7])], [x], [#align(right)[1]],\n\
+                  [#box(width: 2em, align(right)[12])], [yy], [#align(right)[22]],\n\
+                  [#box(width: 2em, align(right)[128])], [z], [#align(right)[3]]), caption: [One.])";
+    has(&run("ieee", source).tex, &["{|r|c|r|}"]);
+}
+
+#[test]
+fn a_note_on_a_label_keeps_its_text() {
+    let source =
+        "= Introduction\nWords.\n\n#grid(columns: (4em, 1fr), [One#footnote[The first.]], \
+                  [a text of more than six words in all, and so on], [Two], [another text])";
+    has(
+        &run("ieee", source).tex,
+        &["\\item[{One\\footnotemark{}}] \\footnotetext{The first.}"],
+    );
+}
+
+#[test]
+fn the_parts_of_an_abstract_are_no_list_of_symbols() {
+    let source = "#align(center)[#text(17pt)[*A Paper*]\\ Ada Smith]\n\n#grid(columns: (8em, 1fr), row-gutter: 1em, \
+                  [*OBJECTIVE*], [To see how many oxen there are in a year.], [*DESIGN*], [A study of the oxen of one farm.], \
+                  [*PARTICIPANTS*], [All the oxen that wanted to take part.], [*RESULTS*], [There are more oxen than we thought.], \
+                  [*CONCLUSIONS*], [We need a larger barn for them.])\n\n= Introduction\nWords.";
+    missing(&run("ieee", source).tex, &["pairlist"]);
+}

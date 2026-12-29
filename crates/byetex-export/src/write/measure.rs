@@ -114,8 +114,8 @@ fn inline_width(inline: &Inline) -> f64 {
         Inline::Text(t) => text(t),
         Inline::Strong(b) => inlines(b) * BOLD,
         Inline::Sub(b) | Inline::Super(b) => inlines(b) * 0.7,
+        Inline::SmallCaps(b) => inlines(b) * 1.2,
         Inline::Emph(b)
-        | Inline::SmallCaps(b)
         | Inline::Underline(b)
         | Inline::Overline(b)
         | Inline::Strike(b)
@@ -176,7 +176,7 @@ fn inside(block: &Block) -> f64 {
     };
     match block {
         Block::List(list) => widest(&mut list.items.iter().map(|i| i.body.as_slice())) + 2.0,
-        Block::Terms(terms) => terms
+        Block::Terms(terms) | Block::Pairs(terms) => terms
             .iter()
             .map(|(term, body)| inlines(term) + 1.0 + cell(body).0)
             .fold(0.0, f64::max),

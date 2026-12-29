@@ -1,9 +1,9 @@
 """Compares words on the pages of Typst and LaTeX: caption words and those of references,
-letters of panels, letters outside Latin-1, and entries and headings of reference lists.
+letters of panels, labels with their text beside them, letters outside Latin-1, and entries and headings of reference lists.
 
   python pages.py --typst TYPST --bin BYETEX --out DIR [--only REGEX] [--journals a,b]
 
-Needs pdftotext and a TeX installation. For some letters pdfTeX's fonts name no character, so
+Needs pdftotext, pymupdf and a TeX installation. For some letters pdfTeX's fonts name no character, so
 they are looked for in the .tex."""
 import sys,re,subprocess,os,json,argparse,shutil,unicodedata
 from concurrent.futures import ThreadPoolExecutor
@@ -12,7 +12,7 @@ a=argparse.ArgumentParser(); a.add_argument("--bin",required=True); a.add_argume
 def text(pdf):
     t=subprocess.run(["pdftotext",pdf,"-"],capture_output=True,text=True).stdout
     t=unicodedata.normalize("NFKC",t).replace("’","'").replace("\f","\n").replace("–","-")
-    return re.sub(r"-\n(?=[a-z])","",t)
+    return re.sub(r"-\n(?=[a-z])","",re.sub(r"\bL QA(?=[A-Z]\b)","LQA",t))
 def flat(t): return re.sub(r"\s+","",t)
 # A class prints its own form of `Figure`; babel has the whole word for `Abb.`
 PLAIN=[{"fig","figure","figura","figur","figuur","abb","abbildung","rys","rysunek","obr","obrázek"},{"tab","tabl","tbl","table","tableau","tablica","tabela","tabulka","tabel"}]
@@ -37,6 +37,16 @@ def letters(t):
     t=t.replace("\\textquoteright{}","ʼ").replace("$\\theta$","θ"); t=re.sub(r"\\textsuperscript\{([hwjy])\}",lambda m:{"h":"ʰ","w":"ʷ","j":"ʲ","y":"ʸ"}[m[1]],t)
     for _ in range(3): t=re.sub(r"(?:\\accentover\{\\([`'^\"~=.]|[uvrHdbck](?![a-zA-Z]))\}|\\([`'^\"~=.]|[uvrHdbck](?![a-zA-Z])))\{([^{}\\]+)\}",lambda m:m[3]+MARKS[m[1] or m[2]],t)
     return unicodedata.normalize("NFC",t)
+def beside(pdf,label,first):
+    """Whether the text stands on the line of its label, to its right and on the page."""
+    import pymupdf
+    for p in pymupdf.open(pdf):
+        W=[(w[0],w[2],w[3],unicodedata.normalize("NFKC",w[4])) for w in p.get_text("words")]
+        for x0,x1,y,w in W:
+            if first in w and p.rect.height-25>y and x0<p.rect.width-20:
+                for a0,a1,b,v in W:
+                    if (label in v or label.upper() in v or v==label[1:].upper()) and abs(b-y)<4 and a0<x0 and (v is w or a1<=x0+1) and x0-a0<250: return True
+    return False
 def one(k):
     src,probes,*refs=C[k]; d=f"{a.out}/{k}"; os.makedirs(d,exist_ok=True); open(d+"/paper.typ","w").write(src)
     if refs: open(d+"/refs.bib","w").write(refs[0])
@@ -57,12 +67,18 @@ def one(k):
         for p in probes:
             if p.startswith("word:"): x,y=word(o,p[5:]),word(l,p[5:]); ok=same(x,y)
             elif p.startswith("ref:"): x,y=ref(o,p[4:]),ref(l,p[4:]); ok=same(x,y)
+            elif p.startswith("line:"): x,y=(beside(f,*p[5:].split("|")) for f in (d+"/o.pdf",e+"/paper.pdf")); ok=x and y
             elif p.startswith("tex:"):
                 x=src.count(p[4:]) or refs[0].count(p[4:]); y=max(letters(source).count(unicodedata.normalize("NFC",p[4:])),flat(l).count(p[4:])); ok=y>=x
             else:
                 f=(lambda s:flat(s).lower()) if p[0]=="~" else flat
                 x,y=f(o).count(f(p.lstrip("~"))),f(l).count(f(p.lstrip("~"))); ok=x==y and x>0
             if not ok: bad.append(f"{p} {x} -> {y}")
+        if k.startswith("pair"):
+            bad+=[f"OVERFULL {x}" for x in re.findall(r"Overfull \\hbox \((\d+\.\d+)pt",log) if float(x)>3][:3]
+            bad+=[f"{w} {x} -> {y}" for w in sorted(set(re.findall(r"\b[LTU]q[a-z]+",o))) for x,y in [(len(re.findall(w+r"\b",t)) for t in (o,l.replace(w.upper(),w)))] if x!=y][:3]
+            if "-not-" not in k and k not in ("pair-in-cell","pair-numbers","pair2-two") and not re.search(r"pairlist|tabular",source): bad.append("no list")
+            if "-not-" in k and "pairlist" in source: bad.append("a list of pairs")
         if "figures/" in source and k.startswith("let-"):
             n=len(set(re.findall(r"figures/drawing[\w.-]*",source)))
             if n>2: bad.append(f"{n} drawings")

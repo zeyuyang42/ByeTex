@@ -7,8 +7,8 @@ use typst::foundations::{
 use typst::introspection::SplitLocator;
 use typst::layout::resolve::{Cell, CellGrid, Entry, LinePosition};
 use typst::layout::{
-    AlignElem, Dir, FixAlignment, FixedAlignment, GridCell, GridElem, HElem, PadElem, Sizing,
-    Spacing,
+    AlignElem, BoxElem, Dir, FixAlignment, FixedAlignment, GridCell, GridElem, HElem, PadElem,
+    Sizing, Spacing,
 };
 use typst::model::{TableCell, TableElem};
 use typst::text::{SpaceElem, TextElem};
@@ -30,7 +30,10 @@ pub fn table(
     };
     // What is drawn in a cell says nothing about what surrounds the table.
     let seen = ctx.seen;
-    let table = cells(ctx, &grid, styles, locator)?;
+    let outer = std::mem::replace(&mut ctx.in_cell, true);
+    let table = cells(ctx, &grid, styles, locator);
+    ctx.in_cell = outer;
+    let table = table?;
     ctx.seen = seen;
     Ok(Some(table))
 }
@@ -90,6 +93,34 @@ pub fn cell_body(cell: &Cell) -> Content {
     }
 }
 
+/// Where the content of a cell puts itself: `align(right)[7]`, also in a box
+/// that has a width of its own.
+fn own_align(body: &Content, styles: StyleChain, boxed: bool) -> Option<ir::Align> {
+    if let Some(elem) = body.to_packed::<AlignElem>() {
+        return match elem.alignment.get(styles).x()?.fix(Dir::LTR) {
+            FixedAlignment::Start => Some(ir::Align::Left),
+            FixedAlignment::Center => Some(ir::Align::Center),
+            FixedAlignment::End => Some(ir::Align::Right),
+        };
+    }
+    if let Some(elem) = body.to_packed::<BoxElem>() {
+        let wide = !matches!(elem.width.get(styles), Sizing::Auto);
+        let inner = elem.body.get_ref(styles).as_ref();
+        return inner
+            .filter(|_| wide && !boxed)
+            .and_then(|b| own_align(b, styles, true));
+    }
+    if let Some(styled) = body.to_packed::<StyledElem>() {
+        return own_align(&styled.child, styles, boxed);
+    }
+    let all = body.to_packed::<SequenceElem>()?;
+    let mut parts = all.children.iter().filter(|c| !c.is::<SpaceElem>());
+    match (parts.next(), parts.next()) {
+        (Some(only), None) => own_align(only, styles, boxed),
+        _ => None,
+    }
+}
+
 fn cells(
     ctx: &mut Ctx,
     grid: &CellGrid,
@@ -117,6 +148,7 @@ fn cells(
             let Some(Entry::Cell(cell)) = grid.entries.get(y * col_count + x) else {
                 continue;
             };
+            let own = own_align(&cell_body(cell), styles, false);
             let align = cell
                 .body
                 .to_packed::<TableCell>()
@@ -141,6 +173,7 @@ fn cells(
                         FixedAlignment::End => Some(ir::Align::Right),
                     },
                 );
+            let align = own.or(align);
             let mut body = ctx.blocks(&cell_body(cell), locator, styles)?;
             let words = body.iter_mut().find_map(|b| match b {
                 // Not one of our own marks.
@@ -480,6 +513,14 @@ pub fn grid(
         > seen.shapes + seen.places + seen.images + seen.frames;
     // On the title page, unlined rows of short entries are the authors.
     let lined = table.rules.iter().any(|r| *r != ir::RowRule::None);
+    // A table cannot go on in the next column.
+    if table.rows.len() > 30 && ctx.figures == 0 {
+        if let Some(pairs) = pairs_of(&table) {
+            ctx.seen.text += 1;
+            out.push(Block::Pairs(pairs));
+            return Ok(());
+        }
+    }
     if !drawn
         && is_data(&table, ctx.figures > 0)
         && (lined || ctx.figures > 0 || !ctx.watch.before_headings())
@@ -490,6 +531,14 @@ pub fn grid(
     }
     let mut bodies = table.rows.iter().flat_map(|r| &r.cells);
     let pictures = !ctx.watch.before_headings() && bodies.all(|c| has_graphic(&c.body));
+    let pairs = match ctx.in_cell && !pictures {
+        true => pairs_of(&table),
+        false => None,
+    };
+    if let Some(pairs) = pairs {
+        out.push(Block::Pairs(pairs));
+        return Ok(());
+    }
     if (ctx.figures > 0 || pictures) && table.columns.len() * table.rows.len() > 1 {
         out.push(Block::Grid(side_by_side(table)));
         return Ok(());
@@ -500,6 +549,16 @@ pub fn grid(
     }
     if let Some(blocks) = wrapped(&table) {
         out.extend(blocks);
+        return Ok(());
+    }
+    // The people of a title page stand in grids, too.
+    let title = ctx.watch.before_headings() && !are_symbols(&table);
+    if let Some(pairs) = pairs_of(&table).filter(|_| !title && !ctx.words_only) {
+        ctx.seen.text += 1;
+        out.push(match table.columns.len() > 2 && is_small(&table) {
+            true => Block::Table(table),
+            false => Block::Pairs(pairs),
+        });
         return Ok(());
     }
     for cell in table.rows.into_iter().flat_map(|r| r.cells) {
@@ -857,6 +916,129 @@ fn marked_rows(table: &ir::Table) -> Option<Vec<Block>> {
         out.extend(rest.iter().cloned());
     }
     (!out.is_empty()).then_some(out)
+}
+
+/// The words of a cell that may stand beside a text as its label.
+fn label_of(cell: &ir::Cell) -> Option<&[Inline]> {
+    match cell.body.as_slice() {
+        [] => Some(&[]),
+        [Block::Par(p)] => {
+            let short = figure::words_inline(p) <= 6
+                && super::front::text::plain(p).chars().count() <= 40
+                && !p
+                    .iter()
+                    .any(|i| matches!(i, Inline::Break | Inline::Graphic(_)));
+            short.then_some(p)
+        }
+        _ => None,
+    }
+}
+
+/// Labels with text beside them: a list of symbols, of abbreviations or of
+/// dates, an interview. Two such lists side by side follow each other; a third
+/// column of short entries, such as units, ends the text.
+fn pairs_of(table: &ir::Table) -> Option<Pairs> {
+    let columns = table.columns.len();
+    let step = if columns == 3 { 3 } else { 2 };
+    let whole = columns >= 2 && columns.is_multiple_of(step) && table.rows.len() >= 2;
+    let is_thing = |b: &Block| {
+        matches!(
+            b,
+            Block::Figure(_) | Block::Graphic(_) | Block::Grid(_) | Block::Heading { .. }
+        )
+    };
+    let mut cells = table.rows.iter().flat_map(|r| &r.cells);
+    if !whole || table.vrules.iter().any(|v| *v) || cells.any(|c| c.body.iter().any(is_thing)) {
+        return None;
+    }
+    let mut lists: Vec<Pairs> = vec![Vec::new(); columns / step];
+    let (mut full, mut label_words, mut text_words) = (0, 0, 0);
+    for row in &table.rows {
+        for (at, list) in lists.iter_mut().enumerate() {
+            let cell = |x: usize| row.cells.iter().find(|c| c.x == at * step + x);
+            let Some(first) = cell(0) else { continue };
+            let label = label_of(first)?.to_vec();
+            let mut body = cell(1).map(|c| c.body.clone()).unwrap_or_default();
+            if let Some(unit) = cell(2).filter(|c| step == 3 && !c.body.is_empty()) {
+                let unit = label_of(unit)?;
+                match body.last_mut() {
+                    Some(Block::Par(p)) => {
+                        p.push(Inline::Text("\u{2003}".into()));
+                        p.extend(unit.iter().cloned());
+                    }
+                    _ => body.push(Block::Par(unit.to_vec())),
+                }
+            }
+            if label.is_empty() && body.is_empty() {
+                continue;
+            }
+            let words = figure::words(&body);
+            label_words += figure::words_inline(&label);
+            text_words += words;
+            full += usize::from(!label.is_empty() && words > 0);
+            list.push((label, body));
+        }
+    }
+    let pairs = if columns > 3 && runs_across(&lists) {
+        across(&lists).cloned().collect()
+    } else {
+        lists.concat()
+    };
+    (full >= 2 && full * 2 >= pairs.len() && text_words > label_words).then_some(pairs)
+}
+
+type Pairs = Vec<(Inlines, Vec<Block>)>;
+
+fn across(lists: &[Pairs]) -> impl Iterator<Item = &(Inlines, Vec<Block>)> {
+    let longest = lists.iter().map(Vec::len).max().unwrap_or(0);
+    (0..longest).flat_map(|y| lists.iter().filter_map(move |l| l.get(y)))
+}
+
+/// Whether the labels are in the order of the alphabet along the rows and not
+/// down the columns.
+fn runs_across(lists: &[Pairs]) -> bool {
+    let name = |p: &(Inlines, Vec<Block>)| super::front::text::plain(&p.0).to_lowercase();
+    let rises = |names: Vec<String>| names.windows(2).filter(|w| w[0] <= w[1]).count();
+    let down = rises(lists.iter().flatten().map(name).collect());
+    rises(across(lists).map(name).collect()) > down
+}
+
+/// Whether each label is a sign of a formula or an abbreviation.
+fn are_symbols(table: &ir::Table) -> bool {
+    let step = if table.columns.len() == 3 { 3 } else { 2 };
+    let (mut signs, mut all) = (0, 0);
+    let labels = table.rows.iter().flat_map(|r| &r.cells);
+    for label in labels.filter(|c| c.x % step == 0).filter_map(label_of) {
+        if label.is_empty() {
+            continue;
+        }
+        all += 1;
+        // `^1` and `^a` lead to an affiliation.
+        let sign = |i: &Inline| {
+            matches!(i, Inline::Math(tex) if !tex.trim_start_matches(['{', '}']).starts_with('^')
+                && !["dagger", "ast", "star"].iter().any(|w| tex.contains(w))
+                && tex.contains(char::is_alphabetic))
+        };
+        let text = super::front::text::plain(label);
+        let capitals = text.chars().filter(|c| c.is_uppercase()).count();
+        // `OBJECTIVE` heads a part of the abstract.
+        let brief = text.trim().chars().count() <= 6;
+        let short = brief && !text.contains(char::is_whitespace) && capitals >= 2;
+        signs += usize::from(label.iter().any(sign) || short);
+    }
+    signs >= 4 && signs * 3 >= all * 2
+}
+
+/// Whether a table of these cells fits on part of a page.
+fn is_small(table: &ir::Table) -> bool {
+    let cells = table.rows.iter().flat_map(|r| &r.cells);
+    let mut texts = cells.map(|c| c.body.as_slice());
+    table.rows.len() <= 20
+        && texts.all(|b| match b {
+            [] => true,
+            [Block::Par(p)] => figure::words_inline(p) <= 25,
+            _ => false,
+        })
 }
 
 /// Whether a grid holds data: it has lines, or rows of short entries.
