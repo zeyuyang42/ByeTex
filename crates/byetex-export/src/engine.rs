@@ -10,6 +10,7 @@
 
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
+use std::sync::Arc;
 use std::sync::LazyLock;
 
 use comemo::{Constraint, Track};
@@ -21,7 +22,8 @@ use typst::foundations::{
     StyleChain, Target, TargetElem,
 };
 use typst::introspection::{
-    DocumentPosition, EmptyIntrospector, Introspector, Location, PagedPosition, MAX_ITERS,
+    CounterUpdateElem, DocumentPosition, EmptyIntrospector, Introspector, Location, PagedPosition,
+    StateUpdateElem, MAX_ITERS,
 };
 use typst::layout::{BlockElem, LayoutElem};
 use typst::math::EquationElem;
@@ -39,6 +41,7 @@ use typst::text::{
 use typst::utils::{LazyHash, Protected};
 use typst::{Library, World};
 use typst_html::{tag, HtmlElem, HtmlIntrospector};
+use typst_layout::PagedIntrospector;
 use typst_library::LibraryBuilder;
 
 use crate::lower::{self, Captured};
@@ -107,13 +110,13 @@ fn rules() -> NativeRuleMap {
     rules
 }
 
-/// `layout(size => …)` gets the size of an ordinary one-column text block.
+/// `layout(size => …)` gets the size of a column of the paper.
 const LAYOUT_RULE: ShowFn<LayoutElem> = |elem, engine, styles| {
     use typst::foundations::{dict, Context};
     use typst::layout::Abs;
     let context = Context::new(elem.location(), Some(styles));
     let size = dict! {
-        "width" => Abs::pt(TEXT_WIDTH_PT),
+        "width" => Abs::pt(lower::graphic::column_width(styles)),
         "height" => Abs::pt(700.0),
     };
     Ok(elem.func.call(engine, context.track(), [size])?.display())
@@ -423,7 +426,8 @@ fn compile(world: &dyn World) -> SourceResult<Compiled> {
             elements: HtmlIntrospector::new(&nodes),
             strays,
             pages,
-            places: Default::default(),
+            printed: None,
+            twins: HashMap::new(),
         }
         .placed(&captured.pages.layout().places);
         let stable = constraint.validate(&next as &dyn Introspector);
@@ -457,26 +461,57 @@ struct PaperIntrospector {
     elements: HtmlIntrospector,
     strays: lower::strays::Strays,
     pages: NonZeroUsize,
-    /// Where things are on the pages that Typst prints.
-    places: HashMap<Location, PagedPosition>,
+    /// The pages that Typst prints.
+    printed: Option<Arc<PagedIntrospector>>,
+    /// The elements on those pages that are the same as ours.
+    twins: HashMap<Location, Location>,
 }
 
 impl PaperIntrospector {
-    fn placed(mut self, printed: &lower::front::layout::Places) -> Self {
+    fn placed(mut self, places: &lower::front::layout::Places) -> Self {
         let mut met = HashMap::new();
+        let mut near = None;
         for elem in self.elements.elements().all() {
             let n = met.entry((elem.func(), elem.span())).or_insert(0);
-            let place = printed.get(elem, *n);
+            // What only we have stands behind what comes before it.
+            near = places.twin(elem, *n).or(near);
             *n += 1;
-            if let (Some(at), Some(place)) = (elem.location(), place) {
-                self.places.insert(at, place);
+            if let (Some(at), Some(twin)) = (elem.location(), near) {
+                self.twins.insert(at, twin);
             }
         }
+        self.printed.clone_from(&places.printed);
         self
     }
 
+    /// The same place on the pages.
+    fn twin(&self, at: Location) -> Location {
+        let home = self.home(at);
+        self.twins.get(&home).copied().unwrap_or(home)
+    }
+
     fn place(&self, at: Location) -> Option<PagedPosition> {
-        self.places.get(&self.home(at)).copied()
+        self.printed.as_ref()?.position(self.twin(at))
+    }
+
+    /// What the pages have where we have nothing: headers, hidden marks.
+    fn on_pages(&self, selector: &Selector) -> Option<(&PagedIntrospector, Selector)> {
+        let printed = self.printed.as_deref()?;
+        let selector = lower::strays::moved(selector, &|at| self.twin(at));
+        (!printed.query(&selector).is_empty()).then_some((printed, selector))
+    }
+
+    /// Whether we have nothing of what is asked for; or it is a counter or a
+    /// state of the author's whose steps we did not all meet, or met twice.
+    fn lacks(&self, selector: &Selector) -> bool {
+        let ours = self.elements.query(selector).len();
+        let own = matches!(selector, Selector::Elem(elem, Some(_))
+            if *elem == CounterUpdateElem::ELEM || *elem == StateUpdateElem::ELEM);
+        ours == 0
+            || own && {
+                let theirs = self.printed.as_ref().map(|p| p.query(selector).len());
+                theirs.is_some_and(|n| n > 0 && n != ours)
+            }
     }
 
     fn knows(&self, place: Location) -> bool {
@@ -494,26 +529,54 @@ impl PaperIntrospector {
 
 impl Introspector for PaperIntrospector {
     fn query(&self, selector: &Selector) -> EcoVec<Content> {
-        self.elements.query(&self.settle(selector))
+        let settled = self.settle(selector);
+        if self.lacks(&settled) {
+            if let Some((printed, selector)) = self.on_pages(selector) {
+                return printed.query(&selector);
+            }
+        }
+        self.elements.query(&settled)
     }
     fn query_first(&self, selector: &Selector) -> Option<Content> {
-        self.elements.query_first(&self.settle(selector))
+        let found = self.elements.query_first(&self.settle(selector));
+        found.or_else(|| {
+            let (printed, selector) = self.on_pages(selector)?;
+            printed.query_first(&selector)
+        })
     }
     fn query_unique(&self, selector: &Selector) -> StrResult<Content> {
-        self.elements.query_unique(&self.settle(selector))
+        let settled = self.settle(selector);
+        match self.elements.query_first(&settled) {
+            Some(_) => self.elements.query_unique(&settled),
+            None => match self.on_pages(selector) {
+                Some((printed, selector)) => printed.query_unique(&selector),
+                None => self.elements.query_unique(&settled),
+            },
+        }
     }
     fn query_label(&self, label: Label) -> StrResult<&Content> {
-        self.elements.query_label(label)
+        match &self.printed {
+            Some(printed) if self.elements.label_count(label) == 0 => printed.query_label(label),
+            _ => self.elements.query_label(label),
+        }
     }
     fn query_labelled(&self) -> EcoVec<Content> {
         self.elements.query_labelled()
     }
     fn query_count_before(&self, selector: &Selector, end: Location) -> usize {
-        self.elements
-            .query_count_before(&self.settle(selector), self.home(end))
+        let settled = self.settle(selector);
+        if self.lacks(&settled) {
+            if let Some((printed, selector)) = self.on_pages(selector) {
+                return printed.query_count_before(&selector, self.twin(end));
+            }
+        }
+        self.elements.query_count_before(&settled, self.home(end))
     }
     fn label_count(&self, label: Label) -> usize {
-        self.elements.label_count(label)
+        match (self.elements.label_count(label), &self.printed) {
+            (0, Some(printed)) => printed.label_count(label),
+            (count, _) => count,
+        }
     }
     fn locator(&self, key: u128, base: Location) -> Option<Location> {
         self.elements.locator(key, self.home(base))
@@ -527,11 +590,11 @@ impl Introspector for PaperIntrospector {
     fn position(&self, location: Location) -> Option<DocumentPosition> {
         self.place(location).map(DocumentPosition::Paged)
     }
-    fn page_numbering(&self, _: Location) -> Option<&Numbering> {
-        None
+    fn page_numbering(&self, at: Location) -> Option<&Numbering> {
+        self.printed.as_ref()?.page_numbering(self.twin(at))
     }
-    fn page_supplement(&self, _: Location) -> Option<&Content> {
-        None
+    fn page_supplement(&self, at: Location) -> Option<&Content> {
+        self.printed.as_ref()?.page_supplement(self.twin(at))
     }
     fn anchor(&self, _: Location) -> Option<&EcoString> {
         None

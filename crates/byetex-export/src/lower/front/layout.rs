@@ -4,15 +4,16 @@
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 use typst::foundations::{Content, Element};
-use typst::introspection::PagedPosition;
+use typst::introspection::Location;
 use typst::layout::{Frame, FrameItem, Point};
 use typst::model::Destination;
 use typst::syntax::Span;
 use typst::text::FontStyle;
 use typst::World;
-use typst_layout::PagedDocument;
+use typst_layout::{PagedDocument, PagedIntrospector};
 
 use super::text::fold;
 use crate::net::Printed;
@@ -81,30 +82,33 @@ pub struct Layout {
     pub places: Places,
 }
 
-/// Where the elements of the paper are on its pages.
+/// The elements of the paper as they are on its pages.
 #[derive(Debug, Default)]
-pub struct Places(HashMap<(Element, Span), Vec<PagedPosition>>);
+pub struct Places {
+    of: HashMap<(Element, Span), Vec<Location>>,
+    pub printed: Option<Arc<PagedIntrospector>>,
+}
 
 impl Places {
     fn read(document: &PagedDocument) -> Self {
-        let mut out = Self::default();
         let introspector = document.introspector();
+        let mut of: HashMap<_, Vec<_>> = HashMap::new();
         for elem in introspector.elements().all() {
-            let place = elem.location().and_then(|l| introspector.position(l));
-            if let Some(place) = place {
-                let key = (elem.func(), elem.span());
-                out.0.entry(key).or_default().push(place);
-            }
+            let key = (elem.func(), elem.span());
+            of.entry(key).or_default().extend(elem.location());
         }
-        out
+        Self {
+            of,
+            printed: Some(introspector.clone()),
+        }
     }
 
-    /// The place of the `n`th element that comes from the same source.
-    pub fn get(&self, elem: &Content, n: usize) -> Option<PagedPosition> {
+    /// The `n`th element on the pages that comes from the same source.
+    pub fn twin(&self, elem: &Content, n: usize) -> Option<Location> {
         if elem.span().is_detached() {
             return None;
         }
-        let all = self.0.get(&(elem.func(), elem.span()))?;
+        let all = self.of.get(&(elem.func(), elem.span()))?;
         all.get(n).or(all.last()).copied()
     }
 }

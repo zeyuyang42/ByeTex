@@ -85,6 +85,39 @@ fn is_other(a: &Selector, b: &Selector) -> bool {
     matches!((a, b), (Selector::Location(a), Selector::Location(b)) if a != b)
 }
 
+/// The selector with other places in it.
+pub fn moved(selector: &Selector, to: &dyn Fn(Location) -> Location) -> Selector {
+    let inner = |s: &Selector| moved(s, to).into();
+    match selector {
+        Selector::Location(at) => Selector::Location(to(*at)),
+        Selector::Or(all) => Selector::Or(all.iter().map(|s| moved(s, to)).collect()),
+        Selector::And(all) => Selector::And(all.iter().map(|s| moved(s, to)).collect()),
+        Selector::Before {
+            selector,
+            end,
+            inclusive,
+        } => Selector::Before {
+            selector: inner(selector),
+            end: inner(end),
+            inclusive: *inclusive,
+        },
+        Selector::After {
+            selector,
+            start,
+            inclusive,
+        } => Selector::After {
+            selector: inner(selector),
+            start: inner(start),
+            inclusive: *inclusive,
+        },
+        Selector::Within { selector, ancestor } => Selector::Within {
+            selector: inner(selector),
+            ancestor: inner(ancestor),
+        },
+        other => other.clone(),
+    }
+}
+
 impl Ctx<'_, '_> {
     /// Takes back what was recorded since `from`: it was only looked at.
     pub fn forget(&mut self, from: usize) {
