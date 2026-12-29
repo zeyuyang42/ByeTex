@@ -2073,7 +2073,15 @@ pub fn is_about_version(line: &str) -> bool {
         "submitted by",
         "eingereicht von",
     ];
+    // `LAMP '26, March 2–3, Tromsø, Norway`
+    let mut at = line.split_whitespace().skip(1);
+    let meeting = at.any(|w| {
+        let year = w.strip_prefix(['\'', '‘', '’']).unwrap_or_default();
+        let year = year.trim_matches(|c: char| !c.is_alphanumeric());
+        year.len() == 2 && year.chars().all(|c| c.is_ascii_digit())
+    });
     if words.len() > 30
+        || meeting
         || line.contains(['@', '©'])
         || is_licence(line)
         || is_citation(line)
@@ -3022,6 +3030,76 @@ pub fn is_phone(text: &str) -> bool {
     words.len() <= 20
         && words.iter().any(|w| WORDS.contains(&w.as_str()))
         && text.chars().filter(char::is_ascii_digit).count() >= 3
+}
+
+/// Whether a line is running text of the author's: a sentence that tells
+/// nothing about journals, rights, versions or who may read it.
+pub fn is_prose(text: &str) -> bool {
+    const VENUE: &[&str] = &[
+        "submitted",
+        "submission",
+        "journal",
+        "proceedings",
+        "conference",
+        "workshop",
+        "published",
+        "publisher",
+        "editor",
+        "editors",
+        "reviewer",
+        "reviewers",
+        "issn",
+        "isbn",
+        "doi",
+        "volume",
+        "thesis",
+        "dissertation",
+        "supervisor",
+        "copyright",
+        "licence",
+        "license",
+        "licensed",
+        "copies",
+        "eingereicht",
+        "zeitschrift",
+        "herausgeber",
+        "verlag",
+        "soumis",
+        "soumise",
+        "revue",
+        "éditeur",
+        "enviado",
+        "revista",
+        "rivista",
+        "inviato",
+        "manuscript",
+        "article",
+        "corresponding",
+        "correspondence",
+    ];
+    let words = tokens(text);
+    let small = text
+        .split_whitespace()
+        .filter(|w| w.starts_with(char::is_lowercase))
+        .count();
+    // Verses end without a full stop.
+    let verses = words.len() >= 8
+        && small * 4 >= words.len() * 3
+        && !is_place(text)
+        && !text.contains(|c: char| c.is_ascii_digit());
+    words.len() >= 5
+        && (is_sentence(text) || verses)
+        && !text.contains(['@', '©'])
+        && !text.contains("://")
+        && !words.iter().any(|w| VENUE.contains(&w.as_str()))
+        && !is_licence(text)
+        && !is_permission(text)
+        && !is_about_version(text)
+        && !is_citation(text)
+        && !is_kind_of_text(text)
+        && !says_removed(text)
+        && lead(text).is_none()
+        && head(text).is_none()
 }
 
 /// Whether a line devotes the paper to somebody.

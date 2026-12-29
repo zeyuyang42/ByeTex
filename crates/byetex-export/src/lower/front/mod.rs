@@ -1823,6 +1823,7 @@ fn leftovers(
         if item.used {
             continue;
         }
+        let item_own = item.from_body;
         let line = match &item.what {
             What::Line(line) => line.clone(),
             What::Block(Block::Rule) => continue,
@@ -1911,6 +1912,7 @@ fn leftovers(
                 What::Block(block) => body.push(Inline::Text(text::block_text(block))),
             }
         }
+        let apart = item.set_off || body.iter().all(|i| matches!(i, Inline::Emph(_)));
         let mut notes = Vec::new();
         let mut kept = Vec::new();
         for inline in body {
@@ -1970,6 +1972,20 @@ fn leftovers(
                 if !words::is_licence(&plain(&body)) =>
             {
                 front.thanks.push(text::one_line(body));
+            }
+            _ if words::is_dedication(&line) => front.thanks.push(text::one_line(body)),
+            // The author's own words, not the journal's
+            _ if words::is_prose(&line)
+                && (!by_template || item_own || coverage(&words, told) >= words.len()) =>
+            {
+                let mut blocks = vec![Block::Par(body)];
+                if apart {
+                    blocks = vec![Block::Quote {
+                        body: blocks,
+                        attribution: None,
+                    }];
+                }
+                out.append(&mut blocks);
             }
             _ => aside(front, &squeeze(&plain(&named_cites(body)))),
         }

@@ -4087,3 +4087,60 @@ fn a_motto_with_its_source_on_the_right_is_printed() {
         assert!(tex[..head].contains("\\begin{quote}"), "{tex}");
     }
 }
+
+#[test]
+fn a_meeting_is_not_announced_in_another_journal() {
+    let p = one(&format!("#align(center)[#text(16pt)[*A Fine Title*]\n\nAnn Bee\n\nNorth University, Leeds, UK]\n\n#text(8pt)[SPADE '26, September 7--10, 2026, Lofthus, Norway]\n\n*Abstract.* {LONG}\n\n= One\n{TEXT}"));
+    for journal in ["ieee", "elsevier", "lncs", "prl"] {
+        let tex = tex_of(&p, journal);
+        assert!(!printed(&tex).contains("SPADE"), "{tex}");
+        assert!(tex.contains("page: SPADE"), "{tex}");
+    }
+    let tex = printed(&tex_of(&p, "acm-sigconf"));
+    assert!(tex.contains("\\acmConference[SPADE '26]"), "{tex}");
+}
+
+#[test]
+fn a_motto_makes_nobody_an_author() {
+    let top = "#align(center)[#text(16pt)[*Fog Lamps*]]";
+    let who = "#align(center)[Ann Bee \\\n North University, Leeds]";
+    let motto = "#align(right)[_I put no comma I breathe \\\n and they will see where._ \\\n Edith Moor, notebook VII]";
+    for page in [
+        format!("{top}\n\n{motto}\n\n{who}\n\n*Abstract.* {LONG}"),
+        format!("{top}\n\n{who}\n\n{motto}\n\n*Abstract.* {LONG}"),
+        format!("{top}\n\n{who}\n\n*Abstract.* {LONG}\n\n{motto}"),
+        format!("{motto}\n\n{top}\n\n{who}\n\n*Abstract.* {LONG}"),
+    ] {
+        let p = one(&format!("{page}\n\n= One\n{TEXT}"));
+        assert_eq!(p.front.authors.len(), 1, "{page}");
+        for journal in FIVE {
+            let tex = printed(&tex_of(&p, journal));
+            for line in ["I put no comma", "see where", "Edith Moor, notebook VII"] {
+                assert_eq!(tex.matches(line).count(), 1, "{line} in {tex}");
+            }
+        }
+    }
+}
+
+#[test]
+fn running_text_of_the_author_is_never_only_told() {
+    let prose = "The town lies on a river and has a market on every day but one. We came there by chance and stayed for eleven winters, long enough to see each lamp fail twice.";
+    for text in [
+        prose,
+        "Water runs down and nobody ever asked it why.",
+        "O lamp that never saw the sea \\\n teach me to wait as you do",
+    ] {
+        for shape in [
+            "#emph[?]",
+            "#align(right, block(width: 55%, text(9pt)[?]))",
+            "#quote(block: true)[?]",
+        ] {
+            let text = shape.replace('?', text);
+            let p = one(&format!("#align(center)[#text(16pt)[*Fog Lamps*]\n\nAnn Bee]\n\n{text}\n\n*Abstract.* {LONG}\n\n= One\n{TEXT}"));
+            for journal in FIVE {
+                let tex = tex_of(&p, journal);
+                assert!(!tex.contains("From the original title page"), "{tex}");
+            }
+        }
+    }
+}

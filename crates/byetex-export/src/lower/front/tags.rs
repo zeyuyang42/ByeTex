@@ -183,7 +183,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
     } else {
         short_count
     };
-    let signed = signed(items);
+    let signed = mottos(items, &known_names, top);
     let mut looks: Vec<Look> = items
         .iter()
         .enumerate()
@@ -1821,49 +1821,101 @@ fn is_source(item: &Item) -> bool {
 
 /// Whether the last of these lines says whose words the others are.
 pub fn is_motto(run: &[Item]) -> bool {
-    is_signed(run)
-        || run.len() > 1
-            && run.last().is_some_and(is_source)
-            && run.iter().all(|i| text::count(&i.text()) <= 60)
-}
-
-fn is_signed(run: &[Item]) -> bool {
     let Some((last, above)) = run.split_last() else {
         return false;
     };
     let fits = |i: &Item| {
-        i.line().is_some_and(|l| lead(l).is_none() && !l.bold)
-            && set_off(i)
-            && text::count(&i.text()) <= 40
+        i.line().is_some_and(|l| {
+            let text = plain(&l.body);
+            lead(l).is_none()
+                && !l.bold
+                && l.heading.is_none()
+                && text::count(&text) <= 60
+                && !text.contains(['@', '©'])
+        })
     };
+    if !(1..=7).contains(&above.len()) || !run.iter().all(fits) {
+        return false;
+    }
+    if is_source(last) {
+        return true;
+    }
+    let verses = above.iter().map(Item::text).collect::<Vec<_>>().join(" ");
+    let verses = verses.trim();
+    let source = last.text();
+    let source = source.trim();
+    // Whoever said it has a capital, and few words.
+    let few = text::count(source) <= 9
+        && !words::is_sentence(source)
+        && !words::is_place(source)
+        && words::history(source).is_none()
+        && source
+            .trim_start_matches(|c: char| !c.is_alphanumeric())
+            .starts_with(char::is_uppercase);
+    let quoted = verses.starts_with(['“', '„', '«', '"', '‘', '»'])
+        && verses.ends_with(['”', '“', '»', '"', '’', '«']);
+    let whole = quoted || verses.ends_with(['.', '!', '?', '…']) && words::is_sentence(verses);
+    let small = verses
+        .split_whitespace()
+        .filter(|w| w.starts_with(char::is_lowercase))
+        .count();
+    let talk = small >= 3 && small * 2 >= text::count(verses) && !words::is_place(verses);
     let right = above.iter().all(|i| match (&i.spot, &last.spot) {
         (Some(a), Some(b)) => b.x.start > a.x.start + 3.0 * b.size && b.y.start > a.y.start,
         _ => false,
     });
-    (1..=6).contains(&above.len())
-        && right
-        && run.iter().all(fits)
-        && text::count(&last.text()) <= 8
+    let slanted = |i: &Item| {
+        i.line().is_some_and(|l| {
+            let body = text::trim(l.body.clone(), &[]);
+            !body.is_empty() && body.iter().all(|i| matches!(i, Inline::Emph(_)))
+        })
+    };
+    let other = above.iter().all(slanted) && !slanted(last);
+    let bracket = source.starts_with('(') && source.ends_with(')');
+    few && talk && (whole || quoted)
+        || few && talk && set_off(last) && right
+        || few && talk && (other || bracket && whole)
 }
 
-/// A few lines in a box of their own below the abstract, the last of which
-/// stands to the right: a motto and who said it.
-fn signed(items: &[Item]) -> Vec<std::ops::Range<usize>> {
-    let mut out = Vec::new();
-    let Some(from) = items.iter().position(|i| {
-        let named = i.line().and_then(lead);
-        named.is_some_and(|(what, _)| what == Lead::Abstract)
-    }) else {
-        return out;
+/// Mottos: lines of one paragraph or of one box, the last of which names whose
+/// words the others are. A name there is no author, so the authors must stand
+/// elsewhere.
+fn mottos(items: &[Item], known: &[String], top: f64) -> Vec<std::ops::Range<usize>> {
+    let names = |i: &Item| {
+        i.line()
+            .is_some_and(|l| name_share(&l.body) > 0.9 && text::count(&plain(&l.body)) > 1)
     };
-    let mut at = from + 1;
+    let mut out: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut at = 0;
     while at < items.len() {
-        let same = |i: &&Item| !i.boxes.is_empty() && i.boxes == items[at].boxes;
-        let end = at + items[at..].iter().take_while(same).count().max(1);
-        if is_signed(&items[at..end]) {
-            out.push(at..end);
+        let first = &items[at];
+        let par = |i: &&Item| i.par == first.par && i.line().is_some();
+        let boxed = |i: &&Item| !i.boxes.is_empty() && i.boxes == first.boxes;
+        let ends = [
+            at + items[at..].iter().take_while(boxed).count(),
+            at + items[at..].iter().take_while(par).count(),
+        ];
+        let found = ends.into_iter().find(|&end| {
+            let run = &items[at..end.max(at)];
+            let Some(last) = run.last() else {
+                return false;
+            };
+            let small = run
+                .iter()
+                .filter_map(Item::line)
+                .all(|l| l.size < top - 0.5);
+            let source = fold(&squeeze(&last.text()));
+            let one = known.iter().any(|k| source.contains(k.as_str()));
+            let others = || !known.is_empty() || items[..at].iter().chain(&items[end..]).any(names);
+            small && is_motto(run) && (is_source(last) || !one && (!names(last) || others()))
+        });
+        match found {
+            Some(end) => {
+                out.push(at..end);
+                at = end;
+            }
+            None => at += 1,
         }
-        at = end;
     }
     out
 }
