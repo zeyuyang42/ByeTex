@@ -4144,3 +4144,13 @@ fn running_text_of_the_author_is_never_only_told() {
         }
     }
 }
+
+#[test]
+fn a_date_is_noted_once_and_without_the_page() {
+    let p = one(&format!("#set page(footer: [draft 4, 2026-07-30 #h(1fr) #context counter(page).display()/3])\n#align(center)[#text(16pt)[*Fog Lamps*]\n\nAnn Bee\n\nMarch 9, 2026]\n\nDate: 09 March 2026\n\n*Abstract.* {LONG}\n\n= One\n{TEXT}"));
+    for journal in ["ieee", "lncs", "acm-sigconf"] {
+        let tex = printed(&tex_of(&p, journal));
+        assert_eq!(tex.matches("March").count(), 1, "{tex}");
+        assert!(tex.contains("2026-07-30") && !tex.contains("1/3"), "{tex}");
+    }
+}

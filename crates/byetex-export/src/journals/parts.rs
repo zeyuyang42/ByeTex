@@ -93,6 +93,20 @@ pub fn with_told(paper: &Paper, told: &[String]) -> Option<(Paper, Vec<String>)>
     if lines.is_empty() {
         return None;
     }
+    // `March 9, 2026` beside `Date: 09 March 2026`
+    let words = |l: &str| -> Vec<String> {
+        let split = l.to_lowercase();
+        let split = split.split(|c: char| !c.is_alphanumeric());
+        let bare = split.map(|w| w.trim_start_matches('0').to_string());
+        bare.filter(|w| !w.is_empty()).collect()
+    };
+    let said_by = |at: usize, line: &String| {
+        let own = words(line);
+        lines.iter().enumerate().any(|(n, other)| {
+            let other = words(other);
+            own.iter().all(|w| other.contains(w)) && (other.len(), at) > (own.len(), n)
+        })
+    };
     // `(Received 3 June 2025)` needs no brackets in a note.
     let bare = |l: &String| {
         let inner = l.strip_prefix('(').and_then(|l| l.strip_suffix(')'));
@@ -107,14 +121,30 @@ pub fn with_told(paper: &Paper, told: &[String]) -> Option<(Paper, Vec<String>)>
     };
     let note = lines
         .iter()
-        .map(bare)
-        .map(ended)
+        .enumerate()
+        .filter(|(at, line)| !said_by(*at, line))
+        .map(|(_, line)| ended(without_page(bare(line))))
         .collect::<Vec<_>>()
         .join(" ");
     let mut paper = paper.clone();
     let note = with_links(note, &paper.printed.links);
     paper.front.thanks.push(note);
     Some((paper, lines))
+}
+
+/// `draft 4, 2026-07-30 1/3` was the foot of the first of three pages.
+fn without_page(line: String) -> String {
+    let Some((before, last)) = line.trim_end().rsplit_once(' ') else {
+        return line;
+    };
+    let page = last.split_once('/').is_some_and(|(at, of)| {
+        let number = |t: &str| t.parse::<u32>().ok().filter(|_| t.len() <= 3);
+        at == "1" && number(of).is_some()
+    });
+    match page && before.contains(|c: char| c.is_ascii_digit()) {
+        true => before.trim_end().to_string(),
+        false => line,
+    }
 }
 
 /// A text with the links that the pages have on its words.
