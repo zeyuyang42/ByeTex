@@ -1809,7 +1809,6 @@ pub fn alike(a: &Item, b: &Item) -> bool {
     }
 }
 
-/// Whether a paragraph is set apart as abstracts are.
 /// `— A keeper of lamps`
 fn is_source(item: &Item) -> bool {
     let text = item.text();
@@ -1921,6 +1920,7 @@ fn mottos(items: &[Item], known: &[String], top: f64) -> Vec<std::ops::Range<usi
     out
 }
 
+/// Whether a paragraph is set apart as abstracts are.
 fn set_off(item: &Item) -> bool {
     item.set_off
 }

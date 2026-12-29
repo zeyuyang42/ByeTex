@@ -40,6 +40,8 @@ pub struct Writer<'a> {
     /// Typst label → LaTeX label.
     labels: HashMap<String, String>,
     used_assets: BTreeSet<usize>,
+    /// The word that algorithms are called by where the text has got to.
+    algorithm_word: String,
     warnings: Vec<String>,
     /// Lines of the old title page that the new one lacks.
     pub told: Vec<String>,
@@ -402,6 +404,7 @@ impl<'a> Writer<'a> {
             theorem_plan: theorem::Plan::new(&paper.body, journal.class, journal.theorems),
             labels: HashMap::new(),
             used_assets: BTreeSet::new(),
+            algorithm_word: String::new(),
             warnings: paper.warnings.clone(),
             told: Vec::new(),
             in_float: false,

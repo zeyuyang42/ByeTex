@@ -530,6 +530,8 @@ pub struct Theorem {
 
 #[derive(Debug, Clone)]
 pub struct Algorithm {
+    /// The word printed before the number, e.g. `Algoritmo`.
+    pub word: String,
     pub caption: Option<Inlines>,
     pub label: Option<String>,
     pub numbered: bool,

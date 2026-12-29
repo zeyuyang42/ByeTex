@@ -181,6 +181,17 @@ pub fn blocks(
                                         s.get_ref(EquationElem::numbering).is_none()
                                     });
                             }
+                            if let Some(figure) = elem.to_packed::<FigureElem>() {
+                                let inside = &pairs[i + 1..end];
+                                let example = figure::example(ctx, figure, inside, styles)?;
+                                if let Some(blocks) = example {
+                                    ctx.place = None;
+                                    ctx.uncounted = false;
+                                    out.extend(blocks);
+                                    i = end + 1;
+                                    continue;
+                                }
+                            }
                             // `show figure: set math.equation(numbering: none)`
                             let numbers = ctx.place.is_some().then(|| {
                                 let shown = pairs[i + 1..end].iter();
@@ -263,6 +274,16 @@ pub fn blocks(
     Ok(out)
 }
 
+/// Before what is set out to the left of the line that follows.
+const MARK: &str = "byetex-mark";
+
+/// `*`, `#` or `??` in front of a sentence: how good it is, not a drawing.
+fn is_mark(body: &Content) -> bool {
+    let text = body.plain_text();
+    let text = text.trim();
+    (1..=3).contains(&text.chars().count()) && text.chars().all(|c| "*#?%!†‡✓√".contains(c))
+}
+
 /// Puts the anchor of a paragraph into it.
 fn anchored(blocks: &mut Vec<Block>) {
     for at in (1..blocks.len()).rev() {
@@ -271,7 +292,15 @@ fn anchored(blocks: &mut Vec<Block>) {
             if matches!(anchor.as_slice(), [ir::Inline::Anchor(n)] if !n.starts_with("byetex-")) {
                 text.insert(0, anchor[0].clone());
                 blocks.remove(at - 1);
+            } else if matches!(anchor.first(), Some(ir::Inline::Anchor(n)) if n == MARK) {
+                text.splice(0..0, anchor[1..].to_vec());
+                blocks.remove(at - 1);
             }
+        }
+    }
+    for block in blocks {
+        if let Block::Par(line) = block {
+            line.retain(|i| !matches!(i, ir::Inline::Anchor(n) if n == MARK));
         }
     }
 }
@@ -525,7 +554,13 @@ pub fn block(
                     };
                     let share = ctx.share;
                     ctx.share *= part;
+                    let sides = elem.inset.get_cloned(styles);
+                    let side = |s: Option<_>| s.map_or(0.0, |s| em(s, styles));
+                    let set_in = side(sides.left) >= 1.0 && !framed;
+                    let spaced = ctx.spaced;
+                    ctx.spaced |= set_in && has_gaps(body);
                     let mut inner = ctx.blocks(body, locator, styles)?;
+                    ctx.spaced = spaced;
                     ctx.share = share;
                     super::graphic::shrink(&mut inner, part);
                     if ctx.pseudocode {
@@ -533,11 +568,10 @@ pub fn block(
                             algorithm::shift(&mut inner, em(left, styles));
                         }
                     }
-                    let sides = elem.inset.get_cloned(styles);
-                    let side = |s: Option<_>| s.map_or(0.0, |s| em(s, styles));
+                    let inset = side(sides.left).min(side(sides.right)) >= 0.5;
                     if !framed
-                        && side(sides.left).min(side(sides.right)) >= 0.5
-                        && is_quotation(ctx, &inner)
+                        && (inset && is_quotation(ctx, &inner, out)
+                            || set_in && is_verse(ctx, &inner, out))
                     {
                         out.push(Block::Quote {
                             body: inner,
@@ -582,14 +616,19 @@ pub fn block(
             out.push(Block::Align(align, inner));
         }
     } else if let Some(elem) = child.to_packed::<PadElem>() {
+        let [left, right] =
+            [elem.left.get(styles), elem.right.get(styles)].map(|side| em(side, styles));
+        let spaced = ctx.spaced;
+        ctx.spaced |= left >= 1.0 && has_gaps(&elem.body);
         let mut inner = ctx.blocks(&elem.body, locator, styles)?;
+        ctx.spaced = spaced;
         if ctx.pseudocode {
             algorithm::shift(&mut inner, em(elem.left.get(styles), styles));
         }
         ctx.mark(out, BOX_OPEN);
-        let [left, right] =
-            [elem.left.get(styles), elem.right.get(styles)].map(|side| em(side, styles));
-        match left.min(right) >= 0.5 && is_quotation(ctx, &inner) {
+        let quoted = left.min(right) >= 0.5 && is_quotation(ctx, &inner, out)
+            || left >= 1.0 && is_verse(ctx, &inner, out);
+        match quoted {
             true => out.push(Block::Quote {
                 body: inner,
                 attribution: None,
@@ -606,7 +645,14 @@ pub fn block(
         if !elem.float.get(styles) {
             ctx.seen.places += 1;
         }
+        let mark = !elem.float.get(styles) && is_mark(&elem.body);
+        if mark {
+            ctx.seen.places -= 1;
+        }
         let mut body = ctx.blocks(&elem.body, locator, styles)?;
+        if let (true, [Block::Par(line)]) = (mark, body.as_mut_slice()) {
+            line.insert(0, ir::Inline::Anchor(MARK.into()));
+        }
         if elem.scope.get(styles) == PlacementScope::Parent {
             body.iter_mut().for_each(widen);
         }
@@ -749,10 +795,59 @@ fn whole_or(
     Ok(())
 }
 
+/// Lines that the author divides, with gaps wider than a space in them.
+fn has_gaps(body: &Content) -> bool {
+    let (mut breaks, mut gaps) = (false, false);
+    let _ = body.traverse(&mut |c: Content| {
+        breaks |= c.is::<typst::text::LinebreakElem>();
+        gaps |= c.to_packed::<HElem>().is_some_and(|h| match h.amount {
+            typst::layout::Spacing::Rel(rel) => {
+                rel.abs.em.get() >= 0.8 || rel.abs.abs.to_pt() >= 8.0
+            }
+            typst::layout::Spacing::Fr(_) => false,
+        });
+        std::ops::ControlFlow::<()>::Continue(())
+    });
+    breaks && gaps
+}
+
+/// Whether the title page is over: also behind a heading of any name and two
+/// real paragraphs.
+fn in_text(ctx: &Ctx, before: &[Block]) -> bool {
+    let long = |b: &&Block| matches!(b, Block::Par(p) if super::front::text::plain(p).len() > 200);
+    let heading = before
+        .iter()
+        .rposition(|b| matches!(b, Block::Heading { .. }));
+    ctx.sections > 0
+        || ctx.watch.in_text()
+        || heading.is_some_and(|at| before[at..].iter().filter(long).count() > 1)
+}
+
+/// Short lines divided by the author, as in a poem.
+fn is_verse(ctx: &Ctx, inner: &[Block], before: &[Block]) -> bool {
+    use ir::Inline;
+    let is_break = |i: &Inline| matches!(i, Inline::Break);
+    let short = |line: &[Inline]| {
+        let text = super::front::text::plain(line);
+        text.chars().count() <= 60 && text.chars().any(char::is_alphabetic)
+    };
+    // A name in bold is the head of something else.
+    let verse = |p: &[Inline]| {
+        !matches!(p.first(), Some(Inline::Strong(_))) && p.split(is_break).all(short)
+    };
+    !ctx.pseudocode
+        && !ctx.words_only
+        && in_text(ctx, before)
+        && inner.iter().all(|b| matches!(b, Block::Par(p) if verse(p)))
+        && inner
+            .iter()
+            .any(|b| matches!(b, Block::Par(p) if p.iter().any(is_break)))
+}
+
 /// What a block holds: a theorem, a box, or just its content.
 /// Whether text set in from both sides is a quotation: whole sentences without
 /// a head such as `Proof.`, and not on the title page.
-fn is_quotation(ctx: &Ctx, inner: &[Block]) -> bool {
+fn is_quotation(ctx: &Ctx, inner: &[Block], before: &[Block]) -> bool {
     use ir::Inline;
     let said: String = inner
         .iter()
@@ -783,7 +878,7 @@ fn is_quotation(ctx: &Ctx, inner: &[Block]) -> bool {
     };
     !ctx.pseudocode
         && !ctx.words_only
-        && (ctx.sections > 0 || ctx.watch.in_text())
+        && in_text(ctx, before)
         && match inner {
             // Who said it stands at the right.
             [text @ .., Block::Align(ir::Align::Right, who)] => [text, who],

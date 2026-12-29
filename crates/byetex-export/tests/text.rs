@@ -956,14 +956,24 @@ fn the_title_of_the_reference_list_stays() {
     }
     let ru = list("ru", "Источники");
     has(&run("ieee", &ru).tex, &["\\def\\refname{Источники}"]);
-    // A rule stands there, and these say what the class says.
+    // Where the journal prints a rule and no word, a title that says which
+    // works these are stays as a heading.
+    for title in ["References for Chapter 3", "Secondary Works Cited"] {
+        has(
+            &run("prl", &list("en", title)).tex,
+            &[&format!("\\section*{{{title}}}\n\\bibliography{{")],
+        );
+    }
+    // These say what the class says.
     for (journal, body) in [
-        ("prl", own),
+        ("prl", list("en", "Works Cited")),
+        ("prl", list("fr", "Références")),
         ("ieee", list("en", "Bibliography")),
         ("ieee", list("ru", "Список литературы")),
     ] {
         let tex = run(journal, &body).tex;
         assert!(!tex.contains("\\refname"), "{tex}");
+        assert!(!tex.contains("\\section*{"), "{tex}");
     }
 }
 

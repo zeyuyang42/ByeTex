@@ -457,3 +457,41 @@ fn a_work_cited_behind_the_word_formula_is_no_equation() {
         assert!(tex.contains(needle), "missing {needle}\n{tex}");
     }
 }
+
+#[test]
+fn the_translator_of_a_book_is_named() {
+    let entries = "@book{b, title={Hungarian Folk Music}, author={Bartók, Béla}, translator={Calvocoressi, M. D.}, year={1931}}\n\
+                   @book{c, title={Two}, author={Bee, A.}, translator={Lee, Ann and {The Group}}, note={Reprint}, year={1931}}";
+    let out = bib(entries);
+    has(
+        &out,
+        &[
+            "note = {Translated by M. D. Calvocoressi}",
+            "note = {Reprint. Translated by Ann Lee and {The Group}}",
+        ],
+    );
+    assert!(!out.contains("translator"), "{out}");
+    let p = paper(&[
+        ("p.typ", "#set text(lang: \"de\")\n#bibliography(\"r.bib\")"),
+        ("r.bib", entries),
+    ]);
+    has(&p.bib[0].text, &["bersetzt von M. D. Calvocoressi}"]);
+    let out = yaml("a:\n  type: book\n  title: One\n  author: Bee, Ann\n  affiliated:\n    - role: translator\n      names: Lee, Bo\n");
+    has(&out, &["note = {Translated by Bo Lee}"]);
+}
+
+#[test]
+fn formulas_in_titles_have_their_packages() {
+    let d = dir(&[
+        ("p.typ", "= Introduction\nSee @a.\n#bibliography(\"r.bib\")"),
+        ("r.bib", "@book{a, title={Groups over {$\\mathbb{Q}$} and {$\\mathfrak{g}$}}, author={Bee, A.}, year={1931}}"),
+    ]);
+    let options = byetex_export::Options {
+        journal: "ieee".into(),
+        ..Default::default()
+    };
+    let tex = byetex_export::export(&d.path().join("p.typ"), &options)
+        .unwrap()
+        .tex;
+    has(&tex, &["\\usepackage{amsmath}", "amssymb}"]);
+}

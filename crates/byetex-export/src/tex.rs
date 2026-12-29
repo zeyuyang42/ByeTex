@@ -889,6 +889,10 @@ fn accents(base: String, marks: &[char]) -> Option<String> {
     if base.starts_with('$') {
         return None;
     }
+    // Letters that no font has are pictures.
+    let drawn =
+        |c: char| !c.is_ascii() && !KNOWN.contains(c) && !is_greek(c) && cyrillic(c).is_none();
+    let drawn = base.chars().next().is_some_and(drawn);
     let bare = base.clone();
     let mut letter = base.clone();
     let mut out = base;
@@ -900,7 +904,7 @@ fn accents(base: String, marks: &[char]) -> Option<String> {
     {
         let accent = lookup(ACCENTS, *mark)?;
         // TeX puts an accent beside a letter that is no single one of the font.
-        let single = letter == bare || letter.chars().all(|c| ACCENTED.contains(c));
+        let single = letter == bare && !drawn || letter.chars().all(|c| ACCENTED.contains(c));
         out = match single || below(mark) {
             true => format!("{accent}{{{out}}}"),
             false => format!("{ACCENT_OVER}{{{accent}}}{{{out}}}"),
@@ -1554,6 +1558,15 @@ pub fn extras(
                     .lines
                     .push(format!("\\DeclareTextSymbolDefault{{\\{name}}}{{T1}}"));
             }
+        }
+    }
+    // The PostScript fonts have a black box in the place of this letter.
+    for (letter, name) in &LATE_LATIN[..2] {
+        if texts.iter().any(|t| t.contains(*letter)) {
+            extras.lines.push(format!(
+                "\\DeclareUnicodeCharacter{{{:04X}}}{{{{\\fontencoding{{T1}}\\fontfamily{{lmr}}\\selectfont\\{name}}}}}",
+                *letter as u32
+            ));
         }
     }
     let mut drawn = false;

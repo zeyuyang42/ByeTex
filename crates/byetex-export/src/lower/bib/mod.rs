@@ -209,6 +209,7 @@ pub fn finish(paper: &mut ir::Paper) {
     list::references(paper);
     everywhere(paper, &mut list::join_cites);
 
+    let lang = paper.lang.clone();
     let mut names: HashMap<String, String> = HashMap::new();
     let mut keys: HashSet<String> = HashSet::new();
     let mut files: HashSet<String> = HashSet::new();
@@ -238,6 +239,7 @@ pub fn finish(paper: &mut ir::Paper) {
             }
             let key = safe_key(&entry.key, &mut keys);
             names.insert(std::mem::replace(&mut entry.key, key.clone()), key);
+            translated(&mut entry, &lang);
             if !std::mem::take(&mut first) {
                 out.push('\n');
             }
@@ -275,6 +277,40 @@ pub fn finish(paper: &mut ir::Paper) {
         });
     }
     paper.warnings.extend(warnings);
+}
+
+/// Says in a note who translated the work: BibTeX's styles know no such role.
+fn translated(entry: &mut Entry, lang: &str) {
+    let Some(names) = entry.take("translator") else {
+        return;
+    };
+    let names: Vec<String> = names
+        .split(" and ")
+        .map(|name| match name.split_once(", ") {
+            Some((last, first)) if !name.starts_with('{') => format!("{first} {last}"),
+            _ => name.to_string(),
+        })
+        .collect();
+    let (by, and) = match lang {
+        "de" => ("Übersetzt von", "und"),
+        "fr" => ("Traduit par", "et"),
+        "es" => ("Traducido por", "y"),
+        "it" => ("Traduzione di", "e"),
+        "pt" => ("Tradução de", "e"),
+        "ru" => ("Перевод:", "и"),
+        _ => ("Translated by", "and"),
+    };
+    let names = match names.split_last() {
+        Some((last, before)) if !before.is_empty() => {
+            format!("{} {and} {last}", before.join(", "))
+        }
+        _ => names.concat(),
+    };
+    let note = match entry.take("note") {
+        Some(old) => format!("{}. {by} {names}", old.trim_end_matches('.')),
+        None => format!("{by} {names}"),
+    };
+    entry.offer("note", note);
 }
 
 /// Reads a file the way Typst does: by its ending, else by what it looks like.

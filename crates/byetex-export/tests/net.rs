@@ -810,6 +810,13 @@ fn passages_beside_references_are_still_missed() {
 }
 
 #[test]
+fn marks_that_the_font_sets_on_their_own_are_no_second_letters() {
+    let words = "The words ọmọ and ẹ̀kọ́ stand in it, with ẹ̀kọ́ once more at the end, and ọmọ too.";
+    let source = format!("{HEAD}{BODY}\n\n{words}#footnote[The note says ẹ̀kọ́ and ọmọ ẹ̀kọ́ again.]");
+    assert_eq!(alarms(&source), Vec::<String>::new());
+}
+
+#[test]
 fn letters_that_latex_writes_as_commands_are_not_missed() {
     let source = format!(
         "{HEAD}{BODY}\n#table(columns: 2, [*qʼalmaʁ-li-s=qʼa*], [two], [siːnuː tʰapʼa kʷʼi], [three])\n"

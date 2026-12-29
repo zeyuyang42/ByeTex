@@ -266,6 +266,9 @@ impl Writer<'_> {
                 if let Some(title) = title.filter(|_| self.prints_reference_heading()) {
                     out.push_str(&format!("\\renewcommand{{\\refname}}{{{title}}}\n"));
                 }
+                let title = items.first().and_then(|item| item.title.as_ref());
+                let title = self.own_reference_heading(title);
+                out.push_str(&title);
                 out.push_str(&format!("\\begin{{thebibliography}}{{{}}}\n", items.len()));
                 // These print no numbers in their lists.
                 let bare = matches!(self.journal.class, "apa7" | "mnras" | "ascelike");
@@ -288,11 +291,25 @@ impl Writer<'_> {
                 }
                 out.push_str("\\end{thebibliography}\n\n");
             }
-            Block::Bibliography { .. } => {
+            Block::Bibliography { title } => {
+                let title = self.own_reference_heading(title.as_ref());
+                out.push_str(&title);
                 let bib = self.bibliography();
                 out.push_str(&bib);
             }
         }
+    }
+
+    /// A title that says which works these are, where the journal prints none.
+    fn own_reference_heading(&mut self, title: Option<&crate::ir::Inlines>) -> String {
+        let Some(title) = title.filter(|_| !self.prints_reference_heading()) else {
+            return String::new();
+        };
+        let words = crate::journals::parts::text_of(title);
+        if crate::lower::bib::is_reference_word(words.trim().trim_end_matches([':', '.'])) {
+            return String::new();
+        }
+        format!("\\section*{{{}}}\n", self.inlines(title).trim())
     }
 
     /// Sets the section counters where the author's numbers jump.
@@ -400,7 +417,17 @@ impl Writer<'_> {
         let mut own_marks = false;
         if list.ordered {
             self.in_enum += 1;
-            let setup = self.enumeration(list);
+            let mut setup = self.enumeration(list);
+            // `\ref` is to print the mark, not the bare counter.
+            let labelled = list.items.iter().any(|i| i.label.is_some());
+            if let (Some(setup), true) = (&mut setup, labelled) {
+                let counter = counter(self.in_enum);
+                let label = format!("\\renewcommand{{\\label{counter}}}");
+                if setup.contains(&label) {
+                    *setup = setup.replace(&label, &format!("\\renewcommand{{\\the{counter}}}"));
+                    setup.push_str(&format!("\n{label}{{\\the{counter}}}"));
+                }
+            }
             own_marks = setup.is_none();
             out.push_str(&setup.unwrap_or_default());
         }

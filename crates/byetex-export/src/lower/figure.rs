@@ -294,6 +294,7 @@ pub fn figure(
             }
             if let Some((lines, line_numbers)) = algorithm::read(&body) {
                 out.push(Block::Algorithm(ir::Algorithm {
+                    word: printed,
                     caption,
                     label,
                     numbered,
@@ -397,6 +398,93 @@ pub fn figure(
         }
     }
     Ok(())
+}
+
+/// A numbered example whose own rule or body prints the number in front, as
+/// linguists have them: text with a list's mark, neither float nor theorem.
+pub fn example(
+    ctx: &mut Ctx,
+    elem: &Packed<FigureElem>,
+    shown: &[Pair],
+    styles: StyleChain,
+) -> SourceResult<Option<Vec<Block>>> {
+    let own_kind = matches!(
+        elem.kind.get_ref(StyleChain::default()),
+        Smart::Custom(FigureKind::Name(_))
+    );
+    if !own_kind
+        || elem.caption.get_ref(styles).is_some()
+        || matches!(role(elem), Role::Algorithm)
+        || shown.iter().any(|(c, _)| c.is::<FigureElem>())
+        || elem.body.plain_text().trim().is_empty()
+    {
+        return Ok(None);
+    }
+    let Some(number) = printed_number(ctx, elem, styles) else {
+        return Ok(None);
+    };
+    let label = elem.label().map(label_name);
+    let link = elem
+        .location()
+        .map(|at| typst::introspection::LocatorLink::measure(at, elem.span()));
+    let Some(link) = link else {
+        return Ok(None);
+    };
+    attempt(ctx, |ctx| {
+        let mut blocks = super::block::blocks(ctx, shown, &mut Locator::link(&link).split())?;
+        blocks.retain(|b| !is_blank(b));
+        while let [Block::Align(_, inner)] = blocks.as_mut_slice() {
+            blocks = std::mem::take(inner);
+        }
+        Ok(match own_mark(&mut blocks, &number) {
+            Some(item) => {
+                item.label = label;
+                Some(blocks)
+            }
+            None => None,
+        })
+    })
+}
+
+/// The list item at the start that has this number for its mark. A paragraph
+/// that starts with the number becomes one.
+fn own_mark<'a>(blocks: &'a mut Vec<Block>, number: &str) -> Option<&'a mut ir::ListItem> {
+    let bare = |t: &str| {
+        let t = t.trim().trim_end_matches('.');
+        t.trim_matches(['(', ')', '[', ']']).to_string()
+    };
+    if let Some(Block::Par(line)) = blocks.first_mut() {
+        let Some(Inline::Text(text)) = line.first_mut() else {
+            return None;
+        };
+        let (mark, rest) = text.trim_start().split_once([' ', '\u{a0}'])?;
+        let digits: u64 = bare(mark).parse().ok()?;
+        if !mark.ends_with(')') || bare(mark) != bare(number) {
+            return None;
+        }
+        let mark = mark.to_string();
+        *text = rest.trim_start().to_string();
+        let body = std::mem::take(blocks);
+        blocks.push(Block::List(ir::List {
+            ordered: true,
+            pattern: None,
+            start: digits,
+            tight: true,
+            items: vec![ir::ListItem {
+                number: Some(digits),
+                mark: Some(mark),
+                label: None,
+                body,
+            }],
+        }));
+    }
+    match blocks.first_mut()? {
+        Block::List(list) if list.ordered && list.items.len() == 1 => list
+            .items
+            .first_mut()
+            .filter(|i| i.mark.as_deref().is_some_and(|m| bare(m) == bare(number))),
+        _ => None,
+    }
 }
 
 /// A theorem whose word is known, with the printed heading taken off.
@@ -935,6 +1023,8 @@ fn letter_end(caption: &[Inline], letter: &str) -> Option<usize> {
     let mut end = match mark {
         Some(mark) => start + mark.len(),
         None if text[..set_off].trim() == letter => set_off,
+        // Nothing but the letter.
+        None if rest.trim_end() == letter && caption.len() <= 2 => text.len(),
         None => return None,
     };
     while text[end..].starts_with([' ', '.', ':', ',', '\u{a0}']) {

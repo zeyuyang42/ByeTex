@@ -1,7 +1,7 @@
 //! Tables: the author's lines and alignment, fitted to the class's columns.
 
 use super::{measure, Writer};
-use crate::ir::{Align, Block, Cell, Inline, RowRule, Table};
+use crate::ir::{Align, Block, Cell, Inline, Inlines, RowRule, Table};
 
 /// How a table is made to fit.
 #[derive(Debug, Clone, Default)]
@@ -550,21 +550,75 @@ impl Writer<'_> {
 
     /// Text of a cell; line breaks need a box of their own.
     fn cell_lines(&mut self, body: &[Inline], align: Option<Align>, wraps: bool) -> String {
-        let lines: Vec<String> = body
-            .split(|i| matches!(i, Inline::Break))
-            .map(|line| self.inlines(line).trim().to_string())
-            .filter(|line| !line.is_empty())
-            .collect();
+        let mut lines: Vec<String> = Vec::new();
+        for line in lines_of(body) {
+            let text = self.inlines(&line);
+            // Between quotation marks a break is still there.
+            let parts = match text.contains('{') {
+                true => vec![text.as_str()],
+                false => text.split("\\newline\n").collect(),
+            };
+            let parts = parts.into_iter().map(|p| p.trim().to_string());
+            lines.extend(parts.filter(|p| !p.is_empty()));
+        }
         if lines.len() < 2 {
             return lines.into_iter().next().unwrap_or_default();
         }
         if wraps {
-            return lines.join(" \\newline ");
+            return lines.join(match align {
+                Some(Align::Center | Align::Right) => " \\linebreak{} ",
+                _ => " \\newline ",
+            });
         }
         self.need("makecell");
         let align = letter(align.unwrap_or(Align::Left));
         format!("\\makecell[{align}]{{{}}}", lines.join(" \\\\ "))
     }
+}
+
+/// The lines of a text, also where a break stands within bold words.
+pub(super) fn lines_of(body: &[Inline]) -> Vec<Inlines> {
+    let (mut lines, mut last) = (Vec::new(), Vec::new());
+    for inline in body {
+        let (inner, wrap): (&Inlines, &dyn Fn(Inlines) -> Inline) = match inline {
+            Inline::Break => {
+                lines.push(std::mem::take(&mut last));
+                continue;
+            }
+            Inline::Strong(b) => (b, &Inline::Strong),
+            Inline::Emph(b) => (b, &Inline::Emph),
+            Inline::SmallCaps(b) => (b, &Inline::SmallCaps),
+            Inline::Underline(b) => (b, &Inline::Underline),
+            Inline::Overline(b) => (b, &Inline::Overline),
+            Inline::Strike(b) => (b, &Inline::Strike),
+            Inline::Sub(b) => (b, &Inline::Sub),
+            Inline::Super(b) => (b, &Inline::Super),
+            Inline::Colored(color, b) => (b, &|b| Inline::Colored(*color, b)),
+            Inline::Highlight(color, b) => (b, &|b| Inline::Highlight(*color, b)),
+            Inline::Link { url, body } => (body, &|body| Inline::Link {
+                url: url.clone(),
+                body,
+            }),
+            Inline::Jump { label, body } => (body, &|body| Inline::Jump {
+                label: label.clone(),
+                body,
+            }),
+            other => {
+                last.push(other.clone());
+                continue;
+            }
+        };
+        for (i, part) in lines_of(inner).into_iter().enumerate() {
+            if i > 0 {
+                lines.push(std::mem::take(&mut last));
+            }
+            if !part.is_empty() {
+                last.push(wrap(part));
+            }
+        }
+    }
+    lines.push(last);
+    lines
 }
 
 /// Whether the text of a cell needs a column with lines of a fixed length.
