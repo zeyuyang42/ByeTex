@@ -1981,7 +1981,11 @@ fn leftovers(
                 out.append(&mut blocks);
             }
             // The meeting and the holder of the rights stand below it.
-            _ if words::is_permission(&line) => {
+            _ if words::is_permission(&line)
+                || body
+                    .split(|i| matches!(i, Inline::Break))
+                    .any(|l| words::names_meeting(&plain(l))) =>
+            {
                 for line in body.split(|i| matches!(i, Inline::Break)) {
                     aside(front, &squeeze(&plain(line)));
                 }

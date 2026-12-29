@@ -1330,6 +1330,15 @@ pub fn old_text(w: &mut Writer, printed: &str) -> String {
         }
     }
     lines.retain(|l| words::running(l).is_none_or(|t| !printed.contains(&w.text(t))));
+    // `\acmDOI{10.0000/1}` prints the whole address.
+    let bare = printed.replace("\\allowbreak ", "");
+    let number = |l: &str| {
+        let rest = l
+            .strip_prefix("https://doi.org/")
+            .or(l.strip_prefix("ACM ISBN "));
+        rest.is_some_and(|n| bare.contains(&format!("{{{}}}", n.trim())))
+    };
+    lines.retain(|l| !number(l));
     // acmart prints both from the data it is given.
     if w.journal.class == "acmart" {
         lines.retain(|l| {

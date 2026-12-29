@@ -4206,7 +4206,7 @@ fn a_draft_for_another_journal_is_told() {
 
 #[test]
 fn a_hand_made_proceedings_page_is_told_line_by_line() {
-    let p = one(&format!("#align(center)[#text(16pt)[*Fog Lamps*]\n\nAnn Bee\n\nNorth University, Leeds, UK]\n\n*Abstract.* {LONG}\n\n#text(8pt)[*ACM Reference Format:* \\ Ann Bee. 2026. Fog Lamps. In _Proceedings of the 4th Workshop on Lamps (LAMP '26), March 2--3, Tromsø, Norway._ #link(\"https://doi.org/10.0000/example.4417\")]\n#place(bottom, float: true, text(7pt)[Permission to make digital or hard copies of part or all of this work for personal or classroom use is granted without fee. \\ _LAMP '26, March 2--3, Tromsø, Norway_ \\ © 2026 Copyright held by the owner/author(s).])\n\n= One\n{TEXT}"));
+    let p = one(&format!("#align(center)[#text(16pt)[*Fog Lamps*]\n\nAnn Bee\n\nNorth University, Leeds, UK]\n\n*Abstract.* {LONG}\n\n#text(8pt)[*ACM Reference Format:* \\ Ann Bee. 2026. Fog Lamps. In _Proceedings of the 4th Workshop on Lamps (LAMP '26), March 2--3, Tromsø, Norway._ #link(\"https://doi.org/10.0000/example.4417\")]\n#place(bottom, float: true, text(7pt)[Permission to make digital or hard copies of part or all of this work for personal or classroom use is granted without fee. \\ _LAMP '26, March 2--3, Tromsø, Norway_ \\ © 2026 Copyright held by the owner/author(s). \\ ACM ISBN 978-0-0000-0000-0/26/06 \\ https://doi.org/10.0000/example.4417])\n\n= One\n{TEXT}"));
     for journal in ["ieee", "prl", "elsevier", "lncs"] {
         let tex = tex_of(&p, journal).replace('‘', "'");
         for line in [
