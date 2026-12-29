@@ -909,13 +909,11 @@ impl Writer<'_> {
     pub(super) fn boxed(&mut self, body: &[Block], out: &mut String) {
         let fixed = self.in_float || self.in_table || self.in_argument || self.in_box;
         let outer = std::mem::replace(&mut self.in_box, true);
-        let rules =
-            |b: &Block| matches!(b, Block::Par(p) if crate::lower::math::rules::are_rules(p));
         // `\parbox` forgets that a figure is centred.
-        let centred = self.in_float && body.iter().all(rules);
-        let body = match centred {
-            true => format!("\\centering\n{}", self.blocks(&join_rules(body))),
-            false => self.blocks(body),
+        let rules = only_rules(body).filter(|_| self.in_float);
+        let body = match rules {
+            Some(rules) => format!("\\centering\n{}", self.blocks(&join_rules(&rules))),
+            None => self.blocks(body),
         };
         self.in_box = outer;
         let body = body.trim();
@@ -991,6 +989,19 @@ fn own_lettering(kind: &str) -> String {
          \\refstepcounter{{{kind}part}}\\addtocounter{{{kind}}}{{-1}}%\n  \
          {{\\footnotesize(\\{kind}partletter) #1\\par}}}}"
     )
+}
+
+/// The paragraphs of a box that has nothing but centred inference rules.
+fn only_rules(body: &[Block]) -> Option<Vec<Block>> {
+    let mut out = Vec::new();
+    for block in body {
+        match block {
+            Block::Par(p) if crate::lower::math::rules::are_rules(p) => out.push(block.clone()),
+            Block::Align(crate::ir::Align::Center, inner) => out.extend(only_rules(inner)?),
+            _ => return None,
+        }
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 /// Rows of inference rules are set as one paragraph, with room between them.

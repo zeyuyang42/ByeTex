@@ -1066,8 +1066,13 @@ fn stack(
     let across = elem.dir.get(styles).axis() == typst::layout::Axis::X;
     let inside = ctx.figures > 0 || !ctx.watch.before_headings();
     if !across || !inside || bodies.len() < 2 {
+        let mut parts = Vec::new();
         for body in bodies {
-            out.extend(ctx.blocks(body, locator, styles)?);
+            parts.push(ctx.blocks(body, locator, styles)?);
+        }
+        match super::math::rules::in_a_row(&parts).filter(|_| across) {
+            Some(row) => out.push(Block::Par(row)),
+            None => out.extend(parts.into_iter().flatten()),
         }
         return Ok(());
     }
@@ -1089,6 +1094,11 @@ fn stack(
         });
     }
     ctx.share = share;
+    let parts: Vec<_> = cells.iter().map(|c| c.body.as_slice()).collect();
+    if let Some(row) = super::math::rules::in_a_row(&parts) {
+        out.push(Block::Par(row));
+        return Ok(());
+    }
     let mut widths = vec![1.0 / n as f64; n];
     // A share of the width is one of the whole line here, not of a cell.
     let shares: Vec<_> = cells

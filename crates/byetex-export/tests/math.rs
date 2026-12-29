@@ -1634,3 +1634,21 @@ fn names_of_equations_keep_their_index() {
         assert!(tex.contains(tag), "{tag}: {tex}");
     }
 }
+
+#[test]
+fn rows_of_rules_in_a_framed_figure_stay_rows_in_the_middle() {
+    let tex = body(
+        "framed-rows",
+        &format!(
+            "{TREES}= One\n#let row(..x) = align(center, stack(dir: ltr, spacing: 2em, ..x))\n\
+             #figure(block(stroke: 1pt, inset: 9pt, width: 100%, stack(dir: ttb, spacing: 1em,\n\
+             row(rule(name: $sans(\"a\")$, $A$, $B$), rule(name: $sans(\"b\")$, $C$, $D$)),\n\
+             row(rule(name: $sans(\"c\")$, $E$, $F$), rule(name: $sans(\"d\")$, $G$, $H$)))), caption: [Rules.])"
+        ),
+    );
+    assert!(
+        tex.contains("\\centering\n{\\lineskiplimit=8pt \\lineskip=8pt\n$\\dfrac{A}{B} \\; \\mathsf{a}$\\qquad\n"),
+        "{tex}"
+    );
+    assert!(tex.contains("\\mathsf{b}$ \\\\\n$\\dfrac{E}{F}"), "{tex}");
+}

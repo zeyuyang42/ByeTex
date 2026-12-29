@@ -15,7 +15,7 @@ use typst::routines::Pair;
 use typst::text::SpaceElem;
 use typst::visualize::LineElem;
 
-use crate::ir::Inline;
+use crate::ir::{Block, Inline};
 use crate::lower::{end_of, figure, started, Ctx, Kind};
 
 /// What a drawing of a rule is made of.
@@ -75,6 +75,23 @@ pub fn are_rules(body: &[Inline]) -> bool {
             Inline::Break | Inline::NoBreakSpace => true,
             _ => false,
         })
+}
+
+/// Parts side by side that are rules, as one paragraph.
+pub fn in_a_row(parts: &[impl AsRef<[Block]>]) -> Option<Vec<Inline>> {
+    let mut row = Vec::new();
+    for part in parts {
+        match part.as_ref() {
+            [Block::Par(body)] if are_rules(body) => {
+                if !row.is_empty() {
+                    row.push(Inline::Text(" ".into()));
+                }
+                row.extend(body.iter().cloned());
+            }
+            _ => return None,
+        }
+    }
+    (parts.len() > 1).then_some(row)
 }
 
 /// Whether a line stands somewhere in it, so that a closer look pays.
