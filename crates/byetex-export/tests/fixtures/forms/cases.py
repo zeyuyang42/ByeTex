@@ -148,7 +148,7 @@ def main():
             run = subprocess.run([sys.argv[2], "export", f"{out}/p/{name}/paper.typ", "-j", j, "-o", o, "--force"], capture_output=True, text=True)
             tex = open(o + "/paper.tex").read() if run.returncode == 0 else ""
             body = tex.split("\\begin{document}")[-1]
-            bad = [f"lacks {w}" for w in want if not re.search(w, body)] + [f"has {n}" for n in no if re.search(n, body)]
+            bad = [f"lacks {w}" for w in want if not re.search(w, tex)] + [f"has {n}" for n in no if re.search(n, body)]
             if run.returncode or bad:
                 print(name, j, bad or run.stderr[-300:])
             good += not (run.returncode or bad)

@@ -379,7 +379,14 @@ pub fn block(
         let own = elem.numbering.get_ref(styles).as_ref();
         let numbering = own.filter(|_| shown == Shown::Usual);
         let numbered = numbering.is_some() || matches!(shown, Shown::Extra { .. });
-        let body = ctx.plain_inlines(&elem.body, locator, heading_styles(styles))?;
+        let mut body = ctx.plain_inlines(&elem.body, locator, heading_styles(styles))?;
+        let (before, after) = std::mem::take(&mut ctx.around);
+        if !before.is_empty() {
+            body.insert(0, ir::Inline::Text(before + " "));
+        }
+        if !after.is_empty() {
+            body.push(ir::Inline::Text(format!(" {after}")));
+        }
         let mut count = match (elem.location(), numbering.is_some()) {
             (Some(at), true) => {
                 let context = Context::new(Some(at), Some(styles));
@@ -1740,6 +1747,7 @@ fn shown_number(
         return Ok(Shown::Usual);
     }
     let printed = text(&printed);
+    ctx.around = around(&printed, &title);
     if numbered {
         let hidden = bare(&printed) == bare(&title);
         return Ok(if hidden { Shown::Hidden } else { Shown::Usual });
@@ -1769,6 +1777,30 @@ fn shown_number(
     } else {
         Shown::Usual
     })
+}
+
+/// The words that are printed before and after a title, without its number.
+fn around(printed: &str, title: &str) -> (String, String) {
+    let title = title.trim();
+    let parts: Vec<&str> = printed.split(title).collect();
+    let [before, after] = parts.as_slice() else {
+        return Default::default();
+    };
+    let mut words: Vec<&str> = before.split_whitespace().collect();
+    // `Chapter 2 |`
+    for n in [2, 1] {
+        if words.len() >= n && !count_of(&words[..n].join(" ")).is_empty() {
+            words.drain(..n);
+            break;
+        }
+    }
+    let said = |text: &str| {
+        let mut words = text.split(|c: char| !c.is_alphabetic());
+        words.any(|w| w.chars().count() > 2) && text.chars().count() <= 60
+    };
+    let keep = |text: String| if said(&text) { text } else { String::new() };
+    let after = after.split_whitespace().collect::<Vec<_>>().join(" ");
+    (keep(words.join(" ")), keep(after))
 }
 
 /// The numbers in `§2.1`, `IV.` or `Appendix B:`, or nothing if that is not

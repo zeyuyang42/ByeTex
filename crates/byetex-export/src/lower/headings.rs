@@ -9,6 +9,7 @@ use super::front::text;
 use crate::ir::{self, Block, Inline, Inlines, Ref, RefTarget};
 
 pub fn finish(paper: &mut ir::Paper) {
+    bold_items(paper);
     bold_lines(paper);
     numbered_lines(paper);
     let chapters = paper.body.iter().any(|b| {
@@ -172,6 +173,52 @@ fn bold_lines(paper: &mut ir::Paper) {
             *block = Block::Heading {
                 level,
                 body,
+                label: None,
+                numbered: false,
+                count: Vec::new(),
+            };
+        }
+    }
+}
+
+/// `#text(weight: "bold")[1. Hills]` is a list for Typst. Lists of one bold line
+/// that count through the paper are its headings.
+fn bold_items(paper: &mut ir::Paper) {
+    let line = |block: &Block| {
+        let Block::List(list) = block else {
+            return None;
+        };
+        let [item] = list.items.as_slice() else {
+            return None;
+        };
+        let [only] = item.body.as_slice() else {
+            return None;
+        };
+        let start = item.number.unwrap_or(list.start);
+        (list.ordered && item.label.is_none())
+            .then(|| bold_line(only).map(|b| (start, b.clone())))
+            .flatten()
+    };
+    let body = &paper.body;
+    if body
+        .iter()
+        .any(|b| matches!(b, Block::Heading { level: 1.., .. }))
+    {
+        return;
+    }
+    let found: Vec<_> = body.iter().map(line).collect();
+    let numbers: Vec<u64> = found.iter().flatten().map(|(n, _)| *n).collect();
+    let apart = !found.windows(2).any(|w| w[0].is_some() && w[1].is_some());
+    if numbers.len() < 3 || !apart || !numbers.iter().zip(1..).all(|(n, due)| *n == due) {
+        return;
+    }
+    for (block, line) in paper.body.iter_mut().zip(found) {
+        if let Some((number, body)) = line {
+            let mut words = vec![Inline::Text(format!("{number}. "))];
+            words.extend(body);
+            *block = Block::Heading {
+                level: 1,
+                body: words,
                 label: None,
                 numbered: false,
                 count: Vec::new(),

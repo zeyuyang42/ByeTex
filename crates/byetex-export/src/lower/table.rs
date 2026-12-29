@@ -782,6 +782,8 @@ pub fn pseudocode_rows(table: ir::Table, out: &mut Vec<Block>) {
         }
         body
     }
+    let last = table.columns.len().saturating_sub(1);
+    let alone = table.rows.len() == 1;
     // Numbers in any look, if they count.
     let counts = |x: usize| {
         let cells = table.rows.iter().flat_map(|r| &r.cells);
@@ -792,9 +794,18 @@ pub fn pseudocode_rows(table: ir::Table, out: &mut Vec<Block>) {
                 _ => None,
             })
             .collect();
-        numbers.is_some_and(|n| n.len() > 1 && n.windows(2).all(|w| w[1] == w[0] + 1))
+        // Each line may be a grid of its own.
+        let alone = alone && x == 0 && last > 0;
+        numbers.is_some_and(|n| {
+            n.len() > usize::from(!alone) && n.windows(2).all(|w| w[1] == w[0] + 1)
+        })
     };
-    let last = table.columns.len().saturating_sub(1);
+    // An empty column with a width sets the line in. In ems of usual text.
+    let set_in = |x: usize| -> f64 {
+        let before = table.columns.iter().take(x).skip(1);
+        before.filter_map(|c| c.width).sum::<f64>() * 45.0
+    };
+    let set_in: Vec<f64> = (0..=last).map(set_in).collect();
     let counting = [0, last].into_iter().find(|x| counts(*x));
     let is_number = |cell: &ir::Cell| match counting {
         Some(x) => cell.x == x,
@@ -832,7 +843,8 @@ pub fn pseudocode_rows(table: ir::Table, out: &mut Vec<Block>) {
                 continue;
             }
             if stepped && start.first() == Some(&cell.x) {
-                algorithm::shift(&mut body, (cell.x - left) as f64 * 1.5);
+                let columns = (cell.x - left) as f64 * 1.5;
+                algorithm::shift(&mut body, if alone { set_in[cell.x] } else { columns });
             }
             if let Some(Block::Par(first)) = body.first_mut() {
                 if line

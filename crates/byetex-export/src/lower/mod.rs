@@ -88,6 +88,8 @@ pub struct Ctx<'a, 'e> {
     pub pseudocode: bool,
     /// Inside lines whose wide gaps belong to the text.
     pub spaced: bool,
+    /// Words that a show rule prints before and after the title of a heading.
+    pub around: (String, String),
     /// What is read now stands behind the title page.
     pub in_text: bool,
     /// What is lowered is read for its words; nothing in it is a drawing.
@@ -219,6 +221,7 @@ pub fn document(
         hold: false,
         pseudocode: false,
         spaced: false,
+        around: Default::default(),
         in_text: false,
         words_only: false,
         in_cell: false,

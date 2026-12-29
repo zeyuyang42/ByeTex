@@ -77,3 +77,41 @@ fn numbered_lines_of_any_look_are_headings() {
         has(&out.tex, &["\\subsection{Sample}", "\\subsection{Method}"]);
     }
 }
+
+#[test]
+fn steps_set_line_by_line_are_steps() {
+    let source = "#figure(kind: \"algo\", supplement: \"Algorithm\", caption: [Walk])[\n#set align(left)\n\
+                  #let l(n, d, b) = block(grid(columns: (1.5em, d * 1.2em, 1fr), text(gray)[#n], [], b))\n\
+                  #l(1, 0)[*input* oxen $O$]\n#l(2, 0)[*for* $o in O$ *do*]\n#l(3, 1)[$g <- \"next\"()$]\n#l(4, 0)[*return* $w$]\n]";
+    let shown = tex("ieee", source);
+    has(
+        &shown,
+        &["\\begin{algorithmic}[1]", "\\For{$o \\in O$}\n  \\State $g"],
+    );
+    assert!(!shown.contains("\\Comment"), "{shown}");
+}
+
+#[test]
+fn bold_items_that_count_through_the_paper_are_headings() {
+    let dir = tempfile::tempdir().unwrap();
+    let paper = dir.path().join("paper.typ");
+    let mut source = String::from("#align(center)[#text(17pt)[*On Oxen*]\n\nAda Smith]\n\n");
+    for name in ["1. Hills", "2. Rivers", "_2.1. Fords_", "3. Ends"] {
+        source += &format!("#text(13pt, weight: \"bold\")[{name}]\n\n{SAID} {SAID}\n\n");
+    }
+    std::fs::write(
+        &paper,
+        source.replace("\"bold\")[_2.1. Fords_]", "\"regular\")[_2.1. Fords_]"),
+    )
+    .unwrap();
+    let out = export(&paper, &Options::default()).unwrap();
+    has(
+        &out.tex,
+        &[
+            "\\section{Hills}",
+            "\\section{Rivers}",
+            "\\subsection{Fords}",
+            "\\section{Ends}",
+        ],
+    );
+}
