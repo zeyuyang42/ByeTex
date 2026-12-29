@@ -1205,6 +1205,8 @@ pub fn old_text(w: &mut Writer, printed: &str) -> String {
         let words = text::tokens(&w.text(line));
         words.iter().all(|t| there.contains(t))
     };
+    // The address it stood before went to its author.
+    lines.retain(|l| words::head(l) != Some(words::Head::Contact));
     // `$star$ a@x.org`: a mark is no word.
     for at in (0..lines.len()).rev() {
         let sign = lines[at].strip_prefix('\\');
@@ -1329,7 +1331,15 @@ pub fn old_text(w: &mut Writer, printed: &str) -> String {
             lines.remove(at);
         }
     }
-    lines.retain(|l| words::running(l).is_none_or(|t| !printed.contains(&w.text(t))));
+    lines.retain(|l| {
+        let own = words::running(l).map(|t| w.text(t));
+        let shown = |t: String| {
+            [format!("{{{t}}}"), format!("[{t}]")]
+                .iter()
+                .any(|t| printed.contains(t))
+        };
+        !own.is_some_and(shown)
+    });
     // `\acmDOI{10.0000/1}` prints the whole address.
     let bare = printed.replace("\\allowbreak ", "");
     let number = |l: &str| {

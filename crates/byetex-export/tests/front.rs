@@ -4230,3 +4230,38 @@ fn a_hand_made_proceedings_page_is_told_line_by_line() {
     );
     assert!(tex.contains("\\acmDOI{10.0000/example.4417}"), "{tex}");
 }
+
+#[test]
+fn a_structured_abstract_is_no_motto() {
+    let p = one(&format!("#align(center)[#text(16pt)[*Fog Lamps*]\n\nAnn Bee]\n\n#table(columns: 2, [*Question*], [Does walking barefoot at home change the risk of falling?], [*Results*], [Fourteen studies were included, and most of them found more falls.], [*Registration*], [EXREG 420250417.])\n\n*Keywords:* falls, socks\n\n= One\n{TEXT}"));
+    let tex = tex_of(&p, "ieee");
+    let at = tex.find("\\begin{abstract}").expect(&tex);
+    assert!(tex[at..].contains("EXREG"), "{tex}");
+    assert!(!tex.contains("begin{quote}"), "{tex}");
+}
+
+#[test]
+fn where_it_was_published_is_told_and_so_is_a_bare_year() {
+    for line in [
+        "Published in Letters on Lamps (05/2026)",
+        "Published as a conference paper at LAMPS 2026",
+        "2026",
+    ] {
+        let p = one(&format!("#align(center)[#text(16pt)[*Fog Lamps*]\n\nAnn Bee\n\n{line}]\n\n*Abstract.* {LONG}\n\n= One\n{TEXT}"));
+        for journal in ["ieee", "lncs"] {
+            let tex = tex_of(&p, journal);
+            assert!(tex.contains(&format!("page: {line}")), "{tex}");
+        }
+    }
+}
+
+#[test]
+fn a_running_head_like_the_title_is_told() {
+    let p = one(&format!("#align(center)[#text(16pt)[*Peanut paste at school in five towns*]\n\nAnn Bee]\n\nRunning head: Peanut paste at school\n\n*Abstract.* {LONG}\n\n= One\n{TEXT}"));
+    let tex = tex_of(&p, "ieee");
+    assert!(
+        tex.contains("page: Running head: Peanut paste at school"),
+        "{tex}"
+    );
+    assert!(!tex.contains("not in this file"), "{tex}");
+}

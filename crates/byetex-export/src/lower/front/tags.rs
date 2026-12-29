@@ -1833,6 +1833,8 @@ pub fn is_motto(run: &[Item]) -> bool {
                 && l.heading.is_none()
                 && text::count(&text) <= 60
                 && !text.contains(['@', '©'])
+                // `Results: …` in a structured abstract
+                && !matches!(l.body.first(), Some(Inline::Strong(_)))
         })
     };
     if !(1..=7).contains(&above.len()) || !run.iter().all(fits) {
@@ -1850,6 +1852,8 @@ pub fn is_motto(run: &[Item]) -> bool {
         && !words::is_sentence(source)
         && !words::is_place(source)
         && words::history(source).is_none()
+        // `Registration: X 17`, `DOI: 10.0000/1`
+        && !source.contains(':')
         && source
             .trim_start_matches(|c: char| !c.is_alphanumeric())
             .starts_with(char::is_uppercase);

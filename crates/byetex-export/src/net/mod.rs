@@ -1028,7 +1028,11 @@ pub fn missing(paper: &Paper, tex: &str) -> Vec<Lost> {
     // The author's own running title is printed over the pages.
     let told = |l: &&String| {
         let own = crate::lower::front::words::running(l);
-        own.is_some_and(|t| tex.contains(&format!("{{{t}}}")))
+        own.is_some_and(|t| {
+            [format!("{{{t}}}"), format!("[{t}]")]
+                .iter()
+                .any(|t| tex.contains(t))
+        })
     };
     // Nor ACM's texts on rights and on how to cite, which its class prints.
     let acm = tex.contains("{acmart}");

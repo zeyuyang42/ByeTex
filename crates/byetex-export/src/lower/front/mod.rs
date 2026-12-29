@@ -1966,7 +1966,9 @@ fn leftovers(
             {
                 front.thanks.push(text::one_line(body));
             }
-            _ if words::is_dedication(&line) => front.thanks.push(text::one_line(body)),
+            _ if words::is_dedication(&line) || words::is_prose(&line) && of_authors(&line) => {
+                front.thanks.push(text::one_line(body))
+            }
             // The author's own words, not the journal's
             _ if words::is_prose(&line)
                 && (!by_template || item_own || coverage(&words, told) >= words.len()) =>
@@ -1994,6 +1996,14 @@ fn leftovers(
         }
     }
     out
+}
+
+/// `The remaining authors are responsible for any errors.`
+fn of_authors(line: &str) -> bool {
+    const WHO: &[&str] = &[
+        "authors", "autoren", "auteurs", "autores", "autori", "auteurs",
+    ];
+    tokens(line).iter().any(|w| WHO.contains(&w.as_str()))
 }
 
 /// `Chapter summary. We show …`: a label before what stands elsewhere.
@@ -2695,7 +2705,7 @@ fn old_text(front: &mut ir::Front, line: &Inlines) -> bool {
     if let Some((before, found)) = words::history(&line) {
         let said = !matches!(
             before.to_lowercase().as_str(),
-            "manuscript" | "paper" | "article"
+            "manuscript" | "paper" | "article" | "artykuł"
         );
         if said && !before.is_empty() && !front.asides.contains(&before) {
             front.asides.push(before);

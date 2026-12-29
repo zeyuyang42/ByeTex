@@ -2121,7 +2121,22 @@ pub fn is_about_version(line: &str) -> bool {
         "rivista",
         "tijdschrift",
     ];
+    // `Published in Letters on Lamps (05/2026)`
+    let elsewhere = matches!(
+        words.iter().take(2).map(String::as_str).collect::<Vec<_>>()[..],
+        [
+            "published" | "accepted" | "appeared",
+            "in" | "at" | "as" | "by"
+        ] | ["erschienen", "in" | "bei"]
+            | ["paru" | "publié", "dans"]
+            | ["publicado", "en" | "em"]
+            | ["pubblicato", "in" | "su"]
+    );
+    // `2026` alone tells nothing in a note.
+    let year = words.len() == 1 && whole.len() == 4;
     if words.len() > 30
+        || elsewhere
+        || year
         || first.is_some_and(|w| JOURNAL.contains(&w))
         || names_meeting(line)
         || line.contains(['@', '©'])
