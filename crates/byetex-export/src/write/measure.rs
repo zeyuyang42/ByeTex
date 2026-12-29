@@ -114,8 +114,8 @@ fn inline_width(inline: &Inline) -> f64 {
         Inline::Text(t) => text(t),
         Inline::Strong(b) => inlines(b) * BOLD,
         Inline::Sub(b) | Inline::Super(b) => inlines(b) * 0.7,
+        Inline::SmallCaps(b) => inlines(b) * 1.2,
         Inline::Emph(b)
-        | Inline::SmallCaps(b)
         | Inline::Underline(b)
         | Inline::Overline(b)
         | Inline::Strike(b)

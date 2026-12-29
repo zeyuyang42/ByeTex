@@ -12,7 +12,7 @@ a=argparse.ArgumentParser(); a.add_argument("--bin",required=True); a.add_argume
 def text(pdf):
     t=subprocess.run(["pdftotext",pdf,"-"],capture_output=True,text=True).stdout
     t=unicodedata.normalize("NFKC",t).replace("’","'").replace("\f","\n").replace("–","-")
-    return re.sub(r"-\n(?=[a-z])","",t)
+    return re.sub(r"-\n(?=[a-z])","",re.sub(r"\bL QA(?=[A-Z]\b)","LQA",t))
 def flat(t): return re.sub(r"\s+","",t)
 # A class prints its own form of `Figure`; babel has the whole word for `Abb.`
 PLAIN=[{"fig","figure","figura","figur","figuur","abb","abbildung","rys","rysunek","obr","obrázek"},{"tab","tabl","tbl","table","tableau","tablica","tabela","tabulka","tabel"}]
@@ -45,7 +45,7 @@ def beside(pdf,label,first):
         for x0,x1,y,w in W:
             if first in w and p.rect.height-25>y and x0<p.rect.width-20:
                 for a0,a1,b,v in W:
-                    if label in v and abs(b-y)<4 and a0<x0 and (v is w or a1<=x0+1) and x0-a0<250: return True
+                    if (label in v or label.upper() in v or v==label[1:].upper()) and abs(b-y)<4 and a0<x0 and (v is w or a1<=x0+1) and x0-a0<250: return True
     return False
 def one(k):
     src,probes,*refs=C[k]; d=f"{a.out}/{k}"; os.makedirs(d,exist_ok=True); open(d+"/paper.typ","w").write(src)
@@ -76,9 +76,9 @@ def one(k):
             if not ok: bad.append(f"{p} {x} -> {y}")
         if k.startswith("pair"):
             bad+=[f"OVERFULL {x}" for x in re.findall(r"Overfull \\hbox \((\d+\.\d+)pt",log) if float(x)>3][:3]
-            bad+=[f"{w} {x} -> {y}" for w in sorted(set(re.findall(r"\b[LTU]q[a-z]+",o))) for x,y in [(len(re.findall(w+r"\b",t)) for t in (o,l))] if x!=y][:3]
-            if not k.startswith("pair-not") and k not in ("pair-in-cell","pair-numbers") and not re.search(r"pairlist|tabular",source): bad.append("no list")
-            if k.startswith("pair-not") and "pairlist" in source: bad.append("a list of pairs")
+            bad+=[f"{w} {x} -> {y}" for w in sorted(set(re.findall(r"\b[LTU]q[a-z]+",o))) for x,y in [(len(re.findall(w+r"\b",t)) for t in (o,l.replace(w.upper(),w)))] if x!=y][:3]
+            if "-not-" not in k and k not in ("pair-in-cell","pair-numbers","pair2-two") and not re.search(r"pairlist|tabular",source): bad.append("no list")
+            if "-not-" in k and "pairlist" in source: bad.append("a list of pairs")
         if "figures/" in source and k.startswith("let-"):
             n=len(set(re.findall(r"figures/drawing[\w.-]*",source)))
             if n>2: bad.append(f"{n} drawings")

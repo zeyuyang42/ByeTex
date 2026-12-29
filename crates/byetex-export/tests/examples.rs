@@ -435,3 +435,14 @@ fn numbers_in_boxes_keep_their_side_of_the_cell() {
                   [#box(width: 2em, align(right)[128])], [z], [#align(right)[3]]), caption: [One.])";
     has(&run("ieee", source).tex, &["{|r|c|r|}"]);
 }
+
+#[test]
+fn a_note_on_a_label_keeps_its_text() {
+    let source =
+        "= Introduction\nWords.\n\n#grid(columns: (4em, 1fr), [One#footnote[The first.]], \
+                  [a text of more than six words in all, and so on], [Two], [another text])";
+    has(
+        &run("ieee", source).tex,
+        &["\\item[{One\\footnotemark{}}] \\footnotetext{The first.}"],
+    );
+}

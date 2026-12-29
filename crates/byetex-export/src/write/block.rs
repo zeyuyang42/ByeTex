@@ -403,23 +403,21 @@ impl Writer<'_> {
         let is_head = |body: &[Block]| body.is_empty();
         if !lines {
             self.define(PAIRS);
-            // Notes and targets in a label are not to be set twice.
-            let bare = |label: &&(Inlines, Vec<Block>)| {
-                !label.0.iter().any(|i| {
-                    matches!(
-                        i,
-                        Inline::Footnote { .. } | Inline::Anchor(_) | Inline::Cite(_)
-                    )
-                })
-            };
+            let width = |p: &&(Inlines, Vec<Block>)| super::measure::inlines(&p.0);
             let widest = items
                 .iter()
                 .filter(|(_, body)| !is_head(body))
-                .filter(bare)
-                .max_by(|a, b| {
-                    super::measure::inlines(&a.0).total_cmp(&super::measure::inlines(&b.0))
-                });
-            let widest = widest.map(|(label, _)| label.clone()).unwrap_or_default();
+                .max_by(|a, b| width(a).total_cmp(&width(b)));
+            // What is only measured must neither add a note nor be a target.
+            let measured = |i: &Inline| match i {
+                Inline::Footnote { .. } => Inline::Super(vec![Inline::Text("00".into())]),
+                Inline::Cite(_) => Inline::Text("[00]".into()),
+                Inline::Anchor(_) => Inline::Text(String::new()),
+                other => other.clone(),
+            };
+            let widest: Inlines = widest
+                .map(|(label, _)| label.iter().map(measured).collect())
+                .unwrap_or_default();
             let widest = self.pair_label(&widest);
             out.push_str(&format!("\\begin{{pairlist}}{{{widest}}}\n"));
             self.in_list += 1;
@@ -427,9 +425,13 @@ impl Writer<'_> {
         for (label, body) in items {
             let fits = super::measure::inlines(label) * 10.0 < self.page().line * 0.8;
             let head = is_head(body) && fits;
+            // A box would lose the text of a note.
+            let marks = std::mem::replace(&mut self.marks_only, !lines);
             let label = self.pair_label(label);
+            self.marks_only = marks;
+            let notes = self.release_notes();
             let body = self.blocks(body);
-            let body = body.trim();
+            let body = format!("{notes}{}", body.trim());
             out.push_str(&match (lines, head) {
                 (true, _) if body.is_empty() => format!("{label}\n\n"),
                 (true, _) => format!("{label}\\quad {body}\n\n"),
