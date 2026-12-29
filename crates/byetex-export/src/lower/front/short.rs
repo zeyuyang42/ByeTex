@@ -31,7 +31,9 @@ fn all_words(print: &Printed) -> Vec<Word> {
         if let (true, Some(last)) = (piece.text.starts_with(','), out.last_mut()) {
             last.comma = true;
         }
-        let line = fold(&piece.text);
+        // `chau.doan@x.org` shortens nothing.
+        let line = piece.text.split(' ').filter(|w| !w.contains(['@', '/']));
+        let line = fold(&line.collect::<Vec<_>>().join(" "));
         let parts = line.split(|c: char| !c.is_alphanumeric() && c != ',');
         let mut words = parts.filter(|p| !p.is_empty()).flat_map(|part| {
             let ends = part.split(',').count();

@@ -3581,6 +3581,15 @@ pub fn tells(text: &str) -> bool {
     {
         return true;
     }
+    // `Карты подготовлены в …`
+    if words.iter().any(|w| {
+        small(w)
+            && ["ены", "аны", "ена", "ано", "ено"]
+                .iter()
+                .any(|e| w.ends_with(e))
+    }) {
+        return true;
+    }
     // `My colleagues at the School of Law`, `Research assistance by Cid Dee`
     let first = words.first().copied().unwrap_or_default();
     let helps = |w: &&str| {
@@ -3598,7 +3607,7 @@ pub fn tells(text: &str) -> bool {
         "I", "My", "We", "Our", "Ich", "Mein", "Meine", "Je", "Mes", "Mon", "Ik", "Jag", "Io",
     ]
     .contains(&first)
-        || words.len() > 4 && words.iter().any(|w| helps(w))
+        || words.len() > 4 && words.iter().any(helps)
     {
         return true;
     }
@@ -3610,8 +3619,14 @@ pub fn tells(text: &str) -> bool {
         let few = part.split_whitespace().filter(|w| small(w) && !joins(w));
         first.starts_with(char::is_uppercase) && is_place(first) && few.count() < 4
     };
-    let told = words.iter().filter(|w| small(w) && !joins(w));
-    if told.count() >= 3 && !text.split(", ").any(own) {
+    if text.split(", ").any(own) {
+        return false;
+    }
+    // `г. Полярногорск` has a short word, not a small one.
+    let told = words
+        .iter()
+        .filter(|w| small(w) && !joins(w) && !is_place(w));
+    if told.filter(|w| !text.contains(&format!("{w}."))).count() >= 3 {
         return true;
     }
     // `Cid Dee and Eve Fay drew the maps at the archive`: people, then a verb.
@@ -3628,7 +3643,7 @@ pub fn tells(text: &str) -> bool {
             return false;
         };
         if [
-            "and", "und", "et", "y", "e", "en", "och", "og", "i", "a", "и",
+            "dan", "ve", "và", "ja", "and", "und", "et", "y", "e", "en", "och", "og", "i", "a", "и",
         ]
         .contains(verb)
             && words
@@ -3649,7 +3664,7 @@ const SMALL: &[&str] = &[
     "of", "and", "the", "for", "in", "at", "to", "on", "by", "with", "from", "des", "et", "en",
     "à", "au", "aux", "pour", "sur", "für", "und", "die", "am", "an", "im", "bei", "het", "voor",
     "te", "och", "og", "i", "w", "we", "z", "na", "a", "per", "para", "por", "pela", "delle",
-    "degli", "dei", "e", "y", "u", "och", "för", "vid", "på", "ve", "и", "в", "ja",
+    "degli", "dei", "e", "y", "u", "och", "för", "vid", "på", "ve", "và", "dan", "и", "в", "ja",
 ];
 
 /// Whether a line is a sentence and no address or list of names: it ends like
@@ -5008,7 +5023,7 @@ pub fn is_given(name: &str) -> bool {
 /// words are both; then it may be the first half of `Martin Lens`.
 pub fn is_middle(name: &str) -> bool {
     const BOTH: &str = "bernard chen francis franz gabriel george gerard henry jordan leo leon liu lucas martin oliver pablo peter raj rose sandra simon thomas vincent wei yan";
-    const MORE: &str = "abigail adele agathe agnieszka alba albrecht alfred aline alison allen alma alois amadeus amalie ana anastasija andré andrés angelica ann-marie annabel anneliese annika antoinette antonia antonina armand arne astrid august augusta auguste augustin axel barbro beate benedict benedikt benjamín bernadette bertha beth birgit birgitta björg blanche bodil brigitte britta britt bruce candice carina carol carolina caroline carsten cathy catalina cecília cedric celeste charlie christa christel christer clemens constance conrad corinna corinne cornelia craig cynthia cyril dagmar damian danielle david dawn dean debra denise dennis derek dietrich dirk dolores donald dorothée dorothy douglas eberhard edgar edith edmund edna edwin eileen eleonora eleonore elisabet élisabeth elise elke ellen elliot elsa else emanuel émile émilie erich erna ernest ernst erwin estelle ethan étienne eugene eugen eugène eugenia fabio fernanda filip filippo florence frances françois françoise fred frederic frédéric frederick friederike fritz gabriele genevieve geoffrey gerald gerda gerhard gérard gerhart gertrude gilbert gilles giacomo gisela gottfried graham gregory gudrun günter günther guy gwen hannelore harold harry hedwig heike heiko heinz hélène helene helmut hélio henriette herbert hermann hilda hilde holger horst howard hubert hugh ignace ilona ilse immanuel ines inge ingeborg inger ingeborg isabela isabelle jacqueline jaime jan jane janine jason jean-luc jeanne jeffrey jeremy jill joachim joanna joanne joão jochen joe joel jörg josefina josefine joséphine josephine josip jost joyce juana juliana juliane juliette jutta karina karl-heinz karsten kate katarzyna kathleen kathrin katja keith kenneth kerstin kimberly kirsten kirstin klara konrad konstantin krzysztof kurt larry lea leah lee leila lennart leona leonard leonie leonor leopold lisbeth liselotte lore lorenz lorenzo lothar lotte louisa ludovic ludwig luigi luise luiza luís luiz lydia lynn lynne madeleine maike malcolm małgorzata manfred manuela marcela marcelo margareta margarete margarethe margarida margarita margot marguerite marianne marika marion marjorie marlene martine mathieu mathilde matilda matteo maureen mauricio maurizio maximilian megan melanie melissa mercedes merete michaela michał mikael mildred mireille moira mona morten moritz muriel nadine nancy natalie nathalie neil nelson niels nikolaus norbert norman odile oskar ottilie ottokar pamela pascal patrice paulina pauline paulo peggy percy pia pilar rainer ralph raymond regina reinhard renate renata renée ricarda rolf ronald rosalie rosalind rosario roswitha roy rudolf rudolph rupert russell ruth sally samantha samuele sebastián sébastien selma sharon sheila sibylle siegfried sigrid silke silvester solveig sonia soren søren stanisław stefania stefanie stéphane stephanie steffen stuart sue susana susanna suzanne sybille sylvain sylvie tatjana terence teresa teresia thea theodora theodore theo thérèse therese thilo thomasina thorsten tilman till timothy tina torsten trevor uwe ute valérie valerie vanessa vera vibeke virginia vivian viviane waldemar walther wanda wendy wenche wilfred wilfried wilhelmina wilhelmine willem willy winifred xavier yolanda yvette yvonne";
+    const MORE: &str = "abigail adele agathe agnieszka alba albrecht alfred aline alison allen alma alois amadeus amalie ana anastasija andré andrés angelica ann-marie annabel anneliese annika antoinette antonia antonina armand arne astrid august augusta auguste augustin axel barbro beate benedict benedikt benjamín bernadette bertha beth birgit birgitta björg blanche bodil brigitte britta britt bruce candice carina carol carolina caroline carsten cathy catalina cecília cedric celeste charlie christa christel christer clemens constance conrad corinna corinne cornelia craig cynthia cyril dagmar damian danielle david dawn dean debra denise dennis derek dietrich dirk dolores donald dorothée dorothy douglas eberhard edgar edith edmund edna edwin eileen eleonora eleonore elisabet élisabeth elise elke ellen elliot elsa else emanuel émile émilie erich erna ernest ernst erwin estelle ethan étienne eugene eugen eugène eugenia fabio fernanda filip filippo florence frances françois françoise fred frederic frédéric frederick friederike fritz gabriele genevieve geoffrey gerald gerda gerhard gérard gerhart gertrude gilbert gilles giacomo gisela gottfried graham gregory gudrun gunnar günter günther guy gwen halvard hannelore harold harry hedwig heike heiko heinz hélène helene helmut hélio henriette henrique herbert hermann hilda hilde holger horst howard hubert hugh ignace ilona ilse immanuel ines inge ingeborg inger ingeborg isabela isabelle jacqueline jaime jan jane janine jason jean-luc jeanne jeffrey jeremy jill joachim joanna joanne joão jochen joe joel jörg josefina josefine joséphine josephine josip jost joyce juana juliana juliane juliette jutta karina karl-heinz karsten kate katarzyna kathleen kathrin katja keith kenneth kerstin kimberly kirsten kirstin klara konrad konstantin krzysztof kurt kwabena kwame larry lea leah lee leila lennart leona leonard leonie leonor leopold lisbeth liselotte lore lorenz lorenzo lothar lotte louisa ludovic ludwig luigi luise luiza luís luiz lydia lynn lynne madeleine maike malcolm małgorzata manfred manuela marcela marcelo margareta margarete margarethe margarida margarita margot marguerite marianne marika marion marjorie marlene martine mathieu mathilde matilda matteo maureen mauricio maurizio maximilian megan melanie melissa mercedes merete michaela michał mikael mildred mireille moira mona morten moritz muriel nadine nancy natalie nathalie neil nelson niels nikolaus norbert norman odile olav oskar ottilie ottokar pamela pascal patrice paulina pauline paulo peggy percy pia pilar rainer ralph raymond regina reinhard renate renata renée ricarda rolf ronald rosalie rosalind rosario roswitha roy rudolf rudolph rupert russell ruth sally samantha samuele sebastián sébastien selma sharon sheila sibylle siegfried sigrid sigurd silke silvester solveig sonia soren søren stanisław stefania stefanie stéphane stephanie steffen stuart sue susana susanna suzanne sybille sylvain sylvie tatjana terence teresa teresia thea theodora theodore theo thérèse therese thilo thomasina thorsten tilman till timothy tina torsten trevor uwe ute valérie valerie vanessa vera vibeke virginia vivian viviane waldemar walther wanda wendy wenche wilfred wilfried wilhelmina wilhelmine willem willy winifred xavier yolanda yvette yvonne";
     let whole = name
         .trim_matches(|c: char| !c.is_alphanumeric())
         .to_lowercase();

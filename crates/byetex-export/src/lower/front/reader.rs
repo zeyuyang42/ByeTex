@@ -2567,6 +2567,10 @@ fn place(
             return true;
         }
     }
+    // `1` alone is a mark that has lost its address.
+    if tokens(&line).concat().chars().count() < 2 {
+        return false;
+    }
     for line in words::places(&line) {
         // Changed later if more lines follow, so never shared yet.
         people.affiliations.push(words::affiliation(&line));

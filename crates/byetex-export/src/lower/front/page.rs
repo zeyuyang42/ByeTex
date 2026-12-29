@@ -108,9 +108,61 @@ pub struct Lines {
 
 impl Lines {
     pub fn add(&mut self, blocks: &[Block], from_body: bool, runs: &[Run]) {
-        for (top, block) in blocks.iter().enumerate() {
-            self.block(block, top, from_body, false, runs);
+        let mut at = 0;
+        while at < blocks.len() {
+            at += self.marked(blocks, at, None, from_body, false, runs);
+            if let Some(block) = blocks.get(at) {
+                self.block(block, at, from_body, false, runs);
+            }
+            at += 1;
         }
+    }
+
+    /// The blocks inside of another.
+    fn inner(
+        &mut self,
+        blocks: &[Block],
+        top: usize,
+        from_body: bool,
+        centered: bool,
+        runs: &[Run],
+    ) {
+        let mut at = 0;
+        while at < blocks.len() {
+            at += self.marked(blocks, at, Some(top), from_body, centered, runs);
+            if let Some(block) = blocks.get(at) {
+                self.block(block, top, from_body, centered, runs);
+            }
+            at += 1;
+        }
+    }
+
+    /// Reads marks and addresses that stand in cells of their own, and
+    /// returns how many blocks they take.
+    fn marked(
+        &mut self,
+        blocks: &[Block],
+        at: usize,
+        top: Option<usize>,
+        from_body: bool,
+        centered: bool,
+        runs: &[Run],
+    ) -> usize {
+        let carried: Vec<String> = self
+            .items
+            .iter()
+            .filter_map(Item::line)
+            .flat_map(raised)
+            .collect();
+        let Some((lines, used)) = cells_with_marks(&blocks[at..], &carried) else {
+            return 0;
+        };
+        self.par += 1;
+        for (n, line) in lines {
+            self.line(line, None, top.unwrap_or(at + n), from_body, centered, runs);
+        }
+        self.cell = None;
+        used
     }
 
     fn push(&mut self, what: What, top: usize, from_body: bool, centered: bool) {
@@ -201,16 +253,12 @@ impl Lines {
                 self.line(body.clone(), Some(*level), top, from_body, centered, runs);
             }
             Block::Align(align, inner) => {
-                for block in inner {
-                    self.block(block, top, from_body, *align == Align::Center, runs);
-                }
+                self.inner(inner, top, from_body, *align == Align::Center, runs);
             }
             Block::Boxed(inner) => {
                 self.next_box += 1;
                 self.boxes.push(self.next_box);
-                for block in inner {
-                    self.block(block, top, from_body, centered, runs);
-                }
+                self.inner(inner, top, from_body, centered, runs);
                 self.boxes.pop();
             }
             Block::Table(table) if legend(table).is_some() => {
@@ -385,6 +433,201 @@ fn address_list(list: &ir::List) -> Option<Vec<Inlines>> {
         .iter()
         .any(|i| i.body.iter().any(|b| words::is_place(&text::block_text(b))));
     (house && places == lines.len()).then_some(lines)
+}
+
+/// The marks that a line of names carries.
+fn raised(line: &Line) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    // A mark at the start is that of an address.
+    for inline in line.body.iter() {
+        match inline {
+            Inline::Super(b) if from > 0 => out.extend(people::marks_of(&mark_text(b))),
+            Inline::Math(tex) if from > 0 => {
+                let mark = people::raised(tex);
+                out.extend(mark.iter().flat_map(|m| people::marks_of(m)));
+            }
+            _ => {}
+        }
+        from += plain(std::slice::from_ref(inline)).trim().len();
+    }
+    // `Ann Bee¹` typed with the sign itself, `Ann Bee ①`
+    let signs = plain(&line.body);
+    let signs = signs.chars().filter_map(people::unscript);
+    out.extend(signs.map(String::from));
+    out
+}
+
+fn mark_text(body: &[Inline]) -> String {
+    match body {
+        [Inline::Math(tex)] => people::math_mark(tex),
+        body => squeeze(&plain(body)),
+    }
+}
+
+/// A mark that has a cell for itself: `1`, `(a)`, `†`, `①`, `2)`.
+fn lone_mark(line: &Inlines) -> Option<String> {
+    let line = text::trim(line.clone(), &[]);
+    let text = match line.as_slice() {
+        [Inline::Super(b) | Inline::Strong(b) | Inline::Emph(b)] => mark_text(b),
+        [Inline::Math(tex)] => people::raised(tex).unwrap_or_else(|| people::math_mark(tex)),
+        body => squeeze(&plain(body)),
+    };
+    let text = text.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | '.' | ':' | ' '));
+    let count = text.chars().count();
+    let roman = !text.is_empty() && text.chars().all(|c| matches!(c, 'i' | 'v' | 'x'));
+    let digits = text.chars().all(|c| c.is_ascii_digit());
+    let fits = count == 1 || count == 2 && digits || roman && count <= 4 || people::is_symbol(text);
+    (fits && count > 0).then(|| people::marks_of(text).concat())
+}
+
+/// A piece of text by itself and the block it is from.
+type Leaf = (usize, Vec<Inlines>);
+
+/// Cells, or paragraphs that a stack has made. False where something else
+/// follows.
+fn leaves(block: &Block, at: usize, out: &mut Vec<Leaf>) -> bool {
+    match block {
+        Block::Par(body) if matches!(body.as_slice(), [Inline::Anchor(_)]) => {}
+        Block::Par(body) => {
+            let mut lines = text::split(body, &|_| false, true);
+            lines.retain(|l| !text::is_blank(l));
+            out.extend((!lines.is_empty()).then_some((at, lines)));
+        }
+        Block::Align(_, inner) | Block::Boxed(inner) => {
+            return inner.iter().all(|b| leaves(b, at, out));
+        }
+        Block::Table(table) => {
+            let mut cells = table.rows.iter().flat_map(|r| &r.cells);
+            return cells.all(|c| c.body.iter().all(|b| leaves(b, at, out)));
+        }
+        Block::Grid(grid) => {
+            return grid
+                .cells
+                .iter()
+                .all(|c| c.body.iter().all(|b| leaves(b, at, out)));
+        }
+        Block::List(list) if list.items.iter().all(|i| i.mark.is_some()) => {
+            for item in &list.items {
+                let mark = item.mark.clone().unwrap_or_default();
+                out.push((at, vec![vec![Inline::Text(mark)]]));
+                if !item.body.iter().all(|b| leaves(b, at, out)) {
+                    return false;
+                }
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// `[1], [North College], [2], [South College]` in the cells of a grid, however
+/// many columns it has, with e-mails or without. Returns the addresses with
+/// their marks and how many blocks they take.
+fn cells_with_marks(
+    blocks: &[Block],
+    carried: &[String],
+) -> Option<(Vec<(usize, Inlines)>, usize)> {
+    // Quickly out: something short has to come first.
+    let first = blocks
+        .iter()
+        .position(|b| !matches!(b, Block::Par(p) if matches!(p.as_slice(), [Inline::Anchor(_)])))?;
+    if first > 2 {
+        return None;
+    }
+    let mut all = Vec::new();
+    leaves(&blocks[first], first, &mut all);
+    lone_mark(all.first()?.1.first()?).filter(|_| all[0].1.len() == 1)?;
+    all.clear();
+    let ends = |b: &Block| matches!(b, Block::Par(p) if matches!(p.as_slice(), [Inline::Anchor(name)] if name == CELLS_END));
+    // A table or a list is all there is; cells end with their sign.
+    let whole = !matches!(blocks[first], Block::Par(_));
+    let cells = matches!(&blocks[0], Block::Par(p) if matches!(p.as_slice(), [Inline::Anchor(name)] if name == CELL));
+    let mut used = 0;
+    for (at, block) in blocks.iter().enumerate() {
+        let before = all.len();
+        if !leaves(block, at, &mut all) {
+            all.truncate(before);
+            break;
+        }
+        used = at + 1;
+        // Grids in a grid end before it does.
+        if (whole && !cells) || cells && ends(block) && !blocks.get(used).is_some_and(|b| {
+            matches!(b, Block::Par(p) if matches!(p.as_slice(), [Inline::Anchor(name)] if name == CELL || name == CELLS_END))
+        }) {
+            break;
+        }
+    }
+    let mut entries: Vec<(String, Vec<Leaf>)> = Vec::new();
+    for (at, lines) in all {
+        let mark = match lines.as_slice() {
+            [line] => lone_mark(line),
+            _ => None,
+        };
+        let mark = mark.filter(|m| entries.iter().all(|(own, _)| own != m));
+        match (mark, entries.last_mut()) {
+            (Some(mark), None) => entries.push((mark, Vec::new())),
+            (Some(mark), Some((_, held))) if !held.is_empty() => {
+                entries.push((mark, Vec::new()));
+            }
+            (_, Some((_, held))) => held.push((at, lines)),
+            _ => return None,
+        }
+    }
+    let said =
+        |lines: &[Inlines]| squeeze(&lines.iter().map(|l| plain(l)).collect::<Vec<_>>().join(" "));
+    // Paragraphs go on behind the last address.
+    if let (false, false, Some((_, held))) = (whole, cells, entries.last_mut()) {
+        let more = held.iter().skip(1).take_while(|(_, l)| {
+            let text = said(l);
+            text.contains('@') && text::count(&text) <= 12
+        });
+        let keep = 1 + more.count();
+        if let Some((at, _)) = held.get(keep) {
+            used = *at;
+        }
+        held.truncate(keep);
+    }
+    if entries
+        .iter()
+        .any(|(_, held)| held.is_empty() || held.len() > 4)
+    {
+        return None;
+    }
+    let known = entries.iter().filter(|(m, _)| carried.contains(m)).count();
+    let texts: Vec<String> = entries
+        .iter()
+        .map(|(_, held)| {
+            held.iter()
+                .map(|(_, l)| said(l))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect();
+    let house = |t: &String| words::is_place(t) || t.contains('@') || t.contains(", ");
+    let short = texts
+        .iter()
+        .all(|t| text::count(t) <= 60 && words::lead(t).is_none());
+    if !short || known == 0 || !texts.iter().any(house) {
+        return None;
+    }
+    let lines = entries.into_iter().flat_map(|(mark, held)| {
+        let at = held.last().map_or(0, |(at, _)| *at);
+        let mut line = vec![Inline::Super(vec![Inline::Text(mark)])];
+        let parts = held.into_iter().flat_map(|(_, lines)| lines);
+        for (n, part) in parts.enumerate() {
+            let text = plain(&part);
+            let glue = if n == 0 || text.contains('@') {
+                " "
+            } else {
+                ", "
+            };
+            line.push(Inline::Text(glue.into()));
+            line.extend(part);
+        }
+        [(at, line)]
+    });
+    Some((lines.collect(), used))
 }
 
 /// The lines of a cell; nothing if it holds more than text.
