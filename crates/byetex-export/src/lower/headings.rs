@@ -295,6 +295,22 @@ fn numbered_lines(paper: &mut ir::Paper) {
             _ => {}
         }
     }
+    // Who types these by hand has typed `*Acknowledgements*`, too.
+    if !found.is_empty() {
+        for block in &mut paper.body {
+            let known = bold_line(block)
+                .filter(|l| PARTS.contains(&text::plain(l).trim().to_lowercase().as_str()));
+            if let Some(body) = known {
+                *block = Block::Heading {
+                    level: top,
+                    body,
+                    label: None,
+                    numbered: false,
+                    count: Vec::new(),
+                };
+            }
+        }
+    }
     for (at, mut body, count) in found {
         let len = front(&body).map_or(0, |(_, len)| len);
         // Where the class counts the sections, it counts these as well.

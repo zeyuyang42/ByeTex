@@ -181,3 +181,13 @@ fn letters_count_below_sections() {
         ],
     );
 }
+
+#[test]
+fn acknowledgements_typed_like_the_subheadings_are_a_heading() {
+    let body = "= Oxen\n\nWe count.\n\n*1.1 Fords*\n\nWe wade.\n\n*Acknowledgements*\n\nWe thank the oxen.";
+    let shown = tex("ieee", &format!("#set heading(numbering: \"1.\")\n{body}"));
+    has(
+        &shown,
+        &["\\subsection{Fords}", "\\section*{Acknowledgements}"],
+    );
+}
