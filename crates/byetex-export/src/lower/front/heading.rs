@@ -330,7 +330,8 @@ pub fn names_author(blocks: &[Block], at: usize) -> bool {
                 Block::Heading { body, .. } => words::lead(&plain(body)).is_some(),
                 b => {
                     let text = squeeze(&text::block_text(b));
-                    address(&text) || words::lead_prefix(&text).is_some()
+                    let short = tokens(&text).len() <= 40;
+                    short && address(&text) || words::lead_prefix(&text).is_some()
                 }
             })
 }
@@ -342,10 +343,8 @@ fn names_author_or_line(block: &Block) -> bool {
             let name = squeeze(&text::plain_no_marks(body));
             words::is_name(&name) || words::lead(&name).is_some()
         }
-        b => {
-            let text = squeeze(&text::block_text(b));
-            tokens(&text).len() <= 40 || words::lead_prefix(&text).is_some()
-        }
+        // An abstract without its word may stand over the keywords.
+        _ => true,
     }
 }
 

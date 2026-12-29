@@ -169,7 +169,12 @@ pub fn article(w: &mut Writer) -> String {
         }
     }
     let date = parts::date(w);
-    out.push_str(&format!("\\date{{{date}}}\n\\maketitle\n\n"));
+    out.push_str(&format!("\\date{{{date}}}\n"));
+    // Its sidenotes would count these notes together with those of the text.
+    out.push_str(match w.journal.class == "tufte-handout" && out.contains("\\thanks{") {
+        true => "{\\renewcommand{\\thefootnote}{\\fnsymbol{footnote}}\\maketitle}\n\\setcounter{footnote}{0}\n\n",
+        false => "\\maketitle\n\n",
+    });
     out.push_str(&parts::abstract_env(w));
     out.push_str(&parts::keywords_line(w));
     out.push_str(&parts::unplaced(w));

@@ -4705,3 +4705,103 @@ fn dates_of_a_paper_in_the_call_are_printed_once() {
         assert!(tex.contains("4 June 2024"), "{tex}");
     }
 }
+
+#[test]
+fn a_note_on_the_author_does_not_count() {
+    let p = one(&format!("#align(center)[#text(17pt)[*Fog and Lamps*]\n\nAda Smith#footnote(numbering: \"*\")[Associate Professor of Law. I am indebted to the town.]\n\nNorthern College]\n\n*Abstract.* {LONG}\n#counter(footnote).update(0)\n\n= One\nThe town.#footnote[First.] The lamps.#footnote[See note 1.]"));
+    for journal in ["elsevier", "elsevier-3p"] {
+        let tex = tex_of(&p, journal);
+        assert!(tex.contains("\\def\\thefnote{\\ifcase"), "{tex}");
+        assert!(
+            tex.contains("\\end{frontmatter}\n\\setcounter{footnote}{0}"),
+            "{tex}"
+        );
+    }
+    let tex = tex_of(&p, "tufte");
+    assert!(tex.contains("\\setcounter{footnote}{0}"), "{tex}");
+}
+
+#[test]
+fn the_thesis_that_a_chapter_is_from_is_no_affiliation() {
+    for line in [
+        "Local Lamps and Global Fog, PhD thesis, University of Lorne (supervisor: Prof. E. Fox)",
+        "#emph[Lampes locales], thèse de doctorat, Université de Lorne",
+        "_Lampen im Nebel_, Dissertation, Universität Dornbach, 2024",
+    ] {
+        let p = one(&format!("#text(9pt)[Ada Smith \\ {line}]\n#v(1cm)\n#text(24pt)[*Fog and Lamps*]\n\n#text(9pt)[*Abstract.* {LONG}]\n\n= One\n{PROSE}"));
+        assert_eq!(names(&p.front), ["Ada Smith"], "{line}");
+        assert!(homes(&p, 0).is_empty(), "{line}: {:?}", homes(&p, 0));
+        let tex = tex_of(&p, "ieee");
+        assert_eq!(tex.matches("original title page: L").count(), 1, "{tex}");
+    }
+}
+
+#[test]
+fn authors_as_terms_and_a_title_in_a_table() {
+    let terms = "/ Ada Smith#super[\\*]: Institute of Oxen, Northern College, smith\\@x.org\n/ Bo Dahl: Department of Yaks, University of Lorne\n\n#text(8pt)[#super[\\*] Autore corrispondente]";
+    for title in [
+        "#table(columns: 1fr, stroke: none, align: center, text(17pt)[*Fog and Lamps*])",
+        "#align(center, text(17pt)[Fog and Lamps])",
+    ] {
+        let p = one(&format!(
+            "{title}\n\n{terms}\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"
+        ));
+        assert_eq!(words(&p.front.title), "Fog and Lamps");
+        assert_eq!(names(&p.front), ["Ada Smith", "Bo Dahl"]);
+        assert_eq!(homes(&p, 0), ["Institute of Oxen, Northern College"]);
+        assert_eq!(homes(&p, 1), ["Department of Yaks, University of Lorne"]);
+        assert_eq!(p.front.authors[0].email.as_deref(), Some("smith@x.org"));
+        assert!(p.front.authors[0].corresponding && !p.front.authors[1].corresponding);
+    }
+}
+
+#[test]
+fn a_date_in_any_language_is_no_part_of_an_address() {
+    for date in [
+        "12. marts 2025",
+        "12 martie 2025",
+        "12. ožujka 2025",
+        "12 kovo 2025",
+    ] {
+        let p = one(&format!("#align(center)[#text(17pt)[*Fog and Lamps*]\n\nAda Smith#super[1], Bo Dahl#super[1]\n\n#text(9pt)[#super[1] Institute of Oxen, Northern College]]\n\n#align(center)[{date}]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+        assert_eq!(
+            homes(&p, 0),
+            ["Institute of Oxen, Northern College"],
+            "{date}"
+        );
+        assert_eq!(words(&p.front.date), date);
+    }
+}
+
+#[test]
+fn a_mark_behind_a_name_with_its_place_on_one_line() {
+    for line in [
+        "- Ada Smith#super[\\*], Institute of Oxen, Northern College, smith\\@x.org",
+        "Ada Smith#super[\\*], Institute of Oxen, Northern College",
+        "Ada Smith#footnote(numbering: \"*\")[Corresponding author.], Institute of Oxen, Northern College",
+    ] {
+        let p = one(&format!("#align(center, text(17pt)[Fog and Lamps])\n\n{line}\n\n#text(8pt)[#super[\\*] Corresponding author]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+        assert_eq!(names(&p.front), ["Ada Smith"], "{line}");
+        assert!(p.front.authors[0].corresponding, "{line}");
+        assert_eq!(homes(&p, 0), ["Institute of Oxen, Northern College"]);
+    }
+}
+
+#[test]
+fn a_bare_summary_below_a_word_count() {
+    let p = one(&format!("#align(center, text(17pt)[Fog and Lamps])\n\n#align(center)[Ada Smith, Bo Dahl]\n\n#align(center)[#text(9pt)[Word count: 5,210]]\n\n#pad(x: 1cm, emph[{LONG}])\n\n= One\n{PROSE}"));
+    assert!(!p.front.abstract_.is_empty());
+}
+
+#[test]
+fn a_motto_is_no_place_to_work_at() {
+    let p = one(&format!("#align(center, text(17pt)[Fog and Lamps])\n\n#align(center)[Northern College, Oslo]\n\n#align(center)[Ada Smith and Bo Dahl]\n\n#align(right)[#text(9pt, style: \"italic\")[\"Nothing is late that is expected.\"]]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+    assert_eq!(homes(&p, 0), ["Northern College, Oslo"]);
+}
+
+#[test]
+fn a_subtitle_that_looks_like_a_name() {
+    let p = one(&format!("#grid(columns: 1, row-gutter: 6pt, align: center, text(19pt)[*Fog and Lamps*], text(12pt)[Harbour Towns Awake])\n\n*Abstract:* {LONG}\n\n#align(center)[*Ada Smith* \\\nInstitute of Oxen, Northern College]\n\n= One\n{PROSE}"));
+    assert_eq!(names(&p.front), ["Ada Smith"]);
+    assert_eq!(words(&p.front.subtitle), "Harbour Towns Awake");
+}

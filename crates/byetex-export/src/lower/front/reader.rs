@@ -613,6 +613,20 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
             tags = tags::read(items, &looks, known, Some(at..at + 1), true);
         }
     }
+    for (tag, look) in tags.iter_mut().zip(&looks) {
+        if *tag != Tag::Place {
+            continue;
+        }
+        let quoted = look.text.trim().starts_with(['"', '“', '«', '„', '»', '”'])
+            && look.text.trim().ends_with(['"', '“', '”', '»', '«']);
+        // Neither the thesis nor a motto is where somebody works.
+        if words::is_thesis(&look.text) {
+            *tag = Tag::Label;
+        } else if quoted && !look.mail {
+            *tag = Tag::Note;
+        }
+    }
+    named_like_a_subtitle(items, &looks, &mut tags);
     let certain = sure_title || !front.title.is_empty() || !front.authors.is_empty();
     if !tags::is_title_page(items, &looks, &tags, certain) {
         // The paper begins with its text.
@@ -839,6 +853,36 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
         start,
         other_title,
         marks,
+    }
+}
+
+/// `Bir Demiryolu Beklemeyi Öğreniyor` right below the title, in capitals like
+/// a name, over the abstract, while the one with a house comes further down.
+fn named_like_a_subtitle(items: &[Item], looks: &[tags::Look], tags: &mut [Tag]) {
+    let Some(at) = tags.iter().rposition(|t| *t == Tag::Title) else {
+        return;
+    };
+    let at = at + 1;
+    let line = tags.get(at) == Some(&Tag::Names)
+        && looks[at].count > 2
+        && looks[at].lead.is_none()
+        && looks[at].head.is_none()
+        && people::persons(&items[at].line().map(|l| l.body.clone()).unwrap_or_default())
+            .iter()
+            .map(|p| {
+                (
+                    p.marks.is_empty() && p.author.note.is_none(),
+                    p.author.email.is_none(),
+                )
+            })
+            .eq([(true, true)]);
+    if !line || tags.get(at + 1) != Some(&Tag::Abstract) {
+        return;
+    }
+    let housed = (at + 2..tags.len().saturating_sub(1))
+        .any(|i| tags[i] == Tag::Names && matches!(tags[i + 1], Tag::Place | Tag::Contact));
+    if housed {
+        tags[at] = Tag::Subtitle;
     }
 }
 
@@ -1718,7 +1762,7 @@ fn crowd(
         let towns = !tags.contains(&Tag::Place) && people::bracketed(&looks[at].text).is_some();
         if looks[at].names < 0.9 || towns {
             if let Some(found) = people::byline(&looks[at].text) {
-                bylines(&mut people, found);
+                bylines(&mut people, found, &line.body);
                 let item = &items[at];
                 groups.push(Group {
                     who: from..people.persons.len(),
@@ -2203,9 +2247,15 @@ fn pattern(line: &str) -> Option<String> {
     (fits && domain.contains('.')).then(|| domain.trim_end_matches('.').to_string())
 }
 
-/// Takes in people whom a sentence names with their places.
-fn bylines(people: &mut People, found: Vec<(String, String)>) {
+/// Takes in people whom a sentence names with their places. The names come
+/// as plain text; their marks and notes are still in the line.
+fn bylines(people: &mut People, found: Vec<(String, String)>, line: &Inlines) {
+    let marked = people::persons(line);
     for (name, place) in found {
+        let name = name.trim_end_matches(people::is_symbol_char).to_string();
+        let name = name.trim_end().to_string();
+        let of_name = |p: &&people::Person| fold_words(&p.author.name) == fold_words(&name);
+        let seen = marked.iter().find(of_name).cloned();
         let (mails, place) = words::emails(&place);
         let place = page::without_empty(&place);
         let place = place.trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';'));
@@ -2219,7 +2269,11 @@ fn bylines(people: &mut People, found: Vec<(String, String)>) {
             people.persons.push(people::Person::default());
             people.persons.len() - 1
         });
+        let seen = seen.unwrap_or_default();
+        people.persons[at].marks.extend(seen.marks);
         let author = &mut people.persons[at].author;
+        author.note = author.note.take().or(seen.author.note);
+        author.orcid = author.orcid.take().or(seen.author.orcid);
         author.name = name;
         author.affiliations.extend(home);
         author.email = author.email.take().or(mails.into_iter().next());

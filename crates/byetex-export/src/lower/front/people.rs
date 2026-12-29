@@ -1806,7 +1806,9 @@ fn cut_text(text: &str, out: &mut Vec<Piece>) {
                 .unwrap_or_default();
             let right = after.split([',', ';', '·', '•', '|', '\n', GAP]).next();
             let words = |s: &str| s.split_whitespace().count();
-            if words(left) != 1 && words(right.unwrap_or_default()) != 1 {
+            // `Ann Bee, MSc og Cid Dee`
+            let degree = words::is_degree(left.trim());
+            if (words(left) != 1 || degree) && words(right.unwrap_or_default()) != 1 {
                 text = format!("{before} {GAP} {after}");
             }
         }

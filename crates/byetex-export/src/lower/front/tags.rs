@@ -1719,6 +1719,8 @@ fn step(from: (&Item, &Look, Tag), to: (&Item, &Look, Tag), above: bool) -> f64 
                     -2.0
                 }
             }
+            // `Word count: 5210` among the lines on the authors.
+            Label if set_off(b) && lb.prose && la.count < 6 && la.text.contains(':') => 1.0,
             Label if set_off(b) && lb.prose => -1.0,
             _ => -4.0,
         },

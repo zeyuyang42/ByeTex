@@ -277,6 +277,16 @@ impl Lines {
                 }
                 self.block(&Block::Table(rest), top, from_body, centered, runs);
             }
+            // A table of one column in large type is there for its look.
+            Block::Table(table) if table.columns.len() == 1 && has_large(table, runs) => {
+                for cell in table.rows.iter().flat_map(|r| &r.cells) {
+                    self.par += 1;
+                    let middle = centered
+                        || cell.align == Some(Align::Center)
+                        || table.columns[0].align == Some(Align::Center);
+                    self.inner(&cell.body, top, from_body, middle, runs);
+                }
+            }
             Block::Table(table) => {
                 let groups = people_cells(table).or_else(|| pairs(table));
                 let Some(groups) = groups.or_else(|| summaries(table)) else {
@@ -321,6 +331,19 @@ impl Lines {
                         self.block(block, top, from_body, centered, runs);
                     }
                 }
+            }
+            // `/ Ann Bee: North College, bee@x.org`
+            Block::Terms(items) if items.iter().all(is_person) => {
+                for (word, body) in items {
+                    self.next_cell += 1;
+                    self.par += 1;
+                    self.cell = Some(self.next_cell);
+                    self.line(word.clone(), None, top, from_body, centered, runs);
+                    for line in cell_lines(body).unwrap_or_default() {
+                        self.line(line, None, top, from_body, centered, runs);
+                    }
+                }
+                self.cell = None;
             }
             Block::Terms(items) => {
                 let lines: Option<Vec<_>> = items
@@ -694,6 +717,25 @@ fn under_title(table: &ir::Table) -> Option<(Vec<Inlines>, ir::Table)> {
     let free = words::lead(&word).is_none() && words::head(&word).is_none();
     let wide = rest.rows.iter().any(|r| r.cells.len() > 1);
     (free && wide && people_cells(&rest).is_some()).then(|| (title.clone(), rest))
+}
+
+/// Whether a term is a name, and what it says an address.
+fn is_person((word, body): &(Inlines, Vec<Block>)) -> bool {
+    let people = people::persons(word);
+    let text = body.iter().map(text::block_text).collect::<String>();
+    !people.is_empty()
+        && people
+            .iter()
+            .all(|p| words::is_name(&p.author.name) && p.author.name.contains(' '))
+        && (words::is_place(&text) || text.contains('@'))
+        && cell_lines(body).is_some()
+}
+
+fn has_large(table: &ir::Table, runs: &[Run]) -> bool {
+    let usual = super::usual_size(runs).unwrap_or(10.0);
+    let cells = table.rows.iter().flat_map(|r| &r.cells);
+    let mut lines = cells.filter_map(|c| cell_lines(&c.body)).flatten();
+    lines.any(|l| look(&plain(&l), runs).0 > usual * 1.25)
 }
 
 /// A summary and its keywords in every cell, in two languages.

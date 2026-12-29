@@ -140,6 +140,7 @@ fn elsarticle(w: &mut Writer) -> String {
         }
         None => "% \\journal{} % TODO: name of the journal\n".to_string(),
     };
+    let start = out.len();
     out.push_str("\n\\begin{frontmatter}\n\n");
     let funding = parts::funding(w);
     let marks: Vec<String> = (1..=funding.len()).map(|i| format!("t{i}")).collect();
@@ -197,6 +198,9 @@ fn elsarticle(w: &mut Writer) -> String {
         out.push_str(&format!("\\cortext[cor1]{{{word}}}\n"));
     }
     out.push_str(&notes);
+    if !notes.is_empty() {
+        out.insert_str(start, NOTE_SIGNS);
+    }
     out.push('\n');
     for (i, a) in front.affiliations.iter().enumerate() {
         let address = address(w, a);
@@ -213,10 +217,18 @@ fn elsarticle(w: &mut Writer) -> String {
     let (codes, rest) = parts::elsevier_codes(w, rest, false);
     let keywords = parts::keywords_env(w, "keyword", " \\sep ");
     out.push_str(&with_codes(keywords, "keyword", &codes));
-    out.push_str("\\end{frontmatter}\n\\suppressfloats[t] % no figure above the title\n\n");
+    out.push_str("\\end{frontmatter}\n");
+    if !notes.is_empty() {
+        out.push_str("\\setcounter{footnote}{0} % the notes on the authors do not count\n");
+    }
+    out.push_str("\\suppressfloats[t] % no figure above the title\n\n");
     out.push_str(&parts::spelled(w, &rest));
     out
 }
+
+/// The class would number them together with the footnotes of the text, and
+/// `see note 4` would lead to another one.
+const NOTE_SIGNS: &str = "\\makeatletter % signs, not numbers, for the notes on the authors\n\\def\\thefnote{\\ifcase\\c@fnote\\or$\\dagger$\\or$\\ddagger$\\or$\\mathsection$\\or$\\mathparagraph$\\or\n  $\\dagger\\dagger$\\or$\\ddagger\\ddagger$\\else\\roman{fnote}\\fi}\n\\makeatother\n";
 
 /// `\MSC` and the like stand at the end of the keywords.
 fn with_codes(keywords: String, env: &str, codes: &str) -> String {
