@@ -4145,6 +4145,21 @@ pub fn is_section(text: &str) -> bool {
         "giriş",
         "bevezetés",
         "úvod",
+        "wprowadzenie",
+        "introducció",
+        "introducere",
+        "johdanto",
+        "uvod",
+        "увод",
+        "вступ",
+        "εισαγωγή",
+        "sissejuhatus",
+        "įvadas",
+        "ievads",
+        "introduksjon",
+        "introduktion",
+        "pendahuluan",
+        "sarrera",
         "main",
         "引言",
         "はじめに",
@@ -4611,7 +4626,14 @@ pub fn is_country(text: &str) -> bool {
 /// Reads an affiliation written as one line. The parts stay in their order,
 /// so that printing them one after the other gives back the line.
 pub fn affiliation(text: &str) -> Affiliation {
-    let text = squeeze(text);
+    let mut text = squeeze(text);
+    // `Institute for \ Economic Research` was broken in the middle.
+    for word in [
+        "for", "of", "and", "the", "de", "du", "des", "di", "della", "del", "für", "der", "und",
+        "et", "y", "voor", "van", "&",
+    ] {
+        text = text.replace(&format!(" {word}, "), &format!(" {word} "));
+    }
     let mut text = text.trim_matches(|c: char| {
         c.is_whitespace() || matches!(c, ',' | ';' | '·' | '|' | '—' | '–')
     });

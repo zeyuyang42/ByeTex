@@ -11,6 +11,7 @@ pub mod call;
 mod data;
 mod heading;
 pub mod layout;
+mod owned;
 mod page;
 pub mod people;
 mod reader;
@@ -219,12 +220,23 @@ pub fn resolve(
         title: info.title.as_deref(),
         authors: &info.author,
     };
+    heading::people_as_lines(&mut body, &info.author);
     title_in_box(&mut body, &runs, &called);
     let end = front_end(&body);
-    marks_in_maths(&mut before, &ctx.math_parts);
-    // The first heading may be the title.
-    let next = body.get(end + 1..).map_or(0, |b| 1 + front_end(b));
-    marks_in_maths(&mut body[..end + next], &ctx.math_parts);
+    // The first headings may be the title and its second half.
+    let headings = body
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| matches!(b, Block::Heading { .. } | Block::Align(..)));
+    let next = headings
+        .map(|(at, _)| at)
+        .find(|at| *at > end && front_end(&body[*at..]) == 0 && subtitled(&body[*at..]) == 0);
+    let next = next.unwrap_or(body.len()).max(end).min(end + 40);
+    for blocks in [&mut before[..], &mut body[..next]] {
+        marks_in_maths(blocks, &ctx.math_parts);
+        family_first(blocks, &info.author);
+        one_family_first(blocks);
+    }
     // `= My paper` with the names below it, whatever level the sections have
     let title = match by_template {
         false => heading::title(&body, end, &before, &runs, &called),
@@ -323,9 +335,46 @@ pub fn resolve(
     reader::locate(&mut items, layout, sample.as_deref());
     reader::tidy(&mut items);
     rows::split(&mut items, usual.unwrap_or(10.0));
+    let owned = owned::take(&mut items);
     let raw: Vec<Vec<Inlines>> = items.iter().map(with_notes).collect();
     let reading = reader::read(&mut front, &mut items, &known, linked);
     let start = reading.start;
+    if front.authors.is_empty() && !known.anonymous {
+        // `Ann Bee, North College` where nobody looks for names
+        let mut lines: Vec<Item> = Vec::new();
+        let mut from = Vec::new();
+        for (at, item) in items[..start].iter().enumerate() {
+            let text = item.text();
+            if !item.used && words::is_place(&text) && people::byline(&text).is_some() {
+                lines.push(item.clone());
+                from.push(at);
+            }
+        }
+        reader::people_at_end(&mut front, &mut lines, &known);
+        for (line, at) in lines.into_iter().zip(from) {
+            items[at].used |= line.used;
+        }
+    }
+    if whole {
+        // `#footnote(numbering: "*")[Both authors …]` before the first word
+        let from = body.iter().position(|b| match b {
+            Block::Par(line) => !text::plain_no_marks(line).trim().is_empty(),
+            _ => true,
+        });
+        let from = from.unwrap_or(0);
+        for block in &mut body[..from] {
+            let Block::Par(line) = block else { continue };
+            line.retain(|inline| {
+                let Inline::Footnote { body, label: None } = inline else {
+                    return true;
+                };
+                let note = text::footnote_text(body);
+                printed.push(squeeze(&plain(&note)));
+                hanging(&mut front, note, layout);
+                false
+            });
+        }
+    }
     // A note on the paper as a whole hangs on nothing.
     let titled_here = !front.title.is_empty();
     for (at, item) in items.iter_mut().enumerate().filter(|_| titled_here) {
@@ -347,6 +396,12 @@ pub fn resolve(
         }
         front.thanks.extend(notes);
         item.used = true;
+    }
+    if front.abstract_.is_empty() {
+        let here = items.get(start).filter(|i| i.from_body);
+        let from = here.map_or(end, |i| i.top);
+        let _ = closing_abstract(&mut front, &mut body, from, &known, layout, &runs)
+            || closing_abstract(&mut front, &mut after, 0, &known, layout, &runs);
     }
     // `Ingeborg Bee (Graz)` above, the whole address below the text.
     let towns = front.affiliations.iter().all(|a| {
@@ -383,14 +438,9 @@ pub fn resolve(
             author.affiliations = ids;
         }
     }
+    owned::give(&mut front, owned);
     contacts(&mut front, &mut items[..start]);
     page::translations(&mut front, &mut items[..start], &reading);
-    if front.abstract_.is_empty() {
-        let here = items.get(start).filter(|i| i.from_body);
-        let from = here.map_or(end, |i| i.top);
-        let _ = closing_abstract(&mut front, &mut body, from, &known, layout, &runs)
-            || closing_abstract(&mut front, &mut after, 0, &known, layout, &runs);
-    }
     front.abstract_.extend(heading::as_text(foreign));
     count_out(&mut front);
     let titled = !front.title.is_empty();
@@ -564,7 +614,12 @@ pub fn resolve(
         text.append(&mut body);
         body = text;
     }
-    if sections_below && titled {
+    // `= The chapter` below a cover page with a fuller title stays a section.
+    let first = body.iter().find_map(|b| match b {
+        Block::Heading { level, .. } => Some(*level),
+        _ => None,
+    });
+    if sections_below && titled && first != Some(1) {
         raise_headings(&mut body);
     }
     if by_template {
@@ -632,6 +687,125 @@ fn marks_in_maths(blocks: &mut [Block], parts: &[Inlines]) {
                         _ => vec![inline],
                     })
                     .collect();
+            });
+        });
+    }
+}
+
+/// A note that hangs on nothing in the source. On the page its mark stands
+/// behind some names.
+fn hanging(front: &mut ir::Front, note: Inlines, layout: &layout::Layout) {
+    let text = squeeze(&plain(&note));
+    let lines = layout.lines();
+    let mark = |name: &str| {
+        lines.iter().find_map(|line| {
+            let line = squeeze(line);
+            let rest = &line[line.find(name)? + name.len()..];
+            let mark = rest.trim_start().chars().next();
+            mark.filter(|c| people::is_symbol_char(*c))
+        })
+    };
+    let marks: Vec<Option<char>> = front.authors.iter().map(|a| mark(&a.name)).collect();
+    let with = |c: &char| marks.iter().filter(|m| **m == Some(*c)).count();
+    let mut shared = marks.iter().flatten().copied().filter(|c| with(c) > 1);
+    if words::says_equal(&text) && !front.authors.iter().any(|a| a.equal_contribution) {
+        let shared = shared.next();
+        let all = shared.is_none() && marks.iter().all(Option::is_none);
+        if shared.is_some() || all && front.authors.len() == 2 {
+            for (author, mark) in front.authors.iter_mut().zip(&marks) {
+                author.equal_contribution = all || *mark == shared;
+            }
+            return;
+        }
+    }
+    let mut owners = marks.iter().enumerate().filter(|(_, m)| m.is_some());
+    if let (Some((at, _)), None) = (owners.next(), owners.next()) {
+        let author = &mut front.authors[at];
+        if words::says_corresponding(&text) {
+            author.corresponding = true;
+            author.email = author.email.take().or(words::emails(&text).0.pop());
+            return;
+        }
+        if author.note.is_none() {
+            author.note = Some(note);
+            return;
+        }
+    }
+    front.thanks.push(note);
+}
+
+/// `Bee, Ann`, where the document knows her as Ann Bee.
+fn family_first(blocks: &mut [Block], authors: &[ecow::EcoString]) {
+    let mut turned = Vec::new();
+    for name in authors {
+        for (at, _) in name.match_indices(' ') {
+            let (given, family) = (name[..at].trim(), name[at..].trim());
+            if !given.is_empty() && !family.is_empty() {
+                turned.push((format!("{family}, {given}"), format!("{given} {family}")));
+            }
+        }
+    }
+    if turned.is_empty() {
+        return;
+    }
+    for block in blocks {
+        text::visit_block(block, &mut |line| {
+            text::visit_inlines(line, &mut |line| {
+                for inline in line {
+                    let Inline::Text(text) = inline else { continue };
+                    for (from, to) in &turned {
+                        if text.contains(from) {
+                            *text = text.replace(from.as_str(), to);
+                        }
+                    }
+                }
+            });
+        });
+    }
+}
+
+/// `Bee, Ann¹` on a line of its own, whoever the document says it is.
+fn one_family_first(blocks: &mut [Block]) {
+    let all: String = blocks.iter().map(text::block_text).collect();
+    let mails = words::emails(&all).0.join(" ").to_lowercase();
+    let word = |w: &str| {
+        w.starts_with(char::is_uppercase)
+            && w.chars().count() > 1
+            && w.chars()
+                .all(|c| c.is_alphabetic() || matches!(c, '-' | '’' | '\'' | '.'))
+    };
+    for block in blocks {
+        text::visit_block(block, &mut |line| {
+            let whole = text::squeeze(&text::plain_no_marks(line));
+            let Some((family, given)) = whole.split_once(", ") else {
+                return;
+            };
+            let marked = line
+                .iter()
+                .any(|i| matches!(i, Inline::Super(_) | Inline::Footnote { .. }));
+            let known = words::is_given(given.split(' ').next().unwrap_or_default());
+            let mailed = family.chars().count() > 3 && mails.contains(&family.to_lowercase());
+            let turned = format!("{given} {family}");
+            let fits = word(family)
+                && given.split(' ').all(word)
+                && given.split(' ').count() <= 2
+                && (marked || known || mailed)
+                && !words::is_given(family)
+                && !words::is_place(family)
+                && !words::is_place(given)
+                && !words::is_country(given)
+                && !words::is_degree(given)
+                && words::is_name(&turned);
+            if !fits {
+                return;
+            }
+            *line = people::joined(line);
+            text::visit_inlines(line, &mut |line| {
+                for inline in line {
+                    if let Inline::Text(text) = inline {
+                        *text = text.replace(&whole, &turned);
+                    }
+                }
             });
         });
     }
@@ -1258,6 +1432,12 @@ fn more_mails(front: &mut ir::Front, lines: &[Vec<Inlines>]) {
 
 /// `_Dated: May 3, 2026_` as the date alone.
 fn bare_date(front: &mut ir::Front) {
+    // `date: (received: "4 June", accepted: "2 July")` in the call
+    let steps: Vec<String> = front.history.iter().flat_map(|s| tokens(&s.date)).collect();
+    let date = tokens(&plain(&front.date));
+    if !steps.is_empty() && date.iter().all(|word| steps.contains(word)) {
+        front.date.clear();
+    }
     // `*Date:* May 2026`
     if let [Inline::Emph(word) | Inline::Strong(word), rest @ ..] = front.date.as_slice() {
         let word = squeeze(&plain(word)).to_lowercase();
@@ -1644,24 +1824,65 @@ fn heading_level(block: &Block) -> Option<usize> {
 
 /// Whether a smaller heading stands right below the title: `=== In Two Parts`.
 fn subtitled(rest: &[Block]) -> usize {
-    let blank =
-        |b: &&Block| matches!(b, Block::Par(p) if matches!(p.as_slice(), [Inline::Anchor(_)]));
-    let skip = rest.iter().take_while(blank).count();
-    let below = match rest.get(skip) {
-        // `#align(center)[== In Two Parts]`, alone or above the names
-        Some(Block::Align(_, inner)) => inner.iter().find(|b| !blank(b)),
-        found => found,
-    };
-    let next = rest.get(skip + 1);
-    match (below, next) {
-        (Some(Block::Heading { level, body, .. }), Some(Block::Par(_) | Block::Align(..)))
-            if *level > 1
-                && !words::is_section(&plain(body))
-                && words::lead(&plain(body)).is_none() =>
-        {
-            skip + 1
+    fn blank(b: &&Block) -> bool {
+        matches!(b, Block::Par(p) if matches!(p.as_slice(), [Inline::Anchor(_)]))
+    }
+    // `#align(center)[== In Two Parts]`, alone or above the names
+    fn open(b: Option<&Block>) -> Option<&Block> {
+        match b {
+            Some(Block::Align(_, inner)) => inner.iter().find(|b| !blank(b)),
+            found => found,
         }
-        _ => 0,
+    }
+    let skip = rest.iter().take_while(|b| blank(b)).count();
+    let Some(Block::Heading {
+        level,
+        body,
+        numbered,
+        ..
+    }) = open(rest.get(skip))
+    else {
+        return 0;
+    };
+    let word = plain(body);
+    if *level < 2 || words::is_section(&word) || words::lead(&word).is_some() {
+        return 0;
+    }
+    let next = rest[skip + 1..].iter().find(|b| !blank(b));
+    let known = |b: &Block| words::lead(&plain_heading(b)).is_some();
+    let below = match open(next) {
+        Some(b @ Block::Heading { level: l, .. }) => {
+            let at = rest[skip + 1..]
+                .iter()
+                .position(|b| !blank(&b))
+                .unwrap_or(0);
+            known(b) || l < level || heading::is_person(rest, skip + 1 + at)
+        }
+        Some(Block::Par(_) | Block::Align(..) | Block::Boxed(_) | Block::Quote { .. }) => {
+            // `== Snails` with its text, and `== Worms` further below
+            let long = |b: &&Block| {
+                let mut lines = Lines::default();
+                lines.add(std::slice::from_ref(*b), true, &[]);
+                lines.items.iter().any(|i| tokens(&i.text()).len() > 25)
+            };
+            let more = rest[skip + 1..].iter().any(|b| {
+                matches!(b, Block::Heading { level: l, numbered: n, .. }
+                    if l == level && n == numbered && !known(b))
+            });
+            !(more && next.is_some_and(|b| long(&b) && words::lead_prefix(&all_text(b)).is_none()))
+        }
+        _ => false,
+    };
+    match below {
+        true => skip + 1,
+        false => 0,
+    }
+}
+
+fn plain_heading(block: &Block) -> String {
+    match block {
+        Block::Heading { body, .. } => plain(body),
+        _ => String::new(),
     }
 }
 
@@ -2285,9 +2506,14 @@ fn signature(
             found = Some((items, first));
         }
     }
-    let Some((mut items, first)) = found else {
+    let Some((mut items, mut first)) = found else {
         return;
     };
+    // `About the authors` says nothing without them.
+    let over = body[..first].iter().rposition(|b| !is_end(b));
+    if let Some(at) = over.filter(|&at| words::is_address_list(&all_text(&body[at]))) {
+        first = at;
+    }
     let (mut rest, mut items): (Vec<Item>, Vec<Item>) = items
         .drain(..)
         .partition(|i| is_bow(&i.text()) && !words::is_place(&i.text()));

@@ -224,6 +224,65 @@ pub fn title(
     )
 }
 
+/// Names that were typed as headings below the title become lines of text.
+pub fn people_as_lines(blocks: &mut [Block], authors: &[ecow::EcoString]) {
+    // `Ann Bee, North College` at the end of the paper
+    let from = blocks.len().saturating_sub(12);
+    let bios: Vec<Vec<char>> = blocks[from..]
+        .iter()
+        .flat_map(|b| lines_of(std::slice::from_ref(b), &[]))
+        .map(|i| i.text())
+        .filter(|t| tokens(t).len() <= 60 && (words::is_place(t) || t.contains('@')))
+        .map(|t| layout::letters(words::without_title(&t)))
+        .collect();
+    let mut title = false;
+    let mut at = 0;
+    while at < blocks.len() {
+        let Block::Heading { body, level, .. } = &blocks[at] else {
+            at += 1;
+            continue;
+        };
+        let name = layout::letters(&text::plain_no_marks(body));
+        let known = *level > 1
+            && authors
+                .iter()
+                .any(|a| a.contains(' ') && layout::letters(a) == name);
+        let told = *level > 1 && name.len() > 5 && bios.iter().any(|b| b.starts_with(&name));
+        if known || told && is_whole_name(body) || is_person(blocks, at) {
+            if let Block::Heading { body, .. } = &mut blocks[at] {
+                blocks[at] = Block::Par(std::mem::take(body));
+            }
+        } else if words::lead(&plain(body)).is_none() {
+            if title && subtitled(&blocks[at..]) == 0 {
+                return;
+            }
+            title = true;
+        }
+        at += 1;
+    }
+}
+
+fn is_whole_name(body: &[Inline]) -> bool {
+    let name = squeeze(&text::plain_no_marks(body));
+    words::is_name(&name) && name.contains(' ') && !words::is_section(&name)
+}
+
+pub fn is_person(blocks: &[Block], at: usize) -> bool {
+    names_author(blocks, at) || row_of_names(blocks, at)
+}
+
+/// `=== Ann Bee`, `=== Cid Dee`, and nothing in between
+fn row_of_names(blocks: &[Block], at: usize) -> bool {
+    let row = blocks[at..].iter().filter(|b| !nothing(b));
+    let row = row.take_while(|b| match b {
+        Block::Heading {
+            body, level: 2.., ..
+        } => is_whole_name(body),
+        _ => false,
+    });
+    row.count() > 1
+}
+
 /// `=== Ann Bee` over an address or an abstract: who wrote the paper, not a
 /// section of it.
 pub fn names_author(blocks: &[Block], at: usize) -> bool {
@@ -249,6 +308,21 @@ pub fn names_author(blocks: &[Block], at: usize) -> bool {
         _ => false,
     });
     let below = blocks[at + 1..].iter().filter(|b| !nothing(b)).take(4);
+    // `=== In Two Parts` over `by Ann Bee and Cid Dee, Oslo`
+    let first = below
+        .clone()
+        .next()
+        .map(|b| lines_of(std::slice::from_ref(b), &[]));
+    let first = first
+        .and_then(|l| l.first().map(Item::text))
+        .unwrap_or_default();
+    let by = |n: usize| first.split(' ').take(n).collect::<Vec<_>>().join(" ");
+    if [1, 2]
+        .iter()
+        .any(|n| words::head(&by(*n)) == Some(words::Head::Names))
+    {
+        return false;
+    }
     noted
         || below
             .take_while(|b| names_author_or_line(b))

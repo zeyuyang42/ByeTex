@@ -614,8 +614,53 @@ pub fn bracketed(line: &str) -> Option<Vec<(String, String)>> {
 /// Reads names and places in running text: `By A. Bee of the Old Museum and
 /// C. Dee, North College`. Only if every part is one or the other.
 pub fn byline(line: &str) -> Option<Vec<(String, String)>> {
-    run_on(line).or_else(|| lodged(line))
+    shared(line)
+        .or_else(|| run_on(line))
+        .or_else(|| lodged(line))
 }
+
+/// `Ann Bee, Cid Dee y Eva Fox, North College, Oslo`: one place for all.
+fn shared(line: &str) -> Option<Vec<(String, String)>> {
+    let line = squeeze(line);
+    let person = |p: &str| words::is_name(p) && p.contains(' ') && !words::is_place(p);
+    let mut names: Vec<String> = Vec::new();
+    let mut rest = line.as_str();
+    loop {
+        let (part, after) = rest.split_once(", ")?;
+        rest = after;
+        if person(part) && !AND.iter().any(|w| part.contains(&format!(" {w} "))) {
+            names.push(part.to_string());
+            continue;
+        }
+        let last = AND
+            .iter()
+            .flat_map(|w| {
+                let word = format!(" {w} ");
+                let cuts: Vec<_> = part
+                    .match_indices(&word)
+                    .map(|(at, w)| (part[..at].to_string(), part[at + w.len()..].to_string()))
+                    .collect();
+                cuts
+            })
+            .find(|(a, b)| person(a) && person(b));
+        let (a, b) = last?;
+        names.extend([a, b]);
+        break;
+    }
+    let mut others = rest.split([',', '&']).map(str::trim);
+    let one = words::is_place(rest)
+        && rest.split_whitespace().count() <= 14
+        && !rest.contains(['@', ':', ';'])
+        && !rest.ends_with('.')
+        && !others.any(person);
+    one.then(|| names.into_iter().map(|n| (n, rest.to_string())).collect())
+}
+
+/// `and` between two names.
+const AND: [&str; 22] = [
+    "and", "und", "et", "&", "y", "e", "og", "och", "en", "a", "i", "és", "ja", "ve", "și", "и",
+    "і", "та", "και", "eta", "ir", "un",
+];
 
 /// `Ann Bee in Graz`, as old journals have it.
 fn in_town(line: &str) -> Option<(String, String)> {
@@ -637,7 +682,19 @@ fn lodged(line: &str) -> Option<Vec<(String, String)>> {
     // `Ann Bee / North College`
     let by = [" / ", " - "];
     let by = by.into_iter().find(|w| line.matches(w).count() == 1);
-    let (name, place) = line.split_once(by.unwrap_or(", "))?;
+    let (name, mut place) = line.split_once(by.unwrap_or(", "))?;
+    // `Ann Bee, Ph.D., Town Archive, Oslo, ann@x.org`
+    while let Some((degree, rest)) = place.split_once(", ") {
+        if !words::is_degree(degree) {
+            break;
+        }
+        place = rest;
+    }
+    let mail = place.rsplit_once([',', ' ']).map(|(_, last)| last.trim());
+    let mail = mail.filter(|m| words::emails(m).0 == [*m]);
+    if let Some(mail) = mail {
+        place = place[..place.len() - mail.len()].trim_end_matches([',', ' ']);
+    }
     let person = |p: &str| words::is_name(p) && p.contains(' ') && !words::is_place(p);
     let mut others = place.split([',', '&']).flat_map(|p| p.split(" and "));
     let one = person(name)
@@ -646,7 +703,11 @@ fn lodged(line: &str) -> Option<Vec<(String, String)>> {
         && !place.contains(['@', ':', ';'])
         && !place.ends_with('.')
         && !others.any(|p| person(p.trim()));
-    one.then(|| vec![(name.to_string(), place.to_string())])
+    let place = match mail {
+        Some(mail) => format!("{place} ({mail})"),
+        None => place.to_string(),
+    };
+    one.then(|| vec![(name.to_string(), place)])
 }
 
 fn run_on(line: &str) -> Option<Vec<(String, String)>> {
@@ -1240,7 +1301,7 @@ fn together(body: &[Inline]) -> Option<(Inlines, usize)> {
 }
 
 /// Texts that follow each other as one.
-fn joined(body: &[Inline]) -> Inlines {
+pub fn joined(body: &[Inline]) -> Inlines {
     let mut out = Inlines::new();
     for inline in body {
         match (out.last_mut(), inline) {
@@ -1297,6 +1358,22 @@ fn inverted(body: &[Inline]) -> Option<Vec<Person>> {
     }
     // `Bee, A., Dee, C. D.`
     let all = listed(body);
+    // `Bee, Ann`
+    if let [family, given] = all.as_slice() {
+        let last = given.author.name.as_str();
+        let first = last.split_whitespace().next().unwrap_or_default();
+        let one = turn(family.clone(), given.clone());
+        if words::is_given(first)
+            && last.split_whitespace().count() <= 2
+            && family.author.name.split_whitespace().count() == 1
+            && !words::is_given(&family.author.name)
+            && family.marks.is_empty()
+            && family.author.note.is_none()
+            && words::is_name(&one.author.name)
+        {
+            return Some(vec![one]);
+        }
+    }
     let initials = |p: &Person| {
         let name = &p.author.name;
         !name.is_empty()
@@ -1320,9 +1397,27 @@ fn inverted(body: &[Inline]) -> Option<Vec<Person>> {
     })
 }
 
+/// `Ann #smallcaps[Bee] y Cid #smallcaps[Dee]` without the small capitals.
+fn in_one_style(body: &[Inline]) -> Inlines {
+    fn open(body: &[Inline], out: &mut Inlines) {
+        for inline in body {
+            match inline {
+                Inline::SmallCaps(b) => open(b, out),
+                _ => out.push(inline.clone()),
+            }
+        }
+    }
+    let mut out = Inlines::new();
+    open(body, &mut out);
+    joined(&out)
+}
+
 fn listed(body: &[Inline]) -> Vec<Person> {
     let mut pieces = Vec::new();
-    cut(body, &mut pieces);
+    match body.iter().any(|i| matches!(i, Inline::SmallCaps(_))) {
+        true => cut(&in_one_style(body), &mut pieces),
+        false => cut(body, &mut pieces),
+    }
     let mut out: Vec<Person> = Vec::new();
     let mut current = Person::default();
     let mut name = String::new();
@@ -1405,8 +1500,10 @@ fn listed(body: &[Inline]) -> Vec<Person> {
                         t.truncate(end - word.len());
                     }
                 }
-                // `Jane Doe¹ Ravi Menon²`: a mark ends a name, too.
-                if !current.marks.is_empty()
+                // `Jane Doe¹ Ravi Menon²`: a mark ends a name, too, and so does a
+                // note behind a whole name.
+                let noted = current.author.note.is_some() && name.trim().contains(' ');
+                if (!current.marks.is_empty() || noted)
                     && !name.trim().is_empty()
                     && t.chars().filter(|c| c.is_alphabetic()).count() > 3
                     && !words::is_degree(&t)

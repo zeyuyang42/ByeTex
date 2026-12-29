@@ -4555,3 +4555,153 @@ fn words_of(blocks: &[Block]) -> String {
 }
 
 const PROSE: &str = "The town lies on a river and has a market on every day but one. We came there by chance and stayed for eleven winters.";
+
+#[test]
+fn a_signature_below_the_paper_names_the_authors() {
+    let place = "Institute of Oxen, Northern College, Norway";
+    for (line, who) in [
+        ("Ada Smith", vec!["Ada Smith"]),
+        ("Ada Smith and Bo Dahl", vec!["Ada Smith", "Bo Dahl"]),
+        ("Ada Smith e Bo Dahl", vec!["Ada Smith", "Bo Dahl"]),
+        (
+            "Ada Smith, Bo Dahl och Eva Fox",
+            vec!["Ada Smith", "Bo Dahl", "Eva Fox"],
+        ),
+    ] {
+        let known: Vec<String> = who.iter().map(|w| format!("\"{w}\",")).collect();
+        for told in [
+            "",
+            &format!("#set document(author: ({}))\n", known.concat()),
+        ] {
+            // Below the abstract, and at the end
+            for above in [true, false] {
+                let signed = format!("#h(1fr) {line}, {place}");
+                let (a, b) = match above {
+                    true => (signed.as_str(), ""),
+                    false => ("", signed.as_str()),
+                };
+                if told.is_empty() && !above {
+                    continue; // Nobody says that these are the authors.
+                }
+                let p = one(&format!("{told}#text(17pt)[*Fog and Lamps*]\n\n*Abstract.* {LONG}\n\n{a}\n\n= One\n{PROSE}\n\n= Two\n{PROSE}\n\n{b}"));
+                assert_eq!(names(&p.front), who, "{line} {told} {above}");
+                for at in 0..who.len() {
+                    assert_eq!(homes(&p, at), [place], "{line} {told} {above}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn authors_and_subtitle_as_headings() {
+    let sections = format!("= One\n{PROSE}\n\n= Two\n{PROSE}");
+    let head = "#heading(level: 1, numbering: none)[Fog and Lamps]\n#heading(level: 2, numbering: none)[How a Town Learns to See]";
+    let person = |n: &str| format!("#heading(level: 3, numbering: none)[{n}]\n");
+    let (a, b) = (person("Ada Smith"), person("Bo Dahl"));
+    let bio = "#heading(level: 1, numbering: none)[About the authors]\nAda Smith, PhD, Institute of Oxen, Northern College\n\nBo Dahl, Department of Yaks, University of Lorne, #link(\"mailto:dahl@x.org\")";
+    let p = one(&format!(
+        "{head}\n{a}{b}\n#block(fill: luma(240))[*Abstract* \\\n{LONG}]\n\n{sections}\n\n{bio}"
+    ));
+    assert_eq!(words(&p.front.title), "Fog and Lamps");
+    assert_eq!(words(&p.front.subtitle), "How a Town Learns to See");
+    assert_eq!(names(&p.front), ["Ada Smith", "Bo Dahl"]);
+    assert_eq!(homes(&p, 0), ["Institute of Oxen, Northern College"]);
+    assert_eq!(homes(&p, 1), ["Department of Yaks, University of Lorne"]);
+    assert!(!said(&p.body).contains("About the authors"));
+    // One name, and an abstract without its word
+    let p = one(&format!("{head}\n{a}\n#pad(x: 1cm)[#text(9pt)[{LONG}]]\n\n*Keywords:* fog, lamps\n\n{sections}\n\nAda Smith, Institute of Oxen, Northern College"));
+    assert_eq!(names(&p.front), ["Ada Smith"]);
+    assert!(!p.front.abstract_.is_empty());
+    // Two sections without numbers are no title and subtitle.
+    let p = one(&format!("#text(17pt)[*Fog and Lamps*]\n\nAda Smith\n\n*Abstract.* {LONG}\n\n= Worms\n{PROSE}\n\n== Snails\n{PROSE}\n\n== Slugs\n{PROSE}"));
+    assert_eq!(words(&p.front.title), "Fog and Lamps");
+    assert!(said(&p.body).contains("Snails"));
+}
+
+#[test]
+fn one_author_with_the_family_name_first() {
+    for line in [
+        "Aamodt-Reyes, Solveig#footnote[Institute of Oxen, Northern College]",
+        "Aamodt-Reyes, Solveig#super[1]\n\n#super[1] Institute of Oxen, Northern College",
+    ] {
+        let p = one(&format!(
+            "#text(17pt)[*Fog and Lamps*]\n\n{line}\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"
+        ));
+        assert_eq!(names(&p.front), ["Solveig Aamodt-Reyes"], "{line}");
+        assert_eq!(homes(&p, 0), ["Institute of Oxen, Northern College"]);
+    }
+}
+
+#[test]
+fn a_chapter_below_a_cover_page_stays_a_section() {
+    let p = one(&format!("#set document(title: \"Fog and Lamps with a Borrowed Drill\", author: \"Ada Smith\")\n#page[#text(22pt)[*Fog and Lamps with a Borrowed Drill*]\n\n#text(14pt)[Ada Smith]\n\nInstitute of Oxen, Northern College\n\n*Abstract*\\\n{LONG}]\n\n#set heading(numbering: \"1.1\")\n#counter(heading).update(3)\n= Fog and Lamps\n\n== Introduction\n{PROSE}\n\n== Methods\n{PROSE}"));
+    let tex = tex_of(&p, "ieee");
+    assert!(tex.contains("\\subsection{Introduction}"), "{tex}");
+}
+
+#[test]
+fn a_mark_in_the_template_and_its_note_in_the_text() {
+    let template = "#let paper(title: none, authors: (), abstract: none, body) = {\n  align(center)[#text(17pt)[*#title*]\\\n#grid(columns: (1fr,) * authors.len(), ..authors.map(a => [#a.name#if \"mark\" in a { super(a.mark) } \\ #a.place]))]\n  [*Abstract.* #abstract]\n  body\n}\n";
+    let show = |note: &str| {
+        format!("#import \"template.typ\": paper\n#show: paper.with(title: \"Fog and Lamps\", authors: ((name: \"Ada Smith\", place: \"Northern College\", mark: \"∗\"), (name: \"Bo Dahl\", place: \"University of Lorne\"), (name: \"Eva Fox\", place: \"University of Lorne\", mark: \"∗\")), abstract: [{LONG}])\n\n#footnote(numbering: \"*\")[{note}]\n#counter(footnote).update(0)\n\n= One\n{PROSE}")
+    };
+    let p = with_template(
+        template,
+        &show("Both authors contributed equally to this research."),
+    );
+    let equal: Vec<bool> = p
+        .front
+        .authors
+        .iter()
+        .map(|a| a.equal_contribution)
+        .collect();
+    assert_eq!(equal, [true, false, true]);
+    for journal in ["ieee", "acm-sigconf", "prl", "elsevier", "lncs"] {
+        let tex = tex_of(&p, journal);
+        // REVTeX prints the same words once.
+        let times = if journal == "prl" { 2 } else { 1 };
+        assert_eq!(tex.matches("contributed equally").count(), times, "{tex}");
+        assert!(!tex.contains("\\footnote{Both"), "{tex}");
+    }
+    let p = with_template(template, &show("We thank the town of Lorne for its lamps."));
+    assert!(!tex_of(&p, "ieee").contains("\\footnote{We"));
+}
+
+#[test]
+fn a_line_that_tells_of_each_author_in_turn() {
+    let mail = |m: &str| format!("#link(\"mailto:{m}\")[{}]", m.replace('@', "\\@"));
+    let (a, b) = (mail("ada@x.org"), mail("bo@y.org"));
+    for (line, full) in [
+        (format!("Smith: Institute of Oxen, Northern College, {a}. Dahl (corresponding author): {b}."), true),
+        (format!("Smith: {a}. Dahl (corresponding author): University of Lorne, {b}."), false),
+        (format!("A. Smith: Institute of Oxen, Northern College, {a} \\\n Dahl (corresponding author): {b}"), true),
+        (format!("Smith: {a}; Dahl (Corresponding author): {b}"), false),
+    ] {
+        let p = one(&format!("#page[#align(center)[#text(18pt)[*Fog and Lamps*]\n#grid(columns: (1fr, 1fr), [Ada Smith \\ _Northern College_], [Bo Dahl \\ _University of Lorne for\\ the Study of Yaks_])\nMarch 2025\n\n*Abstract*]\n{LONG}\n#v(1fr)\n#line(length: 30%)\n#text(9pt)[{line}]]\n= One\n{PROSE}"));
+        let home = match full {
+            true => "Institute of Oxen, Northern College",
+            false => "Northern College",
+        };
+        assert_eq!(names(&p.front), ["Ada Smith", "Bo Dahl"], "{line}");
+        assert_eq!(homes(&p, 0), [home], "{line}");
+        assert_eq!(homes(&p, 1).len(), 1, "{line}");
+        assert!(homes(&p, 1)[0].contains("for the Study"), "{line}: {:?}", homes(&p, 1));
+        assert_eq!(p.front.authors[0].email.as_deref(), Some("ada@x.org"));
+        assert_eq!(p.front.authors[1].email.as_deref(), Some("bo@y.org"));
+        assert!(p.front.authors[1].corresponding && !p.front.authors[0].corresponding, "{line}");
+    }
+}
+
+#[test]
+fn dates_of_a_paper_in_the_call_are_printed_once() {
+    let p = with_template(
+        "#let paper(title: none, date: (:), abstract: none, body) = {\n  text(17pt)[*#title*]\n  [\\ Ada Smith\\ ]\n  text(9pt)[Received: #date.received / Accepted: #date.accepted]\n  [\n\n*Abstract.* #abstract]\n  body\n}\n",
+        &format!("#import \"template.typ\": paper\n#show: paper.with(title: \"Fog and Lamps\", date: (received: \"4 June 2024\", accepted: \"19 January 2025\"), abstract: [{LONG}])\n= One\n{PROSE}"),
+    );
+    for journal in ["ieee", "acm-sigconf", "prl", "elsevier", "lncs"] {
+        let tex = tex_of(&p, journal);
+        assert!(!tex.contains("4 June 2024, 19"), "{tex}");
+        assert!(tex.contains("4 June 2024"), "{tex}");
+    }
+}

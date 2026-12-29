@@ -3021,6 +3021,8 @@ pub fn people_at_end(front: &mut ir::Front, items: &mut [Item], known: &Known) {
     let tags: Vec<Tag> = looks
         .iter()
         .map(|look| match look {
+            // `Ann Bee, North College`, and nobody is named above
+            l if front.authors.is_empty() && people::byline(&l.text).is_some() => Tag::Names,
             l if l.mail && !l.place => Tag::Contact,
             l if l.place || l.street || l.country => Tag::Place,
             l if l.date => Tag::Date,

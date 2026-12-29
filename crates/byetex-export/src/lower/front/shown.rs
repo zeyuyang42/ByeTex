@@ -56,12 +56,37 @@ impl<'a> Shown<'a> {
     }
 
     fn name(&self, name: &str) -> bool {
-        if self.lines.iter().any(|l| has_name(l, name)) {
+        if self.lines.iter().any(|l| has_name(l, name)) || self.signed(name) {
             return true;
         }
         !self.anonymous
             && !self.body.iter().any(|l| has_name(l, name))
             && self.pages.lines().iter().any(|l| has_name(l, name))
+    }
+
+    /// `Ann Bee, North College` on a line of its own below the text
+    fn signed(&self, name: &str) -> bool {
+        !self.anonymous
+            && self.body.iter().any(|line| {
+                let line = text::squeeze(line);
+                let mut own = line.as_str();
+                for by in ["By ", "by ", "Von ", "Par ", "Por ", "Di ", "Door ", "Av "] {
+                    own = own.strip_prefix(by).unwrap_or(own);
+                }
+                let own = words::without_title(own);
+                let named = tokens(name).len() > 1
+                    && letters(own).starts_with(&letters(name))
+                    && tokens(own).starts_with(&tokens(name));
+                let rest = own.chars().count().saturating_sub(name.chars().count());
+                // `Bee, Ann (2019). The Art of Toast.` is a reference.
+                named
+                    && tokens(own).len() <= 30
+                    && !words::is_sentence(own)
+                    && (rest <= 1
+                        || words::is_place(own)
+                        || own.contains('@')
+                        || people::byline(own).is_some())
+            })
     }
 
     /// Whether some other text is there, apart from commas and line breaks.
