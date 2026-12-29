@@ -76,7 +76,10 @@ impl Text {
 pub fn letters(text: &str) -> impl Iterator<Item = char> {
     let plain: String = text.nfkd().collect();
     let folded = crate::lower::front::text::fold(&plain);
-    let letters: Vec<char> = folded.chars().filter(|c| c.is_alphanumeric()).collect();
+    // `ʼ` and `ː` count as letters, but LaTeX has commands for them.
+    let modifier = |c: &char| matches!(c, '\u{2b0}'..='\u{2ff}');
+    let letter = |c: &char| c.is_alphanumeric() && !modifier(c);
+    let letters: Vec<char> = folded.chars().filter(letter).collect();
     letters.into_iter()
 }
 

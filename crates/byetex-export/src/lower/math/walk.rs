@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use codex::styling::{MathStyle, MathVariant};
+use codex::styling::{to_style, MathStyle, MathVariant};
 use typst::diag::SourceResult;
 use typst::foundations::{Content, NativeElement, Packed, Resolve, StyleChain, SymbolElem};
 use typst::introspection::{MetadataElem, SplitLocator, TagElem};
@@ -351,6 +351,15 @@ fn element(
     } else if elem.is::<SpaceElem>() {
         out.push(Raw::Space);
     } else if let Some(elem) = elem.to_packed::<TextElem>() {
+        let double = styles.get(EquationElem::variant) == Some(MathVariant::DoubleStruck);
+        // Fonts of LaTeX have only a double-struck one.
+        if double && elem.text != "1" && elem.text.chars().all(|c| c.is_ascii_digit()) {
+            for c in elem.text.chars() {
+                let sign = to_style(c, MathStyle::DoubleStruck).collect::<ecow::EcoString>();
+                draw(ctx, &SymbolElem::packed(sign), locator, styles, out)?;
+            }
+            return Ok(());
+        }
         text(ctx, &elem.text, styles, out);
     } else if let Some(elem) = elem.to_packed::<AttachElem>() {
         attach(ctx, elem, locator, styles, out)?;
@@ -806,7 +815,11 @@ fn symbol(
         let marked = rest.iter().any(|c| symbols::is_mark(*c));
         match character(c, &rest, styles) {
             // Letters of other scripts, as running text has them.
-            None if c.is_alphabetic() && !marked && !matches!(c, '\u{1d400}'..='\u{1d7ff}') => {
+            None if c.is_alphabetic()
+                && !marked
+                && !matches!(c, '\u{1d400}'..='\u{1d7ff}')
+                && symbols::glyph(c, MathStyle::Plain) == Glyph::Unknown =>
+            {
                 let tex = format!("\\text{{{}}}", plain_words(ctx, cluster));
                 let extent = Extent::new(0.8 * scale(env(styles).size), 0.7, 0.2);
                 push(out, tex, MathClass::Alphabetic, styles, extent);
@@ -1259,7 +1272,7 @@ fn operator(
                     (true, TextLook { italic: true, .. }) => "\\mathit",
                     (true, _) => "",
                     (false, look) if *look == TextLook::default() => "\\textnormal",
-                    (false, look) => text_command(*look),
+                    (false, _) => "",
                 };
                 let mut tex = tex.trim().to_string();
                 if maths {
@@ -1267,6 +1280,8 @@ fn operator(
                 }
                 if !command.is_empty() {
                     tex = format!("{command}{{{tex}}}");
+                } else if !maths {
+                    tex = worded(*look, &tex);
                 }
                 item.body = Body::Operator { tex, star: false };
                 item.native = Native::Operator(false);
@@ -2232,6 +2247,16 @@ fn boxed(
         }
         return Ok(());
     };
+    if let Some(tex) = super::rules::read(ctx, elem.pack_ref(), styles, locator)? {
+        push(
+            out,
+            tex,
+            MathClass::Normal,
+            styles,
+            Extent::new(8.0, 1.6, 1.0),
+        );
+        return Ok(());
+    }
     // Things put at a position make one picture, such as a diagram.
     let is_placed = |c: &Content| {
         c.is::<typst::layout::PlaceElem>()
@@ -2310,7 +2335,16 @@ fn contents(
     styles: StyleChain,
     out: &mut Out,
 ) -> SourceResult<()> {
-    let mut inlines = ctx.inlines(body, locator, styles)?;
+    // What is put at a position comes out only when the body is realized.
+    let read = crate::lower::figure::attempt(ctx, |ctx| {
+        let places = ctx.seen.places;
+        let inlines = ctx.inlines(body, locator, styles)?;
+        Ok((ctx.seen.places == places).then_some((inlines, ctx.seen)))
+    })?;
+    let Some((mut inlines, seen)) = read else {
+        return draw(ctx, body, locator, styles, out);
+    };
+    ctx.seen = seen;
     if let Some(Inline::Held(blocks)) = inlines.iter().find(|i| matches!(i, Inline::Held(_))) {
         // No place for a block here.
         match crate::lower::inline::lone_words(blocks) {
@@ -2374,6 +2408,9 @@ fn same_in_display(tex: &str) -> bool {
 }
 
 /// What LaTeX has nothing for is drawn, centred on the maths axis.
+/// How far a drawn letter may reach below the line, in em.
+const BELOW: f64 = 0.3;
+
 fn draw(
     ctx: &mut Ctx,
     elem: &Content,
@@ -2384,15 +2421,29 @@ fn draw(
     // A symbol has to be drawn whole, also below the line, and in its size.
     let symbol = elem.to_packed::<SymbolElem>();
     let unit = scale(styles.get(EquationElem::size));
+    // Letters stand on the line, some of them reach below it.
+    let letter = symbol.is_some_and(|s| s.text.chars().all(char::is_alphanumeric));
+    let edges = match letter {
+        true => (
+            TopEdge::Length(Em::new(0.8).into()),
+            BottomEdge::Length(Em::new(-BELOW).into()),
+        ),
+        false => (
+            TopEdge::Metric(TopEdgeMetric::Bounds),
+            BottomEdge::Metric(BottomEdgeMetric::Bounds),
+        ),
+    };
     let equation = symbol.map(|_| {
-        EquationElem::new(elem.clone())
+        // Integrals are larger in displayed formulas.
+        let body = match styles.get(EquationElem::size) {
+            MathSize::Display => elem.clone().set(EquationElem::size, MathSize::Display),
+            _ => elem.clone(),
+        };
+        EquationElem::new(body)
             .pack()
             .set(TextElem::size, TextSize(Em::new(unit.into()).into()))
-            .set(TextElem::top_edge, TopEdge::Metric(TopEdgeMetric::Bounds))
-            .set(
-                TextElem::bottom_edge,
-                BottomEdge::Metric(BottomEdgeMetric::Bounds),
-            )
+            .set(TextElem::top_edge, edges.0)
+            .set(TextElem::bottom_edge, edges.1)
     });
     let content = equation.as_ref().unwrap_or(elem);
     if let Some(graphic) = crate::lower::graphic::draw(ctx, content, styles, locator)? {
@@ -2402,9 +2453,9 @@ fn draw(
         };
         let height = 1.0;
         let picture = part(ctx, vec![Inline::Graphic(graphic)]);
-        let letter = symbol.is_some_and(|s| s.text.chars().all(char::is_alphanumeric));
         let tex = if letter {
-            format!("\\hbox{{{picture}}}")
+            let below = f64::from(unit) * BELOW * styles.resolve(TextElem::size).to_pt();
+            format!("\\raisebox{{-{below:.1}bp}}{{{picture}}}")
         } else {
             format!("\\vcenter{{\\hbox{{{picture}}}}}")
         };

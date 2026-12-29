@@ -4,17 +4,18 @@
 use typst::diag::SourceResult;
 use typst::foundations::{Content, StyleChain};
 use typst::introspection::{SplitLocator, TagElem};
+use typst::layout::grid::resolve::CellGrid;
 use typst::layout::{
     AlignElem, Axis, BlockBody, BlockElem, BoxElem, GridElem, HElem, HideElem, MoveElem, PadElem,
     PlaceElem, ScaleElem, Sides, StackChild, StackElem, VElem,
 };
 use typst::math::EquationElem;
-use typst::model::{ParElem, ParbreakElem};
+use typst::model::{ParElem, ParbreakElem, TableElem};
 use typst::routines::Pair;
 use typst::text::SpaceElem;
 use typst::visualize::LineElem;
 
-use crate::ir::Inline;
+use crate::ir::{Block, Inline};
 use crate::lower::{end_of, figure, started, Ctx, Kind};
 
 /// What a drawing of a rule is made of.
@@ -70,10 +71,27 @@ pub fn are_rules(body: &[Inline]) -> bool {
     body.iter().any(|i| matches!(i, Inline::Math(_)))
         && body.iter().all(|i| match i {
             Inline::Math(tex) => is_rule(tex),
-            Inline::Text(t) => t.trim().is_empty(),
+            Inline::Text(_) => crate::lower::front::text::is_blank(std::slice::from_ref(i)),
             Inline::Break | Inline::NoBreakSpace => true,
             _ => false,
         })
+}
+
+/// Parts side by side that are rules, as one paragraph.
+pub fn in_a_row(parts: &[impl AsRef<[Block]>]) -> Option<Vec<Inline>> {
+    let mut row = Vec::new();
+    for part in parts {
+        match part.as_ref() {
+            [Block::Par(body)] if are_rules(body) => {
+                if !row.is_empty() {
+                    row.push(Inline::Text(" ".into()));
+                }
+                row.extend(body.iter().cloned());
+            }
+            _ => return None,
+        }
+    }
+    (parts.len() > 1).then_some(row)
 }
 
 /// Whether a line stands somewhere in it, so that a closer look pays.
@@ -92,10 +110,11 @@ fn has_line(content: &Content, styles: StyleChain, depth: usize) -> bool {
         blocks.into_iter().any(next)
     } else if let Some(elem) = content.to_packed::<GridElem>() {
         // Its rows are only known once it is realized.
-        elem.grid.as_ref().is_none_or(|grid| {
-            let (rows, lines) = crate::lower::table::rows_and_lines(grid);
-            lines.contains(&true) || rows.iter().flatten().any(next)
-        })
+        elem.grid.as_ref().is_none_or(|grid| lined(grid, next))
+    } else if let Some(elem) = content.to_packed::<TableElem>() {
+        elem.grid.as_ref().is_none_or(|grid| lined(grid, next))
+    } else if let Some(elem) = content.to_packed::<PlaceElem>() {
+        next(&elem.body)
     } else if let Some(elem) = content.to_packed::<BoxElem>() {
         edge(&elem.stroke.get_cloned(styles)).is_some()
             || elem.body.get_ref(styles).as_ref().is_some_and(next)
@@ -116,6 +135,11 @@ fn has_line(content: &Content, styles: StyleChain, depth: usize) -> bool {
         // What it is comes out later.
         content.is::<typst::foundations::ContextElem>() || content.is::<typst::layout::LayoutElem>()
     }
+}
+
+fn lined(grid: &CellGrid, next: impl Fn(&Content) -> bool) -> bool {
+    let (rows, lines) = crate::lower::table::rows_and_lines(grid);
+    lines.contains(&true) || rows.iter().flatten().any(next)
 }
 
 /// What a protocol or an algorithm has all around it is no part of a rule.
@@ -172,8 +196,18 @@ fn part(ctx: &mut Ctx, content: &Content, styles: StyleChain, locator: &mut Spli
             Axis::Y => Part::Column(parts),
         }));
     }
-    if let Some(elem) = content.to_packed::<GridElem>() {
-        let Some(grid) = &elem.grid else {
+    let grid = match (
+        content.to_packed::<GridElem>(),
+        content.to_packed::<TableElem>(),
+    ) {
+        (Some(elem), _) => Some(&elem.grid),
+        // With more columns it has numbers or words.
+        (_, Some(elem)) => Some(&elem.grid)
+            .filter(|g| g.as_ref().is_some_and(|g| g.non_gutter_column_count() == 1)),
+        _ => None,
+    };
+    if let Some(grid) = grid {
+        let Some(grid) = grid else {
             return Ok(None);
         };
         let (rows, lines) = crate::lower::table::rows_and_lines(grid);
@@ -270,6 +304,10 @@ fn inside(ctx: &mut Ctx, body: &Content, styles: StyleChain, locator: &mut Split
             if inline {
                 return run(ctx, pairs, locator);
             }
+            // Things put at positions of their own stand beside each other: the
+            // line and the name of the rule.
+            let mut seen = pairs.iter().filter(|(c, _)| !c.is::<TagElem>());
+            let placed = seen.all(|(c, _)| c.is::<PlaceElem>());
             let mut parts = Vec::new();
             let mut at = 0;
             while at < pairs.len() {
@@ -289,7 +327,10 @@ fn inside(ctx: &mut Ctx, body: &Content, styles: StyleChain, locator: &mut Split
                 };
                 parts.push(part);
             }
-            Ok(Some(Part::Column(parts)))
+            Ok(Some(match placed {
+                true => Part::Row(parts),
+                false => Part::Column(parts),
+            }))
         },
     )
 }

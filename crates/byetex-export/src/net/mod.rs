@@ -840,10 +840,17 @@ fn extras(
             }
         };
         if weight(&text) >= EXTRA && !lines.iter().enumerate().any(told) {
-            let has = |all: &[char]| all.windows(part.len()).any(|w| w == part);
-            // With the formulas, or without them.
-            let has = |all: &[char]| part.len() <= all.len() && has(all);
-            let repeated = has(&page.letters) || has(&compared.text.letters);
+            let times = |all: &[char]| match part.len() <= all.len() {
+                true => all.windows(part.len()).filter(|w| *w == part).count(),
+                false => 0,
+            };
+            // With the formulas and references, or without them.
+            let whole = times(&page.letters);
+            if whole > 0 && whole >= times(&other.letters) {
+                at = end;
+                continue;
+            }
+            let repeated = whole > 0 || times(&compared.text.letters) > 0;
             let new = |w: &&compare::Word| !known.contains(&other.letters[w.at.clone()]);
             let new = other.words[at..end].iter().filter(new).count();
             // In between, it is on the page in another form.

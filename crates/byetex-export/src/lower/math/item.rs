@@ -169,13 +169,18 @@ impl Item {
     }
 }
 
-pub fn text_command(look: TextLook) -> &'static str {
-    match look {
+/// Words in their style.
+pub fn worded(look: TextLook, tex: &str) -> String {
+    let command = match look {
         TextLook { mono: true, .. } => "\\texttt",
         TextLook { sans: true, .. } => "\\textsf",
-        TextLook { bold: true, .. } => "\\textbf",
         TextLook { italic: true, .. } => "\\textit",
+        TextLook { bold: true, .. } => return format!("\\textbf{{{tex}}}"),
         _ => "\\text",
+    };
+    match look.bold && !look.mono {
+        true => format!("\\textbf{{{command}{{{tex}}}}}"),
+        false => format!("{command}{{{tex}}}"),
     }
 }
 
@@ -186,9 +191,8 @@ fn styled(look: TextLook, tex: &str) -> String {
     if bare.is_empty() {
         return tex.to_string();
     }
-    let command = text_command(look);
     let (before, after) = (&tex[..start], &tex[start + bare.len()..]);
-    format!("{before}{command}{{{bare}}}{after}")
+    format!("{before}{}{after}", worded(look, bare))
 }
 
 /// Whether this is a unit in upright letters.
@@ -217,13 +221,12 @@ fn words(
     if look == TextLook::default() && units::is_unit(plain) {
         return format!("\\mathrm{{{}}}", plain.replace(' ', "\\,"));
     }
-    let command = match (word, look) {
-        (_, TextLook { mono: true, .. }) if word => "\\mathtt",
-        (true, TextLook { sans: true, .. }) => "\\mathsf",
-        (true, TextLook { bold: true, .. }) => "\\mathbf",
-        (true, TextLook { italic: true, .. }) => "\\mathit",
-        (true, _) => "\\mathrm",
-        (false, _) => text_command(look),
+    let command = match look {
+        TextLook { mono: true, .. } => "\\mathtt",
+        TextLook { sans: true, .. } => "\\mathsf",
+        TextLook { bold: true, .. } => "\\mathbf",
+        TextLook { italic: true, .. } => "\\mathit",
+        _ => "\\mathrm",
     };
     let space = |on: bool| if on { " " } else { "" };
     if tex.trim().is_empty() {
@@ -239,7 +242,13 @@ fn words(
         };
         return format!("{}{name}{}", space(before), space(after));
     }
-    format!("{command}{{{}{tex}{}}}", space(before), space(after))
+    if word && look.bold && look.italic && !look.mono {
+        return format!("\\boldsymbol{{\\mathit{{{tex}}}}}");
+    }
+    match word {
+        true => format!("{command}{{{tex}}}"),
+        false => worded(look, &format!("{}{tex}{}", space(before), space(after))),
+    }
 }
 
 /// A formula before spacing.
