@@ -1476,7 +1476,12 @@ fn split(body: ir::Inlines) -> Vec<Result<ir::Inlines, Vec<Block>>> {
         }
         for part in parts.drain(..) {
             push(match part {
-                Err(blocks) => Err(blocks),
+                Err(mut blocks) => {
+                    if matches!(inline, Inline::Strong(_)) {
+                        embolden(&mut blocks);
+                    }
+                    Err(blocks)
+                }
                 Ok(b) => Ok(match &inline {
                     Inline::Strong(_) => Inline::Strong(b),
                     Inline::Emph(_) => Inline::Emph(b),
@@ -1493,6 +1498,20 @@ fn split(body: ir::Inlines) -> Vec<Result<ir::Inlines, Vec<Block>>> {
         }
     }
     out
+}
+
+/// Bold around a list is bold in every item.
+fn embolden(blocks: &mut [Block]) {
+    for block in blocks {
+        match block {
+            Block::Par(body) if !body.is_empty() => {
+                *body = vec![ir::Inline::Strong(std::mem::take(body))];
+            }
+            Block::List(list) => list.items.iter_mut().for_each(|i| embolden(&mut i.body)),
+            Block::Align(_, inner) => embolden(inner),
+            _ => {}
+        }
+    }
 }
 
 fn push_par(out: &mut Vec<Block>, body: ir::Inlines) {

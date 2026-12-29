@@ -139,6 +139,24 @@ fn a_block_alone_in_a_paragraph_is_a_block() {
 }
 
 #[test]
+fn a_list_in_bold_stays_bold() {
+    let shown = tex("ieee", "#strong[- one\n- two]");
+    has(&shown, &["\\item \\textbf{one}"]);
+    // A heading function may get its number and title like this.
+    let dir = tempfile::tempdir().unwrap();
+    let paper = dir.path().join("paper.typ");
+    let mut source = String::from(
+        "#let h1(t) = block(text(13pt, strong(t)))\n#align(center)[#text(17pt)[*On Oxen*]\n\nAda Smith]\n\n",
+    );
+    for name in ["1. Introduction", "2. Hills", "3. Ends"] {
+        source += &format!("#h1[{name}]\n\n{SAID} {SAID}\n\n");
+    }
+    std::fs::write(&paper, source).unwrap();
+    let out = export(&paper, &Options::default()).unwrap();
+    has(&out.tex, &["\\section{Hills}"]);
+}
+
+#[test]
 fn letters_count_below_sections() {
     let dir = tempfile::tempdir().unwrap();
     let paper = dir.path().join("paper.typ");

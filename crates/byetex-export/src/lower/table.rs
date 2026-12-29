@@ -843,7 +843,9 @@ pub fn pseudocode_rows(table: ir::Table, out: &mut Vec<Block>) {
         .collect();
     let stepped = starts.iter().all(|s| s.len() <= 1);
     let left = starts.iter().flatten().min().copied().unwrap_or(0);
-    for (row, start) in table.rows.into_iter().zip(starts) {
+    let heads = table.header_rows;
+    for (y, (row, start)) in table.rows.into_iter().zip(starts).enumerate() {
+        let gap = if y < heads { ' ' } else { algorithm::FILL };
         let mut line: Vec<Inline> = Vec::new();
         let mut more = Vec::new();
         for (i, cell) in row.cells.into_iter().enumerate() {
@@ -868,7 +870,7 @@ pub fn pseudocode_rows(table: ir::Table, out: &mut Vec<Block>) {
                     .iter()
                     .any(|i| !matches!(i, Inline::Text(t) if t == "\u{e002}"))
                 {
-                    line.push(Inline::Text(algorithm::FILL.to_string()));
+                    line.push(Inline::Text(gap.to_string()));
                 }
                 line.append(first);
                 body.remove(0);
