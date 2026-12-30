@@ -189,7 +189,7 @@ impl Writer<'_> {
                 if below && goes_on(body) {
                     out.pop();
                 }
-                if !self.in_table && !self.in_argument && self.in_list == 0 {
+                if !self.in_table && !self.in_float && !self.in_argument && self.in_list == 0 {
                     if is_bold_head(body) {
                         out.push_str("\\noindent ");
                     } else if hangs(body) {
