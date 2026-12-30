@@ -2352,3 +2352,55 @@ fn a_product_a_little_too_wide_stays_in_one_piece() {
     );
     assert!(!tex.contains("&\\quad ("), "{tex}");
 }
+
+#[test]
+fn quantities_in_formulas_keep_the_space_that_the_page_shows() {
+    let set = "#let U = $upright(\"mm\")$\n#let V = $upright(W)\\/upright(m)^2$\n#let S = $degree\"C\"$\n";
+    for (source, printed) in [
+        // As packages write them: a box with a number, a space and a formula.
+        ("#box[1.6~#U]", "1.6~\\mathrm{mm}"),
+        ("#box[1.6 #U]", "1.6 \\,\\mathrm{mm}"),
+        ("#box[1.6#sym.space.thin#U]", "1.6\\, \\mathrm{mm}"),
+        (
+            "#box[1.6#sym.space.nobreak.narrow#U]",
+            "1.6\\, \\mathrm{mm}",
+        ),
+        ("#box[3~#V]", "3~\\mathrm{W}/\\mathrm{m}^2"),
+        ("#box[4--5~#U]", "\\text{4--5}~\\mathrm{mm}"),
+        ("#box[#box[1.6]~#U]", "1.6~\\mathrm{mm}"),
+        ("#box[45~#S]", "45~{}^\\circ\\mathrm{C}"),
+        ("#box[~#U]", "~\\mathrm{mm}"),
+        ("#[1.6~#U]", "1.6~\\mathrm{mm}"),
+        ("#[4 to 5 #U]", "$4 to 5 $\\mathrm{mm}"),
+        ("\"4 to 5\" #U", "$4 to 5 $\\mathrm{mm}"),
+        ("#[about 5 #U] + b", "\\text{about 5 } \\mathrm{mm} + b"),
+        ("1.6 \"mm\"", "1.6 \\,\\mathrm{mm}"),
+        ("1.6 thin upright(\"mm\")", "1.6 \\,\\mathrm{mm}"),
+        ("2 \"mm\" b", "2 \\,\\mathrm{mm} \\ b"),
+        ("(5 plus.minus 1) \"mm\"", "(5 \\pm 1) \\ \\mathrm{mm}"),
+        ("(5 plus.minus 1)\"mm\"", "(5 \\pm 1)\\mathrm{mm}"),
+        ("2 \"mm\" |x|", "2 \\,\\mathrm{mm} \\ |x|"),
+        // Signs in scripts and bars between two things stay even.
+        ("x_(5 \"mm\" = b)", "x_{5 \\,\\mathrm{mm}=b}"),
+        ("x_(\"mm\" | b)", "x_{\\mathrm{mm}|b}"),
+        (
+            "x^(chevron.l \"fs\" | b chevron.r)",
+            "x^{\\langle\\mathrm{fs}|b\\rangle}",
+        ),
+        // No space on the page.
+        ("#box[1.6#U]", "1.6\\mathrm{mm}"),
+        ("1.6\"mm\"", "1.6\\mathrm{mm}"),
+        ("\"4 to 5\"#U", "$4 to 5$\\mathrm{mm}"),
+        ("#box[45#S]", "45{}^\\circ\\mathrm{C}"),
+        ("#box[45#$degree$]", "45{}^\\circ"),
+        ("#box[5#$%$]", "5\\%"),
+        ("5%", "5\\%"),
+        ("45 degree", "45^\\circ"),
+        ("3 \"mm\"^2", "3 \\mathrm{mm}^2"),
+    ] {
+        let tex = body("quantities", &format!("{set}$a = {source}$"));
+        let whole = tex.split("$a =").nth(1).unwrap_or_default();
+        let whole = whole.trim_start().trim_end().trim_end_matches('$');
+        assert_eq!(whole, printed, "{source}");
+    }
+}
