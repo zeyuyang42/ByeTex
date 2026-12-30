@@ -2310,3 +2310,45 @@ fn a_long_left_side_that_ends_with_its_relation_stands_alone() {
     );
     assert_eq!(tex.matches("\\phi(z - \\mu_i)").count(), 3, "{tex}");
 }
+
+#[test]
+fn bars_with_room_around_them_separate() {
+    let tex = body(
+        "bars",
+        "$A ::= p | bot | A and B$\n\n\
+         $chevron.l g_1, dots, g_k | p_i g_i + h = 0 chevron.r$\n\n\
+         $chevron.l psi | phi chevron.r$",
+    );
+    for needle in [
+        "p \\mid \\bot \\mid A \\wedge B",
+        "g_k \\mid p_i g_i + h = 0 \\rangle",
+        "\\langle \\psi | \\varphi \\rangle",
+    ] {
+        assert!(tex.contains(needle), "missing {needle}\n{tex}");
+    }
+}
+
+#[test]
+fn a_sum_in_two_tall_brackets_breaks_before_it_shrinks() {
+    let tex = journal(
+        "two-tall",
+        "prl",
+        "$ M = [ 1/(3 n - m) sum_(i=1)^n ( ((N_i^\"exp\" - N_i^\"mod\")/sigma)^2 + ((C_i^\"exp\" - C_i^\"mod\")/sigma)^2 + ((S_i^\"exp\" - S_i^\"mod\")/sigma)^2 ) ]^(1/2) $",
+    );
+    assert!(!tex.contains("adjustbox{max"), "{tex}");
+    assert!(
+        tex.contains("\\Biggl[") && tex.contains("\\Biggr)"),
+        "{tex}"
+    );
+    assert!(tex.contains("&\\quad + \\left("), "{tex}");
+}
+
+#[test]
+fn a_product_a_little_too_wide_stays_in_one_piece() {
+    let tex = journal(
+        "product",
+        "acm-sigconf",
+        "$ h(tau) = 2^(2/3) (g_s M alpha')^2 epsilon^(-8/3) integral_tau^infinity dif x thin (x coth x - 1)/(sinh^2 x) (sinh 2 x - 2 x)^(1/3) $",
+    );
+    assert!(!tex.contains("&\\quad ("), "{tex}");
+}
