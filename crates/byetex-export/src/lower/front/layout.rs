@@ -85,7 +85,8 @@ pub struct Layout {
 /// The elements of the paper as they are on its pages.
 #[derive(Debug, Default)]
 pub struct Places {
-    of: HashMap<(Element, Span), Vec<Location>>,
+    /// With their ranks among all elements.
+    of: HashMap<(Element, Span), Vec<(usize, Location)>>,
     pub printed: Option<Arc<PagedIntrospector>>,
 }
 
@@ -93,9 +94,10 @@ impl Places {
     fn read(document: &PagedDocument) -> Self {
         let introspector = document.introspector();
         let mut of: HashMap<_, Vec<_>> = HashMap::new();
-        for elem in introspector.elements().all() {
+        for (rank, elem) in introspector.elements().all().enumerate() {
             let key = (elem.func(), elem.span());
-            of.entry(key).or_default().extend(elem.location());
+            let at = elem.location().map(|at| (rank, at));
+            of.entry(key).or_default().extend(at);
         }
         Self {
             of,
@@ -103,13 +105,60 @@ impl Places {
         }
     }
 
-    /// The `n`th element on the pages that comes from the same source.
-    pub fn twin(&self, elem: &Content, n: usize) -> Option<Location> {
-        if elem.span().is_detached() {
-            return None;
+    /// For each of `ours`, the same element on the pages.
+    ///
+    /// Where both have equally many from one place in the source, they go in
+    /// pairs. Others are looked for between such pairs: a numbering is asked
+    /// for more often by one than by the other.
+    pub fn twins(&self, ours: &[Content]) -> Vec<Option<Location>> {
+        let key = |elem: &Content| (elem.func(), elem.span());
+        let mut counts: HashMap<_, usize> = HashMap::new();
+        for elem in ours {
+            *counts.entry(key(elem)).or_default() += 1;
         }
-        let all = self.of.get(&(elem.func(), elem.span()))?;
-        all.get(n).or(all.last()).copied()
+        let mut met: HashMap<_, usize> = HashMap::new();
+        let mut found: Vec<Option<(usize, Location)>> = ours
+            .iter()
+            .map(|elem| {
+                let all = self
+                    .of
+                    .get(&key(elem))
+                    .filter(|_| !elem.span().is_detached())?;
+                let n = met.entry(key(elem)).or_default();
+                *n += 1;
+                (counts[&key(elem)] == all.len()).then(|| all[*n - 1])
+            })
+            .collect();
+        let mut from = 0;
+        while from < ours.len() {
+            if found[from].is_some() {
+                from += 1;
+                continue;
+            }
+            let to = (from..ours.len()).find(|i| found[*i].is_some());
+            let start = from.checked_sub(1).and_then(|i| found[i]).map(|f| f.0);
+            let end = to.and_then(|i| found[i]).map(|f| f.0);
+            let to = to.unwrap_or(ours.len());
+            let mut met: HashMap<_, usize> = HashMap::new();
+            for i in from..to {
+                let elem = &ours[i];
+                let all = self
+                    .of
+                    .get(&key(elem))
+                    .filter(|_| !elem.span().is_detached());
+                let Some(all) = all else { continue };
+                let inside: Vec<_> = all
+                    .iter()
+                    .filter(|(rank, _)| start.is_none_or(|s| *rank > s))
+                    .filter(|(rank, _)| end.is_none_or(|e| *rank < e))
+                    .collect();
+                let n = met.entry(key(elem)).or_default();
+                found[i] = inside.get(*n).or(inside.last()).map(|f| **f);
+                *n += 1;
+            }
+            from = to;
+        }
+        found.into_iter().map(|f| f.map(|f| f.1)).collect()
     }
 }
 

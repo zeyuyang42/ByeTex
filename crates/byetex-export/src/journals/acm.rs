@@ -3,7 +3,7 @@
 
 use super::parts::Note;
 use super::{parts, word, Citations, Journal, Words, BASE};
-use crate::ir::{Event, Inline, Inlines};
+use crate::ir::{Event, Inline, Inlines, Stage};
 use crate::lower::front::words;
 use crate::write::Writer;
 
@@ -163,7 +163,7 @@ fn front(w: &mut Writer) -> String {
     let steps: Vec<(String, String)> = front
         .history
         .iter()
-        .filter(|s| s.stage != crate::ir::Stage::Published)
+        .filter(|s| s.stage != Stage::Published)
         .map(|s| (w.text(&s.word), w.text(&s.date)))
         .collect();
     for note in parts::notes(w) {
@@ -278,7 +278,6 @@ fn acronym(name: &str) -> Option<(String, String)> {
     fits.then(|| (format!("{word} {year}"), rest.to_string()))
 }
 
-/// What ACM prints below the first column about rights and the conference.
 /// `Received: 3 May; accepted: 4 June`, which the class prints on its own.
 fn without_steps(note: String, steps: &[(String, String)]) -> String {
     let mut rest = note.clone();
@@ -308,6 +307,7 @@ fn without_steps(note: String, steps: &[(String, String)]) -> String {
     left.to_string()
 }
 
+/// What ACM prints below the first column about rights and the conference.
 fn rights(w: &mut Writer, event: &Event) -> String {
     let front = &w.paper.front;
     let lines = front

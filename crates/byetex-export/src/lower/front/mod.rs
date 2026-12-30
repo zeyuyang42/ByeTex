@@ -1095,7 +1095,11 @@ fn front_end(blocks: &[Block]) -> usize {
             }
             Block::AppendixStart | Block::Series(_) | Block::Bibliography { .. } => true,
             Block::Align(_, inner) => inner.iter().any(is_section),
-            Block::Par(line) => runs_in(line),
+            Block::Par(line) => {
+                let words = plain(line);
+                // "Introduction" alone on a line, in any style.
+                runs_in(line) || words::is_section(&words) && words.trim().len() > 4
+            }
             _ => false,
         }
     }

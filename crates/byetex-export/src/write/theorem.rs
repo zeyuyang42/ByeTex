@@ -741,13 +741,13 @@ impl Writer<'_> {
         self.italic = around;
         body.truncate(body.trim_end().len());
         if let (Some(words), true) = (&ends, ams) {
-            let words = self.text(words);
+            let words = self.inlines(words);
             body.insert_str(0, &format!("\\renewcommand{{\\qedsymbol}}{{{words}}}%\n"));
         }
         if env == "proof" && !ams {
             match self.journal.class {
                 "llncs" => match ends {
-                    Some(words) => body.push_str(&format!("\\hfill {}", self.text(&words))),
+                    Some(words) => body.push_str(&format!("\\hfill {}", self.inlines(&words))),
                     None => body.push_str("\\qed"),
                 },
                 "mnras" | "spie" => {

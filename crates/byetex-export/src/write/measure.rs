@@ -42,6 +42,8 @@ pub fn math(tex: &str) -> f64 {
     let mut width = 0.0;
     let mut small = 0;
     let mut chars = tex.chars().peekable();
+    // Whether a term ended.
+    let mut ends = false;
     while let Some(c) = chars.next() {
         let scale = if small > 0 { 0.7 } else { 1.0 };
         match c {
@@ -79,6 +81,9 @@ pub fn math(tex: &str) -> f64 {
             '}' => small = (small - 1).max(0),
             '^' | '_' => small = 1,
             '=' | '<' | '>' | '+' => width += 1.2 * scale,
+            // With space around it between two terms.
+            '-' if ends && small == 0 => width += 1.2,
+            '-' => width += 0.78 * scale,
             ' ' | '&' => {}
             c => {
                 width += em(c) * scale;
@@ -89,6 +94,9 @@ pub fn math(tex: &str) -> f64 {
         }
         if small == 1 && !matches!(c, '^' | '_') {
             small = 0;
+        }
+        if c != ' ' {
+            ends = c.is_alphanumeric() || matches!(c, '\\' | '}' | ')' | ']');
         }
     }
     width

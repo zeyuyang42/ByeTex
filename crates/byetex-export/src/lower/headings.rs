@@ -11,6 +11,7 @@ use crate::ir::{self, Block, Inline, Inlines, Ref, RefTarget};
 pub fn finish(paper: &mut ir::Paper) {
     bold_items(paper);
     bold_lines(paper);
+    set_off_lines(paper);
     numbered_lines(paper);
     let chapters = paper.body.iter().any(|b| {
         matches!(b, Block::Heading { body, .. } if front(body).is_some()
@@ -104,6 +105,8 @@ const PARTS: &[&str] = &[
     "references",
     "acknowledgements",
     "acknowledgments",
+    "acknowledgement",
+    "acknowledgment",
     "einleitung",
     "methoden",
     "ergebnisse",
@@ -172,7 +175,9 @@ fn bold_lines(paper: &mut ir::Paper) {
     }
     for block in &mut paper.body {
         if let Some(mut body) = bold_line(block) {
-            while let [Inline::Emph(b) | Inline::SmallCaps(b)] = body.as_mut_slice() {
+            while let [Inline::Emph(b) | Inline::SmallCaps(b) | Inline::Colored(_, b)] =
+                body.as_mut_slice()
+            {
                 body = std::mem::take(b);
             }
             let level = front(&body).map_or(1, |(count, _)| count.len());
@@ -184,6 +189,99 @@ fn bold_lines(paper: &mut ir::Paper) {
                 count: Vec::new(),
             };
         }
+    }
+}
+
+/// How a line stands out from the text: in the middle, and its styles.
+#[derive(Clone, PartialEq)]
+struct Look {
+    middle: bool,
+    styles: Vec<&'static str>,
+}
+
+fn set_off(block: &Block) -> Option<(Look, Inlines)> {
+    let (middle, line) = match block {
+        Block::Par(line) => (false, line),
+        Block::Align(ir::Align::Center, inner) => match inner.as_slice() {
+            [Block::Par(line)] => (true, line),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let body = styled_line(line)?;
+    let mut styles = Vec::new();
+    let mut part = line.iter().find(|i| match i {
+        Inline::Text(t) => !t.trim().is_empty(),
+        _ => true,
+    });
+    while let Some(outer) = part {
+        let (name, inner) = match outer {
+            Inline::Emph(b) => ("emph", b),
+            Inline::SmallCaps(b) => ("small caps", b),
+            Inline::Strong(b) => ("strong", b),
+            Inline::Underline(b) => ("underline", b),
+            Inline::Colored(_, b) => ("colour", b),
+            _ => break,
+        };
+        styles.push(name);
+        part = inner.first();
+    }
+    let bare = |i: &Inline| matches!(i, Inline::Text(t) if !t.trim().is_empty());
+    let whole = styles.is_empty() || !line.iter().any(bare);
+    let words = text::plain(&body);
+    (whole && (middle || !styles.is_empty()) && words.chars().any(char::is_alphabetic))
+        .then_some((Look { middle, styles }, body))
+}
+
+/// Headings of the author's own making: lines that all look the same and count
+/// through the paper, or have the names that sections have.
+fn set_off_lines(paper: &mut ir::Paper) {
+    if paper
+        .body
+        .iter()
+        .any(|b| matches!(b, Block::Heading { level: 1.., .. }))
+    {
+        return;
+    }
+    let lines: Vec<_> = paper.body.iter().map(set_off).collect();
+    let mut looks: Vec<&Look> = Vec::new();
+    for (look, _) in lines.iter().flatten() {
+        if !looks.contains(&look) {
+            looks.push(look);
+        }
+    }
+    let part = |b: &Inlines| PARTS.contains(&unnumbered(b).to_lowercase().as_str());
+    let count = |b: &Inlines| front(b).map(|(count, _)| count).filter(|c| c.len() == 1);
+    let mut found = None;
+    for look in looks {
+        let same = lines.iter().flatten().filter(|(l, _)| l == look);
+        let bodies: Vec<&Inlines> = same.map(|(_, b)| b).collect();
+        let numbers: Vec<u64> = bodies.iter().filter_map(|b| count(b)).flatten().collect();
+        let counts = numbers.len() > 2 && numbers.iter().zip(1..).all(|(n, due)| *n == due);
+        let strong = look.styles.iter().any(|s| *s != "emph");
+        let named = numbers.is_empty()
+            && strong
+            && bodies.len() > 2
+            && bodies.iter().filter(|b| part(b)).count() > 1;
+        if counts || named {
+            found = Some((look.clone(), counts));
+            break;
+        }
+    }
+    let Some((look, counts)) = found else { return };
+    for (block, line) in paper.body.iter_mut().zip(lines) {
+        let Some((_, body)) =
+            line.filter(|(l, b)| *l == look && (!counts || count(b).is_some() || part(b)))
+        else {
+            continue;
+        };
+        *block = Block::Heading {
+            level: 1,
+            body,
+            label: None,
+            numbered: false,
+            count: Vec::new(),
+        };
     }
 }
 
@@ -333,13 +431,14 @@ fn styled_line(line: &Inlines) -> Option<Inlines> {
     let mut body = line.clone();
     let blank = |i: &Inline| matches!(i, Inline::Text(t) if t.trim().is_empty());
     let styled = |i: &Inline| {
-        use Inline::{Emph, SmallCaps, Strong, Underline};
-        blank(i) || matches!(i, Emph(_) | SmallCaps(_) | Strong(_) | Underline(_))
+        use Inline::{Colored, Emph, SmallCaps, Strong, Underline};
+        let set = matches!(i, Emph(_) | SmallCaps(_) | Strong(_) | Underline(_));
+        blank(i) || set || matches!(i, Colored(..))
     };
     while !body.iter().all(blank) && body.iter().all(styled) {
         let parts = body.into_iter().flat_map(|part| match part {
             Inline::Emph(b) | Inline::SmallCaps(b) => b,
-            Inline::Strong(b) | Inline::Underline(b) => b,
+            Inline::Strong(b) | Inline::Underline(b) | Inline::Colored(_, b) => b,
             space => vec![space],
         });
         body = parts.collect();
@@ -425,7 +524,8 @@ fn front(body: &Inlines) -> Option<(Vec<u64>, usize)> {
     let after = &rest[number.len()..];
     // `1 — Hills`, `2 | Rivers`
     let title = after.trim_start_matches(|c: char| c.is_whitespace() || "—–|:·".contains(c));
-    let digits = number.chars().all(|c| c.is_ascii_digit() || c == '.');
+    let digits = number.trim_start_matches('§');
+    let digits = digits.chars().all(|c| c.is_ascii_digit() || c == '.');
     // `I think` and `A model` are words.
     let closed = number.ends_with(['.', ')', ':']) || digits;
     if !closed
@@ -458,7 +558,16 @@ fn strip(body: &mut Inlines, mut len: usize) -> bool {
                 len = len.saturating_sub('\u{a0}'.len_utf8());
                 left.remove(0);
             }
-            Some(Inline::Strong(b) | Inline::Emph(b) | Inline::SmallCaps(b)) => {
+            Some(
+                Inline::Strong(b) | Inline::Emph(b) | Inline::SmallCaps(b) | Inline::Colored(_, b),
+            ) => {
+                // The number may have the style for itself.
+                let whole = text::plain(b).len();
+                if whole <= len {
+                    len -= whole;
+                    left.remove(0);
+                    continue;
+                }
                 return strip(b, len) && {
                     *body = left;
                     true
@@ -556,6 +665,9 @@ fn typed_numbers(paper: &mut ir::Paper) {
             };
             if !strip(body, len) {
                 return;
+            }
+            while let [Inline::Colored(_, inner)] = body.as_mut_slice() {
+                *body = std::mem::take(inner);
             }
             *level = top + own.len() - 1;
             *numbered = true;
@@ -782,6 +894,12 @@ pub fn in_other_work(text: &str) -> bool {
         || whose.contains(&before.to_lowercase().as_str())
 }
 
+/// `[5]. Table 1 lists` speaks of another table than `[5], Table 1`.
+pub fn new_sentence(text: &str) -> bool {
+    text.trim_start_matches([')', ' '])
+        .starts_with(['.', '?', '!'])
+}
+
 /// Cuts `Sections 2 and 3.1` at its numbers.
 fn named_in(
     text: &str,
@@ -804,7 +922,7 @@ fn named_in(
         let chapter = !chapters && word.is_some_and(is_chapter);
         let foreign = chapter
             || in_other_work(&text[..start])
-            || (after_cite && start < 16)
+            || (after_cite && start < 16 && !new_sentence(text))
             || kind == Kind::Sign && !signs
             || {
                 let rest = text[start + len..].trim_start();

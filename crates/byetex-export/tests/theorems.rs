@@ -933,3 +933,24 @@ fn an_end_mark_of_any_size_is_printed_once() {
         );
     }
 }
+
+#[test]
+fn a_list_right_behind_the_number_is_no_name() {
+    for mark in ["(a)", "(i)", "(1)"] {
+        let out = run(&format!(
+            "= Hills\nText.\n\n*Theorem 1.* _{mark} Oxen stand. (b) Cows lie._\n\nMore."
+        ));
+        has(&out, &[&format!("{mark} Oxen stand. (b)")]);
+        lacks(&out, &["\\begin{theorem}["]);
+    }
+    let out = run("= Hills\nText.\n\n*Theorem 1* (Oxen). _They stand._\n\nMore.");
+    has(&out, &["\\begin{theorem}[Oxen]"]);
+}
+
+#[test]
+fn lists_in_a_statement_in_italics_are_part_of_it() {
+    let out = run("= Hills\nText.\n\n#let thm(b) = block[*Theorem 1.* #emph(b)]\n#thm[Oxen stand:\n+ $a$ and $b$;\n+ all is well.\n]\n\nMore.");
+    has(&out, &["\\item $a$ and $b$;", "\\item all is well."]);
+    let out = run("= Hills\nText.\n\n#let thm(b) = block[*Theorem 1.* #emph(b)]\n#thm[Oxen stand:\n+ we $a$ #emph[and] $b$;\n]\n\nMore.");
+    has(&out, &["\\item we $a$ \\emph{and} $b$;"]);
+}

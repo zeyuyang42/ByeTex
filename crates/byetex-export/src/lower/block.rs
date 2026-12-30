@@ -206,6 +206,11 @@ pub fn blocks(
                                 Some(numbers) => styles.chain(numbers),
                                 None => styles,
                             };
+                            // `show table: it => { show table.cell: …; it }`
+                            let mut inside = pairs[i + 1..end].iter();
+                            let own = inside.find(|(c, _)| !c.is::<TagElem>());
+                            let own = own.filter(|_| elem.is::<TableElem>());
+                            let styles = own.map_or(styles, |(_, inner)| *inner);
                             ctx.lenient_blocks(elem, styles, &mut out, |ctx, out| {
                                 block(ctx, elem, styles, locator, out)
                             });
@@ -496,7 +501,11 @@ pub fn block(
         ctx.seen = seen;
         ctx.seen.text += 1;
     } else if let Some(elem) = child.to_packed::<TableElem>() {
-        match super::table::table(ctx, elem, styles, locator)? {
+        let mut table = super::table::table(ctx, elem, styles, locator)?;
+        if let Some(table) = table.as_mut().filter(|_| ctx.pseudocode) {
+            out.extend(super::table::title_of_steps(table));
+        }
+        match table {
             Some(table) if ctx.pseudocode && super::table::is_plain(&table) => {
                 super::table::pseudocode_rows(table, out);
             }
@@ -578,6 +587,10 @@ pub fn block(
                 }
             }
             Some(BlockBody::Content(body)) => {
+                if let Some(found) = figure::typed_algorithm(ctx, body, styles, locator)? {
+                    out.push(found);
+                    return Ok(());
+                }
                 let text = in_text(ctx, out);
                 let framed = has_frame(elem, styles);
                 let spare = elem.inset.get_cloned(styles).left;
@@ -606,9 +619,11 @@ pub fn block(
                         }
                     }
                     let inset = is_set_in(side(sides.left), side(sides.right))
+                        || side(sides.left) >= 0.5 && has_bar(elem, styles)
                         || part < 0.95 && is_centred(styles) && !is_centred_inside(body);
+                    let deep = side(sides.left).min(side(sides.right)) >= 1.5;
                     if !framed
-                        && (inset && is_quotation(ctx, &inner, text)
+                        && (inset && is_quotation(ctx, without_list(&inner, deep), text)
                             || set_in && is_verse(ctx, &inner, text))
                     {
                         out.push(Block::Quote {
@@ -668,7 +683,8 @@ pub fn block(
             algorithm::shift(&mut inner, em(elem.left.get(styles), styles));
         }
         ctx.mark(out, BOX_OPEN);
-        let quoted = is_set_in(left, right) && is_quotation(ctx, &inner, text)
+        let quoted = is_set_in(left, right)
+            && is_quotation(ctx, without_list(&inner, left.min(right) >= 1.5), text)
             || left >= 1.0 && is_verse(ctx, &inner, text);
         match quoted {
             true => out.push(Block::Quote {
@@ -691,11 +707,25 @@ pub fn block(
         if mark {
             ctx.seen.places -= 1;
         }
-        let mut body = ctx.blocks(&elem.body, locator, styles)?;
+        let share = ctx.share;
+        let across = elem.scope.get(styles) == PlacementScope::Parent;
+        if across {
+            ctx.share *= styles.get(typst::layout::PageElem::columns).get() as f64;
+        }
+        let body = ctx.blocks(&elem.body, locator, styles);
+        ctx.share = share;
+        let mut body = body?;
         if let (true, [Block::Par(line)]) = (mark, body.as_mut_slice()) {
             line.insert(0, ir::Inline::Anchor(MARK.into()));
         }
-        if elem.scope.get(styles) == PlacementScope::Parent {
+        // Several figures next to each other had a part of the page each.
+        let parts = in_columns(&elem.body)
+            && body
+                .iter()
+                .filter(|b| matches!(b, Block::Figure(_)))
+                .count()
+                > 1;
+        if across && !parts {
             body.iter_mut().for_each(widen);
         }
         out.extend(body);
@@ -920,7 +950,16 @@ fn is_centred_inside(body: &Content) -> bool {
 
 /// From both sides, or so far from the left that it is no list. In ems.
 fn is_set_in(left: f64, right: f64) -> bool {
-    left.min(right) >= 0.5 || left >= 2.8
+    left.min(right) >= 0.5 || left >= 2.1
+}
+
+/// What is quoted before a list of its parts: `deep` if it is set in so far
+/// that the list does not explain it.
+fn without_list(inner: &[Block], deep: bool) -> &[Block] {
+    match inner {
+        [text @ .., Block::List(_)] if deep && !text.is_empty() => text,
+        _ => inner,
+    }
 }
 
 /// Whether text set in from both sides is a quotation: whole sentences without
@@ -943,6 +982,7 @@ fn is_quotation(ctx: &Ctx, inner: &[Block], in_text: bool) -> bool {
         .skip_while(|i| matches!(i, Inline::Text(t) if t.trim().is_empty()));
     let head = match shown.next() {
         Some(Inline::Strong(_) | Inline::SmallCaps(_)) => true,
+        Some(Inline::Colored(_, b)) => matches!(b.first(), Some(Inline::Strong(_))),
         Some(Inline::Emph(b)) => {
             let words = super::front::text::plain(b);
             let closed =
@@ -1033,6 +1073,17 @@ pub(super) fn is_framed_box(child: &Content, styles: StyleChain) -> bool {
     })
 }
 
+/// A line down the left side only, as web pages mark a quotation.
+fn has_bar(elem: &BlockElem, styles: StyleChain) -> bool {
+    let sides = elem.stroke.get_cloned(styles);
+    is_bar(&sides)
+}
+
+fn is_bar<T>(sides: &typst::layout::Sides<Option<Option<T>>>) -> bool {
+    let drawn = |s: &Option<Option<T>>| matches!(s, Some(Some(_)));
+    drawn(&sides.left) && sides.iter().filter(|s| drawn(s)).count() == 1
+}
+
 fn has_frame(elem: &BlockElem, styles: StyleChain) -> bool {
     let sides = elem.stroke.get_cloned(styles);
     let sides = sides.iter().filter(|s| matches!(s, Some(Some(_))));
@@ -1068,9 +1119,25 @@ fn shape(
         out.push(Block::Par(vec![ir::Inline::Text(c.into())]));
         return Ok(());
     }
-    ctx.seen.frames += 1;
+    if let Some(found) = figure::typed_algorithm(ctx, body, styles, locator)? {
+        out.push(found);
+        return Ok(());
+    }
+    let bar = child.to_packed::<RectElem>().is_some_and(|rect| {
+        let sides = rect.stroke.get_cloned(styles);
+        rect.fill.get_ref(styles).is_none() && matches!(sides, Smart::Custom(s) if is_bar(&s))
+    });
+    let text = in_text(ctx, out);
+    ctx.seen.frames += usize::from(!bar);
     let inner = ctx.blocks(body, locator, styles)?;
-    container(ctx, inner, true, out);
+    if bar && is_quotation(ctx, &inner, text) {
+        out.push(Block::Quote {
+            body: inner,
+            attribution: None,
+        });
+        return Ok(());
+    }
+    container(ctx, inner, !bar, out);
     Ok(())
 }
 
@@ -1094,6 +1161,17 @@ fn turned(
     }
     out.extend(inner);
     Ok(())
+}
+
+fn in_columns(body: &Content) -> bool {
+    let grid = body.traverse(&mut |c: Content| {
+        let grid = c.to_packed::<GridElem>();
+        match grid.map(|g| g.columns.get_ref(StyleChain::default()).0.len()) {
+            Some(2..) => std::ops::ControlFlow::Break(()),
+            _ => std::ops::ControlFlow::Continue(()),
+        }
+    });
+    grid.is_break()
 }
 
 /// Figures across the page, like the content they stand in.
@@ -1393,7 +1471,8 @@ fn enumeration(
 fn em(length: typst::layout::Rel<typst::layout::Length>, styles: StyleChain) -> f64 {
     use typst::foundations::Resolve;
     let size = styles.resolve(typst::text::TextElem::size).to_pt();
-    length.abs.resolve(styles).to_pt() / size.max(1.0)
+    let part = length.rel.get() * super::graphic::column_width(styles);
+    (length.abs.resolve(styles).to_pt() + part) / size.max(1.0)
 }
 
 /// A long horizontal line separates; anything else is part of a drawing.

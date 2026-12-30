@@ -948,12 +948,16 @@ impl Writer<'_> {
         let outer = std::mem::replace(&mut self.in_box, true);
         // `\parbox` forgets that a figure is centred.
         let rules = only_rules(body).filter(|_| self.in_float);
-        let body = match rules {
-            Some(rules) => format!("\\centering\n{}", self.blocks(&join_rules(&rules))),
+        let body = match &rules {
+            Some(rules) => format!("\\centering\n{}", self.blocks(&join_rules(rules))),
             None => self.blocks(body),
         };
         self.in_box = outer;
-        let body = body.trim();
+        let mut body = body.trim().to_string();
+        // This class centres the text of boxes in floats.
+        if self.in_float && self.journal.class.starts_with("revtex") && rules.is_none() {
+            body.insert_str(0, "\\raggedright\n");
+        }
         if fixed {
             out.push_str(&format!(
                 "\\fbox{{\\parbox{{\\dimexpr\\linewidth-2\\fboxsep-2\\fboxrule}}{{{body}}}}}\n\n"

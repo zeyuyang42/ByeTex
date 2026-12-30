@@ -2046,3 +2046,12 @@ fn letters_of_maths_fonts_in_running_text() {
         &["$\\Bbbk$ and $\\mathpzc{g}$, $\\phi$ or $\\varphi$, $\\epsilon$ or $\\varepsilon$, $\\varrho$ and $\\mathbf{x}$"],
     );
 }
+
+#[test]
+fn a_greek_word_of_one_letter_is_no_formula() {
+    let shown = text(
+        "ieee",
+        "= Hills\nShe said “η Μαρία το διάβασε” and the angle η was small, η α.",
+    );
+    has(&shown, &["η Μαρία το", "angle $\\eta$ was"]);
+}

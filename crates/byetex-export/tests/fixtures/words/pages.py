@@ -34,7 +34,7 @@ MARKS={"`":"\u0300","'":"\u0301","^":"\u0302","~":"\u0303",'"':"\u0308","=":"\u0
 def letters(t):
     """The letters behind the commands that write them."""
     for name,letter in re.findall(r"\\DeclareRobustCommand\{(\\caseless[a-z]+)\}\{(.)\}",t): t=re.sub(re.escape(name)+r"(\{\})?(?![a-z])",letter,t)
-    t=t.replace("\\textquoteright{}","ʼ").replace("$\\theta$","θ"); t=re.sub(r"\\textsuperscript\{([hwjy])\}",lambda m:{"h":"ʰ","w":"ʷ","j":"ʲ","y":"ʸ"}[m[1]],t)
+    t=t.replace("{\\boldmath$\\theta$}","θ").replace("\\textquoteright{}","ʼ").replace("$\\theta$","θ"); t=re.sub(r"\\textsuperscript\{([hwjy])\}",lambda m:{"h":"ʰ","w":"ʷ","j":"ʲ","y":"ʸ"}[m[1]],t)
     for _ in range(3): t=re.sub(r"(?:\\accentover\{\\([`'^\"~=.]|[uvrHdbck](?![a-zA-Z]))\}|\\([`'^\"~=.]|[uvrHdbck](?![a-zA-Z])))\{([^{}\\]+)\}",lambda m:m[3]+MARKS[m[1] or m[2]],t)
     return unicodedata.normalize("NFC",t)
 def beside(pdf,label,first):

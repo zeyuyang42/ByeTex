@@ -86,6 +86,8 @@ pub struct Ctx<'a, 'e> {
     pub hold: bool,
     /// Inside pseudocode, where indents carry meaning.
     pub pseudocode: bool,
+    /// The numbered algorithms so far.
+    pub algorithms: Vec<typst::syntax::Span>,
     /// Inside lines whose wide gaps belong to the text.
     pub spaced: bool,
     /// Words that a show rule prints before and after the title of a heading.
@@ -222,6 +224,7 @@ pub fn document(
         figures: 0,
         hold: false,
         pseudocode: false,
+        algorithms: Vec::new(),
         spaced: false,
         around: Default::default(),
         in_text: false,

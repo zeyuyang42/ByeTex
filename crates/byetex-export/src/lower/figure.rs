@@ -3,7 +3,9 @@
 
 use typst::diag::SourceResult;
 use typst::engine::Engine;
-use typst::foundations::{Content, NativeElement, Packed, Smart, StyleChain, Value};
+use typst::foundations::{
+    Content, NativeElement, Packed, Smart, StyleChain, Transformation, Value,
+};
 use typst::introspection::{Location, Locator, SplitLocator, TagElem};
 use typst::layout::{AlignElem, Alignment, PlacementScope};
 use typst::math::EquationElem;
@@ -188,6 +190,32 @@ fn is_text(
     Ok((plain && body.iter().all(text)).then(|| words(&body)))
 }
 
+/// Whether the figure has a picture and hardly a word beside it.
+fn is_picture(
+    ctx: &mut Ctx,
+    elem: &Packed<FigureElem>,
+    styles: StyleChain,
+    locator: &mut SplitLocator,
+) -> SourceResult<bool> {
+    // Where the author's rule prints the word, it is a heading.
+    let whole = elem.clone().pack();
+    let own = styles.recipes().any(|recipe| {
+        let hit = recipe.selector();
+        !matches!(recipe.transform(), Transformation::Style(_))
+            && hit.is_some_and(|s| s.matches(&whole, Some(styles)))
+    });
+    if own {
+        return Ok(false);
+    }
+    let mark = Mark::set(ctx);
+    ctx.figures += 1;
+    let body = ctx.blocks(&elem.body, locator, styles);
+    ctx.figures -= 1;
+    mark.undo(ctx);
+    let body = body?;
+    Ok(crate::write::has_graphic(&body) && words(&body) <= 20)
+}
+
 /// The name and number that a show rule prints in the heading of a theorem.
 /// `shown` is what the rule made of the figure.
 pub fn shown_head(
@@ -272,6 +300,12 @@ pub fn figure(
             role = Role::Theorem(theorem::slug(word));
         }
     }
+    // "Example 2" under a picture is its caption.
+    if let (Role::Theorem(kind), Some(_), true) = (&role, &caption, numbered) {
+        if is_picture(ctx, elem, styles, locator)? {
+            role = Role::Float(ir::FigureKind::Other(word(elem, kind)));
+        }
+    }
     match role {
         Role::Theorem(kind) => {
             let body = ctx.blocks(&elem.body, locator, styles)?;
@@ -293,6 +327,9 @@ pub fn figure(
             let mut caption = caption;
             if caption.is_none() {
                 caption = printed_title(&mut body, &printed);
+            }
+            if numbered && !ctx.algorithms.contains(&elem.span()) {
+                ctx.algorithms.push(elem.span());
             }
             if let Some((lines, line_numbers)) = algorithm::read(&body) {
                 out.push(Block::Algorithm(ir::Algorithm {
@@ -571,6 +608,54 @@ pub fn is_blank(block: &Block) -> bool {
     }))
 }
 
+/// A block in the text with "**Algorithm 1** (Search)" over lines of code. Its
+/// number has to be the one that the class will print.
+pub fn typed_algorithm(
+    ctx: &mut Ctx,
+    body: &Content,
+    styles: StyleChain,
+    locator: &mut SplitLocator,
+) -> SourceResult<Option<Block>> {
+    if ctx.pseudocode || ctx.figures > 0 || ctx.in_cell || ctx.watch.before_headings() {
+        return Ok(None);
+    }
+    let text = body.plain_text();
+    let mut words = text.split_whitespace();
+    let word = words.next().unwrap_or_default().to_string();
+    let lower = word.to_lowercase();
+    if !["algorit", "алгоритм"].iter().any(|w| lower.starts_with(w)) {
+        return Ok(None);
+    }
+    let number = words.next().unwrap_or_default().trim_matches(['.', ':']);
+    let known = ctx.algorithms.iter().position(|s| *s == body.span());
+    let due = known.unwrap_or(ctx.algorithms.len()) + 1;
+    if number != due.to_string() {
+        return Ok(None);
+    }
+    attempt(ctx, |ctx| {
+        ctx.pseudocode = true;
+        let blocks = ctx.blocks(body, locator, styles);
+        ctx.pseudocode = false;
+        let mut blocks = blocks?;
+        let caption = printed_title(&mut blocks, &word);
+        let lines = algorithm::read(&blocks);
+        let Some((lines, line_numbers)) = lines.filter(|(l, _)| l.len() > 2) else {
+            return Ok(None);
+        };
+        if known.is_none() {
+            ctx.algorithms.push(body.span());
+        }
+        Ok(Some(Block::Algorithm(ir::Algorithm {
+            word,
+            caption,
+            label: None,
+            numbered: true,
+            lines,
+            line_numbers,
+        })))
+    })
+}
+
 /// "**Algorithm 1** Priced routing" set as the first line of the body.
 fn printed_title(body: &mut Vec<Block>, word: &str) -> Option<Inlines> {
     let first = match body.first()? {
@@ -583,6 +668,17 @@ fn printed_title(body: &mut Vec<Block>, word: &str) -> Option<Inlines> {
         }
         _ => return None,
     };
+    // The first line has the title, unless it is no more than the number.
+    if let Block::Par(line) = &body[first] {
+        if let Some(at) = line.iter().position(|i| matches!(i, Inline::Break)) {
+            let mut one = vec![Block::Par(line[..at].to_vec())];
+            let code = line[at + 1..].to_vec();
+            if let Some(title) = printed_title(&mut one, word) {
+                body[first] = Block::Par(code);
+                return Some(title);
+            }
+        }
+    }
     let mut one = vec![body[first].clone()];
     let head = theorem::take_head(&mut one, Some(word))?;
     if head.word.is_empty() {
