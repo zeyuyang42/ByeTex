@@ -833,6 +833,23 @@ fn starts_with_sign(body: &[Inline]) -> bool {
     }
 }
 
+/// The end mark behind the last sentence as a piece of its own.
+pub fn apart(body: &Inlines) -> Option<Inlines> {
+    let (Inline::Text(last), before) = body.split_last()? else {
+        return None;
+    };
+    let text = last.trim_end().trim_end_matches(SELECTORS);
+    let sign = QED.iter().find(|q| text.ends_with(**q))?;
+    let said = text.strip_suffix(sign)?;
+    let set_off = said.ends_with(char::is_whitespace) && said.trim_end().ends_with(['.', '!', '?']);
+    set_off.then(|| {
+        let mut parts = before.to_vec();
+        parts.push(Inline::Text(said.trim_end().to_string()));
+        parts.push(Inline::Text(sign.to_string()));
+        parts
+    })
+}
+
 pub fn is_qed(inline: &Inline) -> bool {
     match inline {
         // A sign that had to be drawn stands in the formula as a part of it.

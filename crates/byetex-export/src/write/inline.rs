@@ -1186,7 +1186,16 @@ fn set_free(body: &[Inline], raises: bool) -> Option<Vec<Inline>> {
             }
         }
         match inline {
-            Inline::Super(inner) if raised(inline) => out.extend(inner.iter().cloned()),
+            Inline::Super(inner) if raised(inline) => {
+                let mut cites = inner.iter().filter_map(|i| match i {
+                    Inline::Cite(cite) => Some(cite.clone()),
+                    _ => None,
+                });
+                out.extend(cites.next().map(|mut all| {
+                    all.items.extend(cites.flat_map(|c| c.items));
+                    Inline::Cite(all)
+                }));
+            }
             Inline::Text(t) => match stop.take() {
                 Some(stop) => out.push(Inline::Text(format!("{stop}{t}"))),
                 None => out.push(inline.clone()),

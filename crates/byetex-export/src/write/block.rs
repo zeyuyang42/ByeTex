@@ -190,6 +190,8 @@ impl Writer<'_> {
                         out.push_str("\\hangindent=1.5em\\noindent ");
                     }
                 }
+                let parts = crate::lower::theorem::apart(body);
+                let body = parts.as_ref().unwrap_or(body);
                 let mark = self.end_mark(body);
                 let body = self.inlines(&body[..body.len() - usize::from(mark.is_some())]);
                 out.push_str(body.trim());
