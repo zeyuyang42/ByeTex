@@ -429,8 +429,8 @@ impl Writer<'_> {
                 let wraps = span == 1 && fit.wraps.get(x).copied().flatten().is_some();
                 let head = y < table.header_rows.max(1) && span == 1 && !wraps;
                 let body_row = y >= table.header_rows.max(1);
-                let words = matches!(cell.body.as_slice(), [Block::Par(p)]
-                    if !p.iter().any(|i| matches!(i, Inline::Graphic(_))));
+                let words = only_text(cell)
+                    .is_some_and(|p| !p.iter().any(|i| matches!(i, Inline::Graphic(_))));
                 let at_top = body_row && cell.at_top && cell.rowspan > 1 && words;
                 self.in_body = body_row && (cell.rowspan < 2 || at_top);
                 let around = std::mem::replace(&mut self.on_fill, cell.fill.is_some());
@@ -543,13 +543,8 @@ impl Writer<'_> {
         let size = SIZES.iter().position(|s| *s == fit.size).unwrap_or(0);
         let pt = self.page().sizes[size];
         let lines = |y: usize, cell: &Cell| -> usize {
-            let text = match cell.body.as_slice() {
-                [Block::Par(text)] => text,
-                [Block::Align(_, inner)] => match inner.as_slice() {
-                    [Block::Par(text)] => text,
-                    _ => return 1,
-                },
-                _ => return 1,
+            let Some(text) = only_text(cell) else {
+                return 1;
             };
             if cell.colspan > 1 {
                 return lines_of(text).len();
@@ -715,6 +710,18 @@ impl Writer<'_> {
             false => align.to_string(),
         };
         format!("\\makecell[{align}]{{{}}}", lines.join(" \\\\ "))
+    }
+}
+
+/// The text of a cell that holds nothing else.
+fn only_text(cell: &Cell) -> Option<&Inlines> {
+    match cell.body.as_slice() {
+        [Block::Par(text)] => Some(text),
+        [Block::Align(_, inner)] => match inner.as_slice() {
+            [Block::Par(text)] => Some(text),
+            _ => None,
+        },
+        _ => None,
     }
 }
 

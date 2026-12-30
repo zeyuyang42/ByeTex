@@ -69,9 +69,15 @@ impl Writer<'_> {
             }
         };
         // Where sections count their figures, it stays in its own.
-        let own_count = figure.number.as_deref().is_some_and(|n| n.contains('.'));
-        let section = |b: &&Block| matches!(b, Block::Heading { level: 1, .. });
-        let section = blocks[..at].iter().rposition(section).filter(|_| own_count);
+        let own = figure.number.as_deref().and_then(|n| n.split_once('.'));
+        let own = own.and_then(|(n, _)| n.parse::<u64>().ok());
+        let section = blocks[..at]
+            .iter()
+            .rposition(|b| matches!(b, Block::Heading { level: 1, .. }))
+            .filter(|&i| match (blocks[i], own) {
+                (Block::Heading { count, .. }, Some(n)) => *count == [n],
+                _ => false,
+            });
         let first = first.max(section.map_or(0, |s| {
             let begin = blocks[s..at].iter().position(text);
             begin.map_or(at, |t| s + t + 1)
