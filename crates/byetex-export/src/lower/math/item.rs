@@ -831,14 +831,27 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                     });
                 let inside = prev.is_some_and(|p| p.rclass == MathClass::Opening)
                     || matches!(item.class, MathClass::Closing | MathClass::Punctuation);
+                // So does a bar between two things: `⟨"fs" | ρ⟩`.
+                let sign = match item.class {
+                    MathClass::Relation | MathClass::Binary => script,
+                    _ => item.symbol == Some('|') && matches!(raw.peek(), Some(Raw::Space)),
+                };
+                let close = close || sign && prev.is_some_and(is_unit);
                 wide = wide && space && gap == 0.0 && !close && !inside;
                 if wide {
                     let mut done = false;
                     // `5 "GHz"`, `"mol" "K"`, `"kg" "m"^(-3)`
-                    let raised = matches!(&item.body, Body::Tex(t) if t.starts_with("\\mathrm{"))
-                        && prev.is_some_and(is_unit);
+                    let made = match &item.body {
+                        Body::Tex(t) => t.strip_prefix("\\mathrm{"),
+                        _ => None,
+                    };
+                    let raised = made.is_some() && prev.is_some_and(is_unit);
+                    // `#box[5 #$"GHz"$]`: the unit is a formula of its own.
+                    let made = made
+                        .and_then(|t| t.split_once('}'))
+                        .is_some_and(|(name, _)| units::is_unit(name));
                     let thin = raised
-                        || is_unit(&item)
+                        || (made || is_unit(&item))
                             && prev.is_some_and(|p| {
                                 is_unit(p)
                                     // `h^(-1) "Mpc"`
@@ -849,7 +862,7 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                     space &= !thin;
                     if thin {
                         // As a space of its own, below.
-                    } else if let Body::Text { before, tex, .. } = &mut item.body {
+                    } else if let (Body::Text { before, tex, .. }, false) = (&mut item.body, unit) {
                         *before = !tex.starts_with(' ');
                         done = true;
                     } else if let Some(Token {
@@ -857,8 +870,10 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                         ..
                     }) = last.and_then(|i| out.get_mut(i))
                     {
+                        // A unit has no words that could carry the space.
+                        let unit = is_unit(prev);
                         if let Body::Text { after, tex, .. } = &mut prev.body {
-                            if prev.scripts == (false, false) {
+                            if prev.scripts == (false, false) && !unit {
                                 *after = !tex.ends_with(' ');
                                 done = true;
                             }

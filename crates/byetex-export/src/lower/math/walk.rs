@@ -2546,14 +2546,13 @@ fn contents(
                 item.spaced = true;
                 out.push(Raw::Item(Box::new(item)));
             }
-            Inline::Text(t) if t.trim().is_empty() => out.push(Raw::Space),
             Inline::Text(t) => {
-                if t.starts_with(' ') {
-                    out.push(Raw::Space);
-                }
-                text(ctx, t.trim(), styles, out);
-                if t.ends_with(' ') {
-                    out.push(Raw::Space);
+                let words = t.trim();
+                let from = t.len() - t.trim_start().len();
+                blank(ctx, &t[..from], styles, out);
+                if !words.is_empty() {
+                    text(ctx, words, styles, out);
+                    blank(ctx, &t[from + words.len()..], styles, out);
                 }
             }
             other => {
@@ -2573,6 +2572,16 @@ fn contents(
         }
     }
     Ok(())
+}
+
+/// The space around words: `~` and `\,` have a width of their own.
+fn blank(ctx: &mut Ctx, space: &str, styles: StyleChain, out: &mut Out) {
+    let own: String = space.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    if !own.is_empty() {
+        text(ctx, &own, styles, out);
+    } else if !space.is_empty() {
+        out.push(Raw::Space);
+    }
 }
 
 /// Whether a formula looks the same in display style.
