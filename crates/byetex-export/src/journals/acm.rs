@@ -159,7 +159,10 @@ fn front(w: &mut Writer) -> String {
         // The class prints these dates itself.
         if let Some((before, steps)) = words::history(&note) {
             let last = |s: &&HistoryDate| s.stage == Stage::Published;
-            if before.split_whitespace().count() <= 1 && steps.len() > 1 {
+            let printed =
+                |s: &HistoryDate| s.stage == Stage::Published || front.history.contains(s);
+            let all = steps.len() > 1 && steps.iter().all(printed);
+            if before.split_whitespace().count() <= 1 && all {
                 match steps.iter().find(last) {
                     Some(step) => note = format!("Published: {}", step.date),
                     None => continue,

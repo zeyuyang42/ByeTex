@@ -325,3 +325,10 @@ fn acm_writes_the_colon_before_a_subtitle() {
     let shown = bare("acm", "#align(center)[#text(17pt)[*Counting Oxen Twice:*] \\ #text(13pt)[Hills and Their Beasts]\n\nAda Smith]\n\n= Hills\nWe count.");
     has(&shown, &["\\title{Counting Oxen Twice}\n\\subtitle{Hills"]);
 }
+
+#[test]
+fn acm_keeps_dates_that_stand_only_in_a_note() {
+    let shown = bare("acm-sigconf", "#let trans(title: none, authors: (), thanks: (), body) = {\n  align(center)[#text(20pt, title)\n\n  #authors.map(a => a.name).join(\", \")]\n  place(bottom, float: true, for t in thanks { t; parbreak() })\n  body\n}\n#show: trans.with(title: [Counting Oxen on the Hills], authors: ((name: \"Ada Smith\"), (name: \"Bo Hill\")), thanks: ([Manuscript received January 9, 2025; revised April 22, 2025.], [A. Smith and B. Hill are with the Hill University, Hillton, Norway.]))\n\n= Hills\nWe count.");
+    let printed: Vec<&str> = shown.lines().filter(|l| !l.starts_with('%')).collect();
+    has(&printed.join("\n"), &["January 9, 2025", "April 22, 2025"]);
+}
