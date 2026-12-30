@@ -1645,7 +1645,7 @@ fn lodge(people: &mut People) {
         let word = |l: &&mut String| homes && words::is_one_name(l);
         if line
             .as_mut()
-            .is_some_and(|l| !words::is_lodging(l) && !word(&l))
+            .is_some_and(|l| words::is_vita(l) || !words::is_lodging(l) && !word(&l))
         {
             *line = None;
         }

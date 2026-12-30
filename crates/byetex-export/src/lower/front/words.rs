@@ -3133,6 +3133,44 @@ const HEADS: &[(Head, &[&str])] = &[
     (
         Head::Names,
         &[
+            "naam",
+            "navn",
+            "namn",
+            "nimi",
+            "jméno",
+            "jméno a příjmení",
+            "meno",
+            "meno a priezvisko",
+            "imię i nazwisko",
+            "nume",
+            "nume și prenume",
+            "név",
+            "nombre",
+            "nombre y apellidos",
+            "apellidos y nombre",
+            "nome",
+            "nome e cognome",
+            "nome completo",
+            "nom",
+            "nom et prénom",
+            "nom, prénom",
+            "name, vorname",
+            "vor- und nachname",
+            "full name",
+            "ad soyad",
+            "adı soyadı",
+            "adı ve soyadı",
+            "имя",
+            "фио",
+            "ф. и. о.",
+            "піб",
+            "ime i prezime",
+            "ime in priimek",
+            "candidat",
+            "candidate name",
+            "student name",
+            "name of student",
+            "name of author",
             "author",
             "authors",
             "by",
@@ -3536,6 +3574,29 @@ pub fn head_prefix(line: &str) -> Option<(Head, usize)> {
 
 /// Degrees and memberships behind a name.
 const DEGREES: &[&str] = &[
+    "jurdr",
+    "fildr",
+    "meddr",
+    "tekndr",
+    "ekondr",
+    "jurkand",
+    "filkand",
+    "filmag",
+    "civing",
+    "jurlic",
+    "fillic",
+    "candjur",
+    "candmag",
+    "candmed",
+    "candphil",
+    "drjur",
+    "drmed",
+    "dring",
+    "drrernat",
+    "osb",
+    "ofm",
+    "sj",
+    "op",
     "peng",
     "eurlng",
     "euring",
@@ -4661,12 +4722,61 @@ fn is_done_by(text: &str) -> bool {
 }
 
 /// `Lužany 2018`, `Lindach, May 2021`: where and when a thesis was handed in.
-fn is_imprint(text: &str) -> bool {
+pub fn is_imprint(text: &str) -> bool {
     let list = tokens(text);
     let year =
         |w: &String| w.len() == 4 && w.parse::<i32>().is_ok_and(|y| (1900..2100).contains(&y));
     let town = text.split([',', ' ']).next().unwrap_or_default();
-    let month = list.len() == 3 && MONTHS.contains(&list[1].as_str());
+    const SEASONS: &[&str] = &[
+        "podzim",
+        "jaro",
+        "léto",
+        "zima",
+        "spring",
+        "summer",
+        "autumn",
+        "fall",
+        "winter",
+        "frühjahr",
+        "sommer",
+        "herbst",
+        "printemps",
+        "été",
+        "automne",
+        "hiver",
+        "primavera",
+        "verano",
+        "otoño",
+        "invierno",
+        "estate",
+        "autunno",
+        "inverno",
+        "outono",
+        "wiosna",
+        "lato",
+        "jesień",
+        "vår",
+        "sommar",
+        "höst",
+        "vinter",
+        "efterår",
+        "forår",
+        "høst",
+        "kevät",
+        "kesä",
+        "syksy",
+        "talvi",
+        "lente",
+        "zomer",
+        "herfst",
+        "весна",
+        "лето",
+        "осень",
+        "літо",
+        "осінь",
+    ];
+    let month = list.len() == 3
+        && (MONTHS.contains(&list[1].as_str()) || SEASONS.contains(&list[1].as_str()));
     list.last().is_some_and(year)
         && (list.len() == 2 || month)
         && town.chars().count() > 2
@@ -4889,6 +4999,16 @@ pub fn beside_place(part: &str) -> Option<Beside> {
         "професор",
     ];
     let part = part.trim();
+    // `BSc Environmental Science`
+    const COURSES: &[&str] = &["bsc", "msc", "ba", "ma", "beng", "meng"];
+    if let Some((first, more)) = tokens(part).split_first() {
+        let digits = part.contains(|c: char| c.is_ascii_digit());
+        let named =
+            !digits && !more.is_empty() && !is_place(part) && !is_role(part) && !is_degree(part);
+        if COURSES.contains(&first.as_str()) && named {
+            return Some(Beside::Paper);
+        }
+    }
     if is_independent(part) {
         return None;
     }
@@ -4901,6 +5021,9 @@ pub fn beside_place(part: &str) -> Option<Beside> {
     ];
     if (2..=3).contains(&list.len()) && STATE.contains(&first) && list[1].chars().count() <= 4 {
         return Some(Beside::Paper);
+    }
+    if is_independent(part) {
+        return None;
     }
     if is_led(part)
         || is_extent(part)
@@ -5824,6 +5947,21 @@ pub fn is_role(text: &str) -> bool {
     };
     // `Emberly Stone, Metallurgist`; `Ann Carpenter` is somebody.
     const TRADES: &[&str] = &[
+        "photographer",
+        "archivist",
+        "librarian",
+        "teacher",
+        "draughtsman",
+        "carpenter",
+        "priest",
+        "journaliste",
+        "traducteur",
+        "traductrice",
+        "periodista",
+        "giornalista",
+        "journalistin",
+        "übersetzer",
+        "übersetzerin",
         "ologist",
         "urgist",
         "grapher",
@@ -5897,7 +6035,8 @@ pub fn is_role(text: &str) -> bool {
         "retired",
         "independent",
     ];
-    let alone = words.len() == 1 || words.len() == 2 && OF.contains(&words[0].as_str());
+    let alone = words.len() == 1
+        || words.len() == 2 && OF.contains(&words[0].as_str()) && !text.contains(',');
     if alone && TRADES.iter().any(|w| last.ends_with(w)) {
         return true;
     }
@@ -5959,7 +6098,19 @@ fn is_titled_role(text: &str) -> bool {
 
 /// Whether some text could be one person's name.
 pub fn is_name(text: &str) -> bool {
+    // `St. Oswin’s Priory`
+    let owned = |w: &str| w.ends_with("’s") || w.ends_with("'s");
+    let list: Vec<&str> = text.split_whitespace().collect();
+    if list.len() > 1 && list[..list.len() - 1].iter().any(|w| owned(w)) {
+        return false;
+    }
     !is_titled_role(text) && is_bare_name(without_title(text.trim()))
+}
+
+/// A line that says no more than that.
+pub fn is_kind_line(text: &str) -> bool {
+    let list: Vec<&str> = text.split_whitespace().collect();
+    is_kind(&list) && !text.contains(',') && !is_place(text) && !is_firm(text)
 }
 
 /// `An Essay`, `Final Report`, `Estudo de caso`: what a paper is, not who
@@ -6063,8 +6214,29 @@ fn is_kind(words: &[&str]) -> bool {
     ];
     // `Hydraulic Dissipation`, but `Clement`, `Trinity`, `Felicity`
     const ENDS: &[&str] = &[
-        "tion", "tions", "sion", "ology", "ism", "ness", "keit", "heit", "ción", "ção", "zione",
-        "graphy", "metrics", "nomics",
+        "tion",
+        "tions",
+        "sion",
+        "ology",
+        "ism",
+        "ness",
+        "keit",
+        "heit",
+        "ción",
+        "ção",
+        "zione",
+        "graphy",
+        "metrics",
+        "nomics",
+        "scriptie",
+        "arbeit",
+        "arbejde",
+        "oppgave",
+        "opgave",
+        "uppsats",
+        "handling",
+        "dolgozat",
+        "tutkielma",
     ];
     let kind = |w: &str| {
         let w = w.trim_end_matches(['.', ',', ':']).to_lowercase();
@@ -6219,6 +6391,23 @@ fn is_bare_name(text: &str) -> bool {
 
 /// Words of organisations, in lower case; matched at the start of a word.
 const PLACES: &[&str] = &[
+    "priory",
+    "abbey",
+    "abbaye",
+    "abbazia",
+    "abadía",
+    "abtei",
+    "kloster",
+    "monastery",
+    "convent",
+    "foro",
+    "seminary",
+    "cathedral",
+    "parish",
+    "diocese",
+    "archives",
+    "embassy",
+    "regiment",
     "ministry",
     "freelance",
     "leerstoel",
@@ -7355,7 +7544,6 @@ pub fn post_at(text: &str) -> Option<(&str, &str)> {
         " nel ",
         " dell’",
         " della ",
-        " em ",
         " w ",
         " vid ",
         " ved ",
@@ -7380,6 +7568,8 @@ pub fn post_at(text: &str) -> Option<(&str, &str)> {
         .min()
         .and_then(cut)
         .or_else(comma)
+        // `Professora em Escola Básica`, but `Doutor em Geografia`
+        .or_else(|| cut((text.find(" em ")?, 4)))
 }
 
 /// What somebody does at a place.
@@ -7623,6 +7813,27 @@ pub fn is_region_end(text: &str) -> bool {
 /// `Pagewise Inc.`, `Huttenet Collective`: words that no person is called.
 /// Weaker than [`is_place`], so only the whole block makes use of it.
 pub fn is_firm(text: &str) -> bool {
+    // `Pellew Vane Associates`, but not `Research Associates`
+    const POSTS: &[&str] = &[
+        "research",
+        "clinical",
+        "teaching",
+        "postdoctoral",
+        "senior",
+        "faculty",
+        "visiting",
+        "graduate",
+        "programme",
+        "program",
+        "policy",
+        "project",
+    ];
+    let house = text.split(", ").next().unwrap_or_default();
+    if let Some(before) = house.strip_suffix(" Associates") {
+        if !tokens(before).iter().any(|w| POSTS.contains(&w.as_str())) {
+            return true;
+        }
+    }
     const FIRMS: &[&str] = &[
         "sąd",
         "soud",
@@ -8433,7 +8644,12 @@ pub fn place_and_remark(text: &str) -> (&str, Option<&str>) {
     let commas = || text.match_indices(", ").map(|(at, _)| at);
     if let Some(at) = commas().next() {
         let (first, rest) = (&text[..at], text[at + 2..].trim_start());
-        let house = is_place(rest) || is_firm(rest);
+        // `Master baker, Bee & Daughters, Lorne`
+        let named = is_post(first)
+            && rest.contains(", ")
+            && rest.starts_with(char::is_uppercase)
+            && no_home(rest).is_none();
+        let house = is_place(rest) || is_firm(rest) || named;
         let head = first.to_lowercase().starts_with("head of ");
         // Behind a supervisor stands the supervisor's place.
         let own = is_of_person(first) || is_class(&tokens(first));

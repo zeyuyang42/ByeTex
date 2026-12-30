@@ -94,6 +94,9 @@ pub fn tidy(items: &mut Vec<Item>) {
     roles_below(items);
     then_house(items);
     in_columns(items);
+    with_their_houses(items);
+    bold_name(items);
+    slashed(items);
     page::late_marks(items);
     page::signatures(items);
     // `= The title #footnote[…]`: a note behind a heading is its own.
@@ -2067,31 +2070,235 @@ fn in_columns(items: &mut [Item]) {
         if !fits {
             continue;
         }
-        let mut all: Vec<&String> = Vec::new();
-        let mut who = Inlines::new();
-        for (name, place) in names.iter().zip(&places) {
-            let number = all.iter().position(|p| *p == place).unwrap_or_else(|| {
-                all.push(place);
-                all.len() - 1
-            });
+        let who: Vec<Hosted> = names
+            .iter()
+            .zip(&places)
+            .map(|(name, place)| (vec![name.clone()], place.clone(), Vec::new()))
+            .collect();
+        let (who, houses) = with_numbers(&who);
+        for (i, body) in [(at - 1, who), (at, houses)] {
+            if let What::Line(line) = &mut items[i].what {
+                line.body = body;
+            }
+        }
+    }
+}
+
+/// Who works in one house, the house, and their e-mails.
+type Hosted = (Vec<String>, String, Vec<String>);
+
+/// `Ann Bee¹, Cid Dee²` and `¹Old Museum; ²North College`
+fn with_numbers(all: &[Hosted]) -> (Inlines, Inlines) {
+    let mut houses: Vec<&String> = Vec::new();
+    let mut who = Inlines::new();
+    for (names, house, mails) in all {
+        let number = houses.iter().position(|h| *h == house);
+        let number = number.unwrap_or_else(|| {
+            houses.push(house);
+            houses.len() - 1
+        });
+        for (at, name) in names.iter().enumerate() {
             if !who.is_empty() {
                 who.push(Inline::Text(", ".into()));
             }
             who.push(Inline::Text(name.clone()));
             who.push(Inline::Super(vec![Inline::Text((number + 1).to_string())]));
-        }
-        let mut houses = Inlines::new();
-        for (number, place) in all.iter().enumerate() {
-            if number > 0 {
-                houses.push(Inline::Text("; ".into()));
+            if let Some(mail) = mails.get(at) {
+                who.push(Inline::Text(format!(" ({mail})")));
             }
-            houses.push(Inline::Super(vec![Inline::Text((number + 1).to_string())]));
-            houses.push(Inline::Text(place.to_string()));
         }
-        for (i, body) in [(at - 1, who), (at, houses)] {
-            if let What::Line(line) = &mut items[i].what {
+    }
+    let mut below = Inlines::new();
+    for (number, house) in houses.iter().enumerate() {
+        if number > 0 {
+            below.push(Inline::Text("; ".into()));
+        }
+        below.push(Inline::Super(vec![Inline::Text((number + 1).to_string())]));
+        below.push(Inline::Text(house.to_string()));
+    }
+    (who, below)
+}
+
+/// `Ann Bee, North College; Cid Dee and Eve Fay, Old Museum`
+fn with_their_houses(items: &mut Vec<Item>) {
+    let mut at = 0;
+    while at < items.len().min(24) {
+        at += 1;
+        let Some(line) = items[at - 1].line().filter(|l| l.heading.is_none()) else {
+            continue;
+        };
+        let bare = !line.body.iter().any(|i| {
+            matches!(
+                i,
+                Inline::Super(_) | Inline::Footnote { .. } | Inline::Math(_) | Inline::Break
+            )
+        });
+        let text = plain(&line.body);
+        if !bare || !text.contains(';') || text.contains(':') || text.chars().count() > 600 {
+            continue;
+        }
+        let text = squeeze(&text);
+        let parts = text.trim_end_matches(['.', ';', ' ']).split("; ");
+        let parts: Vec<&str> = parts
+            .map(|p| p.trim().trim_start_matches("and ").trim_start_matches("& "))
+            .collect();
+        let Some(mut all) = parts.iter().map(|p| hosted(p)).collect::<Option<Vec<_>>>() else {
+            continue;
+        };
+        let sure = |h: &Hosted| words::is_place(&h.1) || words::is_firm(&h.1) || is_same(&h.1);
+        // `Ann Bee, Peregrine Data; Cid Dee, Kestrel Data`
+        let given = |h: &Hosted| words::is_given(&h.0[0]) && !words::is_given(&h.1);
+        if all.len() < 2 || !all.iter().any(sure) && !all.iter().all(given) {
+            continue;
+        }
+        for i in 1..all.len() {
+            if is_same(&all[i].1) {
+                all[i].1 = all[i - 1].1.clone();
+            }
+        }
+        let (who, houses) = with_numbers(&all);
+        let mut below = items[at - 1].clone();
+        for (item, body) in [(&mut items[at - 1], who), (&mut below, houses)] {
+            if let What::Line(line) = &mut item.what {
                 line.body = body;
             }
+        }
+        items.insert(at, below);
+        at += 1;
+    }
+}
+
+fn is_same(house: &str) -> bool {
+    const SAME: &[&str] = &[
+        "same",
+        "ibid",
+        "ibid.",
+        "idem",
+        "ebenda",
+        "ebd.",
+        "ditto",
+        "same address",
+        "dieselbe",
+        "samma",
+        "samme",
+        "tamtéž",
+        "tamże",
+        "там же",
+    ];
+    SAME.contains(&house.to_lowercase().as_str())
+}
+
+/// The names in front, and the house behind them.
+fn hosted(part: &str) -> Option<Hosted> {
+    let (mails, rest) = words::emails(part);
+    let rest = squeeze(&page::without_empty(&rest));
+    let rest = rest.trim_end_matches([',', '.', ' ']);
+    let parts: Vec<&str> = rest.split(", ").map(str::trim).collect();
+    let (first, more) = parts.split_first()?;
+    let names: Vec<String> = first
+        .split(" and ")
+        .flat_map(|p| p.split(" & "))
+        .map(|p| p.trim().to_string())
+        .collect();
+    let mut names: Vec<String> = names;
+    if !names.iter().all(|n| is_full_name(n)) || more.is_empty() {
+        return None;
+    }
+    // `Ann Bee, PhD, North College`
+    let degrees = more.iter().take_while(|p| words::is_degree(p)).count();
+    if let (Some(name), true) = (names.last_mut(), degrees > 0) {
+        *name = format!("{name}, {}", more[..degrees].join(", "));
+    }
+    let more = &more[degrees..];
+    let house = more.join(", ");
+    let known = |t: &str| words::is_place(t) || words::is_firm(t);
+    // `Ann Bee, Cid Dee, North College` has a second name there, but not
+    // `Ann Bee, Bee Boatyard, Scotland`.
+    let named = more.len() > 1
+        && more.first().is_some_and(|m| is_full_name(m) && !known(m))
+        && !tags::ends_in_country(&house);
+    let odd = house.is_empty()
+        || !is_same(&house)
+            && !words::is_independent(&house)
+            && (words::is_role(more[0]) || words::is_plain_talk(&house));
+    (!named && !odd).then_some((names, house, mails))
+}
+
+/// `*Ann Bee* _North College_ ann@x.org`: the type alone tells the name from
+/// what follows it.
+fn bold_name(items: &mut Vec<Item>) {
+    let mut at = 0;
+    while at < items.len().min(40) {
+        at += 1;
+        let Some(line) = items[at - 1].line().filter(|l| l.heading.is_none()) else {
+            continue;
+        };
+        let Some((Inline::Strong(name), rest)) = line.body.split_first() else {
+            continue;
+        };
+        let (name, rest) = (plain(name), plain(rest));
+        let apart = rest.starts_with(|c: char| c.is_whitespace() || c == text::GAP);
+        let rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == text::GAP);
+        let styled = matches!(
+            line.body
+                .iter()
+                .skip(1)
+                .find(|i| !text::is_blank(std::slice::from_ref(i))),
+            Some(Inline::Emph(_))
+        );
+        let house = words::emails(rest).1;
+        let fits = apart
+            && styled
+            && is_full_name(name.trim())
+            && rest.starts_with(char::is_alphanumeric)
+            && (rest.contains('@') || !is_full_name(&house))
+            && !words::is_plain_talk(&house);
+        if fits {
+            let len = plain(&line.body).len() - rest.len();
+            part_item(items, at - 1, len);
+            items[at - 1].row = Some(true);
+            items[at].row = Some(false);
+        }
+    }
+}
+
+/// `independent scholar`, small as it may be
+fn is_own(house: &str) -> bool {
+    let mut letters = house.chars();
+    let first = letters.next().map(|c| c.to_uppercase().to_string());
+    words::is_independent(&format!(
+        "{}{}",
+        first.unwrap_or_default(),
+        letters.as_str()
+    ))
+}
+
+/// `Ann Bee / North College` in two rows or more
+fn slashed(items: &mut Vec<Item>) {
+    let halves = |i: &Item| {
+        let text = i
+            .line()
+            .filter(|l| l.heading.is_none())
+            .map(|l| plain(&l.body))?;
+        let (name, house) = text.split_once(" / ")?;
+        let house = house.trim();
+        let fits = is_full_name(name.trim())
+            && !house.contains(" / ")
+            && (words::is_place(house) || words::is_firm(house) || is_own(house));
+        fits.then_some(name.len() + 3)
+    };
+    let rows: Vec<(usize, usize)> = (0..items.len().min(40))
+        .filter_map(|at| Some((at, halves(&items[at])?)))
+        .collect();
+    if rows.len() < 2 {
+        return;
+    }
+    for (at, len) in rows.into_iter().rev() {
+        part_item(items, at, len);
+        items[at].row = Some(true);
+        items[at + 1].row = Some(false);
+        if let What::Line(line) = &mut items[at].what {
+            text::trim_end(&mut line.body, &['/', ' ']);
         }
     }
 }
@@ -2138,6 +2345,13 @@ fn with_years(items: &mut Vec<Item>) {
         let found = [" – ", " — ", " - ", " · ", " | "]
             .iter()
             .find_map(|s| Some((line.rsplit_once(s)?.0.len(), line.rsplit_once(s)?)));
+        // `Universiteit Oostwijk, 30 juni 2017`
+        let found = found.or_else(|| {
+            let (house, when) = line.rsplit_once(", ")?;
+            words::date(when)?;
+            let alone = tokens(when).len() > 1 || !house.contains(',');
+            alone.then_some((house.len(), (house, when)))
+        });
         at += 1;
         let Some((len, (house, when))) = found else {
             continue;
@@ -2148,10 +2362,10 @@ fn with_years(items: &mut Vec<Item>) {
                 || words::beside_place(when) == Some(words::Beside::Paper));
         let bare = !house.contains(|c: char| c.is_ascii_digit() || matches!(c, ':' | '.'));
         if year && bare && words::is_place(house) && !words::is_kind_of_text(house) {
-            let sign = line[len + 1..].chars().next().map_or(1, char::len_utf8);
-            part_item(items, at - 1, len + 1 + sign);
+            let sign = line[len..].find(when).unwrap_or(1);
+            part_item(items, at - 1, len + sign);
             if let What::Line(line) = &mut items[at - 1].what {
-                text::trim_end(&mut line.body, &['·', '|', '—', '–', '-', ' ']);
+                text::trim_end(&mut line.body, &['·', '|', '—', '–', '-', ',', ' ']);
             }
             at += 1;
         }
@@ -2654,6 +2868,8 @@ fn crowd(
             Tag::Place
                 if words::is_post(&looks[at].text)
                     && !looks[at].place
+                    && (looks[at].mark.is_none()
+                        || !is_own(text::plain_no_marks(&line.body).trim()))
                     && signs_too(&looks[at].text).is_none() =>
             {
                 let text = looks[at].text.clone();

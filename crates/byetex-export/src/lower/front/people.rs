@@ -1635,6 +1635,11 @@ fn inverted(body: &[Inline]) -> Option<Vec<Person>> {
                 return None;
             };
             let short = |p: &Person| p.author.name.split_whitespace().count() <= 3;
+            // `Ann Bee, Cid Dee; Eve Fay, Gil Hay` are four.
+            let whole = |p: &Person| p.author.name.contains(' ');
+            if whole(&family) && whole(&given) && words::is_given(&family.author.name) {
+                return None;
+            }
             let part = turn(family.clone(), given.clone());
             if !short(&family)
                 || !short(&given)

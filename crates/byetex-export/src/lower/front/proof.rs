@@ -352,6 +352,17 @@ pub fn lines(items: &[Item], looks: &[Look], tags: &mut [Tag], known: &Known) {
             tags[at] = Tag::Place;
         }
     }
+    // `Norsk Rørlab AS`, `Skarvdal` in the head of a sheet without any place
+    let head = (0..title).find(|&at| {
+        tags[at] == Tag::Label && items[at].cell.is_some() && is_house_line(&looks[at].text)
+    });
+    if let Some(at) = head.filter(|_| !tags.contains(&Tag::Place)) {
+        tags[at] = Tag::Place;
+        let below = at + 1 < title && items[at + 1].cell == items[at].cell;
+        if below && tags[at + 1] == Tag::Label && people::is_town(looks[at + 1].text.trim()) {
+            tags[at + 1] = Tag::Place;
+        }
+    }
     let names: Vec<(usize, Proof)> = (0..tags.len())
         .filter(|&i| tags[i] == Tag::Names)
         .map(|i| (i, name_proof(&items[i], &looks[i], known)))
@@ -397,7 +408,25 @@ pub fn lines(items: &[Item], looks: &[Look], tags: &mut [Tag], known: &Known) {
         .filter(|&i| tags[i] == Tag::Names)
         .map(|i| (i, name_proof(&items[i], &looks[i], known)))
         .collect();
+    let labelled = |i: usize| looks[i].head.is_some_and(|(h, _)| h == words::Head::Names);
+    let named = (0..tags.len()).any(|i| i > title && tags[i] == Tag::Names && labelled(i));
     let mut wrong: Vec<usize> = Vec::new();
+    for &(at, _) in &names {
+        let others = names
+            .iter()
+            .any(|(i, _)| *i != at && tags[*i] == Tag::Names);
+        if free(at) && !looks[at].marked && !looks[at].mail && are_things(&looks[at].text, others) {
+            wrong.push(at);
+        } else if named && at < title && !labelled(at) && looks[at].lead.is_none() {
+            // The house in the head of a sheet that says `Author: Ann Bee`
+            let above =
+                at > 0 && tags[at - 1] == Tag::Place && items[at - 1].cell == items[at].cell;
+            tags[at] = match !above && tags.contains(&Tag::Place) {
+                true => Tag::Label,
+                false => Tag::Place,
+            };
+        }
+    }
     for &(at, proof) in &names {
         let beside = at < title && title - at < 3 || next(title) == Some(at);
         if proof == Proof::Sure || !beside || !free(at) {
@@ -430,7 +459,24 @@ pub fn lines(items: &[Item], looks: &[Look], tags: &mut [Tag], known: &Known) {
         // `Curso 2021/2022`, `Revision B`
         // `Compiled by Ann Bee`
         let made = tags[at] == Tag::Names && (look.byline || credit(&look.text).is_some());
-        if row && !made && at != title && is_about_paper(&look.text) {
+        // `Field Notes` below the names, in the place of an address
+        let kind = tags[at] == Tag::Place
+            && items[at].cell.is_none()
+            && (at == 0 || tags[at - 1] != Tag::Place)
+            && tags.get(at + 1) != Some(&Tag::Place)
+            && words::is_kind_line(&look.text);
+        // `Obor: Historie`, `Lorne, podzim 2016`
+        let label = tags[at] == Tag::Place
+            && look.head.is_none()
+            && items[at].cell.is_none()
+            && look.text.split_once(": ").is_some_and(|(word, said)| {
+                !word.contains([' ', ',', '.'])
+                    && !words::is_place(word)
+                    && !words::is_place(said)
+                    && !words::is_firm(said)
+            });
+        let label = label || tags[at] == Tag::Place && words::is_imprint(&look.text);
+        if row && !made && at != title && (kind || label || is_about_paper(&look.text)) {
             // Whoever led the work is printed, as far as there is room.
             let led = tags[at] == Tag::Place && words::is_led(&look.text);
             tags[at] = if led { Tag::Note } else { Tag::Label };
@@ -487,6 +533,8 @@ pub fn lines(items: &[Item], looks: &[Look], tags: &mut [Tag], known: &Known) {
             wrong.push(at);
         }
     }
+    wrong.sort_unstable();
+    wrong.dedup();
     for at in wrong {
         let title_like = !is_for(&looks[at].text) && !words::is_occasion(&looks[at].text);
         let under = at > title && at < title + 4;
@@ -510,6 +558,64 @@ pub fn lines(items: &[Item], looks: &[Look], tags: &mut [Tag], known: &Known) {
             Tag::Note
         };
     }
+}
+
+/// `Provenance, Damage, Repair` and `Local Knowledge, Law, and Liability on
+/// the Lorne`: a row, but not of people.
+fn are_things(text: &str, others: bool) -> bool {
+    const AND: &[&str] = &[
+        "and ", "& ", "und ", "et ", "y ", "e ", "og ", "och ", "en ", "i ", "ja ", "a ", "и ",
+    ];
+    let mut parts: Vec<&str> = text.split(", ").map(str::trim).collect();
+    if let Some(last) = parts.pop() {
+        let bare = AND
+            .iter()
+            .find_map(|w| last.strip_prefix(w))
+            .unwrap_or(last);
+        match bare.split_once(" and ").or(bare.split_once(" & ")) {
+            Some((a, b)) => parts.extend([a, b]),
+            None => parts.push(bare),
+        }
+    }
+    let word = |p: &&str| p.chars().all(char::is_alphabetic) && p.chars().count() > 2;
+    let words = parts.iter().filter(|p| word(p)).count();
+    let plain = parts.iter().all(|p| {
+        p.starts_with(char::is_uppercase)
+            && !p.contains(['.', '@', '(', ';', ':'])
+            && !words::is_place(p)
+            && !words::is_firm(p)
+            && !words::is_degree(p)
+            && !words::is_country(p)
+            && !words::is_group(p)
+    });
+    let last = parts.last().copied().unwrap_or_default();
+    let link = |w: &str| {
+        matches!(
+            w,
+            "on" | "of"
+                | "for"
+                | "the"
+                | "in"
+                | "at"
+                | "from"
+                | "to"
+                | "with"
+                | "im"
+                | "auf"
+                | "für"
+                | "dans"
+                | "sur"
+                | "pour"
+                | "en"
+                | "sobre"
+                | "nel"
+                | "per"
+                | "på"
+                | "op"
+        )
+    };
+    let tail = last.split(' ').skip(1).any(link);
+    parts.len() > 2 && plain && (words == parts.len() && others || words > 0 && tail)
 }
 
 /// `Interviewed and edited by Ann Bee`, `Rapport udarbejdet af Ann Bee og Cid
@@ -802,9 +908,13 @@ fn strip_parts(front: &mut ir::Front, at: usize, who: &[usize]) {
     for (n, part) in parts.iter().enumerate() {
         // `Petrolândia, PE, Brasil` is no engineer's.
         let state = part.chars().count() == 2 && part.chars().all(char::is_uppercase);
+        // `M.C.L. (Granville), Institute of Law`
+        let abroad = part
+            .split_once(" (")
+            .is_some_and(|(degree, _)| words::is_degree(degree));
         let degree = words::is_degree(part) && n > 0 && !state;
         let what = match words::beside_place(part) {
-            _ if school => Some(words::Beside::Person),
+            _ if school || abroad => Some(words::Beside::Person),
             _ if state => None,
             what => what,
         };

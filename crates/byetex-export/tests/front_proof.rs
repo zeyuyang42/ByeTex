@@ -307,3 +307,254 @@ fn whose_the_rights_are_is_told() {
     let p = page("Ann Bee\n\nNorth College\n\n#text(9pt)[Submitted: Aug 14, 2023; Accepted: Mar 2, 2024 \\\n© The authors.]");
     assert!(tex(&p, "prl").contains("% From the original title page: © The authors."));
 }
+
+#[test]
+fn what_a_paper_is_is_nobody() {
+    for kind in [
+        "An Essay",
+        "Final Report, Project FP-2231",
+        "Experimental Evidence",
+        "Field Notes",
+        "Estudo de caso",
+        "Eine Fallstudie",
+        "Version 3, 12 pages",
+        "Commissioned by the North Trust",
+    ] {
+        let p = page(&format!("{kind}\n\nAnn Bee\n\nCid Dee\n\nNorth College"));
+        let want = ["Ann Bee @ North College", "Cid Dee @ North College"];
+        assert_eq!(people(&p), want, "{kind}");
+        let p = page(&format!("Ann Bee\n\n{kind}"));
+        assert_eq!(people(&p), ["Ann Bee @ "], "{kind}");
+        assert!(tex(&p, "prl").contains(kind), "{kind}");
+    }
+}
+
+#[test]
+fn a_star_behind_the_town_is_for_the_person() {
+    let law = |line: &str, note: &str| {
+        whole(&format!("#text(15pt)[*Slow Snails*]\n\n{line}#super[\\*]\n\n#text(8pt)[#super[\\*] {note}]\n\n{TEXT}"))
+    };
+    let said = "Die Autorin lehrt an der Universität Lorne.";
+    for (line, who) in [
+        ("Prof. Dr. Ann Bee, Lorne", "Prof. Dr. Ann Bee @ Lorne"),
+        ("Rechtsanwältin Ann Bee, Lorne", "Ann Bee @ Lorne"),
+        (
+            "Dr. Ann Bee, LL.M., Bad Lorne",
+            "Dr. Ann Bee, LL.M. @ Bad Lorne",
+        ),
+        (
+            "Ann Bee, Richterin am Landgericht, Lorne",
+            "Ann Bee @ Lorne",
+        ),
+    ] {
+        let p = law(line, said);
+        assert_eq!(people(&p), [who], "{line}");
+        assert!(note(&p, 0).contains(said), "{line}: {}", note(&p, 0));
+    }
+    let p = law(
+        "Dr. Ann Bee, Notarin, und Dr. Cid Dee, Rechtsanwalt, beide Lorne",
+        "Die Verfasser danken Herrn Uhl.",
+    );
+    assert_eq!(people(&p), ["Dr. Ann Bee @ Lorne", "Dr. Cid Dee @ Lorne"]);
+}
+
+#[test]
+fn one_mark_leads_to_the_house_and_to_the_mail() {
+    for (a, b) in [("1", "2"), ("a", "b"), ("†", "‡")] {
+        let house = format!("#super[{a}]North College, #super[{b}]Old Museum");
+        let mail = format!("#super[{a}]ann\\@x.org, #super[{b}]cid\\@y.org");
+        for below in [format!("{house}\n\n{mail}"), format!("{mail}\n\n{house}")] {
+            let p = page(&format!(
+                "Ann Bee#super[{a}], Cid Dee#super[{b}]\n\n{below}"
+            ));
+            assert_eq!(
+                people(&p),
+                ["Ann Bee @ North College", "Cid Dee @ Old Museum"]
+            );
+            assert_eq!(p.front.authors[0].email.as_deref(), Some("ann@x.org"));
+            assert_eq!(p.front.authors[1].email.as_deref(), Some("cid@y.org"));
+            assert!(!tex(&p, "prl").contains("From the original"), "{below}");
+        }
+    }
+}
+
+#[test]
+fn a_footnote_that_tells_of_each_in_turn() {
+    let p =
+        page("Ann Bee and Cid Dee#footnote[Bee: North College. Dee: Zorn, Oslo. We thank nobody.]");
+    assert_eq!(
+        people(&p),
+        ["Ann Bee @ North College", "Cid Dee @ Zorn, Oslo"]
+    );
+    assert!(tex(&p, "prl").contains("We thank nobody."));
+    let p = page("Ann Bee#footnote[J.D. 2022, North Law School; B.A. 2018, Old College.]");
+    assert_eq!(people(&p), ["Ann Bee @ "]);
+    assert!(note(&p, 0).contains("J.D. 2022, North Law School"));
+}
+
+#[test]
+fn a_role_below_the_name_is_no_line_of_the_address() {
+    let p = page("Ann Bee \\\nOld Museum\n\nCid Dee \\\n(corresponding author) \\\nNorth College \\\ncid\\@x.org");
+    assert_eq!(
+        people(&p),
+        ["Ann Bee @ Old Museum", "Cid Dee @ North College"]
+    );
+    assert!(p.front.authors[1].corresponding && !p.front.authors[0].corresponding);
+}
+
+#[test]
+fn a_house_and_when() {
+    for line in [
+        "North College – Année 2020-2021",
+        "North College\n\nLorne 2018",
+    ] {
+        let p = page(&format!("Ann Bee\n\n{line}"));
+        assert_eq!(people(&p), ["Ann Bee @ North College"], "{line}");
+    }
+}
+
+#[test]
+fn the_teacher_of_a_course_is_no_author() {
+    let p = whole(&format!("#align(right)[Ann Bee \\\nHIST 304: Snails \\\nDr. Calder \\\n9 December 2021]\n\n#align(center)[#text(15pt)[*Slow Snails*]]\n\n{TEXT}"));
+    assert_eq!(people(&p), ["Ann Bee @ "]);
+    assert!(tex(&p, "prl").contains("Dr. Calder"));
+}
+
+#[test]
+fn who_made_it_in_other_words() {
+    for (line, who) in [
+        ("Interviewed and edited by Ann Bee", "Ann Bee"),
+        ("Compiled by Ann Bee", "Ann Bee"),
+        ("Rapport udarbejdet af Ann Bee", "Ann Bee"),
+        ("Írta: Bee Anna", "Bee Anna"),
+        ("Coordinator: Ann Bee, North College", "Ann Bee"),
+    ] {
+        let p = page(&format!("{line}\n\nNorth College"));
+        assert_eq!(people(&p), [format!("{who} @ North College")], "{line}");
+    }
+}
+
+#[test]
+fn a_title_before_the_name_is_enough() {
+    let p = page("Lect. univ. dr. Ann Bee\n\nmgr Cid Dee\n\nUniversitatea Lorne");
+    assert_eq!(
+        people(&p),
+        [
+            "Lect. univ. dr. Ann Bee @ Universitatea Lorne",
+            "mgr Cid Dee @ Universitatea Lorne"
+        ]
+    );
+}
+
+#[test]
+fn one_house_behind_a_dash_and_houses_in_columns() {
+    let p = page("Ann Bee · Cid Dee — North College");
+    let want = ["Ann Bee @ North College", "Cid Dee @ North College"];
+    assert_eq!(people(&p), want);
+    let p = page("Ann Bee | Cid Dee | Eve Fay\n\nOld Museum | North College | Old Museum");
+    assert_eq!(
+        people(&p),
+        [
+            "Ann Bee @ Old Museum",
+            "Cid Dee @ North College",
+            "Eve Fay @ Old Museum"
+        ]
+    );
+    let p = page("Ann Bee (Old Museum; North College) and Cid Dee (Old Museum)");
+    assert_eq!(
+        people(&p),
+        [
+            "Ann Bee @ Old Museum | North College",
+            "Cid Dee @ Old Museum"
+        ]
+    );
+}
+
+#[test]
+fn a_form_with_the_title_over_it() {
+    let p = whole(&format!("#table(columns: 2, table.cell(colspan: 2)[#text(16pt)[*Slow Snails*]], [*Author*], [Ann Bee], [*Affiliation*], [North College], [*Date*], [12 August 2017])\n\n{TEXT}"));
+    assert_eq!(plain(&p.front.title), "Slow Snails");
+    assert_eq!(people(&p), ["Ann Bee @ North College"]);
+}
+
+#[test]
+fn a_client_is_no_author() {
+    let p = page("#grid(columns: 2, column-gutter: 20pt, [*Prepared for:* \\ Lorne County Roads \\ 14 Mill Lane], [*Prepared by:* \\ Ann Bee, P.Eng. \\ Bee Structural Ltd])");
+    assert_eq!(people(&p), ["Ann Bee, P.Eng. @ Bee Structural Ltd"]);
+    assert!(tex(&p, "prl").contains("Lorne County Roads"));
+}
+
+#[test]
+fn family_names_that_the_data_has_in_full_are_shown() {
+    let p = whole(&format!("#set document(author: (\"Ann Bee\", \"Cid Dee\"))\n#align(center)[#text(16pt)[*Slow Snails*] \\ _Wind, Leisure, Law_ \\ Bee & Dee \\ North College]\n\n{TEXT}"));
+    assert!(!p.front.anonymous);
+    let want = ["Bee @ North College", "Dee @ North College"];
+    assert_eq!(people(&p), want);
+}
+
+#[test]
+fn the_text_of_a_section_at_the_end_is_no_address() {
+    let p = whole(&format!("#align(center)[#text(17pt)[*Slow Snails*] \\ Ann Bee]\n\n{TEXT}\n\n= Archival Sources\n\nCity Archive, box 7.\n"));
+    assert_eq!(people(&p), ["Ann Bee @ "]);
+    assert!(tex(&p, "acm-sigconf").contains("City Archive, box 7."));
+}
+
+#[test]
+fn each_name_with_a_house_on_one_line() {
+    for (line, want) in [
+        (
+            "Ann Bee, North College; Cid Dee, Old Museum",
+            ["Ann Bee @ North College", "Cid Dee @ Old Museum"],
+        ),
+        (
+            "A. Bee, Bee Boatyard, Scotland; C. Dee, North College, Norway",
+            ["A. Bee @ Bee Boatyard, Scotland", "C. Dee @ North College, Norway"],
+        ),
+        (
+            "Ann Bee, Peregrine Data; Cid Dee, same",
+            ["Ann Bee @ Peregrine Data", "Cid Dee @ Peregrine Data"],
+        ),
+        (
+            "Ann Bee / North College\n\nCid Dee / independent scholar",
+            ["Ann Bee @ North College", "Cid Dee @ "],
+        ),
+        (
+            "*Ann Bee* #h(6pt) _North College_ #h(6pt) `ann@x.org` \\\n*Cid Dee* #h(6pt) _Old Museum_ #h(6pt) `cid@x.org`",
+            ["Ann Bee @ North College", "Cid Dee @ Old Museum"],
+        ),
+    ] {
+        assert_eq!(people(&page(line)), want, "{line}");
+    }
+    let p = page("Ann Bee, Cid Dee; Eve Fay, Gil Hay");
+    let want = ["Ann Bee @ ", "Cid Dee @ ", "Eve Fay @ ", "Gil Hay @ "];
+    assert_eq!(people(&p), want);
+}
+
+#[test]
+fn a_row_of_things_is_no_row_of_people() {
+    for row in [
+        "Provenance, Damage, Repair",
+        "Local Knowledge, Law, and Liability on the Lorne",
+    ] {
+        let p = page(&format!("{row}\n\nAnn Bee\n\nNorth College"));
+        assert_eq!(people(&p), ["Ann Bee @ North College"], "{row}");
+        assert_eq!(plain(&p.front.subtitle), row);
+    }
+}
+
+#[test]
+fn words_that_say_name_in_a_form() {
+    for word in ["Naam", "Jméno", "Nimi", "Nombre", "Imię i nazwisko"] {
+        let p = page(&format!(
+            "Masterscriptie Geschiedenis\n\n{word}: Ann Bee\n\nNorth College, 30 juni 2017"
+        ));
+        assert_eq!(people(&p), ["Ann Bee @ North College"], "{word}");
+    }
+}
+
+#[test]
+fn an_independent_scholar_with_a_mark() {
+    let p = page("Ann Bee#super[a], Cid Dee#super[b]\n\n#super[a] North College \\\n#super[b] Independent scholar");
+    let want = ["Ann Bee @ North College", "Cid Dee @ Independent scholar"];
+    assert_eq!(people(&p), want);
+}
