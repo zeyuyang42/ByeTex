@@ -39,7 +39,9 @@ pub fn split(items: &mut Vec<Item>, usual: f64) {
                 rows.push(row);
                 at += 1;
             }
-            if fits(&rows, by) && !found.iter().any(|(i, _)| (first..at).contains(i)) {
+            // `Unsent Letters: Drafts in a School Archive` on top is the title.
+            let title = rows.len() == 1 && !items[..first].iter().any(|i| i.line().is_some());
+            if fits(&rows, by) && !title && !found.iter().any(|(i, _)| (first..at).contains(i)) {
                 found.extend((first..at).zip(rows));
             }
             at = at.max(first + 1);
@@ -194,15 +196,20 @@ fn row(item: &Item, by: &str, usual: f64) -> Option<Row> {
     }
     let about = about.trim_end_matches(')').to_string();
     let last = about.rsplit([',', ' ']).next().unwrap_or_default();
+    // `Ann Bee, independent scholar`
+    let own = words::is_own_house(&about);
     let sure = words::is_place(&about)
         || words::is_firm(&about)
         || words::is_country(last)
+        || own
         || super::tags::ends_in_country(&about);
     let start = about.split([',', ';']).next().unwrap_or_default().trim();
     let home = words::is_place(start) || words::is_firm(start);
     let told = if by == ": " { !home } else { !sure };
     let two = person(start) && start.contains(' ') && told;
-    let small = about.starts_with(char::is_lowercase);
+    // `Ann Bee, lecturer in geography, North College`
+    let post = by == ", " && sure && words::is_post(start);
+    let small = about.starts_with(char::is_lowercase) && !own && !post;
     if !person(&bare)
         || two && !bracket
         || small

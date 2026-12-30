@@ -446,6 +446,10 @@ fn cut(body: &Inlines, how: Cut) -> Option<Vec<Inlines>> {
         Cut::At(word) => (word, word),
         Cut::Brackets => ("(", ")"),
     };
+    // `Moe, Lind and Aas`: family names alone.
+    if how == Cut::At(", ") && people::is_family_list(&plain(body)) {
+        return None;
+    }
     let mut body = body.clone();
     let found = mark(&mut body, open, close);
     if found == 0 {
@@ -535,7 +539,10 @@ fn pieces(items: &[Item], lines: &[usize], how: Cut, hints: &Hints) -> Option<Ve
                 Kind::Name
             } else if row == Some(false) && !split {
                 Kind::Place
-            } else if words::is_post(rest) && !words::is_place(rest) {
+            } else if words::is_post(rest)
+                && !words::is_place(rest)
+                && words::post_at(rest).is_none()
+            {
                 Kind::Post
             } else if how == Cut::Brackets && any && n % 2 == 1 {
                 Kind::Place

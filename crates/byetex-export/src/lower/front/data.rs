@@ -821,7 +821,8 @@ fn crowd(people: &mut People, data: Data) {
                 }
             }
         }
-        Data::List(items) => {
+        Data::List(mut items) => {
+            whole_names(&mut items);
             // `(("Jane Doe", "Acme"), ("Max Moe", "Univ. of X"))`: one of
             // them tells what the second entries are.
             let tuple = |d: &Data| match d {
@@ -879,6 +880,41 @@ fn crowd(people: &mut People, data: Data) {
     }
 }
 
+/// `(("Jane", "Doe", "1"), ("Max", "Moe", "2"))`: the first two of each make
+/// the name.
+fn whole_names(items: &mut [Data]) {
+    let halves = |d: &Data| -> Option<(String, String)> {
+        let Data::List(parts) = d else { return None };
+        match parts.as_slice() {
+            [Data::Text(_), Data::Text(_), ..] => {
+                let (a, b) = (squeeze(&parts[0].plain()), squeeze(&parts[1].plain()));
+                let fits = |t: &str| {
+                    let t = t.trim_end_matches('.');
+                    !t.is_empty() && !t.contains(['@', ',']) && words::is_name(t)
+                };
+                let whole = format!("{a} {b}");
+                (fits(&a) && fits(&b) && !words::is_place(&whole)).then_some((a, b))
+            }
+            _ => None,
+        }
+    };
+    let found: Option<Vec<_>> = items.iter().map(halves).collect();
+    let Some(found) = found.filter(|f| !f.is_empty()) else {
+        return;
+    };
+    // `("Jane Doe", "Red Kite")` has the whole name in front.
+    let single = found.iter().filter(|(a, _)| !a.contains(' ')).count();
+    let long = (items.iter()).all(|i| matches!(i, Data::List(p) if p.len() > 2));
+    if single * 2 <= found.len() || found.len() < 2 && !long {
+        return;
+    }
+    for (item, (a, b)) in items.iter_mut().zip(found) {
+        if let Data::List(parts) = item {
+            parts.splice(..2, [Data::text(&format!("{a} {b}"))]);
+        }
+    }
+}
+
 /// Authors written as text.
 fn names(people: &mut People, line: &Inlines) {
     // Lines below the names may give affiliations and addresses.
@@ -907,6 +943,16 @@ fn names(people: &mut People, line: &Inlines) {
             || (parts.iter()).any(|(_, p)| words::is_place(&super::text::plain(p)))
             // `Glenavon, UK` below the university
             || text::count(&plain) <= 5 && super::tags::ends_in_country(&plain);
+        // `Budapest Institute \\ for Language Science`: no name begins so.
+        let goes_on = open.as_ref().is_some_and(|(_, t)| !t.is_empty())
+            && plain.starts_with(char::is_lowercase)
+            && !words::is_name(&plain)
+            && !plain.contains('@');
+        if let (true, Some((_, text))) = (goes_on, open.as_mut()) {
+            text.push(' ');
+            text.push_str(&plain);
+            continue;
+        }
         if !below || !place && !plain.contains('@') {
             home(people, open.take());
             found.extend(people::persons(&line));
@@ -1181,6 +1227,27 @@ fn person(people: &mut People, mut fields: Vec<(String, Data)>) {
                 who.author.note = Some(value.inlines());
             }
             Some(Role::Affiliations) => places.push((key, value)),
+            // `fn: [Die Autorin ist Notarin.]`
+            _ if matches!(
+                flat.as_str(),
+                "fn" | "foot"
+                    | "fussnote"
+                    | "fußnote"
+                    | "stern"
+                    | "star"
+                    | "nota"
+                    | "notapie"
+                    | "noot"
+                    | "voetnoot"
+                    | "fotnote"
+                    | "fotnot"
+                    | "przypis"
+                    | "remarks"
+                    | "about"
+            ) && text::count(&value.plain()) > 2 =>
+            {
+                who.author.note = Some(value.inlines());
+            }
             _ if matches!(
                 flat.as_str(),
                 "degree"
@@ -1578,7 +1645,7 @@ fn lodge(people: &mut People) {
         let word = |l: &&mut String| homes && words::is_one_name(l);
         if line
             .as_mut()
-            .is_some_and(|l| !words::is_lodging(l) && !word(&l))
+            .is_some_and(|l| words::is_vita(l) || !words::is_lodging(l) && !word(&l))
         {
             *line = None;
         }

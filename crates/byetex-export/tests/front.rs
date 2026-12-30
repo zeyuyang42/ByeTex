@@ -2424,7 +2424,7 @@ fn rows_whose_places_nobody_knows() {
 #[test]
 fn two_ways_to_read_the_authors_are_told() {
     let p = one(&format!(
-        "{TOP}#align(center)[Osric Vale \\\nTidal Studies \\\nMoor Edge Hall]{BELOW}"
+        "{TOP}#align(center)[Osric Vale \\\nQuiet Harbour \\\nMoor Edge Hall]{BELOW}"
     ));
     assert!(
         p.warnings.iter().any(|w| w.contains("read in two ways")),
@@ -5657,7 +5657,6 @@ fn a_line_that_is_no_place_is_no_affiliation() {
         "Version 2",
         "Data Scientist",
         "Teacher",
-        "Senior Engineer, Kestrel",
         "Fog Letters 12 (2024)",
         "\\@hlunde",
     ] {
@@ -5886,6 +5885,11 @@ fn a_remark_beside_a_place_is_apart_from_it() {
             "PhD student, Kestrel Software",
             "Kestrel Software",
             "Hedda Lunde: PhD student",
+        ),
+        (
+            "Senior Engineer, Kestrel",
+            "Kestrel",
+            "Hedda Lunde: Senior Engineer",
         ),
         (
             "Head of Research, Kestrel Software",

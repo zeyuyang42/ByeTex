@@ -360,6 +360,14 @@ fn rights(w: &mut Writer, event: &Event) -> String {
             (name, event.place) = (rest.to_string(), place.to_string());
         }
     }
+    // The class prints the short name in brackets behind the long one.
+    let same = |t: &str| t.replace(['‘', '’'], "'");
+    if let Some((long, rest)) = name.trim_end().rsplit_once(" (") {
+        let short = rest.strip_suffix(')').map(same);
+        if !event.short.is_empty() && short == Some(same(&event.short)) {
+            name = long.to_string();
+        }
+    }
     // A journal needs no conference, so it gets no sample of one either.
     let known = !name.is_empty() || !event.short.is_empty();
     let whole = known && !event.date.is_empty() && !event.place.is_empty();

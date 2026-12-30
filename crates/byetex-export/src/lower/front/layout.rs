@@ -333,7 +333,7 @@ impl Layout {
         Some(spot)
     }
 
-    fn look(&self, found: Range<usize>) -> Option<Spot> {
+    pub fn look(&self, found: Range<usize>) -> Option<Spot> {
         let first = self.prints.get(*self.of.get(found.start)?)?;
         let mut spot = Spot {
             page: first.page,
@@ -399,6 +399,29 @@ impl Layout {
         (at, text.to_string())
     }
 
+    /// What stands in front of a letter on its line, as far as a mark goes.
+    pub fn mark_before(&self, at: usize) -> String {
+        let Some(&own) = self.of.get(at) else {
+            return String::new();
+        };
+        let print = &self.prints[own];
+        let first = self.of.partition_point(|o| *o < own);
+        let inside = at - first;
+        let mut out: String = print.text.chars().take(inside).collect();
+        if inside > 4 {
+            return String::new();
+        }
+        if let Some(before) = own.checked_sub(1).map(|i| &self.prints[i]) {
+            let near = before.page == print.page
+                && (before.y - print.y).abs() < print.size * 0.8
+                && (-1.0..print.size * 2.5).contains(&(print.x.start - before.x.end));
+            if near && before.text.chars().count() <= 5 {
+                out.insert_str(0, &before.text);
+            }
+        }
+        out
+    }
+
     /// The page on which these words stand first.
     pub fn page_of(&self, text: &str) -> Option<usize> {
         let part = letters(text);
@@ -407,6 +430,16 @@ impl Layout {
             .flatten()?;
         let print = self.prints.get(*self.of.get(at)?)?;
         Some(print.page)
+    }
+
+    /// How often these words are printed.
+    pub fn times(&self, text: &str) -> usize {
+        let part = letters(text);
+        if part.is_empty() {
+            return 0;
+        }
+        let all = self.letters.windows(part.len());
+        all.filter(|w| *w == part).count()
     }
 
     /// Lines on the first page that none of these texts account for, such as
