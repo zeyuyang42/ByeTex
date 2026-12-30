@@ -57,7 +57,12 @@ pub fn reference(
     };
     let page = elem.form.get(styles) == RefForm::Page;
     let kind = classify(ctx, target);
-    if kind == RefTarget::Footnote {
+    // `note 12` in the text, where the paper's own rule does not raise it.
+    let level = kind == RefTarget::Footnote
+        && shown.as_ref().is_some_and(|s| {
+            !is_raised(&s.body) && words_before_number(&s.text).is_some_and(|w| w.len() < 20)
+        });
+    if kind == RefTarget::Footnote && !level {
         out.push(Inline::FootnoteRef(label_name(elem.target)));
         return Ok(());
     }
@@ -108,6 +113,15 @@ pub fn reference(
         part: false,
     }));
     Ok(())
+}
+
+fn is_raised(body: &[Inline]) -> bool {
+    body.iter().any(|i| match i {
+        Inline::Super(_) | Inline::FootnoteRef(_) => true,
+        Inline::Jump { body, .. } | Inline::Link { body, .. } => is_raised(body),
+        Inline::Strong(b) | Inline::Emph(b) | Inline::Colored(_, b) => is_raised(b),
+        _ => false,
+    })
 }
 
 /// The word that the numbering of a heading brings along: `Appendix A`.

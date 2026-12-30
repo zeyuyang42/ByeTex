@@ -471,3 +471,14 @@ fn notes_in_a_table_of_revtex_stand_below_it_with_the_same_mark() {
         assert!(tex.contains(part), "{part}\n{tex}");
     }
 }
+
+#[test]
+fn a_minus_between_terms_takes_room() {
+    let cell = "[$0.3737 - 0.0890 i$]";
+    let row = format!("[$0.25$], {cell}, {cell}, {cell}, {cell},").repeat(3);
+    let out = run_for(
+        &format!("#figure(table(columns: 5, stroke: none, table.hline(), {row} table.hline()), caption: [Modes.])"),
+        "elsevier",
+    );
+    has(&out, &["\\small"]);
+}

@@ -1303,3 +1303,55 @@ fn text_set_far_in_from_the_left_is_a_quotation() {
         );
     }
 }
+
+#[test]
+fn figures_side_by_side_keep_their_size() {
+    let row = "#grid(columns: (1fr, 1fr), gutter: 10pt, [#figure(image(\"wide.svg\"), caption: [Hills]) <h>], [#figure(image(\"wide.svg\", width: 100%), caption: [Oxen]) <o>])";
+    let wide = SVG.replace("\"80\" height=\"40\"", "\"800\" height=\"400\"");
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("wide.svg"), wide).unwrap();
+    let paper = dir.path().join("paper.typ");
+    let source = format!("#set page(columns: 2)\n= Hills\nWe see @h and @o.\n\n#place(bottom, scope: \"parent\", float: true)[{row}]\n\nMore.");
+    std::fs::write(&paper, source).unwrap();
+    let out = export(&paper, &Options::default()).unwrap();
+    // Half a page each: one column.
+    has(&out, &["\\caption{Hills}", "\\caption{Oxen}"]);
+    lacks(&out, &["figure*", "width=0.4", "width=0.2"]);
+}
+
+#[test]
+fn a_title_above_numbered_steps_is_no_step() {
+    let rows = "table.hline(), table.cell(colspan: 2)[*Algorithm* Look], table.hline(), [1:], [*while* oxen *do*], [2:], [#h(1em) $n <- n + 1$], [3:], [#h(1em) look], [4:], [*return* $n$], table.hline()";
+    for table in ["table", "grid"] {
+        let rows = rows.replace("table.", &format!("{table}."));
+        let out = run(&format!("#figure(kind: \"algorithm\", supplement: [Algorithm], caption: [Looking.], {table}(columns: (auto, 1fr), stroke: none, {rows}))"));
+        has(
+            &out,
+            &[
+                "\\caption{Looking.}",
+                "\\While{oxen}\n",
+                "Look\n",
+                "\\Return $n$",
+            ],
+        );
+        lacks(&out, &["tabular"]);
+    }
+}
+
+#[test]
+fn an_example_that_is_a_picture_is_a_float() {
+    let own = |body: &str| {
+        format!("= Hills\nWe see @e.\n\n#figure({body}, caption: [Three oxen, seen from the hill], kind: \"example\", supplement: [Example]) <e>\n\nMore.")
+    };
+    let out = run(&own("rect(width: 4cm, height: 2cm, fill: blue)"));
+    has(
+        &out,
+        &[
+            "\\caption{Three oxen, seen from the hill}",
+            "\\includegraphics",
+        ],
+    );
+    lacks(&out, &["newtheorem"]);
+    let out = run(&own("[We take three oxen and count them from the hill.]"));
+    has(&out, &["\\begin{example}[Three oxen"]);
+}

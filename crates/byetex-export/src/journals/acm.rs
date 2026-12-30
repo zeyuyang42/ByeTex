@@ -3,7 +3,7 @@
 
 use super::parts::Note;
 use super::{parts, word, Citations, Journal, Words, BASE};
-use crate::ir::{Event, Inline, Inlines};
+use crate::ir::{Event, HistoryDate, Inline, Inlines, Stage};
 use crate::lower::front::words;
 use crate::write::Writer;
 
@@ -107,6 +107,10 @@ fn front(w: &mut Writer) -> String {
     let subtitle = w.inlines(&subtitle);
     let subtitle = w.keep_case(subtitle);
     if !subtitle.is_empty() {
+        // The class writes the colon between them.
+        if let Some(at) = out.rfind(":}\n").filter(|at| at + 3 == out.len()) {
+            out.remove(at);
+        }
         out.push_str(&format!("\\subtitle{{{subtitle}}}\n"));
         for note in notes {
             let note = w.blocks(&note);
@@ -151,7 +155,20 @@ fn front(w: &mut Writer) -> String {
         let short = parts::surnames(w);
         out.push_str(&format!("\\renewcommand{{\\shortauthors}}{{{short}}}\n\n"));
     }
-    for note in parts::notes(w) {
+    for mut note in parts::notes(w) {
+        // The class prints these dates itself.
+        if let Some((before, steps)) = words::history(&note) {
+            let last = |s: &&HistoryDate| s.stage == Stage::Published;
+            let printed =
+                |s: &HistoryDate| s.stage == Stage::Published || front.history.contains(s);
+            let all = steps.len() > 1 && steps.iter().all(printed);
+            if before.split_whitespace().count() <= 1 && all {
+                match steps.iter().find(last) {
+                    Some(step) => note = format!("Published: {}", step.date),
+                    None => continue,
+                }
+            }
+        }
         // The class adds the full stop.
         out.push_str(&format!("\\thanks{{{}}}\n", note.trim_end_matches('.')));
     }

@@ -7,9 +7,13 @@ const HEAD: &str =
 const SAID: &str = "The oxen were standing on the hill as they had stood there every morning.";
 
 fn tex(journal: &str, body: &str) -> String {
+    bare(journal, &format!("{HEAD}{body}"))
+}
+
+fn bare(journal: &str, source: &str) -> String {
     let dir = tempfile::tempdir().unwrap();
     let paper = dir.path().join("paper.typ");
-    std::fs::write(&paper, format!("{HEAD}{body}")).unwrap();
+    std::fs::write(&paper, source).unwrap();
     let options = Options {
         journal: journal.into(),
         ..Options::default()
@@ -31,12 +35,20 @@ fn text_set_in_is_a_quotation_right_from_the_start() {
         format!("#block(inset: (x: 2em))[_{SAID}_ \\ — Woman, 77]"),
         format!("#block(width: 100%, inset: (left: 1.5cm, right: 1.5cm), text(9pt)[{SAID}])"),
         format!("#align(center, block(width: 80%, align(left)[{SAID}]))"),
+        format!("#block(inset: (left: 1cm))[#set text(9pt)\n{SAID}]"),
+        format!("#block(inset: (left: 1em), stroke: (left: 2pt + luma(180)))[{SAID}]"),
+        format!("#block(inset: (x: 0.4in))[{SAID} They bind if\n#set enum(numbering: \"(a)\")\n+ they stand; or\n+ they were asked.]"),
     ] {
         has(
             &tex("ieee", &format!("{set_in}\n\nMore.")),
             &["\\begin{quote}"],
         );
     }
+    // A box of a kind of its own.
+    let clue = format!(
+        "#block(inset: (left: 1em), stroke: (left: 2pt + blue))[#text(blue)[*Note*] \\ {SAID}]"
+    );
+    assert!(!tex("ieee", &clue).contains("{quote}"));
     // In the middle it is something else.
     let shown = tex(
         "ieee",
@@ -55,6 +67,16 @@ fn end_marks_in_words_end_the_proof() {
             &tex("lncs", &proof),
             &[&format!("and they stand.\\hfill {mark}\n\\end{{")],
         );
+    }
+    // A sign of logicians, too, also with a word below it.
+    for (mark, shown) in [
+        ("⊣", "$\\dashv$"),
+        ("$tack.l$", "$\\dashv$"),
+        ("⊣#sub[Claim]", "$\\dashv$\\textsubscript{Claim}"),
+    ] {
+        let proof = format!("*Theorem 1.* _Oxen stand._\n\n_Proof._ We look, and they stand. #h(1fr) {mark}\n\nMore.");
+        let symbol = format!("\\qedsymbol}}{{{shown}}}");
+        has(&tex("ieee", &proof), &["and they stand.\n\\end{", &symbol]);
     }
     let not = "*Theorem 1.* _Oxen stand._\n\n_Proof._ We look at them and at the aqed.\n\nMore.";
     has(&tex("ieee", not), &["aqed"]);
@@ -190,4 +212,123 @@ fn acknowledgements_typed_like_the_subheadings_are_a_heading() {
         &shown,
         &["\\subsection{Fords}", "\\section*{Acknowledgements}"],
     );
+}
+
+#[test]
+fn long_lines_of_code_in_a_float_are_not_centred() {
+    let code = "```c\nfor (i = 0; i < number_of_oxen; i++) {\n    if (stands_on_the_hill(oxen[i]) && !is_asleep(oxen[i])) count++;\n}\n```";
+    let shown = tex("prl", &format!("#figure({code}, caption: [Oxen.])"));
+    has(&shown, &["formatcom=\\leftlines"]);
+    let shown = tex("prl", code);
+    assert!(!shown.contains("formatcom"), "{shown}");
+}
+
+#[test]
+fn a_label_and_a_title_on_two_lines_are_a_caption() {
+    let table = "#table(columns: 2, [a], [b], [1], [2])";
+    for typed in [
+        "*Table 1*\n\n_Oxen and Their Hills_\n",
+        "#block(breakable: false)[*Table 1*\n\n_Oxen and Their Hills_\n#table(columns: 2, [a], [b], [1], [2])\n_Note._ All large.]\n\n*Table 2*\n\nMore Oxen\n",
+        "Table 1.\n\nOxen and Their Hills\n",
+    ] {
+        let shown = tex("ieee", &format!("We see Table 1.\n\n{typed}\n{table}\n\nMore."));
+        has(&shown, &["\\caption{Oxen and Their Hills}", "Table~\\ref{tab-1}"]);
+        assert!(!shown.contains("textbf{Table"), "{shown}");
+    }
+}
+
+#[test]
+fn an_algorithm_typed_in_a_block_keeps_its_steps() {
+    let head = "Before.\n\n#block(stroke: (y: .6pt), inset: 4pt, width: 100%)[";
+    for steps in [
+        "*Algorithm 1* (count) \\\n1: $n <- 0$ \\\n2: *while* oxen *do* \\\n3: #h(1.5em) $n <- n + 1$ \\\n4: *end while* \\\n5: *return* $n$",
+        "*Algorithm 1.* count\n#line(length: 100%)\n+ $n <- 0$\n+ *while* oxen *do*\n  + $n <- n + 1$\n+ *end while*\n+ *return* $n$",
+        "*Algorithm 1: count* \\ $n <- 0$ \\ *while* oxen *do* \\ #h(1em) $n <- n + 1$ \\ *end while* \\ *return* $n$",
+    ] {
+        let shown = tex("ieee", &format!("{head}{steps}]\n\nAfter Algorithm 1."));
+        has(&shown, &["\\caption{", "\\While{oxen}\n  \\State $n", "\\Return"]);
+        assert!(!shown.contains("textbf{Algorithm"), "{shown}");
+    }
+    // The class would print another number.
+    let shown = tex(
+        "ieee",
+        &format!("{head}*Algorithm 4* (count) \\\n1: one \\\n2: two \\\n3: three]"),
+    );
+    has(&shown, &["Algorithm 4"]);
+}
+
+#[test]
+fn headings_of_the_authors_own_making_are_headings() {
+    let parts = ["Introduction", "Hills", "Results"];
+    for (sec, sub) in [
+        ("#let c = counter(\"s\")\n#let sec(b) = { c.step(); v(1em); align(center, smallcaps[#context c.display(\"I\"). #b]); v(.5em) }\n#let sub(b) = [_#(b)_]", true),
+        ("#let sec(b) = align(center, text(weight: \"bold\", upper(b)))", false),
+        ("#let sec(b) = block(above: 2em, underline(b))", false),
+    ] {
+        let title = "#align(center)[#text(17pt)[*On Oxen*]\n\nAda Smith]";
+        let mut body = format!("{sec}\n{title}\n");
+        for part in parts {
+            body += &format!("\n#sec[{part}]\n\nWe count the oxen of the hills.\n");
+            if sub {
+                body += "\n#sub[A. Sites]\n\nMany sites.\n\n#sub[B. Oxen]\n\nMany oxen.\n";
+            }
+        }
+        if sub {
+            body += "\n#align(center, smallcaps[Acknowledgment])\n\nWe thank the oxen.";
+        }
+        let shown = bare("ieee", &body);
+        let count = shown.matches("\\section{").count() + shown.matches("\\section*{").count();
+        assert_eq!(count, if sub { 4 } else { 3 }, "{shown}");
+        if sub {
+            has(&shown, &["\\section{Introduction}", "\\subsection{Sites}", "\\subsection{Oxen}"]);
+        }
+        assert!(!shown.contains("begin{center}\n\\textsc{I"), "{shown}");
+    }
+}
+
+#[test]
+fn boxes_in_lists_of_revtex_keep_to_the_line() {
+    let long = "Hottentottententoonstelling";
+    let list = format!("+ We see:\n  #table(columns: 4, stroke: 1pt, [{long}], [{long}], [{long}], [{long}], [a], [b], [c], [d])\n+ More.\n\nEnd.");
+    has(
+        &tex("prl", &list),
+        &["max width=\\listwidth", "\\newdimen\\listwidth"],
+    );
+    assert!(!tex("ieee", &list).contains("listwidth"));
+}
+
+#[test]
+fn a_sentence_behind_a_citation_speaks_of_the_papers_own_table() {
+    let rest = "#figure(table(columns: 2, [a], [b]), caption: [Oxen.]) <t>\n\n#bibliography(bytes(\"@book{k, author={Ann Lee}, title={Oxen}, year={1984}}\"))";
+    let shown = tex(
+        "ieee",
+        &format!("We count as in @k. Table 1 lists them.\n\n{rest}"),
+    );
+    has(&shown, &["Table~\\ref{t} lists"]);
+    let shown = tex(
+        "ieee",
+        &format!("We count as in @k, Table 1, and so on.\n\n{rest}"),
+    );
+    has(&shown, &["Table 1, and"]);
+}
+
+#[test]
+fn acm_prints_the_dates_of_a_paper_once() {
+    let head = "#align(center)[#text(17pt)[*On Oxen*]\n\nAda Smith#super[1]\n\n#super[1]Hill University, Hillton, Norway]\n\n#place(bottom, float: true)[Received: 2 February 2023 \\ Revised: 17 April 2023 \\ Accepted: 3 May 2023 \\ Published: 9 May 2023]\n\n*Abstract:* We count the oxen of the hills.\n\n= Hills\nWe count.";
+    let shown = bare("acm", head);
+    has(&shown, &["\\received{2 February 2023}"]);
+    assert_eq!(shown.matches("2 February 2023").count(), 1, "{shown}");
+}
+
+#[test]
+fn acm_writes_the_colon_before_a_subtitle() {
+    let shown = bare("acm", "#align(center)[#text(17pt)[*Counting Oxen Twice:*] \\ #text(13pt)[Hills and Their Beasts]\n\nAda Smith]\n\n= Hills\nWe count.");
+    has(&shown, &["\\title{Counting Oxen Twice}\n\\subtitle{Hills"]);
+}
+
+#[test]
+fn acm_keeps_dates_that_stand_only_in_a_note() {
+    let shown = bare("acm-sigconf", "#let trans(title: none, authors: (), thanks: (), body) = {\n  align(center)[#text(20pt, title)\n\n  #authors.map(a => a.name).join(\", \")]\n  place(bottom, float: true, for t in thanks { t; parbreak() })\n  body\n}\n#show: trans.with(title: [Counting Oxen on the Hills], authors: ((name: \"Ada Smith\"), (name: \"Bo Hill\")), thanks: ([Manuscript received January 9, 2025; revised April 22, 2025.], [A. Smith and B. Hill are with the Hill University, Hillton, Norway.]))\n\n= Hills\nWe count.");
+    let printed: Vec<&str> = shown.lines().filter(|l| !l.starts_with('%')).collect();
+    has(&printed.join("\n"), &["January 9, 2025", "April 22, 2025"]);
 }

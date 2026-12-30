@@ -2,7 +2,8 @@
 
 use typst::diag::SourceResult;
 use typst::foundations::{
-    Content, Fold, Packed, Resolve, SequenceElem, Smart, StyleChain, StyledElem,
+    Content, Fold, Packed, Resolve, SequenceElem, Smart, StyleChain, StyledElem, Styles,
+    Transformation,
 };
 use typst::introspection::SplitLocator;
 use typst::layout::resolve::{Cell, CellGrid, Entry, LinePosition};
@@ -121,6 +122,21 @@ fn own_align(body: &Content, styles: StyleChain, boxed: bool) -> Option<ir::Alig
     }
 }
 
+/// Whether the author has rules for this cell, and what they set.
+fn rules_of(cell: &Content, styles: StyleChain) -> (bool, Styles) {
+    let (mut found, mut set) = (false, Styles::new());
+    for recipe in styles.recipes() {
+        let hit = recipe.selector();
+        if hit.is_some_and(|s| s.matches(cell, Some(styles))) {
+            found = true;
+            if let Transformation::Style(style) = recipe.transform() {
+                set.apply(style.clone());
+            }
+        }
+    }
+    (found, set)
+}
+
 fn cells(
     ctx: &mut Ctx,
     grid: &CellGrid,
@@ -149,6 +165,10 @@ fn cells(
                 continue;
             };
             let own = own_align(&cell_body(cell), styles, false);
+            // `show table.cell.where(x: 1): strong`
+            let (ruled, set) = rules_of(&cell.body, styles);
+            let table_styles = styles;
+            let styles = styles.chain(&set);
             let align = cell
                 .body
                 .to_packed::<TableCell>()
@@ -174,7 +194,10 @@ fn cells(
                     },
                 );
             let align = own.or(align);
-            let mut body = ctx.blocks(&cell_body(cell), locator, styles)?;
+            let mut body = match ruled {
+                true => ctx.blocks(&cell.body, locator, table_styles)?,
+                false => ctx.blocks(&cell_body(cell), locator, styles)?,
+            };
             let words = body.iter_mut().find_map(|b| match b {
                 // Not one of our own marks.
                 Block::Par(p) if !matches!(p.as_slice(), [Inline::Anchor(_)]) => Some(p),
@@ -491,6 +514,7 @@ pub fn grid(
         fold_lines(&mut table);
     }
     if ctx.pseudocode {
+        out.extend(title_of_steps(&mut table));
         pseudocode_rows(table, out);
         return Ok(());
     }
@@ -571,7 +595,12 @@ pub fn grid(
         ctx.mark(out, super::front::CELLS_END);
         return Ok(());
     }
-    for cell in table.rows.into_iter().flat_map(|r| r.cells) {
+    let widths = widths_of(&table);
+    let full = super::graphic::available(ctx, styles);
+    for mut cell in table.rows.into_iter().flat_map(|r| r.cells) {
+        // Figures that stood side by side come one by one, in their size.
+        let share: f64 = widths.iter().skip(cell.x).take(cell.colspan).sum();
+        super::graphic::fix_size(&mut cell.body, share * full);
         ctx.mark(out, super::front::CELL);
         out.extend(cell.body);
     }
@@ -678,7 +707,8 @@ pub fn rejoin(blocks: &mut Vec<Block>) {
     }
 }
 
-pub fn side_by_side(table: ir::Table) -> ir::Grid {
+/// The parts of the line that the columns take.
+fn widths_of(table: &ir::Table) -> Vec<f64> {
     let given: f64 = table.columns.iter().filter_map(|c| c.width).sum();
     let open = table.columns.iter().filter(|c| c.width.is_none()).count();
     let rest = ((1.0 - given) / open.max(1) as f64).max(0.05);
@@ -692,6 +722,11 @@ pub fn side_by_side(table: ir::Table) -> ir::Grid {
     if sum > 1.0 {
         widths.iter_mut().for_each(|w| *w /= sum);
     }
+    widths
+}
+
+pub fn side_by_side(table: ir::Table) -> ir::Grid {
+    let widths = widths_of(&table);
     let cells = table
         .rows
         .into_iter()
@@ -782,6 +817,34 @@ pub fn is_gallery(table: &ir::Table) -> bool {
         && count > 1
         && words.count() <= pictures.count()
         && rows.next().is_some_and(|(_, pictures)| pictures > 0)
+}
+
+/// Takes the title off that stands across the columns above numbered steps.
+pub fn title_of_steps(table: &mut ir::Table) -> Vec<Block> {
+    let columns = table.columns.len();
+    let across = |row: &ir::Row| match row.cells.as_slice() {
+        [title] => title.colspan == columns,
+        [title, rest @ ..] => title.colspan == 1 && rest.iter().all(|c| c.body.is_empty()),
+        _ => false,
+    };
+    let steps = |row: &ir::Row| {
+        row.cells.first().is_some_and(|c| match c.body.as_slice() {
+            [Block::Par(line)] => algorithm::line_number(line).is_some(),
+            [Block::Align(_, inner)] => matches!(inner.as_slice(),
+                [Block::Par(line)] if algorithm::line_number(line).is_some()),
+            _ => false,
+        })
+    };
+    let [first, rest @ ..] = table.rows.as_slice() else {
+        return Vec::new();
+    };
+    if columns < 2 || rest.len() < 2 || !across(first) || !rest.iter().all(steps) {
+        return Vec::new();
+    }
+    table.rules.remove(0);
+    table.header_rows = table.header_rows.saturating_sub(1);
+    let title = table.rows.remove(0).cells.into_iter().next();
+    title.map(|c| c.body).unwrap_or_default()
 }
 
 /// Lines with their numbers in a column of their own.

@@ -78,6 +78,8 @@ pub struct Writer<'a> {
     series: math::Series,
     /// The text around is in italics, as in most theorems.
     italic: bool,
+    /// The text around is bold.
+    bold: bool,
     /// The text around is upright and of normal weight, and the class has the
     /// same digits in formulas.
     roman: bool,
@@ -433,6 +435,7 @@ impl<'a> Writer<'a> {
             appendix_sep: None,
             series: Default::default(),
             italic: false,
+            bold: false,
             roman: false,
             in_heading: false,
             one_paragraph: false,

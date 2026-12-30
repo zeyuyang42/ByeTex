@@ -80,3 +80,47 @@ fn layout_tells_the_room_there_is() {
         out.warnings
     );
 }
+
+#[test]
+fn a_figure_asks_for_its_number_where_it_stands() {
+    let paper = r##"
+#let late = state("late", false)
+#let by(n) = context {
+  let h = counter(heading).get().first()
+  numbering(if late.get() { "A.1" } else { "1.1" }, h, n)
+}
+#set heading(numbering: "1.1")
+#show heading.where(level: 1): it => { counter(figure.where(kind: image)).update(0); it }
+#set figure(numbering: n => by(n))
+#set math.equation(numbering: n => [(#by(n))])
+= Hills
+#figure(rect(), caption: [One.])
+#figure(rect(), caption: [Two.])
+= Oxen
+#figure(rect(), caption: [Three.])
+See @more.
+#late.update(true)
+#counter(heading).update(0)
+#set heading(numbering: "A.1")
+= More
+#figure(rect(), caption: [Four.])
+$ x = 1 $ <more>
+"##;
+    let shown = run(paper).tex;
+    let at = |s: &str| {
+        shown
+            .find(s)
+            .unwrap_or_else(|| panic!("missing {s}\n{shown}"))
+    };
+    assert!(
+        at("\\arabic{section}.\\arabic{figure}") < at("One."),
+        "{shown}"
+    );
+    let four = at("\\Alph{section}.\\arabic{figure}");
+    assert!(at("Three.") < four && four < at("Four."), "{shown}");
+    assert_eq!(
+        shown.matches("\\renewcommand{\\thefigure}").count(),
+        2,
+        "{shown}"
+    );
+}

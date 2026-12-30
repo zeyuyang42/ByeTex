@@ -484,6 +484,14 @@ pub fn element(
                             *tex = format!("\\fbox{{${tex}$}}");
                         }
                     }
+                    if let (true, [Inline::Text(t)]) =
+                        (outlined && !ctx.words_only, inner.as_slice())
+                    {
+                        if (1..=12).contains(&t.trim().chars().count()) {
+                            let text = crate::tex::escape(t.trim());
+                            inner = vec![Inline::Math(format!("\\fbox{{{text}}}"))];
+                        }
+                    }
                     if let [Inline::Held(blocks)] = inner.as_slice() {
                         if let Some(words) = lone_words(blocks) {
                             inner = words.clone();
@@ -582,7 +590,12 @@ pub fn element(
     } else if let Some(elem) = child.to_packed::<FootnoteElem>() {
         match &elem.body {
             FootnoteBody::Content(body) => {
-                let body = ctx.blocks(body, locator, styles)?;
+                // A note to bold words is not bold itself.
+                let body = body
+                    .clone()
+                    .set(TextElem::delta, WeightDelta(-styles.get(TextElem::delta).0))
+                    .set(TextElem::emph, styles.get(TextElem::emph));
+                let body = ctx.blocks(&body, locator, styles)?;
                 let number = note_number(ctx, elem, styles);
                 out.push(Inline::Footnote {
                     body,
