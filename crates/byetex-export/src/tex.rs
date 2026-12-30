@@ -705,8 +705,8 @@ fn lacks_capital(c: char) -> bool {
 
 /// Takes out what falls apart in capitals: pictures, drawn words, rare letters
 /// and units with a micro sign, whose capital is another letter. `parts`
-/// collects them. LaTeX's own way to capitals keeps references; TeX's (`raw`)
-/// does not.
+/// collects them. LaTeX's own way to capitals keeps `\ref` and `\cite`, but no
+/// other reference; TeX's (`raw`) keeps none.
 pub fn caseless(text: &str, raw: bool, parts: &mut Vec<String>) -> String {
     // The commands, and how many arguments go with them. Names of labels,
     // works and places in the web would be others in capitals.
@@ -714,8 +714,9 @@ pub fn caseless(text: &str, raw: bool, parts: &mut Vec<String>) -> String {
         "includegraphics" | "rtltext" | "textcircled" => Some(1),
         "rtlword" | "adjustbox" | "href" | "hyperref" => Some(2),
         "url" => Some(1),
-        "ref" | "eqref" | "pageref" | "nameref" | "autoref" | "cref" | "Cref" => raw.then_some(1),
-        _ => (raw && name.starts_with("cite")).then_some(1),
+        "eqref" | "pageref" | "nameref" | "autoref" | "cref" | "Cref" => Some(1),
+        "ref" | "cite" => raw.then_some(1),
+        _ => name.to_lowercase().starts_with("cite").then_some(1),
     };
     let mut out = String::with_capacity(text.len());
     let mut at = 0;

@@ -165,6 +165,17 @@ impl Writer<'_> {
         }
     }
 
+    /// How far apart the class sets the lines of a table in a float.
+    pub(super) fn spread(&self) -> f64 {
+        match self.journal.class {
+            "elsarticle" if self.journal.columns == 1 => 1.5,
+            "IEEEtran" if self.journal.options.contains("onecolumn") => 1.5,
+            "apa7" => 1.655,
+            "nature" => 2.0,
+            _ => 1.0,
+        }
+    }
+
     /// Whether amsthm can be loaded. Otherwise the class has its own `proof`.
     pub(super) fn takes_amsthm(&self) -> bool {
         !matches!(

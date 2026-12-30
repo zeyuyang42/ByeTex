@@ -1,6 +1,7 @@
 //! Figures, panels, pictures, algorithms and boxes.
 
 use super::class::{is_taken, Lettering};
+use super::measure;
 use super::Writer;
 use crate::ir::{
     Algorithm, AlgorithmLine, Block, Figure, FigureKind, Graphic, Grid, Inline, Inlines, Letters,
@@ -101,21 +102,30 @@ impl Writer<'_> {
             })
             .collect();
         let widened = figure.wide && two;
-        let fits: Vec<_> = tables
+        let mut fits: Vec<_> = tables
             .iter()
             .map(|t| self.fit(t, !self.in_box, widened))
             .collect();
         let wide = self.spans_page(figure);
+        let beside = self.words_beside(figure, wide);
+        fits.iter_mut().for_each(|fit| self.settle(fit, beside));
 
         self.in_float = true;
         let mut caption = self.caption(figure);
-        if let ([table], [Block::Table(_)], [fit]) =
+        if let ([table], [Block::Table(_), notes @ ..], [fit]) =
             (tables.as_slice(), figure.body.as_slice(), fits.as_slice())
         {
-            if fit.long && !two && !self.in_box {
+            let only_notes = notes.iter().all(|b| matches!(b, Block::Par(_)));
+            if fit.long && only_notes && !two && !self.in_box {
                 let long = self.long_table(table, fit, caption);
                 self.in_float = false;
                 out.push_str(&long);
+                for note in notes {
+                    if let Block::Par(note) = note {
+                        let note = self.inlines(note);
+                        out.push_str(&format!("{{\\footnotesize {}\\par}}\n\n", note.trim()));
+                    }
+                }
                 return;
             }
         }
@@ -158,6 +168,7 @@ impl Writer<'_> {
                     let mut fit = fits.next().unwrap_or_default();
                     if wide && !fit.wide {
                         fit = self.fit(t, true, true);
+                        self.settle(&mut fit, beside);
                     }
                     self.table(t, &fit)
                 }
@@ -279,6 +290,22 @@ impl Writer<'_> {
                 "\\begin{{{env}{star}}}{place}\n{word}\\centering\n{first}{second}\\end{{{env}{star}}}\n\n"
             ));
         }
+    }
+
+    /// Height of the caption and the notes of a float with a table.
+    fn words_beside(&self, figure: &Figure, wide: bool) -> f64 {
+        let line = if wide {
+            self.text_width()
+        } else {
+            self.line_width()
+        } / 9.0;
+        let notes = figure.body.iter().filter_map(|b| match b {
+            Block::Par(note) => Some(note),
+            _ => None,
+        });
+        let words = figure.caption.iter().chain(notes);
+        let lines = words.map(|w| 11.0 * (measure::inlines(w) / line).ceil() + 12.0);
+        lines.sum::<f64>()
     }
 
     /// A table in pieces, each in a float of its own.
@@ -474,7 +501,7 @@ impl Writer<'_> {
         let (line, theirs) = (self.room(), self.paper.column_width);
         match graphic.width {
             None => share,
-            Some(Size::Points(pt)) => (pt / line).min(share),
+            Some(Size::Points(pt)) => (pt * self.row_scale / line).min(share),
             // Inside a cell the share is of that cell.
             Some(Size::Relative(f)) if panel.is_some() || theirs <= 0.0 => f.min(1.0) * share,
             // The same size on paper, as far as the column allows.
@@ -629,6 +656,9 @@ impl Writer<'_> {
                 }
             }
             used += width;
+            let row = i - i % columns;
+            let row = &panels[row..(row + columns).min(panels.len())];
+            self.row_scale = self.scale_of(row);
             let outer = self.panel.replace(width);
             let simple = matches!(panel.body.as_slice(), [Block::Graphic(_)]);
             // Bare pictures get no minipage in any class.
@@ -693,7 +723,22 @@ impl Writer<'_> {
             }
             out.push('\n');
         }
+        self.row_scale = 1.0;
         out
+    }
+
+    /// Pictures of a known size that are too wide for their panels give way
+    /// together: their letters stay of one size.
+    fn scale_of(&self, row: &[Panel]) -> f64 {
+        let line = self.room();
+        let scales = row.iter().map(|panel| match panel.body.as_slice() {
+            [Block::Graphic(g)] => match g.width {
+                Some(Size::Points(pt)) => panel.width * 0.97 * line / pt.max(1.0),
+                _ => 1.0,
+            },
+            _ => 1.0,
+        });
+        scales.fold(1.0, f64::min).max(0.4)
     }
 
     fn graphic_of(&mut self, body: &[Block]) -> String {
