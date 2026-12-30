@@ -202,7 +202,10 @@ pub fn short_title(w: &mut Writer, max: usize) -> Option<String> {
         "sous", "par", "para", "con", "en", "per", "nel", "nella",
     ];
     let list: Vec<&str> = plain.split(' ').collect();
-    for joints in [JOINTS, &["and", "und", "et", "y", "e"]] {
+    // Before `and` it would say something else: `after « est »` for `after
+    // « est » and « pas »`.
+    {
+        let joints = JOINTS;
         for (i, word) in list.iter().enumerate().rev().filter(|(i, _)| *i >= 2) {
             let head = list[..i].join(" ");
             let whole = !head.ends_with([',', ':', ';', '-', '–', '—']);
@@ -281,7 +284,11 @@ pub fn split_name(name: &str) -> (String, String) {
         "ten", "ter", "zu", "bin", "al", "el", "af", "av", "ould", "ibn", "Van", "Von", "De",
         "Del", "Della", "Di", "La", "El", "Al", "Ó", "Ní", "Mac", "'t", "‘t", "’t", "op", "Du",
         "Le", "Den", "Der", "Ten", "Ter", "Dos", "Da", "St.", "Lo", "DE", "LA", "VAN", "VON",
-        "DER", "DEL", "DELLA", "DI", "DA", "DU", "LE", "DEN", "DOS", "EL", "LO",
+        "DER", "DEL", "DELLA", "DI", "DA", "DU", "LE", "DEN", "DOS", "EL", "LO", "Ben", "ben",
+        "BEN", "Bin", "BIN", "Ibn", "Bint", "bint", "Abu", "abu", "Abou", "Aït", "Ait", "Ould",
+        "Bou", "Dalla", "dalla", "Dal", "dal", "Dalle", "Degli", "degli", "Dei", "dei", "das",
+        "Das", "do", "Do", "las", "los", "Las", "Los", "vom", "zum", "zur", "te", "Te", "Nic", "O",
+        "Sidi", "ul", "ur", "Mc",
     ];
     if names::is_group(name) {
         return (String::new(), name.trim().into());
@@ -943,9 +950,14 @@ pub fn funding(w: &mut Writer) -> Vec<String> {
         .front
         .thanks
         .iter()
-        .map(|t| w.inlines(&plain(t)))
+        .map(|t| note(w, t))
         .filter(|t| !t.is_empty())
         .collect()
+}
+
+/// A note about the paper as the class prints it.
+pub fn note(w: &mut Writer, line: &Inlines) -> String {
+    w.inlines(&plain(line))
 }
 
 /// `\thanks{…}` per funding note.
@@ -1052,7 +1064,12 @@ pub fn elsevier_codes(w: &mut Writer, lines: Vec<Inlines>, braced: bool) -> (Str
         let codes: Vec<String> = codes.split([',', ';']).map(|c| w.text(c.trim())).collect();
         let codes = codes.join(if braced { ", " } else { " \\sep " });
         let year = year.filter(|_| *kind == "MSC");
-        let year = year.map_or(String::new(), |y| format!("[{y}]"));
+        // Without a year the class would say `2000 MSC`.
+        let year = match year {
+            Some(year) => format!("[{year}]"),
+            None if *kind == "MSC" => "[]".to_string(),
+            None => String::new(),
+        };
         out.push_str(&match braced {
             true => format!("\\{kind}{year}{{{codes}}}\n"),
             false => format!("\\{kind}{year} {codes}\n"),

@@ -402,6 +402,7 @@ fn lines_of(items: &[Item], looks: &[Look], tags: &[Tag]) -> Vec<usize> {
                 || look.licence
                 || look.thanks
                 || look.status
+                || super::reader::other_work(look)
                 || look.prose && !look.byline && look.count > 24
                 || look.web
                 || look.orcid

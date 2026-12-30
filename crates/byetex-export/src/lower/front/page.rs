@@ -1414,7 +1414,15 @@ fn split_roles(line: Inlines) -> Vec<Inlines> {
         matches!(words::head_prefix(t), Some((words::Head::Contact, _))) && !t.contains('@')
     };
     let label = |t: &String| words::is_kind_of_text(t) || words::submission(t).is_some();
+    // `WORKING PAPER · MIGRATION AND HOUSEHOLDS · No. 17` is one line.
+    let series = |t: &String| {
+        label(t) || t.contains(' ') && !t.chars().any(char::is_lowercase) || {
+            let number = t.strip_prefix("No. ").or(t.strip_prefix("Nr. "));
+            number.is_some_and(|n| n.starts_with(|c: char| c.is_ascii_digit()))
+        }
+    };
     let apart = texts.iter().any(|t| headed(t) || label(t)) || texts.iter().any(date);
+    let apart = apart && !texts.iter().all(series);
     if texts.len() < 2 || !apart || texts.iter().all(date) || texts.iter().all(label) {
         return vec![line];
     }

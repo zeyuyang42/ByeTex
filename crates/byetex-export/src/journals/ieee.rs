@@ -66,6 +66,16 @@ fn without_stop<'a>(places: &'a str, mails: &str) -> &'a str {
     }
 }
 
+/// The further addresses of somebody whose note holds nothing else.
+fn more_mails(a: &Author) -> Vec<String> {
+    let said = a.note.as_ref().map(parts::text_of).unwrap_or_default();
+    let (mails, rest) = words::emails(&said);
+    match a.email.is_some() && !rest.contains(char::is_alphanumeric) {
+        true => mails,
+        false => Vec::new(),
+    }
+}
+
 /// `A and B are with X (e-mail: …)`, once per group of authors.
 fn whereabouts(w: &mut Writer, authors: &[Author]) -> Vec<String> {
     let mut out = Vec::new();
@@ -98,8 +108,8 @@ fn whereabouts(w: &mut Writer, authors: &[Author]) -> Vec<String> {
             .collect();
         let mails: Vec<String> = group
             .iter()
-            .filter_map(|a| a.email.as_deref())
-            .map(parts::email)
+            .flat_map(|a| a.email.iter().cloned().chain(more_mails(a)))
+            .map(|m| parts::email(&m))
             .filter(|_| one.is_none())
             .collect();
         let mails = match mails.as_slice() {
@@ -153,7 +163,7 @@ fn whereabouts(w: &mut Writer, authors: &[Author]) -> Vec<String> {
         let word = parts::corresponding(w);
         let names = parts::enumerate(w, &to);
         let names = names.trim_end_matches('.');
-        let mail = match one {
+        let mail = match &one {
             Some(mail) => format!(" ({}{mail})", parts::mail_word(w).to_lowercase()),
             None => String::new(),
         };
@@ -164,7 +174,14 @@ fn whereabouts(w: &mut Writer, authors: &[Author]) -> Vec<String> {
         corresponding: false,
         ..parts::Say::ALL
     };
-    out.extend(parts::all_named_notes(w, say));
+    let mut rest = authors.to_vec();
+    for a in rest.iter_mut().filter(|_| one.is_none()) {
+        if !more_mails(a).is_empty() {
+            a.note = None;
+        }
+    }
+    let rest: Vec<&Author> = rest.iter().collect();
+    out.extend(parts::named_notes(w, &rest, say));
     out
 }
 

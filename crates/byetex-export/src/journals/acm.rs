@@ -3,7 +3,7 @@
 
 use super::parts::Note;
 use super::{parts, word, Citations, Journal, Words, BASE};
-use crate::ir::{Event, HistoryDate, Inline, Inlines, Stage};
+use crate::ir::{Event, Inline, Inlines, Stage};
 use crate::lower::front::words;
 use crate::write::Writer;
 
@@ -97,7 +97,16 @@ fn front(w: &mut Writer) -> String {
     let short = parts::short_title(w, 60).map_or(String::new(), |s| format!("[{s}]"));
     let (title, notes) = without_notes(parts::plain(&front.title));
     let title = w.inlines(&title);
-    let title = w.keep_case(title);
+    let mut title = w.keep_case(title);
+    // The class sets a colon of its own between the two.
+    if !front.subtitle.is_empty() {
+        let bare = title.trim_end_matches([' ', '}']);
+        if bare.ends_with(':') {
+            let end = title.split_off(bare.len());
+            title.pop();
+            title.push_str(&end);
+        }
+    }
     out.push_str(&format!("\\title{short}{{{title}}}\n"));
     for note in notes {
         let note = w.blocks(&note);
@@ -107,10 +116,6 @@ fn front(w: &mut Writer) -> String {
     let subtitle = w.inlines(&subtitle);
     let subtitle = w.keep_case(subtitle);
     if !subtitle.is_empty() {
-        // The class writes the colon between them.
-        if let Some(at) = out.rfind(":}\n").filter(|at| at + 3 == out.len()) {
-            out.remove(at);
-        }
         out.push_str(&format!("\\subtitle{{{subtitle}}}\n"));
         for note in notes {
             let note = w.blocks(&note);
@@ -155,21 +160,18 @@ fn front(w: &mut Writer) -> String {
         let short = parts::surnames(w);
         out.push_str(&format!("\\renewcommand{{\\shortauthors}}{{{short}}}\n\n"));
     }
-    for mut note in parts::notes(w) {
-        // The class prints these dates itself.
-        if let Some((before, steps)) = words::history(&note) {
-            let last = |s: &&HistoryDate| s.stage == Stage::Published;
-            let printed =
-                |s: &HistoryDate| s.stage == Stage::Published || front.history.contains(s);
-            let all = steps.len() > 1 && steps.iter().all(printed);
-            if before.split_whitespace().count() <= 1 && all {
-                match steps.iter().find(last) {
-                    Some(step) => note = format!("Published: {}", step.date),
-                    None => continue,
-                }
-            }
-        }
+    let steps: Vec<(String, String)> = front
+        .history
+        .iter()
+        .filter(|s| s.stage != Stage::Published)
+        .map(|s| (w.text(&s.word), w.text(&s.date)))
+        .collect();
+    for note in parts::notes(w) {
         // The class adds the full stop.
+        let note = without_steps(note, &steps);
+        if note.is_empty() {
+            continue;
+        }
         out.push_str(&format!("\\thanks{{{}}}\n", note.trim_end_matches('.')));
     }
     if front.anonymous {
@@ -274,6 +276,35 @@ fn acronym(name: &str) -> Option<(String, String)> {
         year.to_string()
     };
     fits.then(|| (format!("{word} {year}"), rest.to_string()))
+}
+
+/// `Received: 3 May; accepted: 4 June`, which the class prints on its own.
+fn without_steps(note: String, steps: &[(String, String)]) -> String {
+    let mut rest = note.clone();
+    let mut last = 0;
+    for (word, date) in steps {
+        let Some(at) = rest.find(date.as_str()).filter(|_| !date.is_empty()) else {
+            return note;
+        };
+        let head = rest[..at].trim_end_matches([':', ' ', '~']);
+        let small = head.to_lowercase();
+        let Some(from) = small
+            .ends_with(&word.to_lowercase())
+            .then(|| head.len().checked_sub(word.len()))
+            .flatten()
+            .filter(|from| !word.is_empty() && rest.is_char_boundary(*from))
+        else {
+            return note;
+        };
+        rest.replace_range(from..at + date.len(), "");
+        last = from;
+    }
+    if steps.is_empty() || last > rest.len() {
+        return note;
+    }
+    // Nothing but the marks between them may be left, or whole sentences.
+    let left = rest.trim_matches(|c: char| c.is_whitespace() || ".,;:/|·•–-".contains(c));
+    left.to_string()
 }
 
 /// What ACM prints below the first column about rights and the conference.

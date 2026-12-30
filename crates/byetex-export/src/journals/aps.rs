@@ -1,6 +1,7 @@
 //! REVTeX 4.2: American Physical Society and AIP Publishing.
 
 use super::{parts, word, Citations, Journal, Words, BASE};
+use crate::lower::front::words;
 use crate::write::Writer;
 
 /// The letter journals and most of AIP print section headings without numbers,
@@ -152,6 +153,38 @@ pub static JOURNALS: &[Journal] = &[
     },
 ];
 
+/// The notes about the paper: those that name one author, for that author;
+/// the others as `\thanks`; and a dedication, which the class prints on a line
+/// of its own in place of a missing date.
+fn shared_notes(w: &mut Writer) -> (Vec<(String, String)>, String, Option<String>) {
+    let front = &w.paper.front;
+    let mut own = Vec::new();
+    let mut funding = String::new();
+    let mut dedication = None;
+    for line in &front.thanks {
+        let said = parts::text_of(line);
+        let note = parts::note(w, line);
+        if note.is_empty() {
+            continue;
+        }
+        // `Funding Ann Bee: supported by …`
+        let head = said.split_once(':').map_or("", |(head, _)| head);
+        let mut named = front.authors.iter().filter(|a| said.contains(&a.name));
+        let named = match (named.next(), named.next()) {
+            (Some(a), None) if head.trim_end().ends_with(&a.name) => Some(a),
+            _ => None,
+        };
+        if let Some(author) = named {
+            own.push((author.name.clone(), note));
+        } else if front.date.is_empty() && dedication.is_none() && words::is_dedication(&said) {
+            dedication = Some(note.trim_end_matches('.').to_string());
+        } else {
+            funding.push_str(&format!("\\thanks{{{note}}}"));
+        }
+    }
+    (own, funding, dedication)
+}
+
 fn front(w: &mut Writer) -> String {
     let paper = w.paper;
     let front = &paper.front;
@@ -164,7 +197,7 @@ fn front(w: &mut Writer) -> String {
         w.option("nobibnotes");
     }
     let mut out = format!("\\title{{{}}}\n\n", parts::title(w));
-    let mut funding = parts::funding_thanks(w);
+    let (own, mut funding, dedication) = shared_notes(w);
     // The words of the journals themselves, where the paper has none.
     let contact = match (w.lang(), &front.wording.corresponding) {
         ("en", None) => "Contact author".to_string(),
@@ -175,7 +208,19 @@ fn front(w: &mut Writer) -> String {
         out.push_str(&format!("\\author{{{}}}\n", w.name(&author.name)));
         // The class prints a note that two authors share once, with one mark.
         let say = parts::Say::default();
-        for note in parts::remarks(w, author, say) {
+        let notes = parts::remarks(w, author, say);
+        let last = notes.len().saturating_sub(1);
+        for (i, note) in notes.iter().enumerate() {
+            // The class goes on with a semicolon.
+            let more = i < last || author.email.is_some();
+            let short = words::says_equal(note) && !note.trim_end_matches('.').contains(". ");
+            let note = match note
+                .strip_suffix('.')
+                .filter(|n| more && short && !n.ends_with('.'))
+            {
+                Some(bare) => bare,
+                None => note,
+            };
             out.push_str(&format!("\\altaffiliation{{{note}}}\n"));
         }
         if let Some(email) = &author.email {
@@ -201,6 +246,9 @@ fn front(w: &mut Writer) -> String {
             out.push_str(&std::mem::take(&mut funding));
             out.push('\n');
         }
+        for (_, note) in own.iter().filter(|(name, _)| *name == author.name) {
+            out.push_str(&format!("\\thanks{{{note}}}\n"));
+        }
         for &i in &author.affiliations {
             let place = w.affiliation(i);
             out.push_str(&format!("\\affiliation{{{place}}}\n"));
@@ -212,7 +260,10 @@ fn front(w: &mut Writer) -> String {
     }
     let date = parts::date(w);
     // An empty date would print "(Dated:)".
-    let none = if date.is_empty() { "[]" } else { "" };
+    let none = match date.is_empty() {
+        true => format!("[{}]", dedication.unwrap_or_default()),
+        false => String::new(),
+    };
     out.push_str(&format!("\\date{none}{{{date}}}\n"));
     out.push_str(&parts::history(w));
     out.push('\n');

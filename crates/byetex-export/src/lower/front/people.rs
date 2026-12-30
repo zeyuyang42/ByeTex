@@ -895,7 +895,7 @@ pub fn fits_mail(name: &str, local: &str) -> f64 {
     }
 }
 
-fn name_score(name: &str, local: &str) -> usize {
+pub fn name_score(name: &str, local: &str) -> usize {
     if let Some(score) = by_consonants(name, local) {
         return score;
     }
@@ -1061,6 +1061,18 @@ pub fn marks_of(text: &str) -> Vec<String> {
             continue;
         }
         let mut word = String::new();
+        // `2a)` is `2` and `a)`, `2a` may be one.
+        let ends = part.as_ptr() as usize - text.as_ptr() as usize + part.len();
+        let digits = part.trim_end_matches(|c: char| c.is_ascii_lowercase());
+        let two = text[ends..].starts_with(')')
+            && part.len() == digits.len() + 1
+            && !digits.is_empty()
+            && digits.bytes().all(|b| b.is_ascii_digit());
+        if two {
+            out.push(digits.to_string());
+            out.push(part[digits.len()..].to_string());
+            continue;
+        }
         for c in part.chars() {
             if is_symbol_char(c) {
                 if !word.is_empty() {
@@ -1497,7 +1509,9 @@ fn listed(body: &[Inline]) -> Vec<Person> {
     // `Jane Doe,¹ Ravi Menon,²`: the mark follows the comma.
     if !matches!(start, Some(Piece::Mark(_))) {
         for at in 1..pieces.len() {
-            if matches!(pieces[at], Piece::Mark(_)) && matches!(pieces[at - 1], Piece::End) {
+            if matches!(pieces[at], Piece::Mark(_) | Piece::Note(_))
+                && matches!(pieces[at - 1], Piece::End)
+            {
                 pieces.swap(at - 1, at);
             }
         }
@@ -1619,6 +1633,16 @@ fn cut(body: &[Inline], out: &mut Vec<Piece>) {
             _ => {}
         }
     }
+}
+
+/// `$dagger$` in place of the sign.
+pub fn sign_in_maths(tex: &str) -> Option<Inlines> {
+    let tex = tex.trim();
+    if !tex.starts_with('\\') || tex.contains([' ', '^', '_', '{']) {
+        return None;
+    }
+    let mark = math_mark(tex);
+    is_symbol(&mark).then(|| vec![Inline::Text(mark)])
 }
 
 /// Names and marks that were typed as maths, `$"Ann Bee"^(1, *)$`, as the text
@@ -1950,7 +1974,28 @@ pub fn read_note(person: &mut Person, people_affiliations: &mut Vec<(Affiliation
         return;
     }
     let (found, rest) = words::emails(&line);
+    // `North College, 12 Moat, E-Mail: ann@x.org (Korrespondenz)`
+    let rest = match rest.trim_end_matches(['.', ' ']).rsplit_once('(') {
+        Some((before, inside))
+            if inside.ends_with(')')
+                && inside.split_whitespace().count() < 4
+                && words::says_corresponding(inside) =>
+        {
+            person.author.corresponding = true;
+            before.trim_end().to_string()
+        }
+        _ => rest,
+    };
     let rest = super::page::without_empty(&rest);
+    let rest = match rest
+        .trim_end_matches([':', ' '])
+        .rsplit_once([',', ';', '.'])
+    {
+        Some((before, word)) if words::head(word.trim()) == Some(words::Head::Contact) => {
+            before.trim_end().to_string()
+        }
+        _ => rest,
+    };
     mails.extend(found);
     if person.author.email.is_none() && !mails.is_empty() {
         // `{a.bee, c.dee}@x.org` below each of the two

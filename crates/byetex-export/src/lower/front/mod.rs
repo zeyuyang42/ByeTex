@@ -9,6 +9,7 @@
 mod block;
 pub mod call;
 mod data;
+mod guard;
 mod heading;
 pub mod layout;
 mod owned;
@@ -236,6 +237,7 @@ pub fn resolve(
     let next = next.unwrap_or(body.len()).max(end).min(end + 40);
     for blocks in [&mut before[..], &mut body[..next]] {
         marks_in_maths(blocks, &ctx.math_parts);
+        notes_apart(blocks);
         family_first(blocks, &info.author);
         one_family_first(blocks);
     }
@@ -480,6 +482,7 @@ pub fn resolve(
         }
     }
     settle(&mut front);
+    guard::check(&mut front, layout);
     hidden_fields(&mut front);
     for at in 0..front.authors.len() {
         // Only the old society wants to know.
@@ -632,7 +635,8 @@ pub fn resolve(
     }
     if by_template {
         // Addresses at the end of the paper, as the AMS sets them.
-        let printed = front_texts(&front);
+        let mut printed = front_texts(&front);
+        printed.extend(["url", "homepage", "website", "email", "address"].map(tokens));
         let own: Vec<Vec<String>> = front
             .affiliations
             .iter()
@@ -674,8 +678,96 @@ pub fn resolve(
             front.asides.push(line);
         }
     }
+    guard::loose_mails(&mut front);
+    guard::once(&mut front);
     short::read(&mut front.authors, &captured.pages.layout().print);
     Ok((front, body))
+}
+
+/// Whether a note begins with what somebody is.
+fn begins_with_role(text: &str) -> bool {
+    let first = words::sentences(text.trim_start()).first().copied();
+    let first = first.unwrap_or_default();
+    let start: String = first.chars().take(60).collect();
+    first.starts_with(char::is_alphabetic)
+        && (words::says_corresponding(&start) || words::says_equal(&start))
+}
+
+/// `¹ North College * Equal contribution. † Corresponding author`: each note
+/// is a line of its own.
+fn notes_apart(blocks: &mut [Block]) {
+    // Where a sign after a space begins such a note.
+    let sign_at = |text: &str, after: &str| -> Option<usize> {
+        let mut before = 'x';
+        for (at, c) in text.char_indices() {
+            let sign = people::is_symbol_char(c) || c == '#';
+            // `a) Author to whom correspondence should be addressed`
+            let letter = c.is_ascii_lowercase() && text[at + 1..].starts_with(')');
+            if (sign || letter) && (before.is_whitespace() || at == 0) {
+                let rest = match letter {
+                    true => &text[at + 2..],
+                    false => text[at..].trim_start_matches(c),
+                };
+                if begins_with_role(&format!("{rest}{after}")) {
+                    return Some(at);
+                }
+            }
+            before = c;
+        }
+        None
+    };
+    for block in blocks {
+        text::visit_block(block, &mut |line| {
+            let all = plain(line);
+            if !words::says_corresponding(&all) && !words::says_equal(&all) {
+                return;
+            }
+            let mut rest = std::mem::take(line);
+            let mut out = Inlines::new();
+            while !rest.is_empty() {
+                let inline = rest.remove(0);
+                let before = plain(&out);
+                let fresh = before.trim().is_empty()
+                    || matches!(out.last(), Some(Inline::Break))
+                    || before.trim_end().ends_with(people::is_symbol_char);
+                let ends = before.ends_with(char::is_whitespace) || before.ends_with(['.', ';']);
+                let after = plain(&rest);
+                match inline {
+                    Inline::Text(t) => {
+                        match sign_at(&t, &after).filter(|at| *at > 0 || ends && !fresh) {
+                            Some(at) => {
+                                out.push(Inline::Text(t[..at].trim_end().to_string()));
+                                out.push(Inline::Break);
+                                let c = t[at..].chars().next().map_or(0, char::len_utf8);
+                                let run = match t[at + c..].starts_with(')') {
+                                    true => c + 1,
+                                    false => {
+                                        let after = t[at..].trim_start_matches(&t[at..at + c]);
+                                        t[at..].len() - after.len()
+                                    }
+                                };
+                                out.push(Inline::Text(t[at..at + run].to_string()));
+                                rest.insert(0, Inline::Text(t[at + run..].to_string()));
+                            }
+                            None => out.push(Inline::Text(t)),
+                        }
+                    }
+                    Inline::Super(b) => {
+                        let mark = plain(&b);
+                        let mark = mark.trim();
+                        let sign = mark.chars().count() <= 3
+                            && !mark.contains(|c: char| c.is_ascii_digit());
+                        if sign && ends && !fresh && begins_with_role(&after) {
+                            out.push(Inline::Break);
+                        }
+                        out.push(Inline::Super(b));
+                    }
+                    inline => out.push(inline),
+                }
+            }
+            *line = out;
+        });
+    }
 }
 
 /// `$"Ann Bee"^1$`, `Ann Bee $""^("a", *)$`: names and marks as text.
@@ -686,15 +778,25 @@ fn marks_in_maths(blocks: &mut [Block], parts: &[Inlines]) {
                 if !line.iter().any(|i| matches!(i, Inline::Math(_))) {
                     return;
                 }
-                let own = std::mem::take(line).into_iter();
-                *line = own
-                    .flat_map(|inline| match &inline {
-                        Inline::Math(tex) => {
-                            people::unmath(tex, parts).unwrap_or_else(|| vec![inline])
-                        }
-                        _ => vec![inline],
-                    })
-                    .collect();
+                let mut out = Inlines::new();
+                let mut rest = std::mem::take(line).into_iter();
+                while let Some(inline) = rest.next() {
+                    let Inline::Math(tex) = &inline else {
+                        out.push(inline);
+                        continue;
+                    };
+                    // `$dagger$ Equal contribution.`, but not `the symbol
+                    // $star$ stands for`.
+                    let before = plain(&out);
+                    let starts = before.is_empty()
+                        || !before.ends_with(' ')
+                        || before.trim_end().ends_with(['.', ',', ';', ')'])
+                        || begins_with_role(&plain(rest.as_slice()));
+                    let sign = people::sign_in_maths(tex).filter(|_| starts);
+                    let text = sign.or_else(|| people::unmath(tex, parts));
+                    out.extend(text.unwrap_or_else(|| vec![inline]));
+                }
+                *line = out;
             });
         });
     }
@@ -2592,7 +2694,12 @@ fn signature(
     let (mut rest, mut items): (Vec<Item>, Vec<Item>) = items
         .drain(..)
         .partition(|i| is_bow(&i.text()) && !words::is_place(&i.text()));
-    reader::people_at_end(front, &mut items, known);
+    match in_turn(front, &mut items) {
+        Some(true) => {}
+        // Nobody can tell who works where: the lines stay as they are.
+        Some(false) => return,
+        None => reader::people_at_end(front, &mut items, known),
+    }
     rest.extend(items.into_iter().filter(|i| !i.used));
     let rest = restore(&rest);
     let mut left = Vec::new();
@@ -2603,6 +2710,60 @@ fn signature(
         }
     }
     body.splice(first..=last, left);
+}
+
+/// Addresses without a name below the text of several authors, a paragraph
+/// each, in the order of the names, as the AMS has them.
+fn in_turn(front: &mut ir::Front, items: &mut [Item]) -> Option<bool> {
+    let count = front.authors.len();
+    let texts: Vec<String> = items.iter().map(|i| squeeze(&i.text())).collect();
+    let named = |t: &String| {
+        let t = &words::emails(t).1;
+        let name = |a: &ir::Author| words::mentions(t, &a.name);
+        front.authors.iter().any(name)
+    };
+    if count < 2 || texts.iter().any(named) {
+        return None;
+    }
+    let mut places: Vec<(usize, String)> = Vec::new();
+    let mut mails = Vec::new();
+    for (item, text) in items.iter().zip(&texts) {
+        let (found, rest) = words::emails(text);
+        let rest = squeeze(&page::without_empty(&rest));
+        mails.extend(found);
+        let bare = rest.trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ':'));
+        if bare.is_empty() || people::only_filler(bare) || words::head(bare).is_some() {
+            continue;
+        }
+        match places.last_mut().filter(|(par, _)| *par == item.par) {
+            Some((_, place)) => *place = format!("{place}, {bare}"),
+            None => places.push((item.par, bare.to_string())),
+        }
+    }
+    if places.len() < 2 || !places.iter().all(|(_, p)| words::is_place(p)) {
+        return None;
+    }
+    if places.len() != count {
+        return Some(false);
+    }
+    let mut people = people::People::default();
+    for (author, (_, place)) in front.authors.iter().zip(places) {
+        let place = people.affiliation(words::affiliation(&place), Vec::new());
+        let mut author = author.clone();
+        author.affiliations = vec![place];
+        people.persons.push(people::Person {
+            author,
+            marks: Vec::new(),
+            joined: false,
+        });
+    }
+    if !people.mails(mails, None).is_empty() {
+        return Some(false);
+    }
+    front.affiliations = people.affiliations;
+    front.authors = people.persons.into_iter().map(|p| p.author).collect();
+    items.iter_mut().for_each(|i| i.used = true);
+    Some(true)
 }
 
 /// `Bee, A. _The Art of Toast_. Oslo, 1999.`, `Bee, A. Toast. London, UK.`

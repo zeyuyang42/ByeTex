@@ -51,6 +51,7 @@ pub fn observe(func: &Func, args: &Args, sink: &mut TrackedMut<Sink>) {
     let mut last = String::new();
     let mut named = Dict::new();
     let mut roles = Vec::new();
+    let mut nested = Vec::new();
     for (i, arg) in args.items.iter().enumerate() {
         let name = match &arg.name {
             Some(name) => name.to_string(),
@@ -63,11 +64,13 @@ pub fn observe(func: &Func, args: &Args, sink: &mut TrackedMut<Sink>) {
         // `metadata: (title: …, authors: …)`.
         if let (None, Value::Dict(inner)) = (words::role(&name), &arg.value.v) {
             let title = |k: &Str| matches!(words::role(k), Some(Role::Title | Role::Authors));
-            if inner.iter().any(|(k, _)| title(k)) {
-                for (key, value) in inner.iter() {
-                    roles.extend(words::role(key));
-                    named.insert(key.clone(), value.clone());
-                }
+            // `event: (title: …)` is not the title of the paper.
+            let authors = |k: &Str| words::role(k) == Some(Role::Authors);
+            let event = super::data::event_field(&name).is_some();
+            if inner.iter().any(|(k, _)| title(k))
+                && (!event || inner.iter().any(|(k, _)| authors(k)))
+            {
+                nested.push(inner.clone());
                 continue;
             }
         }
@@ -86,6 +89,20 @@ pub fn observe(func: &Func, args: &Args, sink: &mut TrackedMut<Sink>) {
         }
         // The last one wins, as in Typst.
         named.insert(Str::from(name), arg.value.v.clone());
+    }
+    // What the call itself says comes first, then what stands beside the
+    // authors: `meta: (title: …, authors: …), venue: (title: …)`.
+    let authors = |d: &Dict| d.iter().any(|(k, _)| words::role(k) == Some(Role::Authors));
+    nested.sort_by_key(|d| !authors(d));
+    for inner in &nested {
+        let own = roles.clone();
+        for (key, value) in inner.iter() {
+            let role = words::role(key);
+            if role.is_none_or(|r| !own.contains(&r)) && !(role.is_none() && named.contains(key)) {
+                roles.extend(role);
+                named.insert(key.clone(), value.clone());
+            }
+        }
     }
     let has = |role| roles.contains(&role);
     let title_page = has(Role::Title)
