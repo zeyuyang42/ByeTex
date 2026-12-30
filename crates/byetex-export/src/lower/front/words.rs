@@ -1663,7 +1663,10 @@ pub fn history(line: &str) -> Option<(String, Vec<HistoryDate>)> {
             .unwrap_or(date);
         step.date = date.trim_matches(marks).to_string();
     }
-    let all = !found.is_empty() && found.iter().all(|s| date(&s.date).is_some());
+    // `Received 12 March; accepted 8 August`
+    let day = |d: &str| d.contains(|c: char| c.is_ascii_digit()) && is_date_without_year(d);
+    let dated = |d: &str| date(d).is_some() || day(d);
+    let all = !found.is_empty() && found.iter().all(|s| dated(&s.date));
     let before = before.trim_matches(marks).to_string();
     (all && tokens(&before).len() <= 3).then_some((before, found))
 }
@@ -6186,6 +6189,12 @@ mod tests {
             of("Received on June 3, 2025, and revised on 2025-07-01."),
             some("", "Received June 3, 2025|Revised 2025-07-01")
         );
+        assert_eq!(
+            of("Received 12 March; accepted 8 August"),
+            some("", "Received 12 March|Accepted 8 August")
+        );
+        assert_eq!(of("Received in March"), None);
+        assert_eq!(of("Accepted for the May issue"), None);
         assert_eq!(of("We received 12 samples in 2020 from Oslo"), None);
         assert_eq!(of("Accepted for publication"), None);
         assert_eq!(submission("Submission #142").as_deref(), Some("142"));

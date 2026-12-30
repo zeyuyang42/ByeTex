@@ -5597,3 +5597,13 @@ fn a_line_about_the_version_is_not_of_the_first_author() {
     );
     assert_eq!(count(&tex, "14 November"), 1, "{tex}");
 }
+
+#[test]
+fn a_dateline_without_years_is_printed() {
+    let p = one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]\n\nHedda Lunde#super[1], Marek Zelny#super[2]\n\n#super[1]Orchard University \\\n#super[2]Tidal Institute\n\nReceived 12 March; accepted 8 August]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+    let tex = tex_of(&p, "prl");
+    assert!(
+        tex.contains("\\received{12 March}\n\\accepted{8 August}"),
+        "{tex}"
+    );
+}
