@@ -894,7 +894,8 @@ fn premises_below(tex: &str, room: f64) -> Option<String> {
     let wide = super::measure::math(above);
     // The name beside it keeps its room.
     let room = room - (whole - wide).max(0.0) - 0.5;
-    if wide <= room * 1.1 || above.contains("frac{") || above.contains("\\begin{") {
+    // A little smaller still reads well, and the rule keeps its form.
+    if wide <= room * 1.2 || above.contains("frac{") || above.contains("\\begin{") {
         return None;
     }
     let mut premises = Vec::new();

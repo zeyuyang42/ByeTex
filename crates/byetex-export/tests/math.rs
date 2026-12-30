@@ -2278,3 +2278,21 @@ fn a_sentence_goes_on_below_a_formula() {
     assert!(tex.contains("\\end{equation*}\nwith a small"), "{tex}");
     assert!(tex.contains("\\end{equation*}\n\nThen it"), "{tex}");
 }
+
+#[test]
+fn a_rule_that_is_a_little_too_wide_keeps_its_form() {
+    let rule = |premises: &str| {
+        journal(
+            "little-wide",
+            "ieee",
+            &format!("The rule is\n\n$display(frac(Gamma tack.r e_1 : tau quad {premises}, Gamma tack.r e : tau))$\n"),
+        )
+    };
+    let long = "Gamma tack.r e_2 : tau -> tau' quad Delta tack.r e_3 : tau' times tau''";
+    let little = rule(&format!(
+        "{long} quad Delta tack.r e_4 : tau quad rho in.not S_1 union S union S"
+    ));
+    assert!(!little.contains("{array}"), "{little}");
+    let much = rule(&format!("{long} quad {long}"));
+    assert!(much.contains("\\begin{array}"), "{much}");
+}
