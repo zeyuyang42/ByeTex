@@ -956,9 +956,28 @@ fn panels(body: Vec<Block>) -> (Vec<Block>, Vec<ir::Panel>, usize) {
         },
         _ => None,
     };
-    let shares: Option<Vec<f64>> = body.iter().map(share).collect();
+    let blank = |c: char| c.is_whitespace() || c == super::front::text::GAP;
+    let line = match body.as_slice() {
+        [Block::Par(line)] => {
+            let pictures = line.iter().filter_map(|i| match i {
+                Inline::Graphic(g) => Some(Block::Graphic(g.clone())),
+                _ => None,
+            });
+            let only = line.iter().all(|i| {
+                matches!(i, Inline::Graphic(_) | Inline::NoBreakSpace)
+                    || matches!(i, Inline::Text(t) if t.trim_matches(blank).is_empty())
+            });
+            if only {
+                pictures.collect()
+            } else {
+                Vec::new()
+            }
+        }
+        _ => body.clone(),
+    };
+    let shares: Option<Vec<f64>> = line.iter().map(share).collect();
     if let Some(shares) = shares.filter(|s| s.len() > 1 && s.iter().sum::<f64>() <= 1.0) {
-        let columns = body.len();
+        let columns = line.len();
         let part = |(mut block, width): (Block, f64)| {
             if let Block::Graphic(g) = &mut block {
                 g.width = Some(ir::Size::Relative(1.0));
@@ -970,7 +989,7 @@ fn panels(body: Vec<Block>) -> (Vec<Block>, Vec<ir::Panel>, usize) {
                 label: None,
             }
         };
-        let panels = body.into_iter().zip(shares).map(part).collect();
+        let panels = line.into_iter().zip(shares).map(part).collect();
         return (Vec::new(), panels, columns);
     }
     (body, Vec::new(), 0)
