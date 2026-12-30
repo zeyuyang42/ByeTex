@@ -557,3 +557,112 @@ fn lists_and_pictures_on_one_line_stay_together() {
     );
     has(&shown, &["\\begin{figure*}", "\\hfill"]);
 }
+
+#[test]
+fn merged_cells_have_room_for_all_their_lines() {
+    let table = "#figure(table(columns: 3, stroke: none, table.hline(), \
+        table.cell(rowspan: 2)[Time \\ to \\ turn \\ (s)], table.cell(colspan: 2)[Ox], [red], [grey], \
+        table.hline(), table.cell(rowspan: 2)[Noon], [1], [2], [3], [4], table.hline()), caption: [Oxen.])";
+    for journal in ["ieee", "lncs"] {
+        has(
+            &tex(journal, table),
+            &[
+                "\\multirow{4}{*}{\\makecell",
+                "\\\\[2\\normalbaselineskip]\n\\midrule",
+                "\\multirow[t]{2}{*}{Noon}",
+            ],
+        );
+    }
+}
+
+#[test]
+fn dashed_lines_of_a_table_stay_dashed() {
+    let dash = "(thickness: 0.5pt, dash: \"dashed\")";
+    let down = format!(
+        "#table(columns: 3, stroke: (x, y) => (top: .5pt, bottom: .5pt, right: .5pt, \
+         left: if x == 2 {{ {dash} }} else {{ .5pt }}), [Ox], [A], [B], [red], [1], [2])"
+    );
+    has(&tex("lncs", &down), &["{|l|l!{\\dashbar}l|}"]);
+    let across = format!(
+        "#table(columns: 2, stroke: none, table.hline(), [Ox], [A], table.hline(), [red], [1], \
+         table.hline(stroke: {dash}), [all], [2], table.hline())"
+    );
+    has(
+        &tex("ieee", &across),
+        &["\\dashrule{2}", "\\midrule", "\\bottomrule"],
+    );
+}
+
+#[test]
+fn columns_of_a_listing_are_not_broken() {
+    let row = |a: &str, b: &str| format!("{a:<36}{b}\n");
+    let text = row("OX 1", "OX 2")
+        + &row("red, on the hill", "grey, by the river at noon")
+        + &row("sold", "kept, for now, by A. Smith")
+        + &row("1987", "[1987?]");
+    let shown = tex("prl", &format!("```\n{text}```"));
+    assert!(!shown.contains("breaklines"), "{shown}");
+    has(&shown, &["\\selectfont]\nOX 1"]);
+}
+
+#[test]
+fn wide_marks_of_a_list_stay_in_the_text_block() {
+    let list = |p: &str| format!("#enum(numbering: \"{p}\")[Oxen stand.][Oxen lie.]");
+    for (journal, set) in [
+        ("ieee", "\\begin{enumerate}[\\IEEEsetlabelwidth{Model A.}]"),
+        ("prl", "{\\setlength{\\leftmargini}{"),
+        ("lncs", "{\\setlength{\\leftmargini}{"),
+        ("elsevier", ",leftmargin=*]"),
+    ] {
+        has(&tex(journal, &list("Model A.")), &[set]);
+        assert!(!tex(journal, &list("(a)")).contains(set));
+    }
+}
+
+#[test]
+fn numbers_keep_their_units() {
+    let shown = tex(
+        "ieee",
+        "Oxen: 40 000 of 3 m at 20 °C, 5 %, in 2020 100 more.",
+    );
+    has(&shown, &["40~000 of 3~m at 20~", "5~\\%, in 2020 100"]);
+}
+
+#[test]
+fn a_typed_caption_stays_with_its_table() {
+    let table = "#table(columns: 2, [Ox], [Age], [red], [4])";
+    let above = format!("#align(center)[\nTable 2: Ages of the oxen\n{table}\n]");
+    let below = format!("#align(center)[\n{table}\n\nTable 2: Ages of the oxen\n]");
+    for journal in ["lncs", "elsevier", "ieee"] {
+        has(
+            &tex(journal, &above),
+            &["oxen\n\n{\\nobreakat{begin}\\begin{center}"],
+        );
+        has(
+            &tex(journal, &below),
+            &[
+                "{\\nobreakat{end}\\begin{center}",
+                "\\end{center}}\n\nTable 2",
+            ],
+        );
+    }
+    let long = "#show figure: set block(breakable: true)\n#figure(table(columns: 2, ..range(150).map(i => [ox #i])), caption: [All.])";
+    has(
+        &tex("lncs", long),
+        &["\\roomfor{8\\baselineskip}\n{", "\\begin{longtable}"],
+    );
+}
+
+#[test]
+fn a_picture_in_a_narrow_box_stays_small() {
+    let picture = "#figure(image(bytes(\"<svg xmlns='http://www.w3.org/2000/svg' width='30' height='20'><rect width='20' height='14'/></svg>\"), width: 100%), caption: [An ox.])";
+    let page = "#set page(width: 595pt, margin: 72pt)\n";
+    for place in [
+        format!("#box(width: 5.6cm)[{picture}]"),
+        format!("#place(top, float: true, box(width: 5.6cm)[{picture}])"),
+        format!("#grid(columns: (1fr, 5.6cm), [{SAID} It was], box(width: 5.6cm)[{picture}])\nmuch the same."),
+    ] {
+        let source = format!("{page}{HEAD}{place}");
+        has(&bare("elsevier", &source), &["width=0.41\\linewidth"]);
+    }
+}

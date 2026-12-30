@@ -693,7 +693,19 @@ pub fn block(
             [elem.left.get(styles), elem.right.get(styles)].map(|side| em(side, styles));
         let spaced = ctx.spaced;
         ctx.spaced |= left >= 1.0 && has_gaps(&elem.body);
+        // A picture far from the margins is small.
+        let size = styles.resolve(typst::text::TextElem::size).to_pt();
+        let part = 1.0 - (left + right) * size / super::graphic::available(ctx, styles);
+        let part = if (0.05..0.8).contains(&part) {
+            part
+        } else {
+            1.0
+        };
+        let share = ctx.share;
+        ctx.share *= part;
         let mut inner = ctx.blocks(&elem.body, locator, styles)?;
+        ctx.share = share;
+        super::graphic::shrink(&mut inner, part);
         ctx.spaced = spaced;
         let text = in_text(ctx, out);
         if ctx.pseudocode {
@@ -828,7 +840,17 @@ pub fn block(
             let framed = is_framed_box(child, styles);
             whole_or(ctx, child, styles, locator, out, |ctx, locator, out| {
                 ctx.seen.frames += usize::from(framed);
-                let inner = ctx.blocks(body, locator, styles)?;
+                let part = match elem.width.get(styles) {
+                    typst::layout::Sizing::Rel(width) => {
+                        super::graphic::part(ctx, Some(width), styles)
+                    }
+                    _ => 1.0,
+                };
+                let share = ctx.share;
+                ctx.share *= part;
+                let mut inner = ctx.blocks(body, locator, styles)?;
+                ctx.share = share;
+                super::graphic::shrink(&mut inner, part);
                 container(ctx, inner, framed, out);
                 Ok(())
             })?;

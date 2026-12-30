@@ -15,21 +15,11 @@ impl Writer<'_> {
         if text.contains(['\'', '`']) {
             self.need("upquote");
         }
-        let longest = text
-            .lines()
-            .map(|l| {
-                l.chars()
-                    .map(|c| match c {
-                        '\t' => 4.0,
-                        c if c.is_ascii() => 1.0,
-                        c => super::measure::em(c).max(0.5) / 0.5,
-                    })
-                    .sum::<f64>()
-            })
-            .fold(0.0, f64::max);
+        let longest = longest(text);
         let page = self.page();
+        let line = if self.wide { page.text } else { page.line };
         let margin = if numbered { 18.0 } else { 0.0 };
-        let room = |size: f64| (page.line - margin) / (page.typewriter * size);
+        let room = |size: f64| (line - margin) / (page.typewriter * size);
         let mut options = Vec::new();
         let size = [
             (page.sizes[1], "small"),
@@ -38,8 +28,19 @@ impl Writer<'_> {
         ]
         .into_iter()
         .find(|(size, _)| longest <= room(*size));
+        // Broken lines would mix up what stands in columns.
+        let small = [7.0, 6.0, 5.0].into_iter().find(|s| longest <= room(*s));
+        let small = small.filter(|_| size.is_none() && in_columns(text));
+        let broken = size.is_none() && small.is_none();
         match size {
             Some((_, name)) => options.push(format!("fontsize=\\{name}")),
+            None if small.is_some() => {
+                let size = small.unwrap_or_default();
+                let skip = size + 1.0;
+                options.push(format!(
+                    "fontsize=\\fontsize{{{size}}}{{{skip}}}\\selectfont"
+                ));
+            }
             None => {
                 self.need("fvextra");
                 options.push("fontsize=\\footnotesize".into());
@@ -55,7 +56,7 @@ impl Writer<'_> {
             }
         }
         // Broken lines are set in boxes, whose text this class centres in floats.
-        if size.is_none() && self.in_float && self.journal.class.starts_with("revtex") {
+        if broken && self.in_float && self.journal.class.starts_with("revtex") {
             self.define(
                 "\\makeatletter\n\\newcommand{\\leftlines}{\\appdef\\@parboxrestore{\\raggedright}}\n\\makeatother",
             );
@@ -83,6 +84,18 @@ impl Writer<'_> {
         ));
     }
 
+    /// Whether a listing in columns fits across the page only.
+    pub(super) fn has_wide_code(&self, figure: &crate::ir::Figure) -> bool {
+        let page = self.page();
+        figure.body.iter().any(|b| match b {
+            crate::ir::Block::Code { text, .. } => {
+                let width = longest(text) * page.typewriter;
+                width * 6.0 > page.line && width * 7.0 <= page.text && in_columns(text)
+            }
+            _ => false,
+        })
+    }
+
     /// Code where a verbatim environment cannot go: footnotes, cells,
     /// captions.
     fn code_lines(&mut self, text: &str) -> String {
@@ -102,4 +115,36 @@ impl Writer<'_> {
         }
         format!("\\par\\noindent {}\\par", lines.join("\\\\\n"))
     }
+}
+
+/// Letters of a typewriter in the longest line.
+fn longest(text: &str) -> f64 {
+    let width = |c: char| match c {
+        '\t' => 4.0,
+        c if c.is_ascii() => 1.0,
+        c => super::measure::em(c).max(0.5) / 0.5,
+    };
+    let lines = text.lines().map(|l| l.chars().map(width).sum::<f64>());
+    lines.fold(0.0, f64::max)
+}
+
+/// Whether spaces set most lines in columns, as in two records side by side.
+fn in_columns(text: &str) -> bool {
+    let mut starts = std::collections::BTreeMap::new();
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    for line in &lines {
+        let (mut spaces, mut begun) = (0, false);
+        for (x, c) in line.chars().enumerate() {
+            if c == ' ' {
+                spaces += 1;
+                continue;
+            }
+            if begun && spaces > 1 {
+                *starts.entry(x).or_insert(0) += 1;
+            }
+            (spaces, begun) = (0, true);
+        }
+    }
+    let most = starts.into_values().max().unwrap_or(0);
+    most > 2 && most * 2 >= lines.len()
 }

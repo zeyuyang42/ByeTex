@@ -3365,7 +3365,7 @@ fn a_picture_beside_the_abstract() {
         let (before, after) = tex.split_once("\\end{abstract}").unwrap();
         assert!(!before.contains("\\includegraphics"), "{tex}");
         assert!(after.contains("\\includegraphics"), "{tex}");
-        assert_eq!(after.contains("401 nm"), !below.is_empty(), "{tex}");
+        assert_eq!(after.contains("401~nm"), !below.is_empty(), "{tex}");
     }
 }
 

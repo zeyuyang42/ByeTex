@@ -3,6 +3,7 @@
 use super::Writer;
 use crate::ir::{Align, Block, Inline, Inlines, List};
 use crate::journals::Citations;
+use crate::lower::floats::{is_thing, is_typed_caption};
 
 impl Writer<'_> {
     pub fn blocks(&mut self, blocks: &[Block]) -> String {
@@ -10,6 +11,8 @@ impl Writer<'_> {
         let runs = super::math::lettered_runs(blocks);
         // The class's own environment for the acknowledgements.
         let mut thanks: Option<(usize, &str)> = None;
+        // Where the block before this one begins.
+        let mut before = 0;
         for (i, block) in blocks.iter().enumerate() {
             if let Some((_, env)) = thanks.take_if(|(end, _)| *end == i) {
                 out.truncate(out.trim_end().len());
@@ -45,7 +48,18 @@ impl Writer<'_> {
                 out.push('\n');
             }
             self.series.lettered = runs.iter().any(|r| (r.0..=r.1).contains(&i));
+            let start = out.len();
             self.block(block, &mut out);
+            let last = i.checked_sub(1).and_then(|i| blocks.get(i));
+            if let Some(last) = last.filter(|_| !self.in_box && !self.in_table) {
+                let typed_above = is_typed_caption(last) && is_thing(block);
+                let owned = i > 1 && is_typed_caption(&blocks[i - 2]);
+                let typed_below = is_thing(last) && is_typed_caption(block) && !owned;
+                if typed_above || typed_below {
+                    self.keep_together(before, start, &mut out);
+                }
+            }
+            before = start;
             if runs.iter().any(|r| r.1 == i) {
                 let gap = out.ends_with("\n\n");
                 out.truncate(out.trim_end().len());
@@ -60,6 +74,43 @@ impl Writer<'_> {
             out.push_str(&format!("\n\\end{{{env}}}\n\n"));
         }
         out
+    }
+
+    /// No page ends between a block and the caption typed above or below it. The
+    /// first of the two begins at `from`, the other at `start`.
+    fn keep_together(&mut self, from: usize, start: usize, out: &mut String) {
+        if out[start..].contains("\\begin{longtable}") {
+            let room = self.room_for_head();
+            out.insert_str(from, room);
+            return;
+        }
+        let second = self.no_page_at("begin", &out[start..]);
+        let first = self.no_page_at("end", &out[from..start]);
+        out.truncate(from);
+        out.push_str(&first);
+        out.push_str(&second);
+    }
+
+    /// LaTeX likes to end a page before and after what is centred.
+    fn no_page_at(&mut self, side: &str, text: &str) -> String {
+        let centred = text.trim_start();
+        if !centred.starts_with("\\begin{center}") && !centred.starts_with("{\\nobreakat") {
+            return text.to_string();
+        }
+        self.define(
+            "\\newcommand{\\nobreakat}[1]{\\csname @#1parpenalty\\endcsname=10000 } % no new page there",
+        );
+        format!("{{\\nobreakat{{{side}}}{}}}\n\n", centred.trim_end())
+    }
+
+    /// Goes to the next page unless a few lines still fit on this one.
+    pub(super) fn room_for_head(&mut self) -> &'static str {
+        self.define(
+            "\\newcommand{\\roomfor}[1]{\\par\\begingroup\\dimen0=#1\\relax\n  \
+             \\vskip0pt plus\\dimen0 \\penalty-100 \\vskip0pt plus-\\dimen0\n  \
+             \\vskip\\dimen0 \\penalty9999 \\vskip-\\dimen0 \\vskip0pt \\endgroup}",
+        );
+        "\\roomfor{8\\baselineskip}\n"
     }
 
     /// The environment that stands for this heading in the class.
@@ -518,9 +569,10 @@ impl Writer<'_> {
         }
         let from = out.len();
         let env = if list.ordered { "enumerate" } else { "itemize" };
+        let start = out.len();
         out.push_str(&format!("\\begin{{{env}}}"));
         self.in_list += 1;
-        let mut own_marks = false;
+        let (mut own_marks, mut close) = (false, "");
         if list.ordered {
             self.in_enum += 1;
             let mut setup = self.enumeration(list);
@@ -535,7 +587,28 @@ impl Writer<'_> {
                 }
             }
             own_marks = setup.is_none();
-            out.push_str(&setup.unwrap_or_default());
+            let mut setup = setup.unwrap_or_default();
+            if let Some((mark, width)) = self.wide_mark(list) {
+                // Such a mark would stand out into the margin.
+                match self.journal.class {
+                    "IEEEtran" => {
+                        setup.insert_str(0, &format!("[\\IEEEsetlabelwidth{{{mark}}}]"));
+                    }
+                    "revtex4-2" | "llncs" => {
+                        let level = super::block::roman(self.in_list.min(4) as u64);
+                        let level = level.to_lowercase();
+                        let begin =
+                            format!("{{\\setlength{{\\leftmargin{level}}}{{{width:.1}em}}%\n");
+                        out.insert_str(start, &begin);
+                        close = "}";
+                    }
+                    _ if setup.ends_with(']') => {
+                        setup.insert_str(setup.len() - 1, ",leftmargin=*");
+                    }
+                    _ => {}
+                }
+            }
+            out.push_str(&setup);
         }
         out.push('\n');
         for (i, item) in list.items.iter().enumerate() {
@@ -573,8 +646,39 @@ impl Writer<'_> {
             self.in_enum -= 1;
         }
         self.in_list -= 1;
-        out.push_str(&format!("\\end{{{env}}}\n\n"));
+        out.push_str(&format!("\\end{{{env}}}{close}\n\n"));
         self.narrow(from, out);
+    }
+
+    /// The widest mark of a list that needs more room than the class has for
+    /// it, and that room in ems.
+    fn wide_mark(&mut self, list: &List) -> Option<(String, f64)> {
+        let bold = if list.look == Some("textbf") {
+            1.1
+        } else {
+            1.0
+        };
+        let marks = list.items.iter().filter_map(|i| i.mark.as_deref());
+        let marks = marks.map(|m| {
+            let width = super::measure::inlines(&[Inline::Text(m.trim().into())]);
+            (m.trim(), width * bold)
+        });
+        let (mark, width) = marks.max_by(|a, b| a.1.total_cmp(&b.1))?;
+        let usual = if self.journal.class == "llncs" {
+            1.4
+        } else {
+            2.1
+        };
+        // Whole words are no labels.
+        if width <= usual || width > 8.0 {
+            return None;
+        }
+        let mark = self.text(mark);
+        let mark = match list.look {
+            Some(look) => format!("\\{look}{{{mark}}}"),
+            None => mark,
+        };
+        Some((mark, width + 0.7))
     }
 
     /// In two columns REVTeX leaves `\linewidth` as it is inside a list.

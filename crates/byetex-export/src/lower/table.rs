@@ -8,8 +8,8 @@ use typst::foundations::{
 use typst::introspection::SplitLocator;
 use typst::layout::resolve::{Cell, CellGrid, Entry, LinePosition};
 use typst::layout::{
-    AlignElem, BoxElem, Dir, FixAlignment, FixedAlignment, GridCell, GridElem, HElem, PadElem,
-    Sizing, Spacing,
+    AlignElem, Alignment, BoxElem, Dir, FixAlignment, FixedAlignment, GridCell, GridElem, HElem,
+    PadElem, Sizing, Spacing, VAlignment,
 };
 use typst::model::{TableCell, TableElem};
 use typst::text::{SpaceElem, TextElem};
@@ -96,13 +96,9 @@ pub fn cell_body(cell: &Cell) -> Content {
 
 /// Where the content of a cell puts itself: `align(right)[7]`, also in a box
 /// that has a width of its own.
-fn own_align(body: &Content, styles: StyleChain, boxed: bool) -> Option<ir::Align> {
+fn own_align(body: &Content, styles: StyleChain, boxed: bool) -> Option<Alignment> {
     if let Some(elem) = body.to_packed::<AlignElem>() {
-        return match elem.alignment.get(styles).x()?.fix(Dir::LTR) {
-            FixedAlignment::Start => Some(ir::Align::Left),
-            FixedAlignment::Center => Some(ir::Align::Center),
-            FixedAlignment::End => Some(ir::Align::Right),
-        };
+        return Some(elem.alignment.get(styles));
     }
     if let Some(elem) = body.to_packed::<BoxElem>() {
         let wide = !matches!(elem.width.get(styles), Sizing::Auto);
@@ -157,26 +153,47 @@ fn cells(
     };
     // Pictures in cells count their width from the cell.
     let share = ctx.share;
-    ctx.share = share / col_count.max(1) as f64;
     for y in 0..row_count {
         let mut row = ir::Row::default();
         for x in 0..col_count {
             let Some(Entry::Cell(cell)) = grid.entries.get(y * col_count + x) else {
                 continue;
             };
-            let own = own_align(&cell_body(cell), styles, false);
+            // A cell much wider or narrower than the others says so by its columns.
+            let even = 1.0 / col_count.max(1) as f64;
+            let columns = table.columns.iter().skip(x).take(cell.colspan.get());
+            let known: Option<f64> = columns.map(|c| c.width).sum();
+            let known = known.filter(|part| !ctx.in_cell && (part / even - 1.0).abs() > 0.1);
+            ctx.share = share * known.unwrap_or(even).min(1.0);
+            let own_place = own_align(&cell_body(cell), styles, false);
+            let own = own_place
+                .and_then(|a| a.x())
+                .map(|x| match x.fix(Dir::LTR) {
+                    FixedAlignment::Start => ir::Align::Left,
+                    FixedAlignment::Center => ir::Align::Center,
+                    FixedAlignment::End => ir::Align::Right,
+                });
             // `show table.cell.where(x: 1): strong`
             let (ruled, set) = rules_of(&cell.body, styles);
             let table_styles = styles;
             let styles = styles.chain(&set);
-            let align = cell
+            let place = cell
                 .body
                 .to_packed::<TableCell>()
                 .map(|c| c.align.get(styles))
                 .or_else(|| {
                     let c = cell.body.to_packed::<GridCell>()?;
                     Some(c.align.get(styles))
+                });
+            let level = own_place
+                .and_then(|a| a.y())
+                .or_else(|| match place {
+                    Some(Smart::Custom(a)) => a.y(),
+                    _ => None,
                 })
+                .or_else(|| styles.get(AlignElem::alignment).y());
+            let at_top = matches!(level, None | Some(VAlignment::Top));
+            let align = place
                 .and_then(|align| match align {
                     Smart::Custom(a) => a.x().map(|x| match x.fix(Dir::LTR) {
                         FixedAlignment::Start => ir::Align::Left,
@@ -226,6 +243,7 @@ fn cells(
                 colspan: cell.colspan.get(),
                 rowspan: cell.rowspan.get(),
                 align,
+                at_top,
                 fill: cell.fill.as_ref().and_then(color),
                 body,
             });
@@ -247,6 +265,7 @@ fn cells(
     table.vrules = (0..=col_count)
         .map(|x| column_rule(grid, x, col_count, row_count))
         .collect();
+    table.dashed = dashes(grid, col_count, row_count);
     for (x, column) in table.columns.iter_mut().enumerate() {
         column.align = common_align(&table.rows[table.header_rows.min(row_count)..], x)
             .or_else(|| common_align(&table.rows, x));
@@ -370,12 +389,69 @@ fn visible(stroke: &Stroke) -> Option<f64> {
     (width > 0.0).then_some(width)
 }
 
+/// The lines above each row and before each column that are dashed or dotted
+/// along most of their length.
+fn dashes(grid: &CellGrid, columns: usize, rows: usize) -> (Vec<bool>, Vec<bool>) {
+    let broken = |s: &Stroke| match &s.dash {
+        Smart::Custom(Some(dash)) => visible(s).is_some() && !dash.array.is_empty(),
+        _ => false,
+    };
+    let cell = |x: Option<usize>, y: Option<usize>| {
+        let (x, y) = (x.filter(|x| *x < columns)?, y.filter(|y| *y < rows)?);
+        owner(grid, x, y, columns)
+    };
+    let most = |all: Vec<bool>| {
+        let hits = all.iter().filter(|b| **b).count();
+        hits > 0 && hits * 2 > all.len()
+    };
+    let across = (0..=rows).map(|y| {
+        let part = |x: usize| {
+            let above = cell(Some(x), y.checked_sub(1));
+            let above = above.map(|(_, c)| (&c.stroke.bottom, c.stroke_overridden.bottom));
+            let below = cell(Some(x), Some(y));
+            let below = below.map(|(_, c)| (&c.stroke.top, c.stroke_overridden.top));
+            let lines = |y: Option<usize>, position| {
+                let lines = y.and_then(|y| grid.hlines.get(y)).into_iter().flatten();
+                lines.filter(move |l| l.position == position)
+            };
+            let drawn = lines(y.checked_sub(1), LinePosition::After)
+                .chain(lines(Some(y), LinePosition::Before))
+                .rfind(|l| l.start <= x && l.end.is_none_or(|end| x < end.get()));
+            match drawn {
+                Some(line) => line.stroke.as_deref().is_some_and(broken),
+                None => stroke_of(above, below).is_some_and(|s| broken(&s)),
+            }
+        };
+        most((0..columns).map(part).collect())
+    });
+    let down = (0..=columns).map(|x| {
+        let part = |y: usize| {
+            let left = cell(x.checked_sub(1), Some(y));
+            let left = left.map(|(_, c)| (&c.stroke.right, c.stroke_overridden.right));
+            let right = cell(Some(x), Some(y));
+            let right = right.map(|(_, c)| (&c.stroke.left, c.stroke_overridden.left));
+            let mut lines = grid.vlines.get(x).into_iter().flatten();
+            let drawn = lines.rfind(|l| l.start <= y && l.end.is_none_or(|end| y < end.get()));
+            match drawn {
+                Some(line) => line.stroke.as_deref().is_some_and(broken),
+                None => stroke_of(left, right).is_some_and(|s| broken(&s)),
+            }
+        };
+        most((0..rows).map(part).collect())
+    });
+    (across.collect(), down.collect())
+}
+
 /// One side of a cell, and whether the cell asks for it itself.
 type Side<'a> = (&'a Option<std::sync::Arc<Stroke>>, bool);
 
 /// Thickness of the line between two cells. The later cell wins, also with a
 /// line of no width, unless only the earlier one asks for its own.
 fn border(first: Option<Side>, second: Option<Side>) -> Option<f64> {
+    visible(&stroke_of(first, second)?)
+}
+
+fn stroke_of(first: Option<Side>, second: Option<Side>) -> Option<Stroke> {
     let own = |side: Option<Side>| side.is_some_and(|(_, own)| own);
     let (wins, loses) = if own(first) && !own(second) {
         (first, second)
@@ -384,8 +460,8 @@ fn border(first: Option<Side>, second: Option<Side>) -> Option<f64> {
     };
     let stroke = |side: Option<Side>| side.and_then(|(stroke, _)| stroke.as_deref().cloned());
     match (stroke(wins), stroke(loses)) {
-        (Some(wins), Some(loses)) => visible(&wins.fold(loses)),
-        (Some(one), None) | (None, Some(one)) => visible(&one),
+        (Some(wins), Some(loses)) => Some(wins.fold(loses)),
+        (Some(one), None) | (None, Some(one)) => Some(one),
         (None, None) => None,
     }
 }
@@ -571,7 +647,8 @@ pub fn grid(
         out.extend(blocks);
         return Ok(());
     }
-    if let Some(blocks) = wrapped(&table) {
+    let full = super::graphic::available(ctx, styles);
+    if let Some(blocks) = wrapped(&table, full) {
         out.extend(blocks);
         return Ok(());
     }
@@ -596,7 +673,6 @@ pub fn grid(
         return Ok(());
     }
     let widths = widths_of(&table);
-    let full = super::graphic::available(ctx, styles);
     for mut cell in table.rows.into_iter().flat_map(|r| r.cells) {
         // Figures that stood side by side come one by one, in their size.
         let share: f64 = widths.iter().skip(cell.x).take(cell.colspan).sum();
@@ -653,7 +729,7 @@ const GOES_ON: &str = "byetex-goes-on";
 
 /// A figure with text around it: the words beside it break off in the middle
 /// of a sentence, and the rest follows the grid. The figure goes first.
-fn wrapped(table: &ir::Table) -> Option<Vec<Block>> {
+fn wrapped(table: &ir::Table, full: f64) -> Option<Vec<Block>> {
     let mut cells = table.rows.iter().flat_map(|r| &r.cells);
     let (a, b) = (cells.next()?, cells.next()?);
     if cells.any(|c| !c.body.is_empty()) {
@@ -677,7 +753,11 @@ fn wrapped(table: &ir::Table) -> Option<Vec<Block>> {
         Block::Par(p) if !ends_sentence(p) => p.push(Inline::Anchor(GOES_ON.into())),
         _ => return None,
     }
-    Some(figure.body.iter().cloned().chain(text).collect())
+    let mut blocks = figure.body.clone();
+    let share = widths_of(table).get(figure.x).copied().unwrap_or(1.0);
+    super::graphic::fix_size(&mut blocks, share * full);
+    blocks.extend(text);
+    Some(blocks)
 }
 
 fn ends_sentence(body: &[Inline]) -> bool {

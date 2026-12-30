@@ -752,7 +752,7 @@ fn numbers_in_indices_are_maths() {
     has(
         &out.tex,
         &[
-            "Cs$_{0.05}$PbI$_3$ at 18 µm$^{-2}$, 5 cm$^2$, SO$_4{}^{2-}$",
+            "Cs$_{0.05}$PbI$_3$ at 18~µm$^{-2}$, 5~cm$^2$, SO$_4{}^{2-}$",
             "Ca$^{2+}$, $\\delta^2$, 10$^3$. A note\\textsuperscript{1}",
             "\\textbf{PbI\\textsubscript{2}}",
             "\\caption{On PbI\\textsubscript{2}, m$^{-1}$.}",
@@ -1891,7 +1891,7 @@ fn what_no_capital_letter_can_stand_for_stays_out_of_their_way() {
         let tex = export(&file, &options).unwrap().tex;
         let heading = tex.lines().find(|l| l.contains("Films of")).unwrap();
         assert_eq!(
-            heading.contains("5 \\caselessa{} and \\caselessb{}}"),
+            heading.contains("5~\\caselessa{} and \\caselessb{}}"),
             shouts,
             "{journal}: {heading}"
         );
@@ -1905,7 +1905,7 @@ fn what_no_capital_letter_can_stand_for_stays_out_of_their_way() {
             shouts,
             "{journal}"
         );
-        has(&tex, &["Of 5 µm."]);
+        has(&tex, &["Of 5~µm."]);
     }
 }
 
