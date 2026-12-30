@@ -673,7 +673,7 @@ fn wide_braces_shrink() {
         "brace",
         "#set page(columns: 2)\n$ U = &a \\ &- underbrace(alpha (1 - F^(n-1)(b slash beta)) E[v - max_(j != i) b_j | b \"loses\", v > max_j b_j], \"regret\") $",
     );
-    assert!(latex.contains("max width=0.92\\columnwidth"), "{latex}");
+    assert!(latex.contains("max width=\\columnwidth"), "{latex}");
     let latex = tex(
         "number",
         "#set page(columns: 2)\n#set math.equation(numbering: \"(1)\")\n$ underbrace(alpha (1 - F^(n-1)(b slash beta)) E[v - max_(j != i) b_j | b \"loses\", v > max_j b_j - alpha], \"regret\") $",
@@ -2201,4 +2201,24 @@ fn a_row_that_just_fits_by_estimate_stays_in_the_column() {
         tex.contains("\\adjustbox{max width=\\columnwidth}"),
         "{tex}"
     );
+}
+
+#[test]
+fn breaks_stay_out_of_brackets_within_brackets() {
+    let tex = journal(
+        "deep",
+        "ieee",
+        "$ 0 = 2 (x^T + epsilon dot(x)^T) P ((A + B K) x + A_d x(t - h(t)) - B psi - dot(x) + A_1 x(t, r) + C) , $\n",
+    );
+    assert!(
+        tex.contains("x(t - h(t))") && tex.contains("x(t, r)"),
+        "{tex}"
+    );
+    assert!(tex.contains("\\\\\n"), "{tex}");
+    let tex = journal(
+        "where",
+        "ieee",
+        "$ abs({i in U mid(|) i < r}) <= k, quad \"where\" quad r = 1 + max({1, dots, ell} without U) + min(a_1, a_2). $\n",
+    );
+    assert!(tex.contains("\\\\\n& \\text{where} \\quad r = 1"), "{tex}");
 }

@@ -353,6 +353,8 @@ pub enum BreakKind {
     Inner,
     /// After a comma inside brackets.
     Argument,
+    /// Inside brackets within brackets, or between factors inside brackets.
+    Deep,
     /// Inside `\left … \right`, which have to be of a fixed size then: that of
     /// `\big`, `\Big`, `\bigg` or `\Bigg`. Then how bad a place it is.
     Tall(u8, u8),

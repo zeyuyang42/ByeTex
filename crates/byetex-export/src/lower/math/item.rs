@@ -328,7 +328,7 @@ impl Group {
         let mut points: Vec<(u32, usize, bool)> = Vec::new();
         points.extend(self.soft.iter().map(|&(at, width)| (width, at, true)));
         points.extend(self.breaks.iter().filter_map(|b| match b.kind {
-            BreakKind::Relation | BreakKind::Binary | BreakKind::Inner => {
+            BreakKind::Relation | BreakKind::Binary | BreakKind::Inner | BreakKind::Deep => {
                 Some((b.width, b.at, false))
             }
             _ => None,
@@ -1387,9 +1387,11 @@ fn write(out: &mut Group, token: &Token, compact: bool, depth: &mut usize) {
             out.unit = unit(&tex);
             out.extent.width += token.gap;
             if let (Some(kind), false) = (token.infix, compact) {
+                let product = matches!(item.symbol, Some('⋅' | '·' | '×' | '∘' | '⊗' | '∗'));
                 let kind = match kind {
-                    _ if *depth > 0 => BreakKind::Inner,
-                    kind => kind,
+                    kind if *depth == 0 => kind,
+                    _ if *depth > 1 || product => BreakKind::Deep,
+                    _ => BreakKind::Inner,
                 };
                 if !out.tex.is_empty() {
                     out.breaks.push(Break {
@@ -1418,12 +1420,13 @@ fn write(out: &mut Group, token: &Token, compact: bool, depth: &mut usize) {
                 }
                 _ => {}
             }
-            if item.class == MathClass::Punctuation && !compact && !out.bound {
+            if item.class == MathClass::Punctuation && !compact && !out.bound && *depth < 2 {
                 comma = true;
             }
             // `\left( … \right) \exp( … )`
             let tall = |e: Extent| e.up + e.down > 1.5;
-            let factor = *depth == 0
+            let inside = *depth == 1 && item.class == MathClass::Large;
+            let factor = (*depth == 0 || inside)
                 && !compact
                 && token.infix.is_none()
                 && (out.after_tall && matches!(item.class, MathClass::Large | MathClass::Opening)
@@ -1434,7 +1437,10 @@ fn write(out: &mut Group, token: &Token, compact: bool, depth: &mut usize) {
                 out.breaks.push(Break {
                     at: out.tex.len(),
                     width: milli(out.extent.width),
-                    kind: BreakKind::Factor,
+                    kind: match *depth {
+                        0 => BreakKind::Factor,
+                        _ => BreakKind::Argument,
+                    },
                 });
             }
             out.after_tall =

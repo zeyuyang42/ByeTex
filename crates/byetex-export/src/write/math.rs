@@ -556,7 +556,7 @@ impl Writer<'_> {
                     .flatten()
                 {
                     (surround("split", &lines), "equation")
-                } else if wide || (columns < 2 && widest(rows, limit) > limit * 51 / 50) {
+                } else if wide || (columns < 2 && widest(rows, limit) > limit * 53 / 50) {
                     let inner = if columns == 1 { "aligned" } else { inner };
                     (shrunk(&surround(inner, &lines), room_for, line), "equation")
                 } else if columns < 2 && widest(rows, limit) > limit * 49 / 50 {
@@ -1242,6 +1242,7 @@ fn broken(row: &EquationRow, limit: u32) -> Option<Broken> {
                     };
                     let kind = match l.kind {
                         BreakKind::Inner | BreakKind::Argument => 3,
+                        BreakKind::Deep => 5,
                         BreakKind::Tall(..) => 2,
                         BreakKind::Factor => 1,
                         _ => 0,
@@ -1302,7 +1303,7 @@ fn broken(row: &EquationRow, limit: u32) -> Option<Broken> {
     let anchor = anchor.filter(|_| !own);
     let indent = anchor.map_or(0, |a| a.width);
     let widest = indent + widest_line(&lines, row);
-    let wide = widest > limit * 51 / 50;
+    let wide = widest > limit * 52 / 50;
     let inner = lines.iter().any(|l| splits(l.kind));
     let kinds: Vec<BreakKind> = lines.iter().map(|l| l.kind).collect();
     let lines = lines
@@ -1396,7 +1397,7 @@ impl Line {
 fn splits(kind: BreakKind) -> bool {
     matches!(
         kind,
-        BreakKind::Inner | BreakKind::Argument | BreakKind::Tall(..)
+        BreakKind::Inner | BreakKind::Argument | BreakKind::Deep | BreakKind::Tall(..)
     )
 }
 
@@ -1432,12 +1433,14 @@ fn line_cost(kind: BreakKind, width: u32, room: u32) -> u32 {
         BreakKind::Comma => 2,
         BreakKind::Factor => 6,
         BreakKind::Tall(_, rank) => 10 + 2 * u32::from(rank),
-        BreakKind::Argument => 14,
         BreakKind::Inner => 18,
+        BreakKind::Argument => 20,
+        BreakKind::Deep => 26,
     };
     let over = match width.saturating_sub(room) * 100 / room.max(1) {
-        0..=2 => 0,
-        percent => 20 + percent,
+        0..=4 => 0,
+        // It is made smaller then.
+        percent => 4 + 3 * percent,
     };
     10 + place + over + if width < room / 6 { 8 } else { 0 }
 }
@@ -1580,7 +1583,11 @@ fn fill(row: &EquationRow, start: usize, offset: u32, room: u32) -> (Vec<Line>, 
             .collect();
         let fits: Vec<&Break> = ahead
             .iter()
-            .filter(|b| b.width.saturating_sub(done) <= room && b.width > done + room / 6)
+            // The first line has the left side, too.
+            .filter(|b| {
+                let before = if from == start { 0 } else { done };
+                b.width.saturating_sub(done) <= room && b.width > before + room / 6
+            })
             .copied()
             .collect();
         // Outer places first; if nothing fits, the nearest place after.
@@ -1591,6 +1598,7 @@ fn fill(row: &EquationRow, start: usize, offset: u32, room: u32) -> (Vec<Line>, 
             BreakKind::Binary,
             BreakKind::Factor,
             BreakKind::Inner,
+            BreakKind::Deep,
         ]
         .iter()
         .find_map(|k| fits.iter().rev().find(|b| b.kind == *k))
