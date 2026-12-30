@@ -7,9 +7,13 @@ const HEAD: &str =
 const SAID: &str = "The oxen were standing on the hill as they had stood there every morning.";
 
 fn tex(journal: &str, body: &str) -> String {
+    bare(journal, &format!("{HEAD}{body}"))
+}
+
+fn bare(journal: &str, source: &str) -> String {
     let dir = tempfile::tempdir().unwrap();
     let paper = dir.path().join("paper.typ");
-    std::fs::write(&paper, format!("{HEAD}{body}")).unwrap();
+    std::fs::write(&paper, source).unwrap();
     let options = Options {
         journal: journal.into(),
         ..Options::default()
@@ -233,4 +237,33 @@ fn an_algorithm_typed_in_a_block_keeps_its_steps() {
         &format!("{head}*Algorithm 4* (count) \\\n1: one \\\n2: two \\\n3: three]"),
     );
     has(&shown, &["Algorithm 4"]);
+}
+
+#[test]
+fn headings_of_the_authors_own_making_are_headings() {
+    let parts = ["Introduction", "Hills", "Results"];
+    for (sec, sub) in [
+        ("#let c = counter(\"s\")\n#let sec(b) = { c.step(); v(1em); align(center, smallcaps[#context c.display(\"I\"). #b]); v(.5em) }\n#let sub(b) = [_#(b)_]", true),
+        ("#let sec(b) = align(center, text(weight: \"bold\", upper(b)))", false),
+        ("#let sec(b) = block(above: 2em, underline(b))", false),
+    ] {
+        let title = "#align(center)[#text(17pt)[*On Oxen*]\n\nAda Smith]";
+        let mut body = format!("{sec}\n{title}\n");
+        for part in parts {
+            body += &format!("\n#sec[{part}]\n\nWe count the oxen of the hills.\n");
+            if sub {
+                body += "\n#sub[A. Sites]\n\nMany sites.\n\n#sub[B. Oxen]\n\nMany oxen.\n";
+            }
+        }
+        if sub {
+            body += "\n#align(center, smallcaps[Acknowledgment])\n\nWe thank the oxen.";
+        }
+        let shown = bare("ieee", &body);
+        let count = shown.matches("\\section{").count() + shown.matches("\\section*{").count();
+        assert_eq!(count, if sub { 4 } else { 3 }, "{shown}");
+        if sub {
+            has(&shown, &["\\section{Introduction}", "\\subsection{Sites}", "\\subsection{Oxen}"]);
+        }
+        assert!(!shown.contains("begin{center}\n\\textsc{I"), "{shown}");
+    }
 }

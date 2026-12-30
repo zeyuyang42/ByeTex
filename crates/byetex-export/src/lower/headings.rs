@@ -11,6 +11,7 @@ use crate::ir::{self, Block, Inline, Inlines, Ref, RefTarget};
 pub fn finish(paper: &mut ir::Paper) {
     bold_items(paper);
     bold_lines(paper);
+    set_off_lines(paper);
     numbered_lines(paper);
     let chapters = paper.body.iter().any(|b| {
         matches!(b, Block::Heading { body, .. } if front(body).is_some()
@@ -104,6 +105,8 @@ const PARTS: &[&str] = &[
     "references",
     "acknowledgements",
     "acknowledgments",
+    "acknowledgement",
+    "acknowledgment",
     "einleitung",
     "methoden",
     "ergebnisse",
@@ -184,6 +187,98 @@ fn bold_lines(paper: &mut ir::Paper) {
                 count: Vec::new(),
             };
         }
+    }
+}
+
+/// How a line stands out from the text: in the middle, and its styles.
+#[derive(Clone, PartialEq)]
+struct Look {
+    middle: bool,
+    styles: Vec<&'static str>,
+}
+
+fn set_off(block: &Block) -> Option<(Look, Inlines)> {
+    let (middle, line) = match block {
+        Block::Par(line) => (false, line),
+        Block::Align(ir::Align::Center, inner) => match inner.as_slice() {
+            [Block::Par(line)] => (true, line),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let body = styled_line(line)?;
+    let mut styles = Vec::new();
+    let mut part = line.iter().find(|i| match i {
+        Inline::Text(t) => !t.trim().is_empty(),
+        _ => true,
+    });
+    while let Some(outer) = part {
+        let (name, inner) = match outer {
+            Inline::Emph(b) => ("emph", b),
+            Inline::SmallCaps(b) => ("small caps", b),
+            Inline::Strong(b) => ("strong", b),
+            Inline::Underline(b) => ("underline", b),
+            _ => break,
+        };
+        styles.push(name);
+        part = inner.first();
+    }
+    let bare = |i: &Inline| matches!(i, Inline::Text(t) if !t.trim().is_empty());
+    let whole = styles.is_empty() || !line.iter().any(bare);
+    let words = text::plain(&body);
+    (whole && (middle || !styles.is_empty()) && words.chars().any(char::is_alphabetic))
+        .then_some((Look { middle, styles }, body))
+}
+
+/// Headings of the author's own making: lines that all look the same and count
+/// through the paper, or have the names that sections have.
+fn set_off_lines(paper: &mut ir::Paper) {
+    if paper
+        .body
+        .iter()
+        .any(|b| matches!(b, Block::Heading { level: 1.., .. }))
+    {
+        return;
+    }
+    let lines: Vec<_> = paper.body.iter().map(set_off).collect();
+    let mut looks: Vec<&Look> = Vec::new();
+    for (look, _) in lines.iter().flatten() {
+        if !looks.contains(&look) {
+            looks.push(look);
+        }
+    }
+    let part = |b: &Inlines| PARTS.contains(&unnumbered(b).to_lowercase().as_str());
+    let count = |b: &Inlines| front(b).map(|(count, _)| count).filter(|c| c.len() == 1);
+    let mut found = None;
+    for look in looks {
+        let same = lines.iter().flatten().filter(|(l, _)| l == look);
+        let bodies: Vec<&Inlines> = same.map(|(_, b)| b).collect();
+        let numbers: Vec<u64> = bodies.iter().filter_map(|b| count(b)).flatten().collect();
+        let counts = numbers.len() > 2 && numbers.iter().zip(1..).all(|(n, due)| *n == due);
+        let strong = look.styles.iter().any(|s| *s != "emph");
+        let named = numbers.is_empty()
+            && strong
+            && bodies.len() > 2
+            && bodies.iter().filter(|b| part(b)).count() > 1;
+        if counts || named {
+            found = Some((look.clone(), counts));
+            break;
+        }
+    }
+    let Some((look, counts)) = found else { return };
+    for (block, line) in paper.body.iter_mut().zip(lines) {
+        let Some((_, body)) =
+            line.filter(|(l, b)| *l == look && (!counts || count(b).is_some() || part(b)))
+        else {
+            continue;
+        };
+        *block = Block::Heading {
+            level: 1,
+            body,
+            label: None,
+            numbered: false,
+            count: Vec::new(),
+        };
     }
 }
 
