@@ -699,3 +699,114 @@ fn a_layout_of_text_is_no_drawing() {
         assert!(!tex.contains("includegraphics"), "{layout}\n{tex}");
     }
 }
+
+#[test]
+fn a_tall_table_is_set_with_single_spacing() {
+    let table = |rows: usize| {
+        format!("#figure(table(columns: 3, [Day], [Cows], [Bulls], ..range({rows}).map(i => ([#i], [#(i * 7)], [no])).flatten()), caption: [The herd.])")
+    };
+    has(
+        &tex("elsevier", &table(32)),
+        &["\\linespread{1}\\selectfont"],
+    );
+    assert!(!tex("elsevier", &table(6)).contains("\\linespread{1}"));
+}
+
+#[test]
+fn a_number_in_the_margin_stands_before_its_paragraph() {
+    let count = "#let n = counter(\"n\")\n#let no = { n.step(); place(dx: -1.3cm, text(8.5pt)[*#context n.display()*]) }\n";
+    for body in [
+        format!("{count}#no {SAID}\n\n#no Cows do not. {SAID}"),
+        format!("#place(dx: -1.3cm)[*1*] {SAID}\n\n#place(dx: -1.3cm)[*2*] Cows do not. {SAID}"),
+    ] {
+        let tex = tex("ieee", &body);
+        let line = tex.lines().find(|l| l.contains("Cows do not")).unwrap();
+        assert!(line.contains("\\textbf{2}"), "{tex}");
+    }
+}
+
+#[test]
+fn typed_letters_of_panels_are_not_printed_twice() {
+    let picture = "rect(width: 100%, height: 2cm, fill: gradient.linear(red, blue))";
+    for (a, b) in [
+        ("(*a*)", "(*b*)"),
+        ("(_a_)", "(_b_)"),
+        ("($a$)", "($b$)"),
+        ("*(a)*", "*(b)*"),
+    ] {
+        let body = format!("#figure(grid(columns: 2, gutter: 6pt, {picture}, {picture}, [{a} Cows], [{b} Bulls]), caption: [The herd.])");
+        has(
+            &tex("ieee", &body),
+            &["\\subfloat[Cows]", "\\subfloat[Bulls]"],
+        );
+    }
+}
+
+#[test]
+fn a_marked_or_small_note_stays_with_its_table() {
+    let table = |mark: &str| {
+        format!("#figure(table(columns: 2, [Day], [Cows{mark}], [1], [31]), caption: [The herd.])")
+    };
+    let inside = |tex: &str| {
+        let float = tex.split("\\begin{table").nth(1).unwrap();
+        float.split("\\end{table").next().unwrap().contains(SAID)
+    };
+    for (mark, note) in [
+        ("#super[1]", format!("#super[1] {SAID}")),
+        ("†", format!("† {SAID}")),
+        ("", format!("#text(8pt)[{SAID}]")),
+    ] {
+        let tex = tex("ieee", &format!("{}\n\n{note}\n\nMore.", table(mark)));
+        assert!(inside(&tex), "{note}\n{tex}");
+    }
+    let tex = tex("ieee", &format!("{}\n\n{SAID}\n\nMore.", table("")));
+    assert!(!inside(&tex), "{tex}");
+}
+
+#[test]
+fn long_addresses_get_wider_columns_in_acm() {
+    let with = |mail: &str| {
+        bare("acm-sigconf", &format!("#align(center)[#text(17pt)[*On Oxen*]\n#grid(columns: 3, [Ada Smith \\ Hill College \\ a\\@example.org], [Bo Cole \\ Hill College \\ {mail}\\@example.org], [Cy Ford \\ Hill College \\ c\\@example.org])]\n\n= Hills\n{SAID}"))
+    };
+    has(
+        &with("boniface.cole-featherstonehaugh.agriculture"),
+        &["authorsperrow=2"],
+    );
+    assert!(!with("bo").contains("authorsperrow"));
+}
+
+#[test]
+fn stanzas_stay_apart() {
+    let verse = "The oxen came \\\nover the hill";
+    for (open, close) in [("#pad(left: 2cm)[", "]"), ("#quote(block: true)[", "]")] {
+        let body = format!("{open}{verse}\n\n_{verse}_{close}");
+        has(
+            &tex("lncs", &body),
+            &["over the hill\n\n\\medskip\n\\emph{The oxen"],
+        );
+    }
+    let prose = tex("lncs", &format!("#quote(block: true)[{SAID}\n\n{SAID}]"));
+    assert!(!prose.contains("medskip"), "{prose}");
+}
+
+#[test]
+fn drawings_side_by_side_shrink_together() {
+    let bee = |w: usize| {
+        format!("box(width: {w}pt, height: 60pt)[#place(rect(width: 100%, height: 100%))#place(line(end: (100%, 100%)))]")
+    };
+    let body = format!(
+        "#figure(grid(columns: (1fr, 1fr), {}, {}, [(a) Cows], [(b) Bulls]), caption: [The herd.])",
+        bee(140),
+        bee(210)
+    );
+    let tex = tex("ieee", &body);
+    let widths: Vec<f64> = tex
+        .split("[width=")
+        .skip(1)
+        .filter_map(|t| t.split("\\linewidth").next()?.parse().ok())
+        .collect();
+    assert!(
+        widths.len() == 2 && (widths[1] / widths[0] - 1.5).abs() < 0.1,
+        "{widths:?}\n{tex}"
+    );
+}

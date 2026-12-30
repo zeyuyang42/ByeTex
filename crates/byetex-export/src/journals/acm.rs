@@ -122,6 +122,18 @@ fn front(w: &mut Writer) -> String {
             out.push_str(&format!("\\subtitlenote{{{}}}\n", note.trim()));
         }
     }
+    // Authors stand three in a row, unless one has too long an address.
+    let two_columns = matches!(w.journal.id, "acm-sigconf" | "acm-sigplan");
+    let count = front.authors.len();
+    let addresses = front.authors.iter().filter_map(|a| a.email.as_ref());
+    let long = addresses
+        .map(|e| crate::write::width_of(e))
+        .fold(0.0, f64::max)
+        * 9.0;
+    if two_columns && long > 150.0 && (count == 3 || count > 4) {
+        let line = "\\settopmatter{authorsperrow=2} % makes room for the longest address\n";
+        out.push_str(line);
+    }
     out.push('\n');
     // Three stand in a row, where a long address runs into the next one.
     let row = ["sigconf", "sigplan"].contains(&w.journal.options);

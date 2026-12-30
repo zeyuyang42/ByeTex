@@ -705,8 +705,8 @@ fn lacks_capital(c: char) -> bool {
 
 /// Takes out what falls apart in capitals: pictures, drawn words, rare letters
 /// and units with a micro sign, whose capital is another letter. `parts`
-/// collects them. LaTeX's own way to capitals keeps references; TeX's (`raw`)
-/// does not.
+/// collects them. LaTeX's own way to capitals keeps `\ref` and `\cite`, but no
+/// other reference; TeX's (`raw`) keeps none.
 pub fn caseless(text: &str, raw: bool, parts: &mut Vec<String>) -> String {
     // The commands, and how many arguments go with them. Names of labels,
     // works and places in the web would be others in capitals.
@@ -714,13 +714,21 @@ pub fn caseless(text: &str, raw: bool, parts: &mut Vec<String>) -> String {
         "includegraphics" | "rtltext" | "textcircled" => Some(1),
         "rtlword" | "adjustbox" | "href" | "hyperref" => Some(2),
         "url" => Some(1),
-        "ref" | "eqref" | "pageref" | "nameref" | "autoref" | "cref" | "Cref" => raw.then_some(1),
-        _ => (raw && name.starts_with("cite")).then_some(1),
+        "eqref" | "pageref" | "nameref" | "autoref" | "cref" | "Cref" => Some(1),
+        "ref" | "cite" => raw.then_some(1),
+        _ => name.to_lowercase().starts_with("cite").then_some(1),
     };
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
     while let Some(c) = text[at..].chars().next() {
         let rest = &text[at..];
+        // Prints the same, and the label stays as it is.
+        let equation = rest.strip_prefix("\\eqref{").filter(|_| !raw);
+        if let Some((label, _)) = equation.and_then(|r| r.split_once('}')) {
+            out.push_str(&format!("(\\ref{{{label}}})"));
+            at += "\\eqref{}".len() + label.len();
+            continue;
+        }
         let drawn = rest.strip_prefix('\\').and_then(|after| {
             let letters = |c: char| c.is_ascii_alphabetic();
             let name = &after[..after.find(|c| !letters(c)).unwrap_or(after.len())];

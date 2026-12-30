@@ -23,6 +23,10 @@ pub(super) struct Fit {
     pages: f64,
     /// Per column: its width in points.
     widths: Vec<f64>,
+    /// In points, with the lines close together.
+    height: f64,
+    /// Set without the wide lines of a manuscript.
+    single: bool,
 }
 
 /// A dashed line between columns: `arydshln` changes every table of the paper.
@@ -113,7 +117,6 @@ impl Writer<'_> {
                 }
             }
         }
-        let rows = table.rows.len() as f64;
         // A merged cell can be wider than what it spans.
         for cell in table.rows.iter().flat_map(|r| &r.cells) {
             if cell.colspan > 1 && cell.x + cell.colspan <= n {
@@ -168,7 +171,7 @@ impl Writer<'_> {
                         false => Vec::new(),
                     };
                     if stiff + soft + gaps <= room && !blocks.iter().any(|b| *b) {
-                        return self.lengthen(fit, rows, pt, natural, room);
+                        return self.lengthen(fit, table, pt, natural, room);
                     }
                     if any_long {
                         let count = long.iter().filter(|l| **l).count() as f64;
@@ -177,7 +180,7 @@ impl Writer<'_> {
                         let fine = left >= count * 9.0 * pt && (left >= soft / 6.0 || last);
                         if fine {
                             fit.wraps = share_out(natural, &long, left / room, soft / pt);
-                            return self.lengthen(fit, rows, pt, natural, room);
+                            return self.lengthen(fit, table, pt, natural, room);
                         }
                     }
                 }
@@ -195,17 +198,39 @@ impl Writer<'_> {
         } else {
             fit.scaled = true;
         }
-        self.lengthen(fit, rows, 8.0, &natural, room)
+        self.lengthen(fit, table, 8.0, &natural, room)
     }
 
-    fn lengthen(&self, mut fit: Fit, rows: f64, pt: f64, natural: &[f64], room: f64) -> Fit {
+    fn lengthen(&self, mut fit: Fit, table: &Table, pt: f64, natural: &[f64], room: f64) -> Fit {
         fit.widths = natural.iter().map(|w| w * pt).collect();
         for (width, wrap) in fit.widths.iter_mut().zip(&fit.wraps) {
             *width = wrap.map_or(*width, |share| share * room);
         }
-        fit.pages = rows * pt * 1.25 / 560.0;
+        let lines = |cell: &crate::ir::Cell| match fit.wraps.get(cell.x) {
+            Some(Some(_)) if cell.colspan == 1 && cell.rowspan == 1 => {
+                measure::lines(&cell.body, fit.widths[cell.x] / pt)
+            }
+            _ => 1.0,
+        };
+        let rows = table.rows.iter();
+        let rows = rows.map(|r| r.cells.iter().map(lines).fold(1.0, f64::max));
+        let lines: f64 = rows.sum();
+        fit.height = lines * pt * 1.2 + 8.0;
+        fit.pages = lines * pt * 1.25 / 560.0;
         fit.long = fit.pages > 1.0;
         fit
+    }
+
+    /// Takes in the lines of the table when it is too tall for its page with
+    /// what stands `beside` it in the float.
+    pub(super) fn settle(&self, fit: &mut Fit, beside: f64) {
+        if self.in_box || self.in_table {
+            return;
+        }
+        let (all, page) = (fit.height + beside, self.text_height());
+        let spread = self.spread();
+        fit.single = spread > 1.0 && all * spread > page;
+        fit.long |= all > page;
     }
 
     /// The pieces of a table that is so long that it cannot be read when it is
@@ -245,7 +270,8 @@ impl Writer<'_> {
 
     /// A table outside any figure.
     pub(super) fn loose_table(&mut self, table: &Table, out: &mut String) {
-        let fit = self.fit(table, false, false);
+        let mut fit = self.fit(table, false, false);
+        self.settle(&mut fit, 0.0);
         if fit.long && self.journal.columns == 1 && !self.in_box {
             let long = self.long_table(table, &fit, String::new());
             out.push_str(&long);
@@ -265,8 +291,11 @@ impl Writer<'_> {
         let (spec, body) = self.rows(table, fit);
         let mut out = String::new();
         // nature doubles the space between lines, so half as many fit.
-        if self.journal.class == "nature" && self.in_float && table.rows.len() > 18 {
+        let nature = self.journal.class == "nature";
+        if nature && self.in_float && (fit.single || table.rows.len() > 18) {
             out.push_str("\\spacing{1}\n");
+        } else if fit.single {
+            out.push_str("\\linespread{1}\\selectfont\n");
         }
         if let Some(size) = fit.size {
             out.push_str(&format!("\\{size}\n"));
@@ -293,7 +322,7 @@ impl Writer<'_> {
             out.push_str("\\end{adjustbox}\n");
         }
         // The size is for this table only.
-        if fit.size.is_some() || fit.tight {
+        if fit.size.is_some() || fit.tight || fit.single && !self.in_float {
             out = format!("{{{}}}\n", out.trim_end());
         }
         if !self.in_table {

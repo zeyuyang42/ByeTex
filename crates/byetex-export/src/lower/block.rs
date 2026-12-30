@@ -141,6 +141,8 @@ pub fn blocks(
     locator: &mut SplitLocator,
 ) -> SourceResult<Vec<Block>> {
     let mut out = Vec::new();
+    // The size of the text around the last table.
+    let mut around = None;
     let mut i = 0;
     while i < pairs.len() {
         let (child, styles) = pairs[i];
@@ -260,6 +262,7 @@ pub fn blocks(
                             if elem.is::<HeadingElem>() {
                                 ctx.lenient(|ctx| resets(ctx, elem, &pairs[i + 1..end]));
                             }
+                            around = elem.is::<FigureElem>().then(|| text_size(pairs[i].1));
                             i = end + 1;
                             continue;
                         }
@@ -278,10 +281,25 @@ pub fn blocks(
             i += 1;
             continue;
         }
+        let from = out.len();
         ctx.lenient_blocks(child, styles, &mut out, |ctx, out| {
             block(ctx, child, styles, locator, out)
         });
         i += 1;
+        // Small print right under a table explains it.
+        let small = |size: &f64| child.is::<ParElem>() && text_size(styles) < size * 0.95;
+        if around.as_ref().is_some_and(small) && out.len() == from + 1 && from > 0 {
+            let (before, last) = out.split_at_mut(from);
+            if let (Some(Block::Figure(figure)), Block::Par(line)) = (before.last_mut(), &last[0]) {
+                if super::floats::is_small_print(line, figure) {
+                    figure.body.push(Block::Par(line.clone()));
+                    out.truncate(from);
+                }
+            }
+        }
+        if !child.is::<typst::layout::VElem>() && !child.is::<ParbreakElem>() {
+            around = None;
+        }
     }
     super::table::rejoin(&mut out);
     anchored(&mut out);
@@ -296,6 +314,36 @@ fn is_mark(body: &Content) -> bool {
     let text = body.plain_text();
     let text = text.trim();
     (1..=3).contains(&text.chars().count()) && text.chars().all(|c| "*#?%!†‡✓√".contains(c))
+}
+
+/// Whether an element stands beyond the text, at its left or its right.
+fn is_set_out(elem: &PlaceElem, styles: StyleChain) -> bool {
+    let dx = elem.dx.resolve(styles);
+    let dx = dx.abs.to_pt() + dx.rel.get() * 100.0;
+    let right = match elem.alignment.get(styles) {
+        Smart::Custom(a) => matches!(
+            a.x(),
+            Some(typst::layout::HAlignment::Right | typst::layout::HAlignment::End)
+        ),
+        Smart::Auto => false,
+    };
+    if right {
+        dx > 4.0
+    } else {
+        dx < -4.0
+    }
+}
+
+/// `5`, `12a` or `[7]`: the number of a paragraph.
+fn is_paragraph_number(line: &ir::Inlines) -> bool {
+    let text = super::front::text::plain(line);
+    let core = text
+        .trim()
+        .trim_matches(['(', ')', '[', ']', '.', '§', '¶', ' ', '\u{a0}']);
+    let digits = core.trim_end_matches(|c: char| c.is_ascii_lowercase());
+    (1..=4).contains(&digits.len())
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && core.len() <= digits.len() + 1
 }
 
 /// Puts the anchor of a paragraph into it.
@@ -317,6 +365,10 @@ fn anchored(blocks: &mut Vec<Block>) {
             line.retain(|i| !matches!(i, ir::Inline::Anchor(n) if n == MARK));
         }
     }
+}
+
+fn text_size(styles: StyleChain) -> f64 {
+    styles.resolve(typst::text::TextElem::size).to_pt()
 }
 
 /// Elements that we read from their tag, whatever a show rule made of them.
@@ -744,8 +796,17 @@ pub fn block(
         let body = ctx.blocks(&elem.body, locator, styles);
         ctx.share = share;
         let mut body = body?;
-        if let (true, [Block::Par(line)]) = (mark, body.as_mut_slice()) {
-            line.insert(0, ir::Inline::Anchor(MARK.into()));
+        if let [Block::Par(line)] = body.as_mut_slice() {
+            let number = !elem.float.get(styles)
+                && ctx.figures == 0
+                && is_set_out(elem, styles)
+                && is_paragraph_number(line);
+            if number {
+                line.push(ir::Inline::NoBreakSpace);
+            }
+            if mark || number {
+                line.insert(0, ir::Inline::Anchor(MARK.into()));
+            }
         }
         // Several figures next to each other had a part of the page each.
         let parts = in_columns(&elem.body)

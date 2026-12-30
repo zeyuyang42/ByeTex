@@ -229,12 +229,79 @@ fn is_note(line: &Inlines, figure: &Figure) -> bool {
     if words.starts_with(['*', '∗', '†', '‡']) {
         return figure.kind == FigureKind::Table;
     }
+    // `¹ In kilograms.` under a table with a `¹` in it.
+    if let Some(mark) = line.iter().find_map(raised_mark) {
+        let first = line.iter().find(|i| !matches!(i, Inline::Anchor(_)));
+        let leads = first.is_some_and(|i| raised_mark(i).is_some());
+        if leads && figure.kind == FigureKind::Table && has_mark(figure, &mark) {
+            return true;
+        }
+    }
     let Some(end) = words.find(['.', ':']) else {
         return false;
     };
     let first = words[..end].to_lowercase();
     // `Notes. The authors declare no competing interest.` ends a paper.
     NOTES.contains(&first.as_str()) && !words.to_lowercase().contains("author")
+}
+
+/// Whether a line in small print under `figure` can belong to it.
+pub fn is_small_print(line: &Inlines, figure: &Figure) -> bool {
+    let words = text::plain(line);
+    let has_note = figure.body.len() > 1;
+    let own = matches!(line.first(), Some(Inline::Strong(_))) || words.contains('@');
+    figure.kind == FigureKind::Table
+        && figure.caption.is_some()
+        && !has_note
+        && !own
+        && words.chars().count() <= 600
+        && words.contains(char::is_alphabetic)
+        && !line
+            .iter()
+            .any(|i| matches!(i, Inline::Footnote { .. } | Inline::Graphic(_)))
+        && !words.to_lowercase().contains("author")
+        && typed(line).is_none()
+}
+
+/// The `1` of a raised 1, in text or in maths.
+fn raised_mark(inline: &Inline) -> Option<String> {
+    let mark = match inline {
+        Inline::Super(b) => text::plain(b),
+        Inline::Math(tex) => {
+            let bare = tex.trim_start_matches(|c: char| "{} ".contains(c));
+            let bare = bare.trim_start_matches("\\hspace{0pt}");
+            let raised = bare.strip_prefix('^')?;
+            raised.trim_matches(['{', '}', ' ']).to_string()
+        }
+        _ => return None,
+    };
+    let mark = mark.trim().to_string();
+    (1..=3).contains(&mark.chars().count()).then_some(mark)
+}
+
+/// Whether a table or its caption has this raised mark.
+fn has_mark(figure: &Figure, mark: &str) -> bool {
+    fn within(line: &Inlines, mark: &str) -> bool {
+        line.iter().any(|inline| {
+            raised_mark(inline).is_some_and(|m| m.split(',').any(|m| m.trim() == mark))
+                || match inline {
+                    Inline::Strong(b) | Inline::Emph(b) | Inline::Colored(_, b) => within(b, mark),
+                    Inline::Math(tex) => {
+                        let ends = [format!("^{mark}"), format!("^{{{mark}}}")];
+                        ends.iter().any(|e| tex.trim_end().ends_with(e.as_str()))
+                    }
+                    _ => false,
+                }
+        })
+    }
+    let mut found = figure.caption.as_ref().is_some_and(|c| within(c, mark));
+    for block in &figure.body {
+        let Block::Table(table) = block else { continue };
+        let cells = table.rows.iter().flat_map(|r| &r.cells);
+        let mut lines = cells.flat_map(|c| &c.body).filter_map(self::line);
+        found |= lines.any(|l| within(l, mark));
+    }
+    found
 }
 
 /// "_Note._ Standard errors in …" inside a float reads like a statement of
@@ -454,6 +521,7 @@ fn captions(body: &mut Vec<Block>) -> HashSet<Sort> {
         }
     }
     let mut count: HashMap<Sort, u64> = HashMap::new();
+    let mut own: HashMap<Sort, u64> = HashMap::new();
     let mut hits: HashSet<usize> = HashSet::new();
     for (at, block) in blocks.iter().enumerate() {
         let (found, auto) = match (owner.get(&at), block) {
@@ -469,8 +537,11 @@ fn captions(body: &mut Vec<Block>) -> HashSet<Sort> {
         };
         let n = count.entry(sort).or_default();
         *n += 1;
+        // The author counts the typed ones, the compiler the others.
+        let own = own.entry(sort).or_default();
+        *own += u64::from(auto.is_none());
         match found {
-            Some(t) if t.sort == sort && t.number == *n => {
+            Some(t) if t.sort == sort && (t.number == *n || t.number == *own) => {
                 hits.insert(at);
             }
             Some(_) if auto.is_none() => {
@@ -560,6 +631,9 @@ fn link(paper: &mut ir::Paper, printed: &HashMap<String, String>, failed: &HashS
     let mut twice = failed.clone();
     let mut count: HashMap<Sort, u64> = HashMap::new();
     let mut labels: HashMap<usize, String> = HashMap::new();
+    // The numbers that the compiler gave out: the text refers to those by
+    // label, and only to typed ones by number.
+    let mut made: HashSet<usize> = HashSet::new();
     for (at, block) in paper.body.iter().enumerate() {
         let Block::Figure(f) = block else { continue };
         labels.extend(f.label.clone().map(|label| (at, label)));
@@ -568,13 +642,22 @@ fn link(paper: &mut ir::Paper, printed: &HashMap<String, String>, failed: &HashS
         };
         let n = count.entry(sort).or_default();
         *n += 1;
-        let number = match printed.get(&text::plain(caption)) {
-            Some(number) => single(number),
-            None => Some(*n),
+        let own = printed.get(&text::plain(caption));
+        let number = match (own, &f.number) {
+            (Some(number), _) | (None, Some(number)) => single(number),
+            (None, None) => Some(*n),
         };
-        if let Some(number) = number {
-            if places.insert((sort, number), at).is_some() {
+        if own.is_some() {
+            made.insert(at);
+        }
+        let Some(number) = number else { continue };
+        match places.get(&(sort, number)) {
+            Some(other) if made.contains(&at) == made.contains(other) => {
                 twice.insert(sort);
+            }
+            Some(_) if made.contains(&at) => {}
+            _ => {
+                places.insert((sort, number), at);
             }
         }
     }

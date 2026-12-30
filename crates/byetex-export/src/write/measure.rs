@@ -33,6 +33,7 @@ pub fn em(c: char) -> f64 {
 /// How much wider bold letters are.
 pub const BOLD: f64 = 1.15;
 
+/// Width of a text on one line in ems.
 pub fn text(text: &str) -> f64 {
     text.chars().map(em).sum()
 }
@@ -148,6 +149,21 @@ fn inline_width(inline: &Inline) -> f64 {
         },
         Inline::Break | Inline::Anchor(_) => 0.0,
     }
+}
+
+/// Lines that a cell takes in a column of this width in ems.
+pub fn lines(body: &[Block], width: f64) -> f64 {
+    let wrapped = |w: f64| (w / width.max(1.0)).ceil().max(1.0);
+    let one = |block: &Block| match block {
+        Block::Par(p) => p
+            .split(|i| matches!(i, Inline::Break))
+            .map(|line| wrapped(inlines(line)))
+            .sum(),
+        Block::Align(_, inner) | Block::Boxed(inner) => lines(inner, width),
+        Block::List(list) => list.items.iter().map(|i| lines(&i.body, width - 2.0)).sum(),
+        other => wrapped(cell(std::slice::from_ref(other)).0),
+    };
+    body.iter().map(one).sum::<f64>().max(1.0)
 }
 
 /// Width of a cell set on one line, and whether it has to be a paragraph.
