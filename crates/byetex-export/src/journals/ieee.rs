@@ -66,6 +66,19 @@ fn without_stop<'a>(places: &'a str, mails: &str) -> &'a str {
     }
 }
 
+/// An address that may break, or the narrow note around it is stretched.
+fn loose_email(address: &str) -> String {
+    let whole = parts::email(address);
+    match whole.split_once('@') {
+        // Without braces: those loosen the lines of the whole paper.
+        Some((name, host)) if !whole.contains("\\allowbreak") => {
+            let host = host.replace('.', ".\\allowbreak ");
+            format!("{name}@\\allowbreak {host}")
+        }
+        _ => whole,
+    }
+}
+
 /// The further addresses of somebody whose note holds nothing else.
 fn more_mails(a: &Author) -> Vec<String> {
     let said = a.note.as_ref().map(parts::text_of).unwrap_or_default();
@@ -84,7 +97,7 @@ fn whereabouts(w: &mut Writer, authors: &[Author]) -> Vec<String> {
         .iter()
         .filter(|a| a.corresponding || a.email.is_some());
     let one = match (open.next(), open.next()) {
-        (Some(a), None) if a.corresponding => a.email.as_deref().map(parts::email),
+        (Some(a), None) if a.corresponding => a.email.as_deref().map(loose_email),
         _ => None,
     };
     // Who works at the same place is told once, wherever the names stand.
@@ -109,7 +122,7 @@ fn whereabouts(w: &mut Writer, authors: &[Author]) -> Vec<String> {
         let mails: Vec<String> = group
             .iter()
             .flat_map(|a| a.email.iter().cloned().chain(more_mails(a)))
-            .map(|m| parts::email(&m))
+            .map(|m| loose_email(&m))
             .filter(|_| one.is_none())
             .collect();
         let mails = match mails.as_slice() {

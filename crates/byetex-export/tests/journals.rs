@@ -129,7 +129,7 @@ fn every_journal_prints_everything_the_title_page_has() {
         }
         assert!(
             tex.contains("ada_l@example.org")
-                || tex.contains("ada\\_l@example.org")
+                || tex.contains("ada\\_l@")
                 || tex.contains("ada\\_\\allowbreak{}l@"),
             "{}: no address\n{tex}",
             journal.id

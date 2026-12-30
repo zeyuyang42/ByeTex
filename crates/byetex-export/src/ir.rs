@@ -115,6 +115,8 @@ pub struct Front {
     pub signs: Vec<String>,
     pub wording: Wording,
     pub event: Option<Event>,
+    /// The short title that the paper's own running head shows.
+    pub running: Option<String>,
 }
 
 /// `Received 3 June 2025`.

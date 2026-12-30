@@ -2541,7 +2541,12 @@ fn small_words_stand_inside_the_name_of_a_place() {
     assert_eq!(houses(&p.front, 0), ["Bre og Vann"], "{:?}", p.front);
 }
 
+/// The file, with every address in one piece.
 fn tex_of(p: &Paper, journal: &str) -> String {
+    raw_tex_of(p, journal).replace("\\allowbreak ", "")
+}
+
+fn raw_tex_of(p: &Paper, journal: &str) -> String {
     byetex_export::write::write(p, find(journal).unwrap()).tex
 }
 
@@ -5524,6 +5529,81 @@ fn two_addresses_of_one_author_stay_in_one_note() {
     assert_eq!(count(&tex, "tbk@example.org"), 1, "{tex}");
     assert!(
         tex.contains("(e-mail: \\texttt{hl@example.org}; \\texttt{tbk@example.org})"),
+        "{tex}"
+    );
+}
+
+#[test]
+fn the_short_title_of_the_running_head_is_the_papers_own() {
+    let paper = |head: &str| {
+        one(&format!("#let conf(info, body) = {{\n  set page(header: context if here().page() > 1 [{head}])\n  align(center)[#text(18pt)[*#info.title*] \\\n #info.authors.map(a => a.name).join(\", \") \\\n #info.authors.at(0).place]\n  [*Abstract.* #info.abstract]\n  body\n}}\n#show: doc => conf((\n  title: [Fog and lamps slow down the ferries of the western islands in winter],\n  short: [Ferries and fog],\n  authors: ((name: \"Hedda Lunde\", place: \"Orchard University\"),),\n  abstract: [{LONG}],\n), doc)\n\n= One\n{PROSE}\n#pagebreak()\n{PROSE}"))
+    };
+    let tex = tex_of(&paper("#upper(info.short) #h(1fr) Lunde"), "lncs");
+    assert!(tex.contains("\\titlerunning{Ferries and fog}"), "{tex}");
+    let tex = tex_of(&paper("#info.short"), "acm-sigconf");
+    assert!(tex.contains("\\title[Ferries and fog]{Fog"), "{tex}");
+    // No page shows it.
+    let tex = tex_of(&paper("Lunde"), "lncs");
+    assert!(!tex.contains("Ferries and fog"), "{tex}");
+}
+
+#[test]
+fn lncs_joins_the_authors_in_the_language_of_the_paper() {
+    let paper = |lang: &str| {
+        one(&format!("#set text(lang: \"{lang}\")\n#align(center)[#text(18pt)[*Niebla y faros*]\n\nHedda Lunde#super[1], Marek Zelny#super[2]\n\n#super[1]Orchard University \\\n#super[2]Tidal Institute]\n\n= Uno\n{PROSE}"))
+    };
+    let tex = tex_of(&paper("es"), "lncs");
+    assert!(
+        tex.contains("\\def\\andname{y}\\def\\lastandname{\\unskip{} y}"),
+        "{tex}"
+    );
+    let tex = tex_of(&paper("en"), "lncs");
+    assert!(!tex.contains("andname"), "{tex}");
+}
+
+#[test]
+fn addresses_in_ieee_notes_may_break() {
+    let p = one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]\n\nHedda Lunde\n\nOrchard University\n\nhl\\@nlab.example.org]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+    let tex = raw_tex_of(&p, "ieee");
+    assert!(
+        tex.contains("\\texttt{hl@\\allowbreak nlab.\\allowbreak example.\\allowbreak org}"),
+        "{tex}"
+    );
+    // The text of the paper is set as before.
+    assert!(!tex.contains("emergencystretch"), "{tex}");
+}
+
+#[test]
+fn supervisors_are_no_institution() {
+    let p = one(&format!("#set text(lang: \"fr\")\n#align(center)[#text(9pt)[UNIVERSITÉ DE SAINTE-HÉLÈNE · UFR DES SCIENCES]\n\n#text(16pt)[*Brume et phares*]\n\n#text(11pt)[Chapitre 3 du mémoire de master 2]\n\n#text(12pt)[Hedda Lunde]\n\n#text(9.5pt)[Encadrement : Pr. Marek Zelny (UFR Agro) et Dr. Suki Arai (UMR SolVie)]\n\n#text(9.5pt)[Soutenu le 12 septembre 2024]]\n\n*Résumé.* {LONG}\n\n= Un\n{PROSE}"));
+    assert_eq!(names(&p.front), ["Hedda Lunde"]);
+    let homes = homes(&p, 0);
+    assert!(homes.iter().all(|h| !h.contains("Zelny")), "{homes:?}");
+    assert_eq!(homes, ["UNIVERSITÉ DE SAINTE-HÉLÈNE · UFR DES SCIENCES"]);
+    let tex = tex_of(&p, "acm-sigconf");
+    assert!(
+        tex.contains("title page: Encadrement : Pr. Marek Zelny"),
+        "{tex}"
+    );
+}
+
+#[test]
+fn a_line_about_the_version_is_not_of_the_first_author() {
+    let p = one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]\n\nHedda Lunde#super[1], Marek Zelny#super[2]\n\n#super[1]Orchard University \\\n#super[2]Tidal Institute\n\nPreprint. This version posted 14 November.]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+    let tex = tex_of(&p, "prl");
+    assert!(
+        tex.contains("\\date[Preprint. This version posted 14 November]{}"),
+        "{tex}"
+    );
+    assert_eq!(count(&tex, "14 November"), 1, "{tex}");
+}
+
+#[test]
+fn a_dateline_without_years_is_printed() {
+    let p = one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]\n\nHedda Lunde#super[1], Marek Zelny#super[2]\n\n#super[1]Orchard University \\\n#super[2]Tidal Institute\n\nReceived 12 March; accepted 8 August]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+    let tex = tex_of(&p, "prl");
+    assert!(
+        tex.contains("\\received{12 March}\n\\accepted{8 August}"),
         "{tex}"
     );
 }

@@ -58,6 +58,22 @@ fn all_words(print: &Printed) -> Vec<Word> {
     out
 }
 
+fn letters(text: &str) -> String {
+    fold(text).chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+/// The letters of all running heads and feet.
+pub fn heads(print: &Printed) -> String {
+    let edge = print.pieces.iter().filter(|p| p.part == Part::Edge);
+    edge.map(|p| letters(&p.text)).collect()
+}
+
+/// Whether the running heads have this short title.
+pub fn shows(heads: &str, title: &str) -> bool {
+    let title = letters(title);
+    title.chars().count() > 4 && heads.contains(&title)
+}
+
 pub fn read(authors: &mut [Author], print: &Printed) {
     if authors
         .iter()
