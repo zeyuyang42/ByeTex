@@ -379,7 +379,11 @@ impl Writer<'_> {
                     out.push_str("\\allowbreak ");
                     self.stiff = true;
                 }
-                let mut text = self.text(text);
+                let tied = match self.in_table {
+                    true => None,
+                    false => tie_units(text),
+                };
+                let mut text = self.text(tied.as_deref().unwrap_or(text));
                 if self.bold {
                     text = bold_signs(&text);
                 }
@@ -1241,6 +1245,46 @@ fn take_stop(text: &mut String, next: &str) -> Option<char> {
         return None;
     }
     text.pop()
+}
+
+/// `40 000` and `12 cm` with ties for the spaces.
+fn tie_units(text: &str) -> Option<String> {
+    const UNITS: &[&str] = &[
+        "%", "‰", "°C", "°F", "K", "nm", "µm", "μm", "mm", "cm", "dm", "m", "km", "mg", "µg", "μg",
+        "g", "kg", "t", "ns", "µs", "μs", "ms", "s", "min", "h", "Hz", "kHz", "MHz", "GHz", "THz",
+        "meV", "eV", "keV", "MeV", "GeV", "TeV", "mV", "V", "kV", "mA", "µA", "μA", "mW", "W",
+        "kW", "MW", "GW", "kWh", "Pa", "hPa", "kPa", "MPa", "GPa", "bar", "N", "kN", "J", "kJ",
+        "MJ", "mol", "mmol", "mM", "µM", "μM", "nM", "dB", "mT", "T", "Ω", "kΩ", "ml", "mL", "µL",
+        "μL", "L", "ha", "pt", "px", "kB", "MB", "GB", "TB", "€", "$", "£",
+    ];
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let mut out = String::with_capacity(text.len());
+    let (mut rest, mut hit) = (text, false);
+    while let Some(at) = rest.find(' ') {
+        let (before, after) = (&rest[..at], &rest[at + 1..]);
+        out.push_str(before);
+        let last = out
+            .rsplit([' ', '\u{a0}', '(', '[', '–', '-', '−', '~', '±'])
+            .next();
+        let last = last.unwrap_or_default();
+        let next = after
+            .split([' ', '\u{a0}', ')', ']', ';'])
+            .next()
+            .unwrap_or_default();
+        let next = next.trim_end_matches(['.', ',', ':', '?', '!']);
+        let unit = next
+            .split(['/', '·', '⁻', '²', '³'])
+            .next()
+            .unwrap_or_default();
+        let whole = next.split([',', '.']).next().unwrap_or_default();
+        let group = digits(whole) && whole.len() == 3 && digits(last) && last.len() < 4;
+        let tied = group || UNITS.contains(&unit) && last.ends_with(|c: char| c.is_ascii_digit());
+        hit |= tied;
+        out.push(if tied { '\u{a0}' } else { ' ' });
+        rest = after;
+    }
+    out.push_str(rest);
+    hit.then_some(out)
 }
 
 /// Turns the space at the end into a tie.

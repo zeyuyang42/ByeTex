@@ -274,7 +274,8 @@ pub fn take_head(blocks: &mut Vec<Block>, known: Option<&str>) -> Option<Head> {
     let sign = |c: char| {
         c.is_whitespace()
             || c == super::front::text::GAP
-            || "▶▷►▸▪■●◆•§\u{fe0e}\u{fe0f}".contains(c)
+            || matches!(c, '\u{25a0}'..='\u{25ff}' | '\u{2b00}'..='\u{2bff}')
+            || "•‣⋄⋆★☆§\u{fe0e}\u{fe0f}".contains(c)
     };
     let mut at = skip(&chars, 0, sign);
     if chars.get(at).is_some_and(|(c, _)| *c == ATOM) && starts_with_sign(first) {
@@ -682,6 +683,8 @@ fn statement(head: Head, mut body: Vec<Block>) -> Theorem {
 /// Finds theorems and proofs written straight into the text, without a block
 /// of their own.
 pub fn in_flow(blocks: Vec<Block>) -> Vec<Block> {
+    // "**Hypothesis 1** is confirmed": then so is "**Hypothesis 3**: with …".
+    let discussed: Vec<String> = blocks.iter().filter_map(talked_about).collect();
     let mut out = Vec::with_capacity(blocks.len());
     let mut rest: std::collections::VecDeque<Block> = blocks.into();
     while let Some(block) = rest.pop_front() {
@@ -710,7 +713,10 @@ pub fn in_flow(blocks: Vec<Block>) -> Vec<Block> {
         }
         match take_head(&mut one, None) {
             // Without a number, "Remark." may be a run-in heading for pages.
-            Some(head) if head.number.is_some() => {
+            Some(head)
+                if head.number.is_some()
+                    && (is_emph(&one) || !discussed.contains(&head.word.to_lowercase())) =>
+            {
                 // The heading stood in a block of its own.
                 let next = rest.iter().position(|b| !super::figure::is_blank(b));
                 if let (true, Some(at)) = (one.is_empty(), next) {
@@ -746,6 +752,26 @@ pub fn in_flow(blocks: Vec<Block>) -> Vec<Block> {
         }
     }
     out
+}
+
+/// The word of a statement with a number, set in bold, that begins a sentence.
+fn talked_about(block: &Block) -> Option<String> {
+    let Block::Par(body) = block else {
+        return None;
+    };
+    let chars = plain(body, false);
+    let bold = matches!(body.first(), Some(Inline::Strong(_)));
+    let word: String = chars.iter().map(|(c, _)| *c).collect();
+    let word: String = word.chars().take_while(|c| c.is_alphabetic()).collect();
+    if !bold || !family(&word).is_some_and(|f| f != "proof") {
+        return None;
+    }
+    let at = skip(&chars, word.chars().count(), char::is_whitespace);
+    let (Some(_), end) = number(&chars, at) else {
+        return None;
+    };
+    let next = chars.get(skip(&chars, end, char::is_whitespace))?;
+    (next.0.is_lowercase() && !next.1).then(|| word.to_lowercase())
 }
 
 /// Set in italics as a whole, but for maths and the like.
@@ -1064,7 +1090,10 @@ fn take_end_sign(body: &mut Inlines) -> Option<Inlines> {
         Inline::Sub(_) => end.checked_sub(1)?,
         _ => end,
     };
-    let before = super::front::text::plain(&body[..at]);
+    let mut before = super::front::text::plain(&body[..at]);
+    if let Inline::Text(t) = &body[at] {
+        before.push_str(t.trim_end().trim_end_matches(SIGNS[0]));
+    }
     if before
         .trim_end_matches([' ', '\u{a0}'])
         .ends_with(char::is_alphanumeric)

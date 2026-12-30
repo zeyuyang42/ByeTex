@@ -557,3 +557,73 @@ fn lists_and_pictures_on_one_line_stay_together() {
     );
     has(&shown, &["\\begin{figure*}", "\\hfill"]);
 }
+
+#[test]
+fn merged_cells_have_room_for_all_their_lines() {
+    let table = "#figure(table(columns: 3, stroke: none, table.hline(), \
+        table.cell(rowspan: 2)[Time \\ to \\ turn \\ (s)], table.cell(colspan: 2)[Ox], [red], [grey], \
+        table.hline(), table.cell(rowspan: 2)[Noon], [1], [2], [3], [4], table.hline()), caption: [Oxen.])";
+    for journal in ["ieee", "lncs"] {
+        has(
+            &tex(journal, table),
+            &[
+                "\\multirow{4}{*}{\\makecell",
+                "\\\\[2\\normalbaselineskip]\n\\midrule",
+                "\\multirow[t]{2}{*}{Noon}",
+            ],
+        );
+    }
+}
+
+#[test]
+fn dashed_lines_of_a_table_stay_dashed() {
+    let dash = "(thickness: 0.5pt, dash: \"dashed\")";
+    let down = format!(
+        "#table(columns: 3, stroke: (x, y) => (top: .5pt, bottom: .5pt, right: .5pt, \
+         left: if x == 2 {{ {dash} }} else {{ .5pt }}), [Ox], [A], [B], [red], [1], [2])"
+    );
+    has(&tex("lncs", &down), &["{|l|l!{\\dashbar}l|}"]);
+    let across = format!(
+        "#table(columns: 2, stroke: none, table.hline(), [Ox], [A], table.hline(), [red], [1], \
+         table.hline(stroke: {dash}), [all], [2], table.hline())"
+    );
+    has(
+        &tex("ieee", &across),
+        &["\\dashrule{2}", "\\midrule", "\\bottomrule"],
+    );
+}
+
+#[test]
+fn columns_of_a_listing_are_not_broken() {
+    let row = |a: &str, b: &str| format!("{a:<36}{b}\n");
+    let text = row("OX 1", "OX 2")
+        + &row("red, on the hill", "grey, by the river at noon")
+        + &row("sold", "kept, for now, by A. Smith")
+        + &row("1987", "[1987?]");
+    let shown = tex("prl", &format!("```\n{text}```"));
+    assert!(!shown.contains("breaklines"), "{shown}");
+    has(&shown, &["\\selectfont]\nOX 1"]);
+}
+
+#[test]
+fn wide_marks_of_a_list_stay_in_the_text_block() {
+    let list = |p: &str| format!("#enum(numbering: \"{p}\")[Oxen stand.][Oxen lie.]");
+    for (journal, set) in [
+        ("ieee", "\\begin{enumerate}[\\IEEEsetlabelwidth{Model A.}]"),
+        ("prl", "{\\setlength{\\leftmargini}{"),
+        ("lncs", "{\\setlength{\\leftmargini}{"),
+        ("elsevier", ",leftmargin=*]"),
+    ] {
+        has(&tex(journal, &list("Model A.")), &[set]);
+        assert!(!tex(journal, &list("(a)")).contains(set));
+    }
+}
+
+#[test]
+fn numbers_keep_their_units() {
+    let shown = tex(
+        "ieee",
+        "Oxen: 40 000 of 3 m at 20 °C, 5 %, in 2020 100 more.",
+    );
+    has(&shown, &["40~000 of 3~m at 20~", "5~\\%, in 2020 100"]);
+}

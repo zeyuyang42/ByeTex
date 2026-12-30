@@ -458,6 +458,8 @@ pub struct Table {
     pub rules: Vec<RowRule>,
     /// `vrules[i]` is true when a line runs before column `i`.
     pub vrules: Vec<bool>,
+    /// Which of these are dashed: `rules`, then `vrules`.
+    pub dashed: (Vec<bool>, Vec<bool>),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -479,6 +481,8 @@ pub struct Cell {
     pub colspan: usize,
     pub rowspan: usize,
     pub align: Option<Align>,
+    /// A cell over several rows whose content stands beside the first of them.
+    pub at_top: bool,
     pub fill: Option<Color>,
     pub body: Vec<Block>,
 }

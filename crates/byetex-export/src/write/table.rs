@@ -25,6 +25,16 @@ pub(super) struct Fit {
     widths: Vec<f64>,
 }
 
+/// A dashed line between columns: `arydshln` changes every table of the paper.
+const DASHBAR: &str =
+    "\\makeatletter\n\\newcommand{\\dashbar}{\\raisebox{-\\dp\\@arstrutbox}[0pt][0pt]{%\n  \
+    \\vbox to\\dimexpr\\ht\\@arstrutbox+\\dp\\@arstrutbox\\relax{\\cleaders\n  \
+    \\vbox to 3pt{\\vss\\hrule width\\arrayrulewidth height 1.8pt\\vss}\\vfill}}}\n\\makeatother";
+
+/// The same between rows.
+const DASHRULE: &str = "\\newcommand{\\dashrule}[1]{\\multispan{#1}\\cleaders\n  \
+    \\hbox to 4pt{\\hss\\vrule width 2.4pt height\\arrayrulewidth\\hss}\\hfill\\cr}";
+
 /// Commands from the text size down.
 const SIZES: [Option<&str>; 4] = [
     None,
@@ -225,6 +235,8 @@ impl Writer<'_> {
                 piece.rules[0] = rule(from);
             }
             piece.rules.extend((from + 1..=to).map(rule));
+            let dash = |y: usize| table.dashed.0.get(y).copied().unwrap_or(false);
+            piece.dashed.0 = (0..=head).chain(from + 1..=to).map(dash).collect();
             pieces.push(piece);
             from = to;
         }
@@ -310,7 +322,13 @@ impl Writer<'_> {
         }
         if table.header_rows > 0 {
             // Repeat the head: everything up to the line under it.
-            let mut ends = body.match_indices(" \\\\\n").map(|(i, m)| i + m.len());
+            let mut at = 0;
+            let mut ends = body.split_inclusive('\n').filter_map(|line| {
+                at += line.len();
+                let line = line.trim_end();
+                let open = line.ends_with(']') && line.contains(" \\\\[");
+                (open || line.ends_with(" \\\\")).then_some(at)
+            });
             if let Some(end) = ends.nth(table.header_rows - 1) {
                 let rest = &body[end..];
                 let rule = rest
@@ -333,12 +351,16 @@ impl Writer<'_> {
         let nested = std::mem::replace(&mut self.in_table, true);
         let n = table.columns.len();
         let ruled = table.vrules.iter().any(|v| *v);
-        let bar = |x: usize| {
-            if table.vrules.get(x).copied().unwrap_or(false) {
-                "|"
-            } else {
-                ""
-            }
+        let lines = |x: usize| table.vrules.get(x).copied().unwrap_or(false);
+        let dashed = |x: usize| lines(x) && table.dashed.1.get(x).copied().unwrap_or(false);
+        if (0..=n).any(dashed) {
+            self.load("array");
+            self.define(DASHBAR);
+        }
+        let bar = |x: usize| match lines(x) {
+            true if dashed(x) => "!{\\dashbar}",
+            true => "|",
+            false => "",
         };
         let mut spec = bar(0).to_string();
         for (x, column) in table.columns.iter().enumerate() {
@@ -364,6 +386,7 @@ impl Writer<'_> {
         self.rule(table, 0, ruled, &mut out);
         // Rows still covered by a merged cell, and how many columns it takes.
         let mut covered = vec![(0usize, 1usize); n];
+        let (taken, missing) = self.lines_taken(table, fit);
         for (y, row) in table.rows.iter().enumerate() {
             let fill = row.cells.first().and_then(|c| c.fill).filter(|first| {
                 row.cells
@@ -405,7 +428,11 @@ impl Writer<'_> {
                 }
                 let wraps = span == 1 && fit.wraps.get(x).copied().flatten().is_some();
                 let head = y < table.header_rows.max(1) && span == 1 && !wraps;
-                self.in_body = y >= table.header_rows.max(1) && cell.rowspan < 2;
+                let body_row = y >= table.header_rows.max(1);
+                let words = matches!(cell.body.as_slice(), [Block::Par(p)]
+                    if !p.iter().any(|i| matches!(i, Inline::Graphic(_))));
+                let at_top = body_row && cell.at_top && cell.rowspan > 1 && words;
+                self.in_body = body_row && (cell.rowspan < 2 || at_top);
                 let around = std::mem::replace(&mut self.on_fill, cell.fill.is_some());
                 // In a paragraph the line is the cell.
                 let room = (!wraps).then(|| self.room_of(table, row, cell));
@@ -450,7 +477,16 @@ impl Writer<'_> {
                 if cell.rowspan > 1 {
                     self.need("multirow");
                     let width = if wraps { "=" } else { "*" };
-                    body = format!("\\multirow{{{}}}{{{width}}}{{{body}}}", cell.rowspan)
+                    // As many lines as it takes, for which there is room below.
+                    let count = taken
+                        .iter()
+                        .find(|(row, x, _)| (*row, *x) == (y, cell.x))
+                        .map_or(cell.rowspan, |t| t.2);
+                    let place = match at_top && !body.contains("\\rotatebox") {
+                        true => "[t]",
+                        false => "",
+                    };
+                    body = format!("\\multirow{place}{{{count}}}{{{width}}}{{{body}}}")
                         .replace("\\rotatebox{", "\\rotatebox[origin=c]{");
                 }
                 let column = table.columns[x].align.unwrap_or(Align::Left);
@@ -490,17 +526,83 @@ impl Writer<'_> {
                 out.push_str("{}");
             }
             out.push_str(&line);
-            out.push_str(" \\\\\n");
+            out.push_str(" \\\\");
+            if missing[y] > 0 {
+                out.push_str(&format!("[{}\\normalbaselineskip]", missing[y]));
+            }
+            out.push('\n');
             self.rule(table, y + 1, ruled, &mut out);
         }
         self.in_table = nested;
         (spec, out)
     }
 
+    /// The merged cells with more lines than the rows they cover, as row, column
+    /// and lines; and how many lines are missing below each row.
+    fn lines_taken(&self, table: &Table, fit: &Fit) -> (Vec<(usize, usize, usize)>, Vec<usize>) {
+        let size = SIZES.iter().position(|s| *s == fit.size).unwrap_or(0);
+        let pt = self.page().sizes[size];
+        let lines = |y: usize, cell: &Cell| -> usize {
+            let text = match cell.body.as_slice() {
+                [Block::Par(text)] => text,
+                [Block::Align(_, inner)] => match inner.as_slice() {
+                    [Block::Par(text)] => text,
+                    _ => return 1,
+                },
+                _ => return 1,
+            };
+            if cell.colspan > 1 {
+                return lines_of(text).len();
+            }
+            if fit.wraps.get(cell.x).copied().flatten().is_some() {
+                let room = fit.widths.get(cell.x).copied().unwrap_or(f64::MAX);
+                let needs = |line: &Inlines| (measure::inlines(line) * pt / room).ceil();
+                return lines_of(text).iter().map(needs).sum::<f64>().max(1.0) as usize;
+            }
+            match fit.heads.get(cell.x) {
+                Some(&width) if y < table.header_rows.max(1) => {
+                    lines_of(&break_at(text, width)).len()
+                }
+                _ => lines_of(text).len(),
+            }
+        };
+        let mut height: Vec<usize> = Vec::new();
+        for (y, row) in table.rows.iter().enumerate() {
+            let single = row.cells.iter().filter(|c| c.rowspan < 2);
+            height.push(single.map(|c| lines(y, c)).max().unwrap_or(1).max(1));
+        }
+        let (mut taken, mut missing) = (Vec::new(), vec![0; height.len()]);
+        for (y, row) in table.rows.iter().enumerate() {
+            for cell in row.cells.iter().filter(|c| c.rowspan > 1) {
+                let end = (y + cell.rowspan).min(height.len());
+                let need = lines(y, cell);
+                let have = height[y..end].iter().sum::<usize>();
+                if need > have {
+                    let last = &mut missing[end - 1];
+                    *last = (*last).max(need - have);
+                    taken.push((y, cell.x, need));
+                }
+            }
+        }
+        (taken, missing)
+    }
+
     fn rule(&mut self, table: &Table, y: usize, ruled: bool, out: &mut String) {
         let Some(rule) = table.rules.get(y) else {
             return;
         };
+        let dashed = table.dashed.0.get(y).copied().unwrap_or(false);
+        if dashed && matches!(rule, RowRule::Full { .. }) {
+            self.define(DASHRULE);
+            let line = format!("\\dashrule{{{}}}\n", table.columns.len());
+            if ruled {
+                out.push_str(&line);
+            } else {
+                self.need("booktabs");
+                out.push_str(&format!("\\addlinespace[2pt]\n{line}\\addlinespace[2pt]\n"));
+            }
+            return;
+        }
         if ruled {
             match rule {
                 RowRule::None => {}

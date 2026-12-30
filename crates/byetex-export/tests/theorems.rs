@@ -954,3 +954,25 @@ fn lists_in_a_statement_in_italics_are_part_of_it() {
     let out = run("= Hills\nText.\n\n#let thm(b) = block[*Theorem 1.* #emph(b)]\n#thm[Oxen stand:\n+ we $a$ #emph[and] $b$;\n]\n\nMore.");
     has(&out, &["\\item we $a$ \\emph{and} $b$;"]);
 }
+
+#[test]
+fn a_statement_that_is_talked_about_is_no_statement() {
+    let shown = run(
+        "= Hills\nWe count.\n\n*Hypothesis 1* is confirmed, as the oxen stood.\n\n*Hypothesis 2*: with the hill taken away, nothing is left.",
+    )
+    .tex;
+    assert!(!shown.contains("begin{hypothesis}"), "{shown}");
+}
+
+#[test]
+fn an_end_mark_behind_a_formula_is_the_only_one() {
+    let shown = run(
+        "= Hills\nWe count.\n\n#block[_Proof._ Count them, and let $o = n_1$.#h(1fr)⊣]\n\nMore oxen.",
+    )
+    .tex;
+    assert!(
+        shown.contains("\\renewcommand{\\qedsymbol}{$\\dashv$}"),
+        "{shown}"
+    );
+    assert!(!shown.contains("$. $\\dashv$"), "{shown}");
+}

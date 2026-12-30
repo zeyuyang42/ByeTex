@@ -68,6 +68,14 @@ impl Writer<'_> {
                 }
             }
         };
+        // Where sections count their figures, it stays in its own.
+        let own_count = figure.number.as_deref().is_some_and(|n| n.contains('.'));
+        let section = |b: &&Block| matches!(b, Block::Heading { level: 1, .. });
+        let section = blocks[..at].iter().rposition(section).filter(|_| own_count);
+        let first = first.max(section.map_or(0, |s| {
+            let begin = blocks[s..at].iter().position(text);
+            begin.map_or(at, |t| s + t + 1)
+        }));
         // A figure in one column that has to come along stays near its place.
         let least = |i: usize| {
             let between = blocks[i..at].iter().enumerate();
@@ -241,6 +249,7 @@ impl Writer<'_> {
         figure.wide
             || tables.any(|t| self.fit(t, true, false).wide)
             || self.has_wide_drawing(figure)
+            || self.has_wide_code(figure)
             || (figure.panels.len() > 2 || figure.sided && !self.is_letter())
                 && self.squeezed(figure)
     }

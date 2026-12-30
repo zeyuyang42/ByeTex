@@ -518,9 +518,10 @@ impl Writer<'_> {
         }
         let from = out.len();
         let env = if list.ordered { "enumerate" } else { "itemize" };
+        let start = out.len();
         out.push_str(&format!("\\begin{{{env}}}"));
         self.in_list += 1;
-        let mut own_marks = false;
+        let (mut own_marks, mut close) = (false, "");
         if list.ordered {
             self.in_enum += 1;
             let mut setup = self.enumeration(list);
@@ -535,7 +536,28 @@ impl Writer<'_> {
                 }
             }
             own_marks = setup.is_none();
-            out.push_str(&setup.unwrap_or_default());
+            let mut setup = setup.unwrap_or_default();
+            if let Some((mark, width)) = self.wide_mark(list) {
+                // Such a mark would stand out into the margin.
+                match self.journal.class {
+                    "IEEEtran" => {
+                        setup.insert_str(0, &format!("[\\IEEEsetlabelwidth{{{mark}}}]"));
+                    }
+                    "revtex4-2" | "llncs" => {
+                        let level = super::block::roman(self.in_list.min(4) as u64);
+                        let level = level.to_lowercase();
+                        let begin =
+                            format!("{{\\setlength{{\\leftmargin{level}}}{{{width:.1}em}}%\n");
+                        out.insert_str(start, &begin);
+                        close = "}";
+                    }
+                    _ if setup.ends_with(']') => {
+                        setup.insert_str(setup.len() - 1, ",leftmargin=*");
+                    }
+                    _ => {}
+                }
+            }
+            out.push_str(&setup);
         }
         out.push('\n');
         for (i, item) in list.items.iter().enumerate() {
@@ -573,8 +595,39 @@ impl Writer<'_> {
             self.in_enum -= 1;
         }
         self.in_list -= 1;
-        out.push_str(&format!("\\end{{{env}}}\n\n"));
+        out.push_str(&format!("\\end{{{env}}}{close}\n\n"));
         self.narrow(from, out);
+    }
+
+    /// The widest mark of a list that needs more room than the class has for
+    /// it, and that room in ems.
+    fn wide_mark(&mut self, list: &List) -> Option<(String, f64)> {
+        let bold = if list.look == Some("textbf") {
+            1.1
+        } else {
+            1.0
+        };
+        let marks = list.items.iter().filter_map(|i| i.mark.as_deref());
+        let marks = marks.map(|m| {
+            let width = super::measure::inlines(&[Inline::Text(m.trim().into())]);
+            (m.trim(), width * bold)
+        });
+        let (mark, width) = marks.max_by(|a, b| a.1.total_cmp(&b.1))?;
+        let usual = if self.journal.class == "llncs" {
+            1.4
+        } else {
+            1.9
+        };
+        // Whole words are no labels.
+        if width <= usual || width > 8.0 {
+            return None;
+        }
+        let mark = self.text(mark);
+        let mark = match list.look {
+            Some(look) => format!("\\{look}{{{mark}}}"),
+            None => mark,
+        };
+        Some((mark, width + 0.7))
     }
 
     /// In two columns REVTeX leaves `\linewidth` as it is inside a list.
