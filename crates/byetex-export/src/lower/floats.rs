@@ -633,7 +633,7 @@ fn named_in(
         from = start + len;
         let rest = text[from..].trim_start();
         // `Figure 2 of [5]`, `Table 1 in their paper`.
-        let foreign = after_cite && start < 16
+        let foreign = after_cite && start < 16 && !super::headings::new_sentence(text)
             || before_cite && rest.chars().count() < 6
             || ["of ", "in ", "from ", "von ", "aus ", "de "]
                 .iter()

@@ -877,6 +877,12 @@ pub fn in_other_work(text: &str) -> bool {
         || whose.contains(&before.to_lowercase().as_str())
 }
 
+/// `[5]. Table 1 lists` speaks of another table than `[5], Table 1`.
+pub fn new_sentence(text: &str) -> bool {
+    text.trim_start_matches([')', ' '])
+        .starts_with(['.', '?', '!'])
+}
+
 /// Cuts `Sections 2 and 3.1` at its numbers.
 fn named_in(
     text: &str,
@@ -899,7 +905,7 @@ fn named_in(
         let chapter = !chapters && word.is_some_and(is_chapter);
         let foreign = chapter
             || in_other_work(&text[..start])
-            || (after_cite && start < 16)
+            || (after_cite && start < 16 && !new_sentence(text))
             || kind == Kind::Sign && !signs
             || {
                 let rest = text[start + len..].trim_start();

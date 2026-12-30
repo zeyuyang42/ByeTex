@@ -480,5 +480,5 @@ fn a_minus_between_terms_takes_room() {
         &format!("#figure(table(columns: 5, stroke: none, table.hline(), {row} table.hline()), caption: [Modes.])"),
         "elsevier",
     );
-    has(&out, &["\\footnotesize"]);
+    has(&out, &["\\small"]);
 }

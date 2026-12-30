@@ -291,3 +291,18 @@ fn boxes_in_lists_of_revtex_keep_to_the_line() {
     );
     assert!(!tex("ieee", &list).contains("listwidth"));
 }
+
+#[test]
+fn a_sentence_behind_a_citation_speaks_of_the_papers_own_table() {
+    let rest = "#figure(table(columns: 2, [a], [b]), caption: [Oxen.]) <t>\n\n#bibliography(bytes(\"@book{k, author={Ann Lee}, title={Oxen}, year={1984}}\"))";
+    let shown = tex(
+        "ieee",
+        &format!("We count as in @k. Table 1 lists them.\n\n{rest}"),
+    );
+    has(&shown, &["Table~\\ref{t} lists"]);
+    let shown = tex(
+        "ieee",
+        &format!("We count as in @k, Table 1, and so on.\n\n{rest}"),
+    );
+    has(&shown, &["Table 1, and"]);
+}
