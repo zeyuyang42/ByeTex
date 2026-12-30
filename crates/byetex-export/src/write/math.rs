@@ -559,7 +559,7 @@ impl Writer<'_> {
                 } else if wide || (columns < 2 && widest(rows, limit) > limit * 53 / 50) {
                     let inner = if columns == 1 { "aligned" } else { inner };
                     (shrunk(&surround(inner, &lines), room_for, line), "equation")
-                } else if columns < 2 && widest(rows, limit) > limit * 49 / 50 {
+                } else if columns < 2 && widest(rows, limit) > limit * 47 / 50 {
                     // Widths are estimates; this does nothing to what fits.
                     let inner = if columns == 1 { "aligned" } else { inner };
                     let body = surround(inner, &lines);
