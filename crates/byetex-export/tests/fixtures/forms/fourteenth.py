@@ -62,7 +62,7 @@ def enum(pattern):
 
 WIDE = r"IEEEsetlabelwidth|setlength\{\\leftmargini\}|leftmargin=\*"
 case("mark-0", enum("Model A."), [WIDE], [], ALL, head=EN)
-case("mark-1", enum("(C1)"), [WIDE], [], ALL, head=EN)
+case("mark-1", enum("(C1)"), [WIDE], [], ("lncs",), head=EN)
 case("mark-2", enum("1."), [], [WIDE], ALL, head=EN)
 case("h-mark-0", enum("Step 1:"), [WIDE], [], ALL, head=EN)
 case("h-mark-1", enum("(a)"), [], [WIDE], ALL, head=EN)

@@ -616,7 +616,7 @@ impl Writer<'_> {
         let usual = if self.journal.class == "llncs" {
             1.4
         } else {
-            1.9
+            2.1
         };
         // Whole words are no labels.
         if width <= usual || width > 8.0 {
