@@ -33,9 +33,20 @@ fn block_lines(blocks: &[Block]) -> Vec<String> {
     out
 }
 
+/// The lines of the paragraphs that have several.
+fn rows(blocks: &[Block]) -> Vec<String> {
+    let mut out = Vec::new();
+    text::visit(&mut blocks.to_vec(), &mut |body| {
+        let lines = text::split(body, &|_| false, true);
+        out.extend(lines.iter().map(|l| plain(l)));
+    });
+    out
+}
+
 /// What can be read on the title page.
 pub struct Shown<'a> {
     lines: Vec<String>,
+    rows: Vec<String>,
     /// The paper's own text, where a name is no author's line.
     body: Vec<String>,
     /// The page says that it hides somebody.
@@ -50,13 +61,28 @@ impl<'a> Shown<'a> {
         Self {
             anonymous: lines.iter().any(|l| says_anonymous(l)),
             lines,
+            rows: page.iter().flat_map(|b| rows(b)).collect(),
             body: block_lines(body),
             pages,
         }
     }
 
     fn name(&self, name: &str) -> bool {
-        if self.lines.iter().any(|l| has_name(l, name)) || self.signed(name) {
+        // `Bee & Dee` in one line: family names alone
+        let family = tokens(name).pop().unwrap_or_default();
+        let only = |line: &str| {
+            let parts = line
+                .split([',', '&', '·', '/'])
+                .flat_map(|p| p.split(" and "));
+            let parts: Vec<&str> = parts.map(str::trim).filter(|p| !p.is_empty()).collect();
+            let one = |p: &&str| !p.contains(' ') && words::is_name(p);
+            parts.len() > 1
+                && parts.iter().all(one)
+                && parts.iter().any(|p| tokens(p) == [family.clone()])
+        };
+        let there = self.lines.iter().any(|l| has_name(l, name))
+            || !self.anonymous && self.rows.iter().any(|l| only(l));
+        if there || self.signed(name) {
             return true;
         }
         !self.anonymous

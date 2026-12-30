@@ -39,7 +39,9 @@ pub fn split(items: &mut Vec<Item>, usual: f64) {
                 rows.push(row);
                 at += 1;
             }
-            if fits(&rows, by) && !found.iter().any(|(i, _)| (first..at).contains(i)) {
+            // `Unsent Letters: Drafts in a School Archive` on top is the title.
+            let title = rows.len() == 1 && !items[..first].iter().any(|i| i.line().is_some());
+            if fits(&rows, by) && !title && !found.iter().any(|(i, _)| (first..at).contains(i)) {
                 found.extend((first..at).zip(rows));
             }
             at = at.max(first + 1);

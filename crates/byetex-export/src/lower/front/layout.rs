@@ -333,7 +333,7 @@ impl Layout {
         Some(spot)
     }
 
-    fn look(&self, found: Range<usize>) -> Option<Spot> {
+    pub fn look(&self, found: Range<usize>) -> Option<Spot> {
         let first = self.prints.get(*self.of.get(found.start)?)?;
         let mut spot = Spot {
             page: first.page,
@@ -397,6 +397,29 @@ impl Layout {
             text = &text[c.len_utf8()..];
         }
         (at, text.to_string())
+    }
+
+    /// What stands in front of a letter on its line, as far as a mark goes.
+    pub fn mark_before(&self, at: usize) -> String {
+        let Some(&own) = self.of.get(at) else {
+            return String::new();
+        };
+        let print = &self.prints[own];
+        let first = self.of.partition_point(|o| *o < own);
+        let inside = at - first;
+        let mut out: String = print.text.chars().take(inside).collect();
+        if inside > 4 {
+            return String::new();
+        }
+        if let Some(before) = own.checked_sub(1).map(|i| &self.prints[i]) {
+            let near = before.page == print.page
+                && (before.y - print.y).abs() < print.size * 0.8
+                && (-1.0..print.size * 2.5).contains(&(print.x.start - before.x.end));
+            if near && before.text.chars().count() <= 5 {
+                out.insert_str(0, &before.text);
+            }
+        }
+        out
     }
 
     /// The page on which these words stand first.

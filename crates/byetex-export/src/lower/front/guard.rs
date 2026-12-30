@@ -79,6 +79,8 @@ impl Home {
 /// An affiliation is a place. `Supervised by Prof. E. Fox` below a name is a
 /// remark on the author, and `Same` is the place of the author before.
 pub fn homes(front: &mut ir::Front) {
+    posts(front);
+    apart(front);
     let old = std::mem::take(&mut front.affiliations);
     let has = |at: usize| (front.authors.iter()).any(|a| a.affiliations.contains(&at));
     let read = |(at, a): (usize, ir::Affiliation)| match has(at) {
@@ -144,12 +146,64 @@ pub fn homes(front: &mut ir::Front) {
     }
 }
 
+/// `Wiss. Mitarbeiterin Dr. Ann Bee`: her post is no part of her name.
+/// `Ann Bee (Old Museum; North College)`: two places of one person. What
+/// several share this way nobody can tell apart.
+fn apart(front: &mut ir::Front) {
+    for at in 0..front.affiliations.len() {
+        let line = people::describe(&front.affiliations[at]);
+        let parts: Vec<&str> = line.split("; ").map(str::trim).collect();
+        let whole = |p: &&str| words::is_place(p) || words::is_firm(p);
+        if parts.len() < 2 || !parts.iter().all(whole) {
+            continue;
+        }
+        let has = |a: &&mut ir::Author| a.affiliations.contains(&at);
+        let mut who = front.authors.iter_mut().filter(has);
+        let (Some(one), None) = (who.next(), who.next()) else {
+            continue;
+        };
+        let slot = one.affiliations.iter().position(|&i| i == at).unwrap_or(0);
+        let mut ids = Vec::new();
+        for part in &parts[1..] {
+            let place = words::affiliation(part);
+            let known = front.affiliations.iter().position(|a| *a == place);
+            ids.push(known.unwrap_or_else(|| {
+                front.affiliations.push(place);
+                front.affiliations.len() - 1
+            }));
+        }
+        one.affiliations.splice(slot + 1..slot + 1, ids);
+        front.affiliations[at] = words::affiliation(parts[0]);
+    }
+}
+
+fn posts(front: &mut ir::Front) {
+    for author in &mut front.authors {
+        let Some((post, name)) = words::post_before(&author.name) else {
+            continue;
+        };
+        let (post, name) = (post.to_string(), name.to_string());
+        author.name = name;
+        let said = std::mem::take(author.note.get_or_insert_with(Vec::new));
+        add_note(author, &post);
+        if !text::is_blank(&said) {
+            add_note(author, "");
+            author.note.get_or_insert_with(Vec::new).extend(said);
+        }
+    }
+}
+
 /// One more sentence in the note on an author.
-fn add_note(author: &mut ir::Author, said: &str) {
+pub fn add_note(author: &mut ir::Author, said: &str) {
     let note = author.note.get_or_insert_with(Vec::new);
     let old = text::plain(note);
     let old = old.trim_end();
-    if old.contains(said) {
+    if !said.is_empty() && old.contains(said) {
+        return;
+    }
+    // `Mestranda em Educação`, of which the page says more
+    if !old.is_empty() && said.starts_with(old.trim_end_matches('.')) {
+        *note = vec![ir::Inline::Text(said.to_string())];
         return;
     }
     if !old.is_empty() {
@@ -241,6 +295,22 @@ pub fn loose_mails(front: &mut ir::Front) {
 /// `† Corresponding author. This version: May 2024.` in a note on the paper,
 /// while the author has the role: only the rest is new.
 pub fn once(front: &mut ir::Front) {
+    let titled = front.thanks.len();
+    front.thanks.append(&mut front.unplaced);
+    let gone = labelled(&mut front.thanks);
+    let titled = titled - gone.iter().filter(|&&at| at < titled).count();
+    front.unplaced = front.thanks.split_off(titled);
+    // `Doctoral student. Doctoral student at North College.`
+    for note in front.authors.iter_mut().filter_map(|a| a.note.as_mut()) {
+        let text = text::plain(note);
+        let Some((first, rest)) = text.split_once(". ") else {
+            continue;
+        };
+        if first.len() > 6 && rest.trim_start().starts_with(first) {
+            let from = text.len() - rest.trim_start().len();
+            cut(note, from);
+        }
+    }
     let writes = front.authors.iter().any(|a| a.corresponding);
     let equal = front.authors.iter().any(|a| a.equal_contribution);
     let known: Vec<(String, String)> = front
@@ -294,6 +364,38 @@ pub fn once(front: &mut ir::Front) {
             *line = line[from..to].to_string();
         }
     }
+}
+
+/// `Related Version An early form of this work …` as printed, beside the text
+/// alone as the template was given it: one note, with its label.
+pub fn labelled(notes: &mut Vec<ir::Inlines>) -> Vec<usize> {
+    let all: Vec<Vec<String>> = notes.iter().map(|n| tokens(&text::plain(n))).collect();
+    let mut gone = vec![false; notes.len()];
+    for (long, words) in all.iter().enumerate() {
+        let short = (0..all.len()).find(|&i| {
+            let head = words.len().saturating_sub(all[i].len());
+            i != long && all[i].len() > 3 && (1..=3).contains(&head) && words.ends_with(&all[i])
+        });
+        let Some(short) = short.filter(|&s| !gone[s]) else {
+            continue;
+        };
+        let line = text::plain(&notes[long]);
+        let head: Vec<&str> = line.split_whitespace().collect();
+        let head = head[..words.len() - all[short].len()].join(" ");
+        if tokens(&head).len() + all[short].len() != words.len() {
+            continue;
+        }
+        let label = ir::Inline::Strong(vec![ir::Inline::Text(head)]);
+        let start = [label, ir::Inline::Text(" ".into())];
+        notes[short].splice(0..0, start);
+        gone[long] = true;
+    }
+    let mut at = 0;
+    notes.retain(|_| {
+        at += 1;
+        !gone[at - 1]
+    });
+    (0..gone.len()).filter(|&i| gone[i]).collect()
 }
 
 /// The sentences of a note, each with its mark and the space behind it.
@@ -427,6 +529,20 @@ fn places(front: &mut ir::Front, carried: &[Vec<String>], said: &[Said]) {
             author.affiliations = own;
         }
     }
+}
+
+/// Whether a line begins with a mark that stands behind the name, too.
+pub fn is_marked_for(layout: &Layout, name: &str, line: &str) -> bool {
+    let marks = behind(layout, name).unwrap_or_default();
+    if marks.is_empty() {
+        return false;
+    }
+    let line = letters(line.split(", ").next().unwrap_or(line));
+    let found: Vec<_> = layout.all(&line).collect();
+    found.into_iter().any(|at| {
+        let own = layout.mark_before(at.start);
+        marks.iter().any(|m| own.contains(m.as_str()))
+    })
 }
 
 /// The marks behind a name on the first pages; nothing if it is not there.

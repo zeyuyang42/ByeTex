@@ -15,6 +15,7 @@ pub mod layout;
 mod owned;
 pub mod page;
 pub mod people;
+mod proof;
 mod reader;
 mod rows;
 mod short;
@@ -32,6 +33,7 @@ use typst::introspection::SplitLocator;
 use typst::model::DocumentInfo;
 
 use self::call::Call;
+pub use self::guard::labelled;
 use self::page::{Item, Lines, What};
 use self::reader::Known;
 use self::shown::Shown;
@@ -288,6 +290,7 @@ pub fn resolve(
         authors = shown::names(authors, &shown, &mut hidden);
     }
 
+    let given = proof::Given::of(&front, info);
     let layout = captured.pages.layout();
     let usual = Some(layout.usual).filter(|u| *u > 0.0);
     let known = Known {
@@ -349,7 +352,8 @@ pub fn resolve(
     front.signs = signs::read(&mut items);
     rows::columns(&mut items);
     rows::split(&mut items, usual.unwrap_or(10.0));
-    let owned = owned::take(&mut items, &mut body);
+    let mut owned = owned::take(&mut items, &mut body);
+    owned.extend(owned::notes(&mut items));
     let raw: Vec<Vec<Inlines>> = items.iter().map(with_notes).collect();
     let reading = reader::read(&mut front, &mut items, &known, linked);
     let start = reading.start;
@@ -492,6 +496,7 @@ pub fn resolve(
     settle(&mut front);
     guard::check(&mut front, layout);
     guard::homes(&mut front);
+    proof::check(&mut front, &given, layout);
     hidden_fields(&mut front);
     for at in 0..front.authors.len() {
         // Only the old society wants to know.
@@ -659,8 +664,14 @@ pub fn resolve(
             )
             .filter(|t| !t.is_empty())
             .collect();
+        // `Received 3 May 2024` at the end, which the title page has now
+        let mut dates: Vec<Vec<String>> = front.lines.iter().map(|l| tokens(l)).collect();
+        dates.push(tokens(&plain(&front.date)));
         after.retain(|block| {
             let words = text::block_words(block);
+            if words.len() > 2 && dates.contains(&words) {
+                return false;
+            }
             !own.iter().any(|t| contains(&words, t)) || coverage(&words, &printed) < words.len()
         });
     }
@@ -1442,7 +1453,9 @@ fn page_lines(
                         && !line.contains(": ")
                         && mails.iter().all(own)
                 };
-            let known = summary || writes || words::lead(&line).is_some() || there.contains(&words);
+            // `© The authors.`: the words alone may stand anywhere.
+            let there = there.contains(&words) && !line.starts_with('©');
+            let known = summary || writes || words::lead(&line).is_some() || there;
             if !words.is_empty() && !label && !known && !out.contains(&line) {
                 out.push(line);
             }
@@ -1494,8 +1507,11 @@ fn homeless_mails(front: &mut ir::Front, items: &[Item]) {
         known.extend(author.note.as_ref().map(|n| plain(n)));
     }
     let mut known = known.join("\n").to_lowercase();
-    for item in items.iter().filter(|i| i.used && i.line().is_some()) {
-        let text = item.text();
+    for item in items.iter().filter(|i| i.used) {
+        // `¹ann@x.org` is no other address.
+        let Some(text) = item.line().map(|l| text::plain_no_marks(&l.body)) else {
+            continue;
+        };
         // `[first].[last]@x.org`
         if ["]@", "}@", ">@"].iter().any(|p| text.contains(p)) {
             continue;
@@ -2700,6 +2716,16 @@ fn signature(
     let over = body[..first].iter().rposition(|b| !is_end(b));
     if let Some(at) = over.filter(|&at| words::is_address_list(&all_text(&body[at]))) {
         first = at;
+    } else if let Some(at) = over {
+        // `City Archive, box 7.` is all that `Archival Sources` has to say.
+        let of_people = items.iter().any(|i| {
+            let text = i.text();
+            let whose = |a: &ir::Author| text.contains(a.name.as_str());
+            text.contains('@') || front.authors.iter().any(whose)
+        });
+        if matches!(body[at], Block::Heading { .. }) && !of_people {
+            return;
+        }
     }
     let (mut rest, mut items): (Vec<Item>, Vec<Item>) = items
         .drain(..)
@@ -3209,7 +3235,8 @@ fn old_text(front: &mut ir::Front, line: &Inlines) -> bool {
         }
         return true;
     }
-    let old = words::is_kind_of_text(&line) || words::submission(&line).is_some();
+    let part = words::is_part_of_thesis(&line);
+    let old = !part && words::is_kind_of_text(&line) || words::submission(&line).is_some();
     if old && !front.asides.contains(&line) {
         front.asides.push(line);
     }

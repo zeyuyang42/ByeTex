@@ -123,6 +123,15 @@ fn front(w: &mut Writer) -> String {
         }
     }
     out.push('\n');
+    // Three stand in a row, where a long address runs into the next one.
+    let row = ["sigconf", "sigplan"].contains(&w.journal.options);
+    let third = row && front.authors.len() > 2 && front.authors.len() != 4;
+    let long = |m: &String| m.chars().count() > 33;
+    if third && front.authors.iter().flat_map(|a| &a.email).any(long) {
+        out.push_str(
+            "\\settopmatter{authorsperrow=2} % an e-mail address is wider than a third of the page\n",
+        );
+    }
     let say = parts::Say {
         corresponding: true,
         url: true,
@@ -346,6 +355,14 @@ fn rights(w: &mut Writer, event: &Event) -> String {
         (event.short, name) = (short, rest);
         if let (true, Some((rest, place))) = (event.place.is_empty(), name.rsplit_once(", ")) {
             (name, event.place) = (rest.to_string(), place.to_string());
+        }
+    }
+    // The class prints the short name in brackets behind the long one.
+    let same = |t: &str| t.replace(['‘', '’'], "'");
+    if let Some((long, rest)) = name.trim_end().rsplit_once(" (") {
+        let short = rest.strip_suffix(')').map(same);
+        if !event.short.is_empty() && short == Some(same(&event.short)) {
+            name = long.to_string();
         }
     }
     // A journal needs no conference, so it gets no sample of one either.

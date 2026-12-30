@@ -1,5 +1,7 @@
 //! Authors and affiliations while they are being put together.
 
+use std::ops::Range;
+
 use super::text::{self, fold, squeeze, GAP};
 use super::words;
 use crate::ir::{self, Affiliation, Author, Block, Inline, Inlines};
@@ -35,6 +37,8 @@ pub struct People {
     pub patterns: Vec<String>,
     /// Affiliations that became part of another one.
     pub gone: Vec<usize>,
+    /// Marks whose e-mail or note has been read.
+    pub spent: Vec<String>,
 }
 
 impl People {
@@ -394,6 +398,14 @@ impl People {
     pub fn settle(&mut self) -> bool {
         let mut sure = true;
         self.translated();
+        // `¹ann@x.org` below `¹North College`: the mark leads to both.
+        for mark in std::mem::take(&mut self.spent) {
+            if !self.ids.iter().any(|ids| ids.contains(&mark)) {
+                for person in &mut self.persons {
+                    person.marks.retain(|m| *m != mark);
+                }
+            }
+        }
         let before: Vec<bool> = self
             .persons
             .iter()
@@ -619,6 +631,237 @@ pub fn byline(line: &str) -> Option<Vec<(String, String)>> {
         .or_else(|| lodged(line))
 }
 
+/// `Moe, Lind and Aas`: names of one word, the last behind an `and`.
+pub fn is_family_list(line: &str) -> bool {
+    let words = |t: &str| t.trim().split(' ').map(str::to_string).collect::<Vec<_>>();
+    let mut parts: Vec<Vec<String>> = line.split(", ").map(words).collect();
+    let Some(last) = parts.pop() else {
+        return false;
+    };
+    let one = |w: &String| words::is_name(w) && !words::is_place(w) && !w.ends_with('.');
+    let [a, and, b] = last.as_slice() else {
+        return false;
+    };
+    AND.contains(&and.as_str())
+        && !parts.is_empty()
+        && parts.iter().all(|p| p.len() == 1 && one(&p[0]))
+        && one(a)
+        && one(b)
+}
+
+/// What one person's part of a signed line says, as places in the line.
+pub struct Signed {
+    pub name: Range<usize>,
+    pub posts: Vec<Range<usize>>,
+    pub town: Option<Range<usize>>,
+}
+
+/// How law reviews sign: `Von Wiss. Mitarbeiterin Dr. Ann Bee, LL.M. (Oslo),
+/// Bonn, und Richter am Amtsgericht Cid Dee, Trier`. Each with the town, and
+/// somebody with a post or a title, or with `von` in front.
+pub fn signed(line: &str) -> Option<Vec<Signed>> {
+    let by = [
+        "von ",
+        "by ",
+        "par ",
+        "di ",
+        "por ",
+        "door ",
+        "report by ",
+        "written by ",
+        "essay by ",
+        "a report by ",
+        "prepared by ",
+        "bericht von ",
+        "af ",
+        "av ",
+    ];
+    let mut at = line.len() - line.trim_start().len();
+    let start = |w: &&str| {
+        line.get(at..at + w.len())
+            .is_some_and(|t| t.to_lowercase() == *w)
+    };
+    let by = by.iter().find(|w| start(w)).map(|w| w.len());
+    at += by.unwrap_or(0);
+    let mut sure = by.is_some();
+    let mut out = Vec::new();
+    let end = line.trim_end().len();
+    while at < end {
+        let rest = &line[at..end];
+        let joint = [
+            ", und ", ", and ", " und ", " and ", " et ", " y ", " e ", "; ", " / ",
+        ];
+        let cut = joint
+            .iter()
+            .filter_map(|w| Some((rest.find(w)?, w.len())))
+            .min_by_key(|&(at, len)| (at, usize::MAX - len));
+        // `Ann Bee, Engineer, Cid Dee, Technician`
+        let commas = rest.match_indices(", ").map(|(at, _)| at);
+        let after_role = commas.into_iter().find(|&at| {
+            let before = rest[..at].rsplit(", ").next().unwrap_or_default();
+            let next = rest[at + 2..].split(", ").next().unwrap_or_default();
+            before.len() < at
+                && words::is_role(before)
+                && next.contains(' ')
+                && words::is_name(next)
+                && !words::is_place(next)
+                && !words::is_role(next)
+        });
+        let cut = match (after_role, cut) {
+            (Some(at), Some((other, _))) if other < at => cut,
+            (Some(at), _) => Some((at, 2)),
+            _ => cut,
+        };
+        let (len, next) = cut.map_or((rest.len(), rest.len()), |(at, len)| (at, at + len));
+        let several = !out.is_empty();
+        let (one, titled) = signature(line, at..at + len, several)?;
+        sure |= titled;
+        out.push(one);
+        at += next;
+    }
+    (sure && !out.is_empty()).then_some(out)
+}
+
+/// `Dr. Ann Bee, LL.M. (Oslo), Notarin, Bonn`: the name with the degrees, the
+/// posts and the town, and whether a title or a post is told.
+///
+/// Of `several` one may also have a house: `Lecturer, North College, Oslo`.
+fn signature(line: &str, range: Range<usize>, several: bool) -> Option<(Signed, bool)> {
+    // Commas outside of brackets
+    let mut parts: Vec<Range<usize>> = Vec::new();
+    let mut depth = 0;
+    let mut from = range.start;
+    for (at, c) in line[range.clone()].char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 => {
+                parts.push(from..range.start + at);
+                from = range.start + at + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(from..range.end);
+    for part in &mut parts {
+        let text = &line[part.clone()];
+        part.start += text.len() - text.trim_start().len();
+        part.end = part.start + text.trim().len();
+        part.start += of_both(text.trim()).len();
+    }
+    let text = |r: &Range<usize>| &line[r.clone()];
+    let (first, rest) = parts.split_first()?;
+    let bare = words::without_title(text(first));
+    let only = bare.split(" (").next().unwrap_or(bare);
+    if !only.contains(' ') || !words::is_name(text(first)) || words::is_place(only) {
+        return None;
+    }
+    let lodged = (1..rest.len()).find(|&at| {
+        let said = text(&rest[at]);
+        words::is_place(said) && !words::is_role(said)
+    });
+    if let Some(at) = lodged.filter(|_| several) {
+        if rest[..at].iter().all(|p| words::is_role(text(p))) {
+            let one = Signed {
+                name: first.clone(),
+                posts: rest[..at].to_vec(),
+                town: Some(rest[at].start..rest[rest.len() - 1].end),
+            };
+            return Some((one, true));
+        }
+    }
+    // `Ann Bee, Dachwerk, Bonn` has the house in front of the town.
+    let town = rest.last().filter(|r| is_town(text(r)));
+    let house = rest.len().checked_sub(2).map(|at| &rest[at]).filter(|r| {
+        let said = text(r);
+        let (degree, _) = said.split_once(" (").unwrap_or((said, ""));
+        let person = words::is_given(said) && said.contains(' ');
+        let post = words::is_post(said) || words::is_work(said) || words::is_degree(degree);
+        // `freelance cartographer, Lindach` as `Independent scholar, Lindach`
+        let own = words::is_independent(said) || words::is_place(said);
+        let post = post && !own;
+        !person
+            && !post
+            && (said.starts_with(char::is_uppercase) || own)
+            && said.split(' ').count() < 7
+    });
+    let (town, left) = match (town, house) {
+        (Some(town), Some(house)) => (Some(house.start..town.end), 2),
+        (Some(town), None) => (Some(town.clone()), 1),
+        _ => (None, 0),
+    };
+    let rest = &rest[..rest.len() - left];
+    let mut name = first.clone();
+    let mut posts: Vec<Range<usize>> = Vec::new();
+    for part in rest {
+        let said = text(part);
+        // `LL.M. (Harvard)`
+        let (degree, school) = said.split_once(" (").unwrap_or((said, ""));
+        if posts.is_empty() && words::is_degree(degree) && school.is_empty() {
+            name.end = part.end;
+        } else if words::is_degree(degree) || words::is_post(said) || words::is_work(said) {
+            posts.push(part.clone());
+        } else {
+            return None;
+        }
+    }
+    // Without a town the posts tell that this is somebody's signature.
+    if town.is_none() && posts.is_empty() {
+        return None;
+    }
+    let own =
+        house.is_some_and(|h| words::is_place(text(h)) && text(h).starts_with(char::is_lowercase));
+    let titled = bare != text(first) || !posts.is_empty() || own;
+    Some((Signed { name, posts, town }, titled))
+}
+
+/// One word, or a name that only towns have: `Bad Aibling`, `Halle a. d. S.`
+/// The word in `Ann Bee, Notarin, und Cid Dee, Anwalt, beide Lindach`
+pub fn of_both(text: &str) -> &str {
+    const WORDS: &[&str] = &[
+        "beide in ",
+        "beide ",
+        "alle ",
+        "both at ",
+        "both of ",
+        "both ",
+        "all at ",
+        "all of ",
+        "tous deux à ",
+        "ambos de ",
+        "entrambi ",
+    ];
+    let word = WORDS.iter().find(|w| text.starts_with(*w));
+    word.map_or("", |w| &text[..w.len()])
+}
+
+pub fn is_town(text: &str) -> bool {
+    const FIRST: &[&str] = &[
+        "Bad", "Sankt", "St.", "St", "Den", "Port", "New", "San", "Santa", "Los", "Las", "La",
+        "Le", "Saint", "Groß", "Klein", "Alt", "Neu", "Burg", "Hann.",
+    ];
+    let words: Vec<&str> = text.split(' ').collect();
+    let named = |w: &str| {
+        w.starts_with(char::is_uppercase)
+            && w.chars().count() > 2
+            && w.chars().skip(1).any(char::is_lowercase)
+            && w.chars()
+                .all(|c| c.is_alphabetic() || matches!(c, '-' | '/' | '’' | '\''))
+    };
+    match words.as_slice() {
+        [one] => {
+            named(one) && !words::is_degree(one) && !words::is_post(one) && !words::is_work(one)
+        }
+        [first, one] => FIRST.contains(first) && named(one),
+        [one, small, ..] => {
+            named(one)
+                && matches!(*small, "am" | "a." | "an" | "im" | "i." | "ob" | "upon")
+                && words.len() < 5
+        }
+        _ => false,
+    }
+}
+
 /// `Ann Bee, Cid Dee y Eva Fox, North College, Oslo`: one place for all.
 fn shared(line: &str) -> Option<Vec<(String, String)>> {
     let line = squeeze(line);
@@ -657,7 +900,7 @@ fn shared(line: &str) -> Option<Vec<(String, String)>> {
 }
 
 /// `and` between two names.
-const AND: [&str; 22] = [
+pub const AND: [&str; 22] = [
     "and", "und", "et", "&", "y", "e", "og", "och", "en", "a", "i", "és", "ja", "ve", "și", "и",
     "і", "та", "και", "eta", "ir", "un",
 ];
@@ -777,6 +1020,13 @@ fn run_on(line: &str) -> Option<Vec<(String, String)>> {
         if words::is_name(part) && !town {
             out.push((part.to_string(), String::new()));
             continue;
+        }
+        // `Ann Bee, Ph.D.` has no place yet.
+        if let Some((name, _)) = out.last_mut().filter(|(_, p)| p.is_empty()) {
+            if words::is_degree(part) && !next {
+                name.push_str(&format!(", {part}"));
+                continue;
+            }
         }
         // `Exam Results in Secondary School` is a title.
         let within = headed
@@ -1269,10 +1519,19 @@ pub fn persons(body: &[Inline]) -> Vec<Person> {
                 .note
                 .get_or_insert(vec![Inline::Text(format!("in {town}"))]);
         }
+        // `Ann Bee and the Fjord Watch Volunteers`
+        if let Some(group) = author
+            .name
+            .strip_prefix("the ")
+            .filter(|g| words::is_group(g))
+        {
+            author.name = group.to_string();
+        }
         if let Some((name, said)) = author.name.split_once(" (") {
             // `Ann Bee (4471102)`: the number of a student.
             let id = said.trim_end_matches(')');
-            if id.len() >= 4 && said.len() > id.len() && id.bytes().all(|b| b.is_ascii_digit()) {
+            let number = id.len() >= 4 && id.bytes().all(|b| b.is_ascii_digit());
+            if (number || words::is_person_code(id)) && said.len() > id.len() {
                 author.name = name.to_string();
                 continue;
             }
@@ -1462,7 +1721,8 @@ fn listed(body: &[Inline]) -> Vec<Person> {
                 .note
                 .get_or_insert(vec![Inline::Text(pronouns)]);
         }
-        let text = text.trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '|'));
+        let text = text
+            .trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '|' | '・' | '･'));
         // `Σπύρος Αγγελινάρας / Spyros Angelinaras`
         let both = text.split_once('/').and_then(|(a, b)| {
             let (a, b) = (a.trim(), b.trim());
@@ -1857,6 +2117,14 @@ fn cut_text(text: &str, out: &mut Vec<Piece>) {
             }
         }
     }
+    // `ANN BEE - CID DEE`
+    for by in [" - ", " – ", " — "] {
+        let full =
+            |t: &str| t.trim().is_empty() || t.trim().contains(' ') && words::is_name(t.trim());
+        if text.contains(by) && text.split([GAP, ',']).flat_map(|p| p.split(by)).all(full) {
+            text = text.replace(by, &format!(" {GAP} "));
+        }
+    }
     let mut chars: Vec<char> = in_brackets(&text).chars().collect();
     chars.remove(0);
     chars.pop();
@@ -1943,8 +2211,10 @@ pub fn read_note(person: &mut Person, people_affiliations: &mut Vec<(Affiliation
     }
     // `Ann Bee is a lecturer at the School of Economics; ann@x.org`
     let (_, bare) = words::emails(&line);
-    let places = words::sentences(&bare).into_iter();
-    let one = places.filter(|s| words::is_place(s)).count() == 1;
+    let places: Vec<bool> = (words::sentences(&bare).iter())
+        .map(|s| words::is_place(s))
+        .collect();
+    let one = places.first() == Some(&true) || places.iter().filter(|p| **p).count() == 1;
     // `Ann Bee teaches music at North School`
     let mut verbs = bare.match_indices(' ').map(|(at, _)| at).filter(|&at| {
         let verb = bare[at + 1..].split(' ').next().unwrap_or_default();
@@ -1957,7 +2227,7 @@ pub fn read_note(person: &mut Person, people_affiliations: &mut Vec<(Affiliation
         people_affiliations.push((words::affiliation(&place), String::new()));
         let mail = words::emails(&line).0.into_iter().next();
         person.author.email = person.author.email.take().or(mail);
-        let bare = super::page::without_empty(&bare);
+        let bare = super::page::without_empty(&bare).replace(" .", ".");
         let mut bare = bare.trim_end_matches([';', ',', '.', ':', ' ']);
         // `… Leeds, UK. Email:` without what it held.
         if let Some((before, word)) = bare.rsplit_once(['.', ';', ',']) {
@@ -2085,7 +2355,7 @@ pub fn read_note(person: &mut Person, people_affiliations: &mut Vec<(Affiliation
             }
         }
         // Thanks, helpers and mistakes stay together, whatever they name.
-        if words::tells(whole) {
+        if words::tells(whole) || words::is_vita(whole) {
             told = true;
             left.push(whole.to_string());
             continue;

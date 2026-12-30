@@ -1,10 +1,10 @@
 //! One line at the foot of the page that tells of each author in turn:
 //! `Bee: North College, bee@x.org. Dee (corresponding author): dee@x.org.`
 
-use super::page::Item;
+use super::page::{Item, What};
 use super::text::{self, plain, squeeze, tokens, GAP};
 use super::{people, words};
-use crate::ir::{self, Block};
+use crate::ir::{self, Block, Inline};
 
 pub struct Own {
     /// What stood on the page, to tell it if nobody has this name
@@ -13,6 +13,8 @@ pub struct Own {
     /// `corresponding author`
     role: String,
     about: String,
+    /// The others in this line have their places there.
+    of_all: bool,
 }
 
 /// Where the next `Bee:` or `Bee (corresponding author):` starts, its name and
@@ -72,6 +74,7 @@ fn parts(line: &str, family: &dyn Fn(&str) -> bool) -> Vec<Own> {
             name,
             role,
             about: line[from..].to_string(),
+            of_all: false,
         });
     }
     for own in &mut out {
@@ -121,7 +124,23 @@ pub fn take(items: &mut Vec<Item>, body: &mut [Block]) -> Vec<Own> {
         };
         if !own.is_empty() && own.iter().all(says) {
             found.push(at);
-            all.extend(own);
+            // `Bee, Dee: North College.`
+            for own in own {
+                let list = own.name.replace(" and ", ", ").replace(" & ", ", ");
+                let list: Vec<&str> = list.split(", ").filter(|n| !n.is_empty()).collect();
+                let last = |n: &&str| n.split(' ').next_back().is_some_and(family);
+                if list.len() < 2 || !list.iter().all(last) {
+                    all.push(own);
+                    continue;
+                }
+                all.extend(list.iter().map(|name| Own {
+                    line: own.line.clone(),
+                    name: name.to_string(),
+                    role: own.role.clone(),
+                    about: own.about.clone(),
+                    of_all: false,
+                }));
+            }
         }
     }
     // One name with a colon may be anything.
@@ -140,15 +159,72 @@ pub fn take(items: &mut Vec<Item>, body: &mut [Block]) -> Vec<Own> {
     all
 }
 
+/// The same in a footnote behind the names: `Bee: North College. Dee: Old
+/// Museum. Both authors contributed equally.`
+pub fn notes(items: &mut [Item]) -> Vec<Own> {
+    let mut out = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    for item in items.iter_mut() {
+        let What::Line(line) = &mut item.what else {
+            continue;
+        };
+        let text = plain(&line.body);
+        if tokens(&text).len() < 40 {
+            let words = text.split(|c: char| c.is_whitespace() || c == ',');
+            names.extend(words.filter(|w| !w.is_empty()).map(str::to_string));
+        }
+        let family = |word: &str| names.iter().any(|n| n == word);
+        for inline in &mut line.body {
+            let Inline::Footnote { body, .. } = inline else {
+                continue;
+            };
+            if let Some((mut own, rest)) =
+                each(&squeeze(&plain(&text::footnote_text(body))), &family)
+            {
+                own.iter_mut().for_each(|o| o.of_all = true);
+                out.extend(own);
+                if rest.is_empty() {
+                    *inline = Inline::Text(String::new());
+                } else {
+                    *body = vec![Block::Par(vec![Inline::Text(rest)])];
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Each with a name in front, and what follows the last address.
+fn each(line: &str, family: &dyn Fn(&str) -> bool) -> Option<(Vec<Own>, String)> {
+    let mut own = parts(line, family);
+    if own.len() < 2 {
+        return None;
+    }
+    let end = own.last_mut()?;
+    let about = end.about.clone();
+    let more = words::sentences(&about);
+    let mut rest = String::new();
+    if let [first, next, ..] = more.as_slice() {
+        rest = about[next.as_ptr() as usize - about.as_ptr() as usize..].to_string();
+        if !rest.ends_with(['.', '!', '?']) {
+            rest.push('.');
+        }
+        end.about = first.trim_end_matches('.').to_string();
+    }
+    let place = |o: &Own| words::is_place(&o.about) || words::is_firm(&o.about);
+    let short = |o: &Own| place(o) || o.about.contains('@') || !words::is_sentence(&o.about);
+    (own.iter().any(place) && own.iter().all(short)).then_some((own, rest))
+}
+
 /// Gives every author what the line says of him.
 pub fn give(front: &mut ir::Front, all: Vec<Own>) {
     for own in all {
         let last = tokens(&own.name).pop().unwrap_or_default();
-        let mut who = front
-            .authors
-            .iter()
-            .enumerate()
-            .filter(|(_, a)| tokens(&a.name).last() == Some(&last));
+        let mut who = front.authors.iter().enumerate().filter(|(_, a)| {
+            // `Percival Bee (ret.)`
+            let name = a.name.split([',', '(']).next().unwrap_or_default();
+            tokens(name).last() == Some(&last)
+        });
         let (Some((at, _)), None) = (who.next(), who.next()) else {
             if !front.page.contains(&own.line) {
                 front.page.push(own.line);
@@ -165,7 +241,7 @@ pub fn give(front: &mut ir::Front, all: Vec<Own>) {
         if rest.is_empty() || people::only_filler(rest) || words::says_corresponding(rest) {
             continue;
         }
-        if words::is_place(rest) {
+        if words::is_place(rest) || own.of_all {
             home(front, at, rest);
         } else if author.note.is_none() {
             author.note = Some(vec![ir::Inline::Text(rest.to_string())]);

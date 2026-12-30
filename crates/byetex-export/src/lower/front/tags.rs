@@ -332,7 +332,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 // `— Anonymous, 1911` below a motto
                 anonymous: super::shown::says_anonymous(&text) && count < 14 && !epigraph,
                 street: !orcid && words::is_street(&rest),
-                dedication: words::is_dedication(&text),
+                dedication: words::is_dedication(&text) || words::is_part_of_thesis(&text),
                 dated: count < 40 && words::history(&text).is_some(),
                 epigraph,
                 // `Methods. We asked …` under `Abstract` is one of its parts.
@@ -348,7 +348,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                 known_names: known_names.iter().any(|n| folded.contains(n.as_str())),
                 with: with || long,
                 long,
-                place: (with || !long && words::is_place(&rest)) && !is_web(&text),
+                place: (with || item.town || !long && words::is_place(&rest)) && !is_web(&text),
                 country: ends_in_country(&rest) && !words::names_meeting(&text),
                 mail: !mails.is_empty(),
                 only_mail: !mails.is_empty() && people::only_filler(&names_out(&rest)),
@@ -357,7 +357,7 @@ pub fn looks(items: &[Item], known: &Known) -> Vec<Look> {
                     || in_town(&text)
                     // `2026年6月12日`
                     || text.contains('年') && text.chars().count() < 16 && words::date(&text).is_some(),
-                old: words::is_kind_of_text(&text)
+                old: words::is_kind_of_text(&text) && !words::is_part_of_thesis(&text)
                     || words::submission(&text).is_some()
                     || words::is_paper_number(&text)
                     || count <= 20 && words::names_meeting(&text)
@@ -445,6 +445,12 @@ fn called(items: &[Item], looks: &mut [Look]) {
 /// Where the text begins without a heading: below the last piece of the title
 /// page all is set like the rest of the text, and speaks in sentences.
 fn running(items: &[Item], known: &Known, looks: &mut [Look]) {
+    if let Some(start) = items.iter().position(|i| i.begins) {
+        for look in &mut looks[start..] {
+            look.running = true;
+        }
+        return;
+    }
     let speaks = |at: usize| {
         let (item, look) = (&items[at], &looks[at]);
         let Some(line) = item.line() else {
@@ -1049,7 +1055,13 @@ fn name_share(body: &[Inline]) -> f64 {
         mail.is_some_and(|m| people::fits_mail(&p.author.name, m) > 0.6)
     };
     let good = |p: &people::Person| {
-        let name = &p.author.name;
+        // `Ann Bee, Dr. phil.`
+        let mut parts = p.author.name.split(", ");
+        let first = parts.next().unwrap_or_default();
+        let name = match parts.all(words::is_degree) {
+            true => first,
+            false => p.author.name.as_str(),
+        };
         let count = name.split_whitespace().count();
         match words::is_name(name) {
             false if found.len() > 2 && words::is_group(name) => 1.0,
@@ -1526,7 +1538,7 @@ pub fn is_title_page(items: &[Item], looks: &[Look], tags: &[Tag], sure: bool) -
     }) || people()
 }
 
-fn line_italic(item: &Item) -> bool {
+pub fn line_italic(item: &Item) -> bool {
     item.spot.as_ref().is_some_and(|s| s.italic)
 }
 

@@ -129,6 +129,7 @@ pub fn with_told(paper: &Paper, told: &[String]) -> Option<(Paper, Vec<String>)>
     let mut paper = paper.clone();
     let note = with_links(note, &paper.printed.links);
     paper.front.thanks.push(note);
+    crate::lower::front::labelled(&mut paper.front.thanks);
     Some((paper, lines))
 }
 
@@ -1468,7 +1469,9 @@ fn untold(printed: &str, page: &[String]) -> Vec<String> {
         let words = text::tokens(&text::fold(line));
         // `The authors are with …` says it in other words.
         let whole = |w: &String| has(w) || words.len() >= 8 && w == "authors";
-        if words.iter().all(whole) {
+        // `© The authors.`, whose words stand anywhere
+        let rights = line.starts_with('©') && !printed.contains(['©']) && words.len() < 6;
+        if words.iter().all(whole) && !rights {
             continue;
         }
         // Of `Authors' addresses: …` only the label may be left.
