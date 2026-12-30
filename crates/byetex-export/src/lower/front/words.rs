@@ -2204,7 +2204,11 @@ pub fn sentences(text: &str) -> Vec<&str> {
         let word = word.to_lowercase();
         // `Hafenstr. 12`
         let short = SHORT.contains(&word.as_str()) || word.ends_with("str");
-        if !initials && !short {
+        // `M. d. C. Ruiz`
+        let inner = word.chars().count() == 1
+            && word.chars().all(char::is_alphabetic)
+            && text[from..at - word.len()].ends_with(". ");
+        if !initials && !short && !inner {
             out.push(&text[from..at]);
             from = at + 2;
         }
@@ -4764,6 +4768,25 @@ pub fn is_place(text: &str) -> bool {
         })
 }
 
+/// `Quay University`, `School of Tides`, `Institut für Nebel`, `Lab 3`.
+fn is_whole_house(name: &str, houses: &[&str]) -> bool {
+    let words: Vec<String> = name.split_whitespace().map(str::to_lowercase).collect();
+    let is_house = |w: &String| houses.iter().any(|h| w.starts_with(h));
+    let small = |w: &String| {
+        matches!(
+            w.as_str(),
+            "of" | "for" | "de" | "du" | "des" | "für" | "der" | "di" | "della" | "del" | "d"
+        ) || w.starts_with("d'")
+            || w.starts_with("d’")
+    };
+    // `Schools and Colleges` are what one house is about.
+    words
+        .last()
+        .is_some_and(|w| is_house(w) && !w.ends_with('s'))
+        || words.windows(2).any(|w| is_house(&w[0]) && small(&w[1]))
+        || words.len() == 2 && is_house(&words[0]) && words[1].chars().count() < 3
+}
+
 /// Takes `Lab X and School Y` apart; `School of Arts and Sciences` is one.
 pub fn places(line: &str) -> Vec<String> {
     const HOUSES: &[&str] = &[
@@ -4789,8 +4812,13 @@ pub fn places(line: &str) -> Vec<String> {
         let last = a.rsplit(',').next().unwrap_or(a);
         let whole = b.split_whitespace().count() >= 3 || word == "; ";
         let house = |s: &str| starts_with_any(s, HOUSES);
-        let list = last.contains(" of ") && !b.contains(" of ") && word != "; ";
-        if whole && house(last) && house(b) && !list {
+        // `Laboratoire Paroles et Territoires, Université de X` is one: what
+        // stands right behind the word has to be a house by itself.
+        let next = b.split(',').next().unwrap_or(b);
+        let list = last.contains(" of ") && !next.contains(" of ") && word != "; ";
+        // `Institute for Law and School Reform`
+        let whole = whole && (word == "; " || is_whole_house(next, HOUSES));
+        if whole && house(last) && house(next) && !list {
             let mut out = vec![a.trim().to_string()];
             out.extend(places(b));
             return out;

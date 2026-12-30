@@ -5357,3 +5357,115 @@ fn where_the_full_version_is_stands_in_a_note() {
     let printed = printed.join("\n");
     assert_eq!(count(&printed, "with all proofs"), 1, "{tex}");
 }
+
+#[test]
+fn small_initials_do_not_end_a_sentence() {
+    let p = one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]\n\nHedda Lunde#super[1], María del Carmen Ruiz#super[2,\\*]\n\n#super[1]Orchard University \\\n#super[2]Tidal Institute\n\n#super[\\*]Corresponding author: ruiz\\@example.org (M. d. C. Ruiz)]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+    assert_eq!(who_writes(&p), [false, true]);
+    assert_eq!(count(&tex_of(&p, "prl"), "orresponding"), 1);
+}
+
+#[test]
+fn an_institution_is_not_cut_at_a_conjunction() {
+    for (place, parts) in [
+        (
+            "Laboratoire Paroles et Territoires, Université de Valmoncel",
+            1,
+        ),
+        (
+            "Institute for Law and School Reform, University of Leith",
+            1,
+        ),
+        ("Department of Physics and Astronomy, Quay University", 1),
+        ("Institut für Nebel und Lampen, Universität Hallstedt", 1),
+        (
+            "Instituto de Lengua y Escuela, Universidad de Sierra Alta",
+            1,
+        ),
+        ("Centre for Schools and Colleges, University of Leith", 1),
+        ("Museum and Archive of Fog, Leith", 1),
+        (
+            "School of Tides, Quay University and Institute of Fog, Orchard University",
+            2,
+        ),
+    ] {
+        let p = one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]\n\nHedda Lunde\n\n_{place}_]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+        let found = homes(&p, 0);
+        assert_eq!(found.len(), parts, "{found:?}");
+        if parts == 1 {
+            assert_eq!(found, [place]);
+        }
+        let p = one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]\n\nHedda Lunde#footnote(numbering: \"*\")[Corresponding author: hl\\@example.org]#h(2em) Marek Zelny\n\n_{place}_]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+        if parts == 1 {
+            assert_eq!(homes(&p, 0), [place]);
+        }
+    }
+}
+
+#[test]
+fn a_surname_keeps_what_belongs_to_it() {
+    for (name, short) in [
+        ("Mehdi Ben Ayed", "M. Ben Ayed"),
+        ("Salma Abu Nasser", "S. Abu Nasser"),
+        ("Rachid Aït Ouali", "R. Aït Ouali"),
+        ("Fatima Al-Zahra", "F. Al-Zahra"),
+        ("Paolo Dalla Costa", "P. Dalla Costa"),
+        ("Carmen de la Cruz", "C. de la Cruz"),
+        ("Jan van der Meer", "J. van der Meer"),
+        ("Gabriel García Márquez", "G. García Márquez"),
+        ("Mary Beth Smith", "M. B. Smith"),
+    ] {
+        let p = one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]\n\nHedda Lunde#super[1], {name}#super[2]\n\n#super[1]Orchard University \\\n#super[2]Tidal Institute]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+        let tex = tex_of(&p, "ieee");
+        assert!(tex.contains(&format!("{short} is with")), "{short}: {tex}");
+    }
+}
+
+#[test]
+fn elsevier_ends_no_address_with_a_comma() {
+    let p = one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]\n\nHedda Lunde#super[1], Marek Zelny#super[2], Suki Arai#super[3]\n\n#super[1]Orchard University \\\n#super[2]Tidal Institute, 4021 Leith \\\n#super[3]Quay College, Oslo, Norway]\n\n*Abstract.* {LONG}\n\n*MSC codes.* 65N30, 76D07\n\n= One\n{PROSE}"));
+    let tex = tex_of(&p, "elsevier");
+    assert!(
+        tex.contains("{op={}, organization={Orchard University}}"),
+        "{tex}"
+    );
+    assert!(tex.contains("cp={}, city={4021 Leith}}"), "{tex}");
+    assert_eq!(count(&tex, "={}"), 2, "{tex}");
+    // The class would say `2000 MSC`.
+    assert!(tex.contains("\\MSC[] 65N30"), "{tex}");
+}
+
+#[test]
+fn notes_joined_by_the_class_have_no_full_stop_before_the_semicolon() {
+    let p = one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]\n\nHedda Lunde#super[1,†], Marek Zelny#super[2,†], Suki Arai#super[2]\n\n#super[1]Orchard University \\\n#super[2]Tidal Institute\n\n#super[†]Equal contribution. \\\nhl\\@example.org]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+    let tex = tex_of(&p, "prl");
+    assert!(
+        tex.contains("\\altaffiliation{Equal contribution}\n\\email{hl@"),
+        "{tex}"
+    );
+    assert!(
+        tex.contains("\\altaffiliation{Equal contribution.}"),
+        "{tex}"
+    );
+}
+
+#[test]
+fn a_running_head_is_not_cut_before_and() {
+    let p = one(&format!("#set text(lang: \"fr\")\n#align(center)[#text(17pt, weight: \"bold\")[La liaison facultative après « est » et « pas » chez des locuteurs de Franche-Comté]\n\nHedda Lunde\n\n_Laboratoire Paroles et Territoires, Université de Valmoncel_]\n\n*Résumé.* {LONG}\n\n= Un\n{PROSE}"));
+    let tex = tex_of(&p, "lncs");
+    let head = tex
+        .lines()
+        .find(|l| l.starts_with("\\titlerunning"))
+        .unwrap();
+    assert!(head.contains("pas"), "{head}");
+}
+
+#[test]
+fn the_parts_of_a_series_stay_in_one_line() {
+    let p = one(&format!("#block(fill: luma(240), inset: 14pt, width: 100%)[\n  #text(9pt)[WORKING PAPER · MIGRATION AND HOUSEHOLDS · No. 2024/17]\n  #v(.4em)\n  #text(18pt, weight: \"bold\")[What remittances buy]\n  #v(.8em)\n  #grid(columns: (1fr, 1fr), [*Hedda Lunde* \\ Orchard University], [*Marek Zelny* \\ Tidal Institute])\n]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+    let tex = tex_of(&p, "ieee");
+    assert!(
+        tex.contains("WORKING PAPER · MIGRATION AND HOUSEHOLDS · No. 2024/17"),
+        "{tex}"
+    );
+}

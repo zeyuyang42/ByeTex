@@ -101,7 +101,7 @@ fn address(w: &mut Writer, a: &Affiliation) -> String {
         Some(d) if !d.is_empty() => format!("{d}, {}", a.institution),
         _ => a.institution.clone(),
     };
-    [
+    let mut parts: Vec<String> = [
         ("organization", Some(&organization)),
         ("addressline", a.address.as_ref()),
         ("city", a.city.as_ref()),
@@ -120,8 +120,21 @@ fn address(w: &mut Writer, a: &Affiliation) -> String {
         }
         Some(format!("{key}={{{text}}}"))
     })
-    .collect::<Vec<_>>()
-    .join(",\n  ")
+    .collect();
+    // The class puts a comma behind everything but the country.
+    const COMMAS: &[(&str, &str)] = &[
+        ("organization=", "op"),
+        ("addressline=", "ap"),
+        ("city=", "cp"),
+        ("postcode=", "pp"),
+        ("state=", "sp"),
+    ];
+    if let Some(last) = parts.last_mut() {
+        if let Some((_, key)) = COMMAS.iter().find(|(k, _)| last.starts_with(k)) {
+            *last = format!("{key}={{}}, {last}");
+        }
+    }
+    parts.join(",\n  ")
 }
 
 fn elsarticle(w: &mut Writer) -> String {

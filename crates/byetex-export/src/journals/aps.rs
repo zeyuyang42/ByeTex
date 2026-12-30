@@ -175,7 +175,20 @@ fn front(w: &mut Writer) -> String {
         out.push_str(&format!("\\author{{{}}}\n", w.name(&author.name)));
         // The class prints a note that two authors share once, with one mark.
         let say = parts::Say::default();
-        for note in parts::remarks(w, author, say) {
+        let notes = parts::remarks(w, author, say);
+        let last = notes.len().saturating_sub(1);
+        for (i, note) in notes.iter().enumerate() {
+            // The class goes on with a semicolon.
+            let more = i < last || author.email.is_some();
+            let short = crate::lower::front::words::says_equal(note)
+                && !note.trim_end_matches('.').contains(". ");
+            let note = match note
+                .strip_suffix('.')
+                .filter(|n| more && short && !n.ends_with('.'))
+            {
+                Some(bare) => bare,
+                None => note,
+            };
             out.push_str(&format!("\\altaffiliation{{{note}}}\n"));
         }
         if let Some(email) = &author.email {
