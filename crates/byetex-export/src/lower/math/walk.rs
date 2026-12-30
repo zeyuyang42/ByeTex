@@ -2556,7 +2556,11 @@ fn contents(
             }
             other => {
                 // `(3)`, or `Eq. (3)`
-                let more = f64::from(u8::from(matches!(other, Inline::Ref(_))));
+                let more = if matches!(other, Inline::Ref(_)) {
+                    1.8
+                } else {
+                    0.0
+                };
                 let width = crate::write::text_width(std::slice::from_ref(&other)) + more;
                 let tex = format!("\\text{{{}}}", part(ctx, vec![other]));
                 let extent = Extent::new(width.max(0.4) as f32, 0.7, 0.2);

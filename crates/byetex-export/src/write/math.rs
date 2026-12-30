@@ -548,7 +548,7 @@ impl Writer<'_> {
                 let wide = columns > 1 && total > limit * 19 / 20;
                 if let Some(lines) = wide.then(|| stacked(rows, limit)).flatten() {
                     (surround("split", &lines), "equation")
-                } else if let Some(lines) = wide.then(|| remarks(rows, limit * 97 / 100)).flatten()
+                } else if let Some(lines) = wide.then(|| remarks(rows, limit * 94 / 100)).flatten()
                 {
                     (surround("split", &lines), "equation")
                 } else if let Some(lines) = (columns == 1 && widest(rows, limit) > limit * 23 / 20)
