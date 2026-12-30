@@ -3,7 +3,7 @@
 
 use super::parts::Note;
 use super::{parts, word, Citations, Journal, Words, BASE};
-use crate::ir::{Event, Inline, Inlines};
+use crate::ir::{Event, HistoryDate, Inline, Inlines, Stage};
 use crate::lower::front::words;
 use crate::write::Writer;
 
@@ -151,7 +151,17 @@ fn front(w: &mut Writer) -> String {
         let short = parts::surnames(w);
         out.push_str(&format!("\\renewcommand{{\\shortauthors}}{{{short}}}\n\n"));
     }
-    for note in parts::notes(w) {
+    for mut note in parts::notes(w) {
+        // The class prints these dates itself.
+        if let Some((before, steps)) = words::history(&note) {
+            let last = |s: &&HistoryDate| s.stage == Stage::Published;
+            if before.split_whitespace().count() <= 1 && steps.len() > 1 {
+                match steps.iter().find(last) {
+                    Some(step) => note = format!("Published: {}", step.date),
+                    None => continue,
+                }
+            }
+        }
         // The class adds the full stop.
         out.push_str(&format!("\\thanks{{{}}}\n", note.trim_end_matches('.')));
     }

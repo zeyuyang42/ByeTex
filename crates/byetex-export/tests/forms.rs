@@ -306,3 +306,11 @@ fn a_sentence_behind_a_citation_speaks_of_the_papers_own_table() {
     );
     has(&shown, &["Table 1, and"]);
 }
+
+#[test]
+fn acm_prints_the_dates_of_a_paper_once() {
+    let head = "#align(center)[#text(17pt)[*On Oxen*]\n\nAda Smith#super[1]\n\n#super[1]Hill University, Hillton, Norway]\n\n#place(bottom, float: true)[Received: 2 February 2023 \\ Revised: 17 April 2023 \\ Accepted: 3 May 2023 \\ Published: 9 May 2023]\n\n*Abstract:* We count the oxen of the hills.\n\n= Hills\nWe count.";
+    let shown = bare("acm", head);
+    has(&shown, &["\\received{2 February 2023}"]);
+    assert_eq!(shown.matches("2 February 2023").count(), 1, "{shown}");
+}
