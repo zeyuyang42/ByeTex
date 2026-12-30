@@ -54,6 +54,13 @@ impl Writer<'_> {
                 });
             }
         }
+        // Broken lines are set in boxes, whose text this class centres in floats.
+        if size.is_none() && self.in_float && self.journal.class.starts_with("revtex") {
+            self.define(
+                "\\makeatletter\n\\newcommand{\\leftlines}{\\appdef\\@parboxrestore{\\raggedright}}\n\\makeatother",
+            );
+            options.push("formatcom=\\leftlines".into());
+        }
         if text.contains('\t') {
             options.push("tabsize=4".into());
         }

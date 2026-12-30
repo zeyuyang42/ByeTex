@@ -191,3 +191,12 @@ fn acknowledgements_typed_like_the_subheadings_are_a_heading() {
         &["\\subsection{Fords}", "\\section*{Acknowledgements}"],
     );
 }
+
+#[test]
+fn long_lines_of_code_in_a_float_are_not_centred() {
+    let code = "```c\nfor (i = 0; i < number_of_oxen; i++) {\n    if (stands_on_the_hill(oxen[i]) && !is_asleep(oxen[i])) count++;\n}\n```";
+    let shown = tex("prl", &format!("#figure({code}, caption: [Oxen.])"));
+    has(&shown, &["formatcom=\\leftlines"]);
+    let shown = tex("prl", code);
+    assert!(!shown.contains("formatcom"), "{shown}");
+}

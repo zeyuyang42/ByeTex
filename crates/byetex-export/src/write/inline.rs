@@ -370,6 +370,9 @@ impl Writer<'_> {
                     self.stiff = true;
                 }
                 let mut text = self.text(text);
+                if self.bold {
+                    text = bold_signs(&text);
+                }
                 // The end of one piece and the start of the next can meet in
                 // a ligature or run into a command's option.
                 match (out.chars().last(), text.chars().next()) {
@@ -412,7 +415,24 @@ impl Writer<'_> {
                 }
             }
             Inline::NoBreakSpace => out.push('~'),
-            Inline::Strong(b) => self.wrap("textbf", b, before, out),
+            Inline::Strong(b) if self.bold => {
+                let body = self.nested(b, before, out);
+                out.push_str(&body);
+            }
+            Inline::Strong(b) => {
+                let around = std::mem::replace(&mut self.bold, !self.in_heading);
+                let from = out.len();
+                self.wrap("textbf", b, before, out);
+                self.bold = around;
+                let whole = out[from..]
+                    .strip_prefix("\\textbf{{\\boldmath$")
+                    .and_then(|t| t.strip_suffix("$}}"))
+                    .filter(|t| !t.contains('$'))
+                    .map(|t| format!("\\textbf{{\\boldmath${t}$}}"));
+                if let Some(whole) = whole {
+                    out.replace_range(from.., &whole);
+                }
+            }
             Inline::Emph(b) => {
                 let around = std::mem::replace(&mut self.italic, true);
                 self.wrap("emph", b, before, out);
@@ -1237,6 +1257,23 @@ fn index_figures(text: &str) -> Option<String> {
         && bare.chars().all(|c| digit(c) || c == '.' || c == ',');
     (number || bare.is_empty() && !text.is_empty())
         .then(|| text.replace('−', "-").replace(',', "{,}"))
+}
+
+/// Signs and numbers that only maths can print are as bold as the words.
+fn bold_signs(text: &str) -> String {
+    let mut out = String::new();
+    let (mut open, mut last) = (false, ' ');
+    for c in text.chars() {
+        match c {
+            '$' if last != '\\' => {
+                out.push_str(if open { "$}" } else { "{\\boldmath$" });
+                open = !open;
+            }
+            _ => out.push(c),
+        }
+        last = c;
+    }
+    out
 }
 
 /// White and its neighbours, which were meant for a dark background.

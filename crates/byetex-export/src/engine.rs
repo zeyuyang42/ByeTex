@@ -26,11 +26,11 @@ use typst::introspection::{
     CounterUpdateElem, DocumentPosition, EmptyIntrospector, Introspector, Location, PagedPosition,
     StateUpdateElem, MAX_ITERS,
 };
-use typst::layout::{BlockElem, LayoutElem};
+use typst::layout::{BlockElem, GridCell, LayoutElem};
 use typst::math::EquationElem;
 use typst::model::{
     CiteGroup, DirectLinkElem, EmphElem, FootnoteElem, LinkElem, Numbering, QuoteElem, RefElem,
-    StrongElem,
+    StrongElem, TableCell,
 };
 use typst::routines::Routines;
 use typst::syntax::ast;
@@ -108,6 +108,9 @@ fn rules() -> NativeRuleMap {
         Ok(wrap_if(elem.block.get(styles), elem.clone().pack()))
     });
     rules.register(TARGET, LAYOUT_RULE);
+    // Reached where the author's rule for cells puts the cell itself.
+    rules.register::<TableCell>(TARGET, |elem, _, _| Ok(elem.body.clone()));
+    rules.register::<GridCell>(TARGET, |elem, _, _| Ok(elem.body.clone()));
     rules
 }
 

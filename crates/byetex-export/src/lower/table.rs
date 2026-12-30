@@ -2,7 +2,8 @@
 
 use typst::diag::SourceResult;
 use typst::foundations::{
-    Content, Fold, Packed, Resolve, SequenceElem, Smart, StyleChain, StyledElem,
+    Content, Fold, Packed, Resolve, SequenceElem, Smart, StyleChain, StyledElem, Styles,
+    Transformation,
 };
 use typst::introspection::SplitLocator;
 use typst::layout::resolve::{Cell, CellGrid, Entry, LinePosition};
@@ -121,6 +122,21 @@ fn own_align(body: &Content, styles: StyleChain, boxed: bool) -> Option<ir::Alig
     }
 }
 
+/// Whether the author has rules for this cell, and what they set.
+fn rules_of(cell: &Content, styles: StyleChain) -> (bool, Styles) {
+    let (mut found, mut set) = (false, Styles::new());
+    for recipe in styles.recipes() {
+        let hit = recipe.selector();
+        if hit.is_some_and(|s| s.matches(cell, Some(styles))) {
+            found = true;
+            if let Transformation::Style(style) = recipe.transform() {
+                set.apply(style.clone());
+            }
+        }
+    }
+    (found, set)
+}
+
 fn cells(
     ctx: &mut Ctx,
     grid: &CellGrid,
@@ -149,6 +165,10 @@ fn cells(
                 continue;
             };
             let own = own_align(&cell_body(cell), styles, false);
+            // `show table.cell.where(x: 1): strong`
+            let (ruled, set) = rules_of(&cell.body, styles);
+            let table_styles = styles;
+            let styles = styles.chain(&set);
             let align = cell
                 .body
                 .to_packed::<TableCell>()
@@ -174,7 +194,10 @@ fn cells(
                     },
                 );
             let align = own.or(align);
-            let mut body = ctx.blocks(&cell_body(cell), locator, styles)?;
+            let mut body = match ruled {
+                true => ctx.blocks(&cell.body, locator, table_styles)?,
+                false => ctx.blocks(&cell_body(cell), locator, styles)?,
+            };
             let words = body.iter_mut().find_map(|b| match b {
                 // Not one of our own marks.
                 Block::Par(p) if !matches!(p.as_slice(), [Inline::Anchor(_)]) => Some(p),

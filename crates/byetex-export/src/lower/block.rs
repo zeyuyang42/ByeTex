@@ -206,6 +206,11 @@ pub fn blocks(
                                 Some(numbers) => styles.chain(numbers),
                                 None => styles,
                             };
+                            // `show table: it => { show table.cell: …; it }`
+                            let mut inside = pairs[i + 1..end].iter();
+                            let own = inside.find(|(c, _)| !c.is::<TagElem>());
+                            let own = own.filter(|_| elem.is::<TableElem>());
+                            let styles = own.map_or(styles, |(_, inner)| *inner);
                             ctx.lenient_blocks(elem, styles, &mut out, |ctx, out| {
                                 block(ctx, elem, styles, locator, out)
                             });
