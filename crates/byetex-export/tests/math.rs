@@ -2296,3 +2296,17 @@ fn a_rule_that_is_a_little_too_wide_keeps_its_form() {
     let much = rule(&format!("{long} quad {long}"));
     assert!(much.contains("\\begin{array}"), "{much}");
 }
+
+#[test]
+fn a_long_left_side_that_ends_with_its_relation_stands_alone() {
+    let tex = journal(
+        "relation-left",
+        "ieee",
+        "#set math.equation(numbering: \"(1)\")\n$ integral_(C_g) (z - mu_i)^top h_g (z) phi.alt(z - mu_i) thin d z = & integral_(C_g) nabla dot h_g (z) phi.alt(z - mu_i) thin d z \\\n & - integral.cont_(partial C_g) h_g (z)^top n thin phi.alt(z - mu_i) thin d S, $\n",
+    );
+    assert!(
+        tex.contains("&\\quad = {} \\int") || tex.contains("&\\quad ={} \\int"),
+        "{tex}"
+    );
+    assert_eq!(tex.matches("\\phi(z - \\mu_i)").count(), 3, "{tex}");
+}

@@ -1062,9 +1062,12 @@ fn hanging(rows: &[EquationRow], limit: u32, inside: bool) -> Option<Vec<String>
             lines.push(format!("& {left} {}", unspaced(right)));
             continue;
         }
-        if !after.sign {
-            return None;
-        }
+        // `a = & b`: the relation goes with what follows.
+        let goes_on = left.is_empty() && unspaced(right).starts_with(['-', '+']);
+        let (left, sign) = match after.sign || goes_on {
+            true => (left, ""),
+            false => left.split_at(trailing_sign(left)?),
+        };
         let room = limit.saturating_sub(if inside { 1500 } else { 2500 });
         let parts = fold(row, point + 1, before.width, room);
         let ends = parts.iter().skip(1).map(|p| p.before).chain([row.width]);
@@ -1078,17 +1081,33 @@ fn hanging(rows: &[EquationRow], limit: u32, inside: bool) -> Option<Vec<String>
             lines.push(format!("& {left}"));
         }
         let kinds: Vec<BreakKind> = parts.iter().map(|p| p.kind).collect();
-        let parts = parts.iter().map(|part| {
+        let parts = parts.iter().enumerate().map(|(i, part)| {
             let space = match part.kind {
                 BreakKind::Relation => "\\quad",
                 _ => "\\qquad",
             };
             let text = unspaced(&row.tex[part.from..part.to]);
-            format!("&{space} {text}")
+            match sign {
+                "" => format!("&{space} {text}"),
+                sign if i == 0 => format!("&\\quad {sign} {text}"),
+                _ => format!("&\\qquad {text}"),
+            }
         });
         lines.extend(reopened(parts.collect(), &kinds));
     }
     Some(lines)
+}
+
+/// Where the relation starts with which a left side ends: `a ={}`.
+fn trailing_sign(left: &str) -> Option<usize> {
+    let text = left.strip_suffix("{}")?.trim_end();
+    if text.ends_with(['=', '<', '>']) {
+        let text = &text[..text.len() - 1];
+        return Some(text.strip_suffix(':').unwrap_or(text).len());
+    }
+    let at = text.rfind('\\')?;
+    let name = &text[at + 1..];
+    (!name.is_empty() && name.chars().all(|c| c.is_ascii_alphabetic())).then_some(at)
 }
 
 /// How wide rows with an alignment point are after all breaks.
