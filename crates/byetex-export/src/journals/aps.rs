@@ -153,9 +153,15 @@ pub static JOURNALS: &[Journal] = &[
     },
 ];
 
+/// Whether a note is a short line about the paper that names no person's part.
+fn alone(line: &str) -> bool {
+    line.chars().count() < 100
+        && (words::is_dedication(line) || words::is_about_version(line) || words::is_version(line))
+}
+
 /// The notes about the paper: those that name one author, for that author;
-/// the others as `\thanks`; and a dedication, which the class prints on a line
-/// of its own in place of a missing date.
+/// the others as `\thanks`; and a dedication or a line about the version, which
+/// the class prints on a line of its own in place of a missing date.
 fn shared_notes(w: &mut Writer) -> (Vec<(String, String)>, String, Option<String>) {
     let front = &w.paper.front;
     let mut own = Vec::new();
@@ -176,7 +182,7 @@ fn shared_notes(w: &mut Writer) -> (Vec<(String, String)>, String, Option<String
         };
         if let Some(author) = named {
             own.push((author.name.clone(), note));
-        } else if front.date.is_empty() && dedication.is_none() && words::is_dedication(&said) {
+        } else if front.date.is_empty() && dedication.is_none() && alone(&said) {
             dedication = Some(note.trim_end_matches('.').to_string());
         } else {
             funding.push_str(&format!("\\thanks{{{note}}}"));

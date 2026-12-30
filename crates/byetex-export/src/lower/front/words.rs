@@ -1803,7 +1803,15 @@ const ABOUT: &[&str] = &[
     "orientador",
     "orientadora",
     "encadrant",
+    "encadrante",
     "encadrants",
+    "encadrement",
+    "encadré par",
+    "sous la direction de",
+    "directrice de thèse",
+    "directora de tesis",
+    "co supervisor",
+    "co supervisors",
     "научный руководитель",
     "指導教員",
     "指导教师",
@@ -1993,6 +2001,30 @@ pub fn is_address_list(line: &str) -> bool {
         .filter(|w| *w != "s")
         .collect();
     HEADS.contains(&words.join(" ").as_str())
+}
+
+/// Whether an argument of a template is the short title: `short-title`,
+/// `title-running`.
+pub fn is_short_title_key(name: &str) -> bool {
+    let name: String = name.chars().filter(|c| c.is_alphanumeric()).collect();
+    matches!(
+        name.to_lowercase().as_str(),
+        "short"
+            | "shorttitle"
+            | "titleshort"
+            | "running"
+            | "runningtitle"
+            | "titlerunning"
+            | "runninghead"
+            | "runningheader"
+            | "shorthead"
+            | "headertitle"
+            | "kurztitel"
+            | "titrecourt"
+            | "titrecourant"
+            | "titulocorto"
+            | "títulocorto"
+    )
 }
 
 /// The words behind `Running title:`.

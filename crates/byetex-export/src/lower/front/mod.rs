@@ -145,6 +145,14 @@ pub fn resolve(
             }
         }
     }
+    let mut running = None;
+    for (name, value) in captured.calls.iter().flat_map(|c| &c.args) {
+        if running.is_none() && words::is_short_title_key(name) {
+            let line = squeeze(&data::Data::read(ctx, value, locator, styles)?.plain());
+            let shown = short::heads(&captured.pages.layout().print);
+            running = Some(line).filter(|l| short::shows(&shown, l));
+        }
+    }
     // A page with the whole title before the chapter that has a template.
     let mut chapter = None;
     if let Some(title) = info.title.as_ref().filter(|_| !front.title.is_empty()) {
@@ -680,6 +688,7 @@ pub fn resolve(
     }
     guard::loose_mails(&mut front);
     guard::once(&mut front);
+    front.running = running;
     short::read(&mut front.authors, &captured.pages.layout().print);
     Ok((front, body))
 }

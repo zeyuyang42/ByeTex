@@ -165,7 +165,9 @@ fn with_links(text: String, links: &[(String, String)]) -> Inlines {
 /// A running title of at most `max` characters, `None` when the full one fits.
 pub fn short_title(w: &mut Writer, max: usize) -> Option<String> {
     // The author's own
-    let own = w.paper.front.asides.iter().find_map(|l| words::running(l));
+    let front = &w.paper.front;
+    let own = front.asides.iter().find_map(|l| words::running(l));
+    let own = own.or(front.running.as_deref());
     if let Some(own) = own.filter(|t| t.chars().count() <= max.max(60)) {
         let own = w.text(own);
         return Some(w.keep_case(own));

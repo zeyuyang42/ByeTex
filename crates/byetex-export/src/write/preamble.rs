@@ -812,6 +812,11 @@ impl Writer<'_> {
             }
             "llncs" => {
                 lines.push(format!("\\def\\keywordname{{\\textbf{{{word}:}}}}"));
+                if and != "and" {
+                    lines.push(format!(
+                        "\\def\\andname{{{and}}}\\def\\lastandname{{\\unskip{{}} {and}}}"
+                    ));
+                }
             }
             // With even spaces after full stops, as babel sets them, the cite
             // package drops the full stop after a raised number.
