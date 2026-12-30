@@ -70,6 +70,11 @@ impl Seen {
             && self.places > 0
             && (self.shapes + self.frames > 0 || self.places > 2)
     }
+
+    /// Whether it is worth a look at the page.
+    fn may_be_joined(self, words: usize) -> bool {
+        self.text + self.images == 0 && words <= 120 && self.shapes + self.frames > 0
+    }
 }
 
 pub fn role(elem: &Packed<FigureElem>) -> Role {
@@ -819,7 +824,13 @@ pub fn or_draw<T>(
     let mark = Mark::set(ctx);
     let out = lower(ctx, locator)?;
     let seen = ctx.seen.since(mark.seen);
-    if ctx.words_only || seen.places == 0 || !seen.is_loose(count(&out)) {
+    if ctx.words_only {
+        return Ok(Ok(out));
+    }
+    let words = count(&out);
+    let whole = seen.is_loose(words)
+        || seen.may_be_joined(words) && graphic::is_drawing(ctx, child, styles)?;
+    if !whole {
         return Ok(Ok(out));
     }
     let before = mark.nodes;

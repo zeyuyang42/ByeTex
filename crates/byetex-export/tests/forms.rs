@@ -666,3 +666,36 @@ fn a_picture_in_a_narrow_box_stays_small() {
         has(&bare("elsevier", &source), &["width=0.41\\linewidth"]);
     }
 }
+
+#[test]
+fn a_drawing_built_from_layout_parts_is_one_picture() {
+    let boxes = "#let b(t) = box(stroke: 0.5pt, inset: 5pt, t)\n#let c(t) = circle(radius: 9pt, align(center + horizon, text(7pt, t)))\n";
+    let drawings = [
+        "#grid(columns: 2, column-gutter: 12pt, align: center, grid.cell(colspan: 2)[Herd], line(start: (20pt, 0pt), end: (0pt, 12pt)), line(end: (20pt, 12pt)), [Bulls], [Cows])",
+        "#stack(dir: ttb, spacing: 5pt, b[Herd], $arrow.b$, b[Bulls], $arrow.b$, b[Cows])",
+        "#stack(dir: ltr, spacing: 4pt, b[Herd], align(horizon, line(length: 18pt)), b[Bulls], align(horizon, line(length: 18pt)), b[Cows])",
+        "#grid(columns: 2, gutter: 8pt, c[Herd], c[Bulls], c[Cows], c[Calf])",
+        "#grid(columns: (14pt,) * 4, rows: 14pt, fill: (x, y) => if calc.odd(x + y) { gray }, [H], [], [], [], [], [], [], [K])",
+    ];
+    for drawing in drawings {
+        let tex = tex("ieee", &format!("{boxes}#align(center)[{drawing}]"));
+        let pictures = tex.matches("includegraphics").count();
+        let torn = ["Herd", "Bulls", "Cows"].iter().any(|w| tex.contains(w));
+        assert!(pictures == 1 && !torn, "{drawing}\n{tex}");
+    }
+}
+
+#[test]
+fn a_layout_of_text_is_no_drawing() {
+    let layouts = [
+        format!("#grid(columns: 2, gutter: 8pt, ..(\"Bulls\", \"Cows\", \"Calves\", \"Herds\").map(t => block(stroke: 0.5pt, inset: 6pt)[*#t* {SAID}]))"),
+        format!("#stack(dir: ttb, spacing: 5pt, [*Bulls*], line(length: 100%), [{SAID} Cows.], line(length: 100%))"),
+        "#table(columns: (24pt,) * 3, rows: 24pt, fill: (x, y) => if x == y { green }, [51], [3], [2], [4], [47], [6], [1], [Bulls], [Cows])".into(),
+        "#grid(columns: 3, stroke: 0.5pt, inset: 5pt, [Bulls], [Cows], [Year], [red], [white], [1710])".into(),
+    ];
+    for layout in &layouts {
+        let tex = tex("ieee", layout);
+        has(&tex, &["Bulls", "Cows"]);
+        assert!(!tex.contains("includegraphics"), "{layout}\n{tex}");
+    }
+}
