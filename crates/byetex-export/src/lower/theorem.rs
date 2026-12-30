@@ -730,7 +730,11 @@ pub fn in_flow(blocks: Vec<Block>) -> Vec<Block> {
                     one.extend(rest.pop_front());
                     let goes_on = rest.front().is_some_and(|b| match italic {
                         true => is_emph(std::slice::from_ref(b)),
-                        false => same_par && matches!(b, Block::Par(_)),
+                        false => {
+                            let own_head = take_proof_head(&mut vec![b.clone()]).is_some()
+                                || take_head(&mut vec![b.clone()], None).is_some();
+                            same_par && matches!(b, Block::Par(_)) && !own_head
+                        }
                     });
                     if goes_on {
                         one.extend(rest.pop_front());

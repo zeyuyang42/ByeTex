@@ -367,6 +367,15 @@ fn a_statement_goes_on_below_its_formulas() {
 }
 
 #[test]
+fn a_proof_below_the_formula_of_a_statement_is_its_own() {
+    let body = "#let mk(w) = b => [#emph[#w 1:] #b#parbreak()]\n#let lemma = mk(\"Lemma\")\n#let proof(b) = [_Proof:_ #b #h(1fr) $square.filled$ #parbreak()]\n#lemma[An ox is\n$ a = b. $]\n#proof[It stands.]\n\nWe go.";
+    has(
+        &tex("ieee", body),
+        &["\\end{lemma}\n\n\\begin{proof}\nIt stands.\n\\end{proof}"],
+    );
+}
+
+#[test]
 fn two_pictures_side_by_side_stay_so() {
     let long = "= Hills\n#lorem(900)\n\n".repeat(4);
     let body = format!("#set page(width: 21cm, margin: 2cm)\n{long}#figure(grid(columns: 2, rect(width: 8cm, height: 3cm), rect(width: 8cm, height: 3cm)), caption: [Two.])\n\n{long}");
