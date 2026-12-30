@@ -618,3 +618,30 @@ fn a_sentence_about_the_author_gives_the_place() {
     assert_eq!(people(&p), ["Ann Bee @ Old Museum of Lorne"]);
     assert!(note(&p, 0).contains("is a curator"));
 }
+
+#[test]
+fn a_school_the_page_prints_once_is_not_printed_twice() {
+    let chapter = |below: &str| {
+        whole(&format!("#let chapter(title: \"\", candidate: \"\", school: \"\", body) = {{\n  set document(title: title, author: candidate)\n  align(center, text(9pt, gray)[Excerpt from the doctoral thesis of #candidate, #school])\n  heading(level: 1, title)\n  {below}\n  body\n}}\n#show: chapter.with(title: \"Slow Snails of the North\", candidate: \"Ann Bee\", school: \"Harbour Technical University\")\n\n{TEXT}"))
+    };
+    let once = chapter("");
+    assert_eq!(people(&once), ["Ann Bee @ Harbour Technical University"]);
+    let out = tex(&once, "prl");
+    assert_eq!(
+        out.matches("Harbour Technical University").count(),
+        1,
+        "{out}"
+    );
+    assert!(
+        out.contains("Excerpt from the doctoral thesis of Ann Bee}"),
+        "{out}"
+    );
+    // Printed under the name as well: the note stays whole.
+    let twice = chapter("align(center)[#candidate \\ #school]");
+    let out = tex(&twice, "prl");
+    assert_eq!(
+        out.matches("Harbour Technical University").count(),
+        2,
+        "{out}"
+    );
+}

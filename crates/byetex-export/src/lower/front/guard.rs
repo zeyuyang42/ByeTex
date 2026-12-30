@@ -366,6 +366,27 @@ pub fn once(front: &mut ir::Front) {
     }
 }
 
+/// `Excerpt from the doctoral thesis of Ann Bee, North College`, where the
+/// college is printed nowhere else: as the place of the author it would now
+/// stand twice, so the note ends before it.
+pub fn school_once(front: &mut ir::Front, layout: &Layout) {
+    for note in &mut front.thanks {
+        let text = text::plain(note);
+        if !words::is_part_of_thesis(&text) {
+            continue;
+        }
+        let line = text.trim_end().trim_end_matches('.');
+        let head = front.affiliations.iter().find_map(|place| {
+            let head = line.strip_suffix(place.institution.as_str())?;
+            let head = head.trim_end().strip_suffix(',')?;
+            (layout.times(&place.institution) == 1).then_some(head.len())
+        });
+        if let Some(len) = head.filter(|len| *len > 0) {
+            keep(note, len);
+        }
+    }
+}
+
 /// `Related Version An early form of this work …` as printed, beside the text
 /// alone as the template was given it: one note, with its label.
 pub fn labelled(notes: &mut Vec<ir::Inlines>) -> Vec<usize> {
@@ -436,10 +457,17 @@ fn keep(note: &mut ir::Inlines, len: usize) {
     while let Some(last) = note.len().checked_sub(1) {
         let start = text::plain(&note[..last]).len();
         if start < len {
-            if let ir::Inline::Text(t) = &mut note[last] {
-                if t.is_char_boundary(len - start) {
+            match &mut note[last] {
+                ir::Inline::Text(t) if t.is_char_boundary(len - start) => {
                     t.truncate(len - start);
                 }
+                ir::Inline::Strong(b)
+                | ir::Inline::Emph(b)
+                | ir::Inline::SmallCaps(b)
+                | ir::Inline::Underline(b)
+                | ir::Inline::Colored(_, b)
+                | ir::Inline::Highlight(_, b) => keep(b, len - start),
+                _ => {}
             }
             return;
         }

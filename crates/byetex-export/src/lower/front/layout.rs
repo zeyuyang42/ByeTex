@@ -432,6 +432,16 @@ impl Layout {
         Some(print.page)
     }
 
+    /// How often these words are printed.
+    pub fn times(&self, text: &str) -> usize {
+        let part = letters(text);
+        if part.is_empty() {
+            return 0;
+        }
+        let all = self.letters.windows(part.len());
+        all.filter(|w| *w == part).count()
+    }
+
     /// Lines on the first page that none of these texts account for, such as
     /// a header, a stamp in the margin or a footer.
     pub fn others(&self, known: &[String]) -> Vec<String> {

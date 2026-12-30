@@ -700,6 +700,7 @@ pub fn resolve(
     }
     guard::loose_mails(&mut front);
     guard::once(&mut front);
+    guard::school_once(&mut front, captured.pages.layout());
     front.running = running;
     short::read(&mut front.authors, &captured.pages.layout().print);
     Ok((front, body))
