@@ -33,6 +33,133 @@ pub fn check(front: &mut ir::Front, layout: &Layout) {
     places(front, &carried, &said);
 }
 
+/// What an affiliation says: the place, and what is true of the author.
+enum Home {
+    Same,
+    Is {
+        place: Option<ir::Affiliation>,
+        remark: Option<String>,
+    },
+}
+
+impl Home {
+    fn read(a: ir::Affiliation) -> Self {
+        let line = people::describe(&a);
+        let own = |text: &str| {
+            // `(betreut von …)` without its brackets.
+            let text = text.trim();
+            let inner = text.strip_prefix('(').and_then(|s| s.strip_suffix(')'));
+            Some(inner.unwrap_or(text).to_string())
+        };
+        let (place, remark) = match words::no_home(&line) {
+            Some(words::NoHome::Same) => return Self::Same,
+            Some(words::NoHome::Text) => (None, None),
+            Some(words::NoHome::Remark) => match words::place_and_remark(&line) {
+                (place, Some(remark)) if words::no_home(place).is_none() => {
+                    (Some(words::affiliation(place)), own(remark))
+                }
+                _ => (None, own(&line)),
+            },
+            None => match words::place_and_remark(&line) {
+                (_, None) => (Some(a), None),
+                (place, Some(remark)) => (Some(words::affiliation(place)), own(remark)),
+            },
+        };
+        Self::Is { place, remark }
+    }
+
+    fn remark(&self) -> Option<&String> {
+        match self {
+            Self::Same => None,
+            Self::Is { remark, .. } => remark.as_ref(),
+        }
+    }
+}
+
+/// An affiliation is a place. `Supervised by Prof. E. Fox` below a name is a
+/// remark on the author, and `Same` is the place of the author before.
+pub fn homes(front: &mut ir::Front) {
+    let old = std::mem::take(&mut front.affiliations);
+    let has = |at: usize| (front.authors.iter()).any(|a| a.affiliations.contains(&at));
+    let read = |(at, a): (usize, ir::Affiliation)| match has(at) {
+        true => Home::read(a),
+        // Lines that are nobody's are compared with others as they stand.
+        false => Home::Is {
+            place: Some(a),
+            remark: None,
+        },
+    };
+    let homes: Vec<Home> = old.into_iter().enumerate().map(read).collect();
+    // `Lab partner: Hal Ives` below all the names is told once.
+    let named = !front.authors.is_empty() && !front.anonymous;
+    let all = |at: usize| named && front.authors.iter().all(|a| a.affiliations.contains(&at));
+    // `PhD student` alone would not say who.
+    let one = front.authors.len() == 1;
+    let of_text = |at: usize| (homes[at].remark()).is_some_and(|r| !one || !words::is_of_person(r));
+    let of_all: Vec<bool> = (0..homes.len()).map(|at| of_text(at) && all(at)).collect();
+    for (home, _) in homes.iter().zip(&of_all).filter(|(_, all)| **all) {
+        let said = home.remark().cloned().unwrap_or_default();
+        if !front.thanks.iter().any(|t| text::plain(t).contains(&said)) {
+            front.thanks.push(vec![ir::Inline::Text(said)]);
+        }
+    }
+    // Those that are left close up; without its remark one may be there twice.
+    let mut places: Vec<Option<usize>> = Vec::new();
+    for home in &homes {
+        let place = match home {
+            Home::Is { place, .. } => place.as_ref(),
+            Home::Same => None,
+        };
+        places.push(place.map(|place| {
+            let cut = home.remark().is_some();
+            let known = front.affiliations.iter().position(|a| cut && a == place);
+            known.unwrap_or_else(|| {
+                front.affiliations.push(place.clone());
+                front.affiliations.len() - 1
+            })
+        }));
+    }
+    let mut before: Vec<usize> = Vec::new();
+    for author in &mut front.authors {
+        let mut own: Vec<usize> = Vec::new();
+        for at in std::mem::take(&mut author.affiliations) {
+            let Some(home) = homes.get(at) else { continue };
+            let found = match home {
+                Home::Same => before.clone(),
+                Home::Is { .. } => places[at].into_iter().collect(),
+            };
+            for at in found {
+                if !own.contains(&at) {
+                    own.push(at);
+                }
+            }
+            if let Some(said) = home.remark().filter(|_| !of_all[at]) {
+                add_note(author, said);
+            }
+        }
+        author.affiliations = own;
+        if !author.affiliations.is_empty() {
+            before.clone_from(&author.affiliations);
+        }
+    }
+}
+
+/// One more sentence in the note on an author.
+fn add_note(author: &mut ir::Author, said: &str) {
+    let note = author.note.get_or_insert_with(Vec::new);
+    let old = text::plain(note);
+    let old = old.trim_end();
+    if old.contains(said) {
+        return;
+    }
+    if !old.is_empty() {
+        let ended = old.ends_with(['.', '!', '?']);
+        let gap = if ended { " " } else { ". " };
+        note.push(ir::Inline::Text(gap.into()));
+    }
+    note.push(ir::Inline::Text(said.to_string()));
+}
+
 fn roles(front: &mut ir::Front, carried: &[Vec<String>], said: &[Said], bare: &str) {
     type Role = (fn(&str) -> bool, fn(&mut ir::Author) -> &mut bool);
     const ROLES: [Role; 2] = [
