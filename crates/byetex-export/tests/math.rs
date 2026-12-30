@@ -2188,3 +2188,17 @@ fn a_long_left_side_does_not_push_the_lines_out() {
     );
     assert!(tex.contains("\\\\\n& f_{ab}^{(n)}(0, 1) = n!"), "{tex}");
 }
+
+#[test]
+fn a_row_that_just_fits_by_estimate_stays_in_the_column() {
+    let tex = journal(
+        "just-fits",
+        "prl",
+        "$ overline(Z) &prop integral product_(a=1)^q dif x_a thin exp{ - (beta p J N) / 2 sum_a x_a^2 } sum_({s}) e^(-beta cal(H)_0 + beta p J sum_a x_a N_a) \\\n\
+         &= integral product_(a=1)^q dif x_a thin e^(-beta N f(bold(x))) , $\n",
+    );
+    assert!(
+        tex.contains("\\adjustbox{max width=\\columnwidth}"),
+        "{tex}"
+    );
+}

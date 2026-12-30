@@ -548,7 +548,8 @@ impl Writer<'_> {
                 let wide = columns > 1 && total > limit * 19 / 20;
                 if let Some(lines) = wide.then(|| stacked(rows, limit)).flatten() {
                     (surround("split", &lines), "equation")
-                } else if let Some(lines) = wide.then(|| remarks(rows, limit)).flatten() {
+                } else if let Some(lines) = wide.then(|| remarks(rows, limit * 97 / 100)).flatten()
+                {
                     (surround("split", &lines), "equation")
                 } else if let Some(lines) = (columns == 1 && widest(rows, limit) > limit * 23 / 20)
                     .then(|| hanging(rows, limit, true))
@@ -558,6 +559,17 @@ impl Writer<'_> {
                 } else if wide || (columns < 2 && widest(rows, limit) > limit * 51 / 50) {
                     let inner = if columns == 1 { "aligned" } else { inner };
                     (shrunk(&surround(inner, &lines), room_for, line), "equation")
+                } else if columns < 2 && widest(rows, limit) > limit * 49 / 50 {
+                    // Widths are estimates; this does nothing to what fits.
+                    let inner = if columns == 1 { "aligned" } else { inner };
+                    let body = surround(inner, &lines);
+                    self.need("adjustbox");
+                    (
+                        format!(
+                            "\\adjustbox{{max width=\\columnwidth}}{{%\n$\\displaystyle {body}$}}"
+                        ),
+                        "equation",
+                    )
                 } else if numbered {
                     (surround(inner, &lines), "equation")
                 } else {

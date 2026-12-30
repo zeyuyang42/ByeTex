@@ -2538,7 +2538,9 @@ fn contents(
                 } else {
                     tex
                 };
-                let mut item = made(tex, MathClass::Normal, styles, Extent::new(2.0, 0.8, 0.3));
+                let width = crate::write::rule_width(&tex).max(0.4) as f32;
+                let extent = Extent::new(width, 0.8, 0.3);
+                let mut item = made(tex, MathClass::Normal, styles, extent);
                 item.spaced = true;
                 out.push(Raw::Item(Box::new(item)));
             }
@@ -2553,13 +2555,12 @@ fn contents(
                 }
             }
             other => {
+                // `(3)`, or `Eq. (3)`
+                let more = f64::from(u8::from(matches!(other, Inline::Ref(_))));
+                let width = crate::write::text_width(std::slice::from_ref(&other)) + more;
                 let tex = format!("\\text{{{}}}", part(ctx, vec![other]));
-                let mut item = made(
-                    tex,
-                    MathClass::Alphabetic,
-                    styles,
-                    Extent::new(2.0, 0.7, 0.2),
-                );
+                let extent = Extent::new(width.max(0.4) as f32, 0.7, 0.2);
+                let mut item = made(tex, MathClass::Alphabetic, styles, extent);
                 item.spaced = true;
                 out.push(Raw::Item(Box::new(item)));
             }

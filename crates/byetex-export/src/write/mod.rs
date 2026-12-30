@@ -17,6 +17,7 @@ mod theorem;
 mod zones;
 
 pub(crate) use math::rule_width;
+pub(crate) use measure::inlines as text_width;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
