@@ -172,19 +172,18 @@ impl Writer<'_> {
             }
             Block::Par(body) => {
                 // The sentence goes on below something set off from it.
+                let below = |end: &str| out.ends_with(&format!("{end}}}\n\n"));
                 let below = [
-                    "center",
-                    "equation",
+                    "{center",
                     "equation*",
-                    "align",
+                    "equation",
                     "align*",
-                    "alignat",
-                    "gather",
+                    "align",
                     "gather*",
-                ];
-                let below = below
-                    .iter()
-                    .any(|env| out.ends_with(&format!("\\end{{{env}}}\n\n")));
+                    "gather",
+                ]
+                .into_iter()
+                .any(below);
                 if below && goes_on(body) {
                     out.pop();
                 }

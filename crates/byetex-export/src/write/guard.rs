@@ -86,7 +86,11 @@ pub(super) fn missing(preamble: &str, text: &str, theirs: &[&str]) -> String {
         for part in line.split("\\begin{").skip(1) {
             let name = part.split('}').next().unwrap_or_default();
             let plain = name.trim_end_matches('*');
-            let known = KNOWN.contains(&plain) || theirs.contains(&name);
+            // `newfloat` brings the starred form too, but only later.
+            let float = preamble
+                .lines()
+                .any(|l| l.contains("FloatingEnvironment[") && l.contains(&format!("{{{plain}}}")));
+            let known = KNOWN.contains(&plain) || theirs.contains(&name) || float;
             if !known && !names.contains(&name) && !preamble.contains(&format!("{{{name}}}")) {
                 names.push(name);
             }
@@ -119,5 +123,7 @@ mod tests {
         assert!(out.starts_with("\\ifcsname Note*\\endcsname\\else\\newenvironment{Note*}"));
         assert!(out.contains("\\textbf{Note}"), "{out}");
         assert_eq!(missing("", "\\begin{table*}", &[]), "");
+        let float = "\\DeclareFloatingEnvironment[name=Esempio]{esempio}";
+        assert_eq!(missing(float, "\\begin{esempio*}[tp]", &[]), "");
     }
 }

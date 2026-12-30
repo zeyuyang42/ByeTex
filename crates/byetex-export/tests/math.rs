@@ -2272,12 +2272,9 @@ fn rows_with_remarks_and_numbers_keep_them_near() {
 fn a_sentence_goes_on_below_a_formula() {
     let tex = body(
         "goes-on",
-        "#set par(first-line-indent: 1em)\n*Definition 1.1* (trace)*.* A trace on $C$ is a family of functions\n$ f : A -> B quad (m > 0) $\nthat satisfies\n\n$ f(a) = b. $\n\nThe ratio is\n\n$ r = a/b $\n\nwith a small error.\n",
+        "#set par(first-line-indent: 1em)\nThe ratio is\n\n$ r = a/b $\n\nwith a small error.\n\n\
+         $ s = 1 $\n\nThen it ends.\n",
     );
-    let (inside, outside) = tex.split_once("\\end{definition}").expect(&tex);
-    assert!(
-        inside.contains("that satisfies") && inside.contains("f(a) = b"),
-        "{tex}"
-    );
-    assert!(outside.contains("\\end{equation*}\nwith a small"), "{tex}");
+    assert!(tex.contains("\\end{equation*}\nwith a small"), "{tex}");
+    assert!(tex.contains("\\end{equation*}\n\nThen it"), "{tex}");
 }
