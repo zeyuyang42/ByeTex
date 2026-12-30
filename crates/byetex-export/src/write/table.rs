@@ -308,7 +308,12 @@ impl Writer<'_> {
     pub(super) fn long_table(&mut self, table: &Table, fit: &Fit, caption: String) -> String {
         self.load("longtable");
         let (spec, body) = self.rows(table, fit);
-        let mut out = String::from("{");
+        let mut out = String::new();
+        if !caption.is_empty() && table.header_rows == 0 {
+            // The package keeps the caption with a repeated head only.
+            out.push_str(self.room_for_head());
+        }
+        out.push('{');
         if let Some(size) = fit.size {
             out.push_str(&format!("\\{size}"));
         }

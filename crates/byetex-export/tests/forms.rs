@@ -627,3 +627,42 @@ fn numbers_keep_their_units() {
     );
     has(&shown, &["40~000 of 3~m at 20~", "5~\\%, in 2020 100"]);
 }
+
+#[test]
+fn a_typed_caption_stays_with_its_table() {
+    let table = "#table(columns: 2, [Ox], [Age], [red], [4])";
+    let above = format!("#align(center)[\nTable 2: Ages of the oxen\n{table}\n]");
+    let below = format!("#align(center)[\n{table}\n\nTable 2: Ages of the oxen\n]");
+    for journal in ["lncs", "elsevier", "ieee"] {
+        has(
+            &tex(journal, &above),
+            &["oxen\n\n{\\nobreakat{begin}\\begin{center}"],
+        );
+        has(
+            &tex(journal, &below),
+            &[
+                "{\\nobreakat{end}\\begin{center}",
+                "\\end{center}}\n\nTable 2",
+            ],
+        );
+    }
+    let long = "#show figure: set block(breakable: true)\n#figure(table(columns: 2, ..range(150).map(i => [ox #i])), caption: [All.])";
+    has(
+        &tex("lncs", long),
+        &["\\roomfor{8\\baselineskip}\n{", "\\begin{longtable}"],
+    );
+}
+
+#[test]
+fn a_picture_in_a_narrow_box_stays_small() {
+    let picture = "#figure(image(bytes(\"<svg xmlns='http://www.w3.org/2000/svg' width='30' height='20'><rect width='20' height='14'/></svg>\"), width: 100%), caption: [An ox.])";
+    let page = "#set page(width: 595pt, margin: 72pt)\n";
+    for place in [
+        format!("#box(width: 5.6cm)[{picture}]"),
+        format!("#place(top, float: true, box(width: 5.6cm)[{picture}])"),
+        format!("#grid(columns: (1fr, 5.6cm), [{SAID} It was], box(width: 5.6cm)[{picture}])\nmuch the same."),
+    ] {
+        let source = format!("{page}{HEAD}{place}");
+        has(&bare("elsevier", &source), &["width=0.41\\linewidth"]);
+    }
+}

@@ -153,12 +153,18 @@ fn cells(
     };
     // Pictures in cells count their width from the cell.
     let share = ctx.share;
-    ctx.share = share / col_count.max(1) as f64;
     for y in 0..row_count {
         let mut row = ir::Row::default();
         for x in 0..col_count {
             let Some(Entry::Cell(cell)) = grid.entries.get(y * col_count + x) else {
                 continue;
+            };
+            // Side by side with text, a cell is as wide as its columns.
+            let columns = table.columns.iter().skip(x).take(cell.colspan.get());
+            let known: Option<f64> = columns.map(|c| c.width).sum();
+            ctx.share = match known.filter(|_| !ctx.in_cell) {
+                Some(part) => share * part.min(1.0),
+                None => share / col_count.max(1) as f64,
             };
             let own_place = own_align(&cell_body(cell), styles, false);
             let own = own_place
@@ -642,7 +648,8 @@ pub fn grid(
         out.extend(blocks);
         return Ok(());
     }
-    if let Some(blocks) = wrapped(&table) {
+    let full = super::graphic::available(ctx, styles);
+    if let Some(blocks) = wrapped(&table, full) {
         out.extend(blocks);
         return Ok(());
     }
@@ -667,7 +674,6 @@ pub fn grid(
         return Ok(());
     }
     let widths = widths_of(&table);
-    let full = super::graphic::available(ctx, styles);
     for mut cell in table.rows.into_iter().flat_map(|r| r.cells) {
         // Figures that stood side by side come one by one, in their size.
         let share: f64 = widths.iter().skip(cell.x).take(cell.colspan).sum();
@@ -724,7 +730,7 @@ const GOES_ON: &str = "byetex-goes-on";
 
 /// A figure with text around it: the words beside it break off in the middle
 /// of a sentence, and the rest follows the grid. The figure goes first.
-fn wrapped(table: &ir::Table) -> Option<Vec<Block>> {
+fn wrapped(table: &ir::Table, full: f64) -> Option<Vec<Block>> {
     let mut cells = table.rows.iter().flat_map(|r| &r.cells);
     let (a, b) = (cells.next()?, cells.next()?);
     if cells.any(|c| !c.body.is_empty()) {
@@ -748,7 +754,11 @@ fn wrapped(table: &ir::Table) -> Option<Vec<Block>> {
         Block::Par(p) if !ends_sentence(p) => p.push(Inline::Anchor(GOES_ON.into())),
         _ => return None,
     }
-    Some(figure.body.iter().cloned().chain(text).collect())
+    let mut blocks = figure.body.clone();
+    let share = widths_of(table).get(figure.x).copied().unwrap_or(1.0);
+    super::graphic::fix_size(&mut blocks, share * full);
+    blocks.extend(text);
+    Some(blocks)
 }
 
 fn ends_sentence(body: &[Inline]) -> bool {

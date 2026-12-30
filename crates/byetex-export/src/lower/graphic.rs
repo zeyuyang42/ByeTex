@@ -88,8 +88,10 @@ pub fn shrink(blocks: &mut [ir::Block], part: f64) {
 
 pub fn shrink_inline(text: &mut ir::Inlines, part: f64) {
     for inline in text {
-        if let ir::Inline::Graphic(g) = inline {
-            shrink_one(g, part);
+        match inline {
+            ir::Inline::Graphic(g) => shrink_one(g, part),
+            ir::Inline::Held(blocks) => shrink(blocks, part),
+            _ => {}
         }
     }
 }

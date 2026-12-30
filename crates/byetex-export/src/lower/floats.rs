@@ -396,7 +396,12 @@ fn line(block: &Block) -> Option<&Inlines> {
     }
 }
 
-fn is_thing(block: &Block) -> bool {
+/// Whether this is a caption that stayed text.
+pub fn is_typed_caption(block: &Block) -> bool {
+    line(block).is_some_and(|l| typed(l).is_some())
+}
+
+pub fn is_thing(block: &Block) -> bool {
     match block {
         Block::Table(_) | Block::Graphic(_) | Block::Boxed(_) | Block::Code { .. } => true,
         Block::Grid(grid) => grid.cells.iter().all(|c| c.body.iter().all(is_thing)),
