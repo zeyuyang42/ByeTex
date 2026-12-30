@@ -683,7 +683,8 @@ pub fn block(
             algorithm::shift(&mut inner, em(elem.left.get(styles), styles));
         }
         ctx.mark(out, BOX_OPEN);
-        let quoted = is_set_in(left, right) && is_quotation(ctx, &inner, text)
+        let quoted = is_set_in(left, right)
+            && is_quotation(ctx, without_list(&inner, left.min(right) >= 1.5), text)
             || left >= 1.0 && is_verse(ctx, &inner, text);
         match quoted {
             true => out.push(Block::Quote {

@@ -175,7 +175,9 @@ fn bold_lines(paper: &mut ir::Paper) {
     }
     for block in &mut paper.body {
         if let Some(mut body) = bold_line(block) {
-            while let [Inline::Emph(b) | Inline::SmallCaps(b)] = body.as_mut_slice() {
+            while let [Inline::Emph(b) | Inline::SmallCaps(b) | Inline::Colored(_, b)] =
+                body.as_mut_slice()
+            {
                 body = std::mem::take(b);
             }
             let level = front(&body).map_or(1, |(count, _)| count.len());
@@ -218,6 +220,7 @@ fn set_off(block: &Block) -> Option<(Look, Inlines)> {
             Inline::SmallCaps(b) => ("small caps", b),
             Inline::Strong(b) => ("strong", b),
             Inline::Underline(b) => ("underline", b),
+            Inline::Colored(_, b) => ("colour", b),
             _ => break,
         };
         styles.push(name);
@@ -428,13 +431,14 @@ fn styled_line(line: &Inlines) -> Option<Inlines> {
     let mut body = line.clone();
     let blank = |i: &Inline| matches!(i, Inline::Text(t) if t.trim().is_empty());
     let styled = |i: &Inline| {
-        use Inline::{Emph, SmallCaps, Strong, Underline};
-        blank(i) || matches!(i, Emph(_) | SmallCaps(_) | Strong(_) | Underline(_))
+        use Inline::{Colored, Emph, SmallCaps, Strong, Underline};
+        let set = matches!(i, Emph(_) | SmallCaps(_) | Strong(_) | Underline(_));
+        blank(i) || set || matches!(i, Colored(..))
     };
     while !body.iter().all(blank) && body.iter().all(styled) {
         let parts = body.into_iter().flat_map(|part| match part {
             Inline::Emph(b) | Inline::SmallCaps(b) => b,
-            Inline::Strong(b) | Inline::Underline(b) => b,
+            Inline::Strong(b) | Inline::Underline(b) | Inline::Colored(_, b) => b,
             space => vec![space],
         });
         body = parts.collect();
@@ -553,7 +557,16 @@ fn strip(body: &mut Inlines, mut len: usize) -> bool {
                 len = len.saturating_sub('\u{a0}'.len_utf8());
                 left.remove(0);
             }
-            Some(Inline::Strong(b) | Inline::Emph(b) | Inline::SmallCaps(b)) => {
+            Some(
+                Inline::Strong(b) | Inline::Emph(b) | Inline::SmallCaps(b) | Inline::Colored(_, b),
+            ) => {
+                // The number may have the style for itself.
+                let whole = text::plain(b).len();
+                if whole <= len {
+                    len -= whole;
+                    left.remove(0);
+                    continue;
+                }
                 return strip(b, len) && {
                     *body = left;
                     true
@@ -651,6 +664,9 @@ fn typed_numbers(paper: &mut ir::Paper) {
             };
             if !strip(body, len) {
                 return;
+            }
+            while let [Inline::Colored(_, inner)] = body.as_mut_slice() {
+                *body = std::mem::take(inner);
             }
             *level = top + own.len() - 1;
             *numbered = true;
