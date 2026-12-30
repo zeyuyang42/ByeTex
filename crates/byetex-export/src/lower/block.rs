@@ -1074,7 +1074,11 @@ pub(super) fn is_framed_box(child: &Content, styles: StyleChain) -> bool {
 /// A line down the left side only, as web pages mark a quotation.
 fn has_bar(elem: &BlockElem, styles: StyleChain) -> bool {
     let sides = elem.stroke.get_cloned(styles);
-    let drawn = |s: &Option<Option<_>>| matches!(s, Some(Some(_)));
+    is_bar(&sides)
+}
+
+fn is_bar<T>(sides: &typst::layout::Sides<Option<Option<T>>>) -> bool {
+    let drawn = |s: &Option<Option<T>>| matches!(s, Some(Some(_)));
     drawn(&sides.left) && sides.iter().filter(|s| drawn(s)).count() == 1
 }
 
@@ -1113,9 +1117,25 @@ fn shape(
         out.push(Block::Par(vec![ir::Inline::Text(c.into())]));
         return Ok(());
     }
-    ctx.seen.frames += 1;
+    if let Some(found) = figure::typed_algorithm(ctx, body, styles, locator)? {
+        out.push(found);
+        return Ok(());
+    }
+    let bar = child.to_packed::<RectElem>().is_some_and(|rect| {
+        let sides = rect.stroke.get_cloned(styles);
+        rect.fill.get_ref(styles).is_none() && matches!(sides, Smart::Custom(s) if is_bar(&s))
+    });
+    let text = in_text(ctx, out);
+    ctx.seen.frames += usize::from(!bar);
     let inner = ctx.blocks(body, locator, styles)?;
-    container(ctx, inner, true, out);
+    if bar && is_quotation(ctx, &inner, text) {
+        out.push(Block::Quote {
+            body: inner,
+            attribution: None,
+        });
+        return Ok(());
+    }
+    container(ctx, inner, !bar, out);
     Ok(())
 }
 
