@@ -2312,7 +2312,7 @@ fn big(size: f32) -> Option<&'static str> {
 /// Brackets at their normal size, as separate pieces.
 /// Whether Typst leaves room before and after each `mid(…)`. Bra-kets switch
 /// it off with a space of zero.
-fn middle_gaps(raw: &[Raw]) -> Vec<(bool, bool)> {
+pub(super) fn middle_gaps(raw: &[Raw]) -> Vec<(bool, bool)> {
     let room = |piece: Option<&Raw>| match piece {
         Some(Raw::Item(item)) => !item.middle,
         Some(Raw::Space) => true,

@@ -2164,3 +2164,27 @@ fn long_numbers_keep_their_room() {
     let share = tex.split("max width=0.").nth(1).map(|t| &t[..2]);
     assert!(share.is_none_or(|s| s <= "88"), "{tex}");
 }
+
+#[test]
+fn unpaired_brackets_leave_bars_and_words_as_they_stand() {
+    let tex = body(
+        "unpaired",
+        "$G = chevron.l a, b mid(|) a^2 = b^3 chevron.r$ and $bracket.l.stroked \"skip\" bracket.r.stroked = \"id\"$ and $x \"for all\" y$",
+    );
+    assert!(tex.contains("\\langle a, b \\mid a^2"), "{tex}");
+    assert!(
+        tex.contains("\\llbracket \\mathrm{skip} \\rrbracket"),
+        "{tex}"
+    );
+    assert!(tex.contains("x \\text{ for all } y"), "{tex}");
+}
+
+#[test]
+fn a_long_left_side_does_not_push_the_lines_out() {
+    let tex = journal(
+        "pushed",
+        "ieee",
+        "#set math.equation(numbering: \"(1)\")\n$ X = X' union.plus X'', f'''(x) = lim_(h -> 0) (f''(x + h) - f''(x))/h, f^((n))_(a b) (0, 1) = n! a_n $\n",
+    );
+    assert!(tex.contains("\\\\\n& f_{ab}^{(n)}(0, 1) = n!"), "{tex}");
+}

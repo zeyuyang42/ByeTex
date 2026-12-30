@@ -447,6 +447,19 @@ pub struct Env {
 /// A bar with room on both sides separates: `{x | x > 0}`, `KL(p || q)`,
 /// `e ::= x | e e`.
 pub fn separators(raw: &mut [Raw]) {
+    // Brackets that no `lr` pairs leave the author's `mid` to stand alone.
+    let gaps = super::walk::middle_gaps(raw);
+    for (piece, gaps) in raw.iter_mut().zip(gaps) {
+        let Raw::Item(item) = piece else { continue };
+        let tex = match item.symbol {
+            _ if gaps != (true, true) => continue,
+            Some('|') if item.middle => "\\mid",
+            Some('‖') if item.middle => "\\parallel",
+            _ => continue,
+        };
+        item.body = Body::Tex(tex.into());
+        item.symbol = None;
+    }
     separator(raw, '|', "\\mid");
     separator(raw, '‖', "\\parallel");
 }
@@ -781,7 +794,9 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                             MathClass::Relation | MathClass::Binary | MathClass::Punctuation
                         )
                     });
-                wide = wide && space && gap == 0.0 && !close;
+                let inside = prev.is_some_and(|p| p.rclass == MathClass::Opening)
+                    || matches!(item.class, MathClass::Closing | MathClass::Punctuation);
+                wide = wide && space && gap == 0.0 && !close && !inside;
                 if wide {
                     let mut done = false;
                     // `5 "GHz"`, `"mol" "K"`, `"kg" "m"^(-3)`

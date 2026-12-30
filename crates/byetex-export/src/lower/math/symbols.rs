@@ -848,6 +848,8 @@ const SYMBOLS: &[(char, &str)] = &[
     ('⊕', "\\oplus"),
     ('⊖', "\\ominus"),
     ('⊗', "\\otimes"),
+    ('⧸', "\\big/"),
+    ('⧹', "\\big\\backslash"),
     ('⊘', "\\oslash"),
     ('⊙', "\\odot"),
     ('⊚', "\\circledcirc"),

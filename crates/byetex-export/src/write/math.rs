@@ -505,7 +505,12 @@ impl Writer<'_> {
                 } else {
                     limit
                 };
-                match broken(row, room) {
+                // Broken lines do not give way as a formula by itself does.
+                let lines_room = match row.width > room {
+                    true => room - room / 50,
+                    false => room,
+                };
+                match broken(row, lines_room) {
                     // Nearly all of it stands on one line, or it breaks inside
                     // brackets: rather a little smaller.
                     Some(b)
@@ -830,9 +835,9 @@ fn number_room(number: Option<&str>) -> u32 {
         _ => 500,
     };
     let bare = number.map_or("", bare);
-    let whole = bare.chars().map(width).sum::<u32>() + 2 * 390 + 800;
+    let whole = bare.chars().map(width).sum::<u32>() + 2 * 390 + 1_000;
     match whole {
-        0..=2_700 => NUMBER,
+        0..=2_800 => NUMBER,
         _ if bare.contains('\\') => NUMBER,
         _ => whole,
     }
@@ -1266,6 +1271,22 @@ fn broken(row: &EquationRow, limit: u32) -> Option<Broken> {
             .iter()
             .skip(1)
             .any(|l| l.aligned(row, limit).starts_with("&\\quad"));
+    // A long left side pushes the other lines to the right.
+    let pushed = anchor.is_some_and(|a| {
+        let ends = lines.iter().skip(1).map(|l| l.before).chain([row.width]);
+        let (mut left, mut right) = (a.width, 0);
+        for (i, (line, end)) in lines.iter().zip(ends).enumerate() {
+            let lead = match i {
+                0 => a.width,
+                _ => line.lead(row, limit).unwrap_or(0),
+            };
+            left = left.max(lead);
+            right = right.max(end.saturating_sub(line.before + lead));
+        }
+        left > a.width && left + right > limit
+    });
+    let apart = |l: &Line| matches!(l.kind, BreakKind::Clause | BreakKind::Comma);
+    let own = own || pushed && lines.iter().skip(1).all(apart);
     let anchor = anchor.filter(|_| !own);
     let indent = anchor.map_or(0, |a| a.width);
     let widest = indent + widest_line(&lines, row);
@@ -1310,6 +1331,23 @@ struct Line {
 }
 
 impl Line {
+    /// How much of it stands before the relation at which it lines up.
+    fn lead(&self, row: &EquationRow, limit: u32) -> Option<u32> {
+        let text = unspaced(&row.tex[self.from..self.to]);
+        if self.kind == BreakKind::Relation
+            || indented(self.kind)
+            || text.starts_with("\\forall")
+            || text.starts_with("\\exists")
+        {
+            return None;
+        }
+        let own = row
+            .breaks
+            .iter()
+            .find(|b| b.kind == BreakKind::Relation && b.at > self.from && b.at < self.to)?;
+        Some(own.width.saturating_sub(self.before)).filter(|lead| *lead < limit / 3)
+    }
+
     /// Prints a line after the first, with its `&`.
     fn aligned(&self, row: &EquationRow, limit: u32) -> String {
         let text = &row.tex[self.from..self.to];
