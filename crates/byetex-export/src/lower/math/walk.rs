@@ -1564,13 +1564,31 @@ fn wrap(
     if command == "\\overline" {
         extent.up += 0.15;
     }
-    push(
-        out,
-        format!("{command}{{{}}}", body.tex),
-        MathClass::Normal,
-        styles,
-        extent,
-    );
+    let mut tex = format!("{command}{{{}}}", body.tex);
+    let mut class = MathClass::Normal;
+    // A sign that is struck out keeps the room around it.
+    let sign = body.only.as_ref().filter(|_| command.ends_with("cancel"));
+    let before = out.iter().rev().find_map(|r| r.item());
+    let infix = before.is_some_and(|b| {
+        matches!(
+            b.rclass,
+            MathClass::Normal | MathClass::Alphabetic | MathClass::Closing | MathClass::Fence
+        )
+    });
+    // Alone, a plus is no operator yet.
+    let sum = |s: &Item| matches!(s.symbol, Some('+' | '−' | '-' | '±' | '∓'));
+    match sign.map(|s| if sum(s) { MathClass::Vary } else { s.class }) {
+        Some(MathClass::Relation) => {
+            tex = format!("\\mathrel{{{tex}}}");
+            class = MathClass::Relation;
+        }
+        Some(MathClass::Binary | MathClass::Vary) if infix => {
+            tex = format!("\\mathbin{{{tex}}}");
+            class = MathClass::Binary;
+        }
+        _ => {}
+    }
+    push(out, tex, class, styles, extent);
     Ok(())
 }
 

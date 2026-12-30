@@ -2404,3 +2404,138 @@ fn quantities_in_formulas_keep_the_space_that_the_page_shows() {
         assert_eq!(whole, printed, "{source}");
     }
 }
+
+#[test]
+fn references_in_headings_survive_the_capitals_of_the_class() {
+    let bib = "#bibliography(bytes(\"@article{alpha, author={Moreau, Alice}, title={On widgets}, journal={J. Widgets}, year={2001}}\"))";
+    let source = format!(
+        "#set heading(numbering: \"1.1\")\n#set math.equation(numbering: \"(1)\")\n= Zero <zero>\n$ a = b $ <eq-main>\n= Proof of @eq-main and @zero\nText.\n= After #cite(<alpha>, form: \"prose\")\nText.\n{bib}"
+    );
+    for (class, prose) in [("acm-sigconf", true), ("prl", true), ("ams", false)] {
+        let tex = journal("capitals", class, &source);
+        let line = |word: &str| {
+            let found = tex
+                .lines()
+                .find(|l| l.contains(word) && l.contains("section"));
+            found.unwrap_or_default().to_string()
+        };
+        // LaTeX changes the case of a label here, except in `\ref` and `\cite`.
+        let proof = line("Proof of");
+        assert!(!proof.contains("\\eqref"), "{class}: {proof}");
+        assert!(proof.contains("\\ref{zero}"), "{class}: {proof}");
+        assert!(tex.contains("{\\eqref{eq-main}}"), "{class}: {tex}");
+        let after = line("After");
+        assert!(!after.contains("\\citet"), "{class}: {after}");
+        assert_eq!(tex.contains("{\\citet{alpha}}"), prose, "{class}: {tex}");
+    }
+    let tex = journal("capitals", "ieee", &source);
+    assert!(tex.contains("\\eqref{eq-main} and"), "{tex}");
+}
+
+#[test]
+fn algorithms_keep_the_numbers_that_the_page_shows() {
+    let one = |caption: &str, label: &str| {
+        format!(
+            "#figure(kind: \"algorithm\", supplement: [Algorithm], caption: [{caption}], block(stroke: 0.5pt)[\n+ *for* $i = 1$ *to* $n$ *do*\n  + $x <- x + i$\n+ *return* $x$\n]) {label}\n"
+        )
+    };
+    let two = format!(
+        "= One\nText.\n{}\nText.\n{}\nSee @b.",
+        one("Sum", ""),
+        one("More", "<b>")
+    );
+    let of = |setup: &str| journal("algorithm-numbers", "ieee", &format!("{setup}\n{two}"));
+    let tex = of("#set figure(numbering: n => \"3.\" + str(n))");
+    assert!(
+        tex.contains("\\renewcommand{\\thealgorithm}{3.\\arabic{algorithm}}"),
+        "{tex}"
+    );
+    let tex = of("#counter(figure.where(kind: \"algorithm\")).update(3)");
+    assert!(
+        tex.contains("\\setcounter{algorithm}{3}\n\\begin{algorithm}"),
+        "{tex}"
+    );
+    let tex = of("#show figure.where(kind: \"algorithm\"): set figure(numbering: \"A\")");
+    assert!(
+        tex.contains("\\renewcommand{\\thealgorithm}{\\Alph{algorithm}}"),
+        "{tex}"
+    );
+    assert!(!of("").contains("thealgorithm"));
+}
+
+#[test]
+fn the_language_is_that_of_most_of_the_text() {
+    let table = "#figure(table(columns: 2, [a], [b], [1], [2]), caption: [Values])\n";
+    let words = "This is a study of the words that one language takes from another. ".repeat(4);
+    let tex = body(
+        "language-word",
+        &format!(
+            "#let ja(s) = text(lang: \"ja\", s)\n= One\n{words} The word #ja[ケーキ].\n{table}"
+        ),
+    );
+    assert!(!tex.contains("表"), "{tex}");
+    let tex = journal(
+        "language-abstract",
+        "lncs",
+        &format!(
+            "#text(lang: \"en\")[Loans.]\n#set text(lang: \"de\")\n= Eins\n{}\n{table}",
+            "Dies ist eine Untersuchung der entlehnten Wörter. ".repeat(6)
+        ),
+    );
+    assert!(tex.contains("ngerman"), "{tex}");
+}
+
+#[test]
+fn a_typed_table_number_is_that_of_the_typed_table() {
+    let typed = "#align(center)[\nTable 1: Stock\n\n#table(columns: 2, [a], [b], [1], [2])\n]\n";
+    let auto = "#figure(table(columns: 2, [c], [d], [3], [4]), caption: [Decay]) <b>\n";
+    for (name, source) in [
+        (
+            "typed-first",
+            format!("= One\nTable 1 lists it.\n\n{typed}\nText.\n\n{auto}\nSee @b."),
+        ),
+        (
+            "typed-last",
+            format!("= One\nTable 1 lists it.\n\n{auto}\nText.\n\n{typed}\nSee @b."),
+        ),
+    ] {
+        let tex = body(name, &source);
+        assert!(
+            tex.contains("Table~\\ref{tab-1} lists it."),
+            "{name}: {tex}"
+        );
+        assert!(
+            tex.contains("\\caption{Stock}\n\\label{tab-1}"),
+            "{name}: {tex}"
+        );
+    }
+}
+
+#[test]
+fn a_class_that_drops_the_third_level_gets_it_back() {
+    let tex = journal(
+        "third-level",
+        "worlddev",
+        "= Zero\nText.\n\n= One\n== Two\n=== Three\nText.",
+    );
+    assert!(tex.contains("\\renewcommand{\\subsubsection}"), "{tex}");
+    let tex = journal(
+        "third-level",
+        "worlddev",
+        "= Zero\nText.\n\n= One\n== Two\nText.",
+    );
+    assert!(!tex.contains("\\renewcommand{\\subsubsection}"), "{tex}");
+}
+
+#[test]
+fn struck_out_signs_keep_their_room() {
+    for (source, printed) in [
+        ("a cancel(=) b", "a \\mathrel{\\cancel{=}} b"),
+        ("a cancel(+) b", "a \\mathbin{\\cancel{+}} b"),
+        ("(cancel(-) a)", "(\\cancel{-} a)"),
+        ("a cancel(+ b) c", "a \\cancel{+b} c"),
+    ] {
+        let tex = body("struck", &format!("QQ ${source}$ QQ"));
+        assert!(tex.contains(&format!("${printed}$")), "{source}: {tex}");
+    }
+}

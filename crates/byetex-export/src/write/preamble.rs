@@ -301,6 +301,12 @@ impl Writer<'_> {
                 "\\setcounter{{secnumdepth}}{{{deepest}}} % the text refers to these by number"
             ));
         }
+        if journal.class == "worlddev" && uses("\\subsubsection") {
+            self.setup.push(
+                "\\makeatletter\\renewcommand{\\subsubsection}{\\@startsection{subsubsection}{3}{0pt}{-1.5ex}{1ex}{\\normalfont\\itshape}}\\makeatother % the class leaves these out"
+                    .into(),
+            );
+        }
         self.class_words();
         self.float_words();
         let floats = |b: &&crate::ir::Block| matches!(b, crate::ir::Block::Figure(_));

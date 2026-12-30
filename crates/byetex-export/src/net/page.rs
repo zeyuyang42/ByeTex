@@ -9,7 +9,7 @@ use typst::foundations::{Content, Value};
 use typst::introspection::{Location, Tag};
 use typst::layout::{Frame, FrameItem, Point};
 use typst::model::{Destination, FootnoteBody, FootnoteElem, FootnoteEntry, LinkElem, LinkTarget};
-use typst::text::FontStyle;
+use typst::text::{FontStyle, Lang, Locale};
 use typst_layout::PagedDocument;
 
 /// A stretch of text in one style.
@@ -68,6 +68,26 @@ pub struct Printed {
     /// Notes whose mark is printed while their text is not: Typst loses the
     /// notes of some placed titles.
     pub swallowed: Vec<String>,
+    /// How many letters of running text there are in each language.
+    pub languages: Vec<(Locale, usize)>,
+}
+
+impl Printed {
+    /// The language of most of the text, where next to nothing is in `named`:
+    /// the first language that the compiler comes across may be that of a
+    /// single word.
+    pub fn language(&self, named: Locale) -> Locale {
+        let count = |lang: Lang| -> usize {
+            let same = self.languages.iter().filter(|(l, _)| l.lang == lang);
+            same.map(|(_, n)| n).sum()
+        };
+        let all: usize = self.languages.iter().map(|(_, n)| n).sum();
+        let most = self.languages.iter().max_by_key(|(_, n)| n);
+        match most {
+            Some((most, _)) if count(named.lang) * 3 < all && count(most.lang) * 2 > all => *most,
+            _ => named,
+        }
+    }
 }
 
 /// A formula in the text.
@@ -169,6 +189,15 @@ impl Reader {
                 FrameItem::Text(text) if self.is_loose_mark(text) => {}
                 FrameItem::Text(text) => {
                     let variant = text.font.info().variant;
+                    if self.part() < Part::Code {
+                        let letters = text.text.chars().filter(|c| c.is_alphabetic()).count();
+                        let locale = Locale::new(text.lang, text.region);
+                        let languages = &mut self.out.languages;
+                        match languages.iter_mut().find(|(l, _)| *l == locale) {
+                            Some((_, n)) => *n += letters,
+                            None => languages.push((locale, letters)),
+                        }
+                    }
                     let x = at.x.to_pt();
                     let piece = Piece {
                         page,

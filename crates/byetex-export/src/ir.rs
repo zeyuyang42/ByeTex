@@ -560,6 +560,8 @@ pub struct Algorithm {
     pub caption: Option<Inlines>,
     pub label: Option<String>,
     pub numbered: bool,
+    /// The number that the author's PDF prints.
+    pub number: Option<String>,
     /// Lines with their indent depth.
     pub lines: Vec<AlgorithmLine>,
     pub line_numbers: bool,
