@@ -28,7 +28,7 @@ pub mod strays;
 pub mod table;
 pub mod theorem;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use typst::diag::SourceResult;
 use typst::engine::Engine;
@@ -119,6 +119,8 @@ pub struct Ctx<'a, 'e> {
     pub numbers: math::Printed,
     /// Which sign each command of LaTeX stands for in this paper.
     pub signs: HashMap<&'static str, char>,
+    /// The signs that the pages show.
+    pub shapes: HashSet<char>,
 }
 
 /// The visible text properties we turn into markup.
@@ -241,6 +243,11 @@ pub fn document(
         formulas: Default::default(),
         numbers: Default::default(),
         signs: HashMap::new(),
+        shapes: {
+            let pieces = &captured.pages.layout().print.pieces;
+            let chars = pieces.iter().flat_map(|p| p.text.chars());
+            chars.filter(|c| math::symbols::is_shape(*c)).collect()
+        },
     };
     let mut info = DocumentInfo::default();
     info.populate(styles);

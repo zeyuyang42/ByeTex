@@ -15,6 +15,7 @@ const PACKAGES: &[(&str, &str, &[&str])] = &[
     ("pifont", "", &["ding"]),
     ("yhmath", "", &["wideparen"]),
     ("scalerel", "", &["bigtimes"]),
+    ("graphicx", "", &["scalebox"]),
     (
         "mathtools",
         "",
@@ -401,6 +402,7 @@ impl Writer<'_> {
         for inline in body {
             match inline {
                 Inline::Math(tex) => {
+                    let tex = &premises_below(tex, room).unwrap_or_else(|| tex.clone());
                     let mut rule = format!("${}$", self.math(tex));
                     // Names of rules and gaps are wider than estimated.
                     if rule_width(tex) > room * 0.6 {
@@ -427,6 +429,15 @@ impl Writer<'_> {
             "{{\\lineskiplimit=8pt \\lineskip=8pt\n{}\\par}}\n",
             lines.join(" \\\\\n")
         )
+    }
+
+    /// A rule written as a fraction in the line that is too wide for the line.
+    pub(super) fn wide_rule(&self, body: &[Inline]) -> Option<Vec<Inline>> {
+        let room = self.line_width() / 10.0;
+        let rule = crate::lower::math::rules::from_fraction(body)?;
+        // Fractions in the line are set in small letters.
+        matches!(rule.as_slice(), [Inline::Math(tex)] if rule_width(tex) * 0.7 > room * 0.85)
+            .then_some(rule)
     }
 
     pub(super) fn equation(&mut self, eq: &Equation, out: &mut String) {
@@ -485,9 +496,15 @@ impl Writer<'_> {
             // Something may refer to it all the same.
             head.clear();
         }
+        let room_for = numbered.then(|| number_room(eq.number.as_deref()));
+        let line = page.line / page.base;
         let (body, env) = match eq.rows.as_slice() {
             [row] => {
-                let room = if numbered { limit - NUMBER } else { limit };
+                let room = if numbered {
+                    limit - number_room(eq.number.as_deref())
+                } else {
+                    limit
+                };
                 match broken(row, room) {
                     // Nearly all of it stands on one line, or it breaks inside
                     // brackets: rather a little smaller.
@@ -496,14 +513,17 @@ impl Writer<'_> {
                             && (b.wide || row.width <= room * 23 / 20)
                             || b.inner && row.width <= room * 23 / 20 =>
                     {
-                        (shrunk(&row.tex, numbered), "equation")
+                        (shrunk(&row.tex, room_for, line), "equation")
                     }
                     // One of the pieces has no place to break.
                     Some(Broken {
                         lines, wide: true, ..
-                    }) => (shrunk(&surround("aligned", &lines), numbered), "equation"),
+                    }) => (
+                        shrunk(&surround("aligned", &lines), room_for, line),
+                        "equation",
+                    ),
                     Some(Broken { lines, .. }) => (surround("split", &lines), "equation"),
-                    None if row.width > room => (shrunk(&row.tex, numbered), "equation"),
+                    None if row.width > room => (shrunk(&row.tex, room_for, line), "equation"),
                     None => (row.tex.clone(), "equation"),
                 }
             }
@@ -523,9 +543,16 @@ impl Writer<'_> {
                 let wide = columns > 1 && total > limit * 19 / 20;
                 if let Some(lines) = wide.then(|| stacked(rows, limit)).flatten() {
                     (surround("split", &lines), "equation")
-                } else if wide || (columns < 2 && stiff(rows, limit)) {
+                } else if let Some(lines) = wide.then(|| remarks(rows, limit)).flatten() {
+                    (surround("split", &lines), "equation")
+                } else if let Some(lines) = (columns == 1 && widest(rows, limit) > limit * 23 / 20)
+                    .then(|| hanging(rows, limit, true))
+                    .flatten()
+                {
+                    (surround("split", &lines), "equation")
+                } else if wide || (columns < 2 && widest(rows, limit) > limit * 51 / 50) {
                     let inner = if columns == 1 { "aligned" } else { inner };
-                    (shrunk(&surround(inner, &lines), numbered), "equation")
+                    (shrunk(&surround(inner, &lines), room_for, line), "equation")
                 } else if numbered {
                     (surround(inner, &lines), "equation")
                 } else {
@@ -606,8 +633,11 @@ impl Writer<'_> {
         for row in &eq.rows {
             let mut parts = match columns {
                 0 => vec![row.tex.clone()],
-                _ => broken_aligned(row, limit.saturating_sub(NUMBER))
-                    .unwrap_or_else(|| vec![row.tex.clone()]),
+                _ => broken_aligned(
+                    row,
+                    limit.saturating_sub(number_room(row.number.as_deref())),
+                )
+                .unwrap_or_else(|| vec![row.tex.clone()]),
             };
             let count = parts.len();
             for (i, part) in parts.iter_mut().enumerate() {
@@ -790,6 +820,24 @@ const LONG: f64 = 6.0;
 /// Room for the number next to it.
 const NUMBER: u32 = 2_500;
 
+/// The room that a number and the least gap before it take, in thousandths of
+/// an em.
+fn number_room(number: Option<&str>) -> u32 {
+    let width = |c: char| match c {
+        '(' | ')' => 390,
+        '.' | ',' | '-' => 280,
+        c if c.is_uppercase() => 750,
+        _ => 500,
+    };
+    let bare = number.map_or("", bare);
+    let whole = bare.chars().map(width).sum::<u32>() + 2 * 390 + 800;
+    match whole {
+        0..=2_700 => NUMBER,
+        _ if bare.contains('\\') => NUMBER,
+        _ => whole,
+    }
+}
+
 /// How wide a formula with fractions is, in em.
 pub fn rule_width(tex: &str) -> f64 {
     let Some((before, rest)) = tex.split_once("\\dfrac{") else {
@@ -811,11 +859,65 @@ pub fn rule_width(tex: &str) -> f64 {
     before + rule_width(above).max(rule_width(below)) + rule_width(after)
 }
 
+/// The premises of a rule that is too wide for the line on several lines.
+fn premises_below(tex: &str, room: f64) -> Option<String> {
+    let whole = rule_width(tex);
+    let (before, rest) = tex.split_once("\\dfrac{")?;
+    let end = closing(rest)?;
+    let above = &rest[..end];
+    let wide = super::measure::math(above);
+    // The name beside it keeps its room.
+    let room = room - (whole - wide).max(0.0) - 0.5;
+    if wide <= room * 1.1 || above.contains("frac{") || above.contains("\\begin{") {
+        return None;
+    }
+    let mut premises = Vec::new();
+    let (mut depth, mut from) = (0i32, 0);
+    for (i, c) in above.char_indices() {
+        match c {
+            '{' if !above[..i].ends_with('\\') => depth += 1,
+            '}' if !above[..i].ends_with('\\') => depth -= 1,
+            '\\' if depth == 0 && above[i..].starts_with("\\quad") => {
+                premises.push(above[from..i].trim());
+                from = i + "\\quad".len();
+            }
+            _ => {}
+        }
+    }
+    premises.push(above[from..].trim());
+    let mut lines: Vec<String> = Vec::new();
+    for premise in premises {
+        match lines.last_mut() {
+            Some(line)
+                if super::measure::math(line) + 1.0 + super::measure::math(premise) <= room =>
+            {
+                line.push_str(" \\quad ");
+                line.push_str(premise);
+            }
+            // `\\\\[` would ask for a distance.
+            _ if premise.starts_with('[') => lines.push(format!("{{}}{premise}")),
+            _ => lines.push(premise.to_string()),
+        }
+    }
+    (lines.len() > 1).then(|| {
+        format!(
+            "{before}\\dfrac{{\\begin{{array}}{{@{{}}c@{{}}}}\n{}\n\\end{{array}}{}",
+            lines.join(" \\\\\n"),
+            &rest[end..]
+        )
+    })
+}
+
 /// The last resort for a formula that is too wide and has no place to break.
-fn shrunk(tex: &str, numbered: bool) -> String {
-    // The number stays on the line.
-    let share = if numbered { "0.88" } else { "0.92" };
-    format!("\\adjustbox{{max width={share}\\columnwidth}}{{%\n$\\displaystyle {tex}$}}")
+/// `line`: how wide a line is, in em.
+fn shrunk(tex: &str, number: Option<u32>, line: f64) -> String {
+    let share = match number {
+        None => 0.92,
+        // The number stays on the line.
+        Some(NUMBER) => 0.88,
+        Some(room) => 0.88_f64.min(1.0 - (f64::from(room) / 1000.0 + 0.3) / line),
+    };
+    format!("\\adjustbox{{max width={share:.2}\\columnwidth}}{{%\n$\\displaystyle {tex}$}}")
 }
 
 /// Whether an alphabet sets only letters and digits, and none of them bold.
@@ -894,7 +996,7 @@ fn spread(rows: &[EquationRow], limit: u32) -> (Vec<String>, usize) {
     };
     if columns == 1 && (wide && widest > limit / 3 || widest > limit / 6 && rows.iter().any(whole))
     {
-        if let Some(lines) = hanging(rows, limit) {
+        if let Some(lines) = hanging(rows, limit, false) {
             return (lines, columns);
         }
     }
@@ -913,7 +1015,8 @@ fn spread(rows: &[EquationRow], limit: u32) -> (Vec<String>, usize) {
 }
 
 /// Long left sides: what does not fit beside them goes under them.
-fn hanging(rows: &[EquationRow], limit: u32) -> Option<Vec<String>> {
+/// `inside`: also where that breaks inside brackets.
+fn hanging(rows: &[EquationRow], limit: u32, inside: bool) -> Option<Vec<String>> {
     let mut lines = Vec::new();
     for (i, row) in rows.iter().enumerate() {
         let [point] = top_level_points(&row.tex)[..] else {
@@ -935,11 +1038,11 @@ fn hanging(rows: &[EquationRow], limit: u32) -> Option<Vec<String>> {
         if !after.sign {
             return None;
         }
-        let room = limit.saturating_sub(2500);
+        let room = limit.saturating_sub(if inside { 1500 } else { 2500 });
         let parts = fold(row, point + 1, before.width, room);
         let ends = parts.iter().skip(1).map(|p| p.before).chain([row.width]);
         let fits = |(p, end): (&Line, u32)| {
-            p.kind != BreakKind::Inner && end.saturating_sub(p.before) <= room
+            (inside || !splits(p.kind)) && end.saturating_sub(p.before) <= room
         };
         if !parts.iter().zip(ends).all(fits) {
             return None;
@@ -947,31 +1050,83 @@ fn hanging(rows: &[EquationRow], limit: u32) -> Option<Vec<String>> {
         if !left.is_empty() {
             lines.push(format!("& {left}"));
         }
-        for part in &parts {
+        let kinds: Vec<BreakKind> = parts.iter().map(|p| p.kind).collect();
+        let parts = parts.iter().map(|part| {
             let space = match part.kind {
                 BreakKind::Relation => "\\quad",
                 _ => "\\qquad",
             };
             let text = unspaced(&row.tex[part.from..part.to]);
-            lines.push(format!("&{space} {text}"));
-        }
+            format!("&{space} {text}")
+        });
+        lines.extend(reopened(parts.collect(), &kinds));
     }
     Some(lines)
 }
 
-/// Whether a row is too wide and nothing breaks it.
-fn stiff(rows: &[EquationRow], limit: u32) -> bool {
+/// How wide rows with an alignment point are after all breaks.
+fn widest(rows: &[EquationRow], limit: u32) -> u32 {
     let left = |r: &EquationRow| r.cells.first().map_or(0, |c| c.width);
     let widest = rows.iter().map(left).max().unwrap_or(0);
-    rows.iter().any(|r| {
+    let right = |r: &EquationRow| {
         let room = limit.saturating_sub(widest);
-        let rest = match top_level_points(&r.tex)[..] {
+        match top_level_points(&r.tex)[..] {
             _ if r.breaks.is_empty() => r.width.saturating_sub(left(r)),
             [point] => widest_line(&fold(r, point + 1, left(r), room), r),
-            _ => return false,
+            _ => 0,
+        }
+    };
+    widest + rows.iter().map(right).max().unwrap_or(0)
+}
+
+/// `a &= b & & \\text{for all } n`: remarks go below what they are about, where
+/// there is no room beside it.
+fn remarks(rows: &[EquationRow], limit: u32) -> Option<Vec<String>> {
+    let cell = |r: &EquationRow, i: usize| r.cells.get(i).map_or(0, |c| c.width);
+    let left = rows.iter().map(|r| cell(r, 0)).max().unwrap_or(0);
+    let mut out = Vec::new();
+    for row in rows {
+        let mut points = top_level_points(&row.tex);
+        points.push(row.tex.len());
+        let part = |i: usize| -> &str {
+            let from = i
+                .checked_sub(1)
+                .map_or(0, |i| points.get(i).map_or(0, |p| p + 1));
+            points.get(i).map_or("", |to| row.tex[from..*to].trim())
         };
-        widest + rest > limit * 51 / 50
-    })
+        if points.len() > 4 || points.len() < 2 {
+            return None;
+        }
+        let remark = match (unspaced(part(2)), unspaced(part(3))) {
+            ("", remark) | (remark, "") => remark,
+            _ => return None,
+        };
+        if row.cells.iter().skip(2).any(|c| c.sign) {
+            return None;
+        }
+        let end = points[1];
+        let pair = EquationRow {
+            tex: row.tex[..end].trim_end().to_string(),
+            cells: row.cells.iter().take(2).cloned().collect(),
+            width: cell(row, 0) + cell(row, 1),
+            breaks: row.breaks.iter().filter(|b| b.at < end).copied().collect(),
+            ..row.clone()
+        };
+        let room = limit.saturating_sub(left - cell(row, 0));
+        match broken_aligned(&pair, room) {
+            Some(lines) => out.extend(lines),
+            None => out.push(pair.tex.clone()),
+        }
+        let width = left + cell(row, 1) + cell(row, 2) + cell(row, 3) + 1000;
+        match (remark, out.last_mut()) {
+            ("", _) => {}
+            (_, Some(line)) if width <= limit => {
+                line.push_str(&format!(" \\quad {remark}"));
+            }
+            _ => out.push(format!("&\\quad {remark}")),
+        }
+    }
+    Some(out)
 }
 
 /// `a &= b, & c &= d` with too little room: one statement below the other.
@@ -1014,28 +1169,21 @@ fn broken_aligned(row: &EquationRow, limit: u32) -> Option<Vec<String>> {
     if lines.len() < 2 {
         return None;
     }
-    Some(
-        lines
-            .iter()
-            .enumerate()
-            .map(|(i, line)| match i {
-                0 => row.tex[..line.to].trim().to_string(),
-                _ => line.aligned(row, limit),
-            })
-            .collect(),
-    )
+    let kinds: Vec<BreakKind> = lines.iter().map(|l| l.kind).collect();
+    let lines = lines.iter().enumerate().map(|(i, line)| match i {
+        0 => row.tex[..line.to].trim().to_string(),
+        _ => line.aligned(row, limit),
+    });
+    Some(reopened(lines.collect(), &kinds))
 }
 
 /// The widest of the lines of a broken row.
 fn widest_line(lines: &[Line], row: &EquationRow) -> u32 {
     let ends = lines.iter().skip(1).map(|l| l.before).chain([row.width]);
-    let widths = lines.iter().zip(ends).map(|(line, end)| {
-        let indent = matches!(
-            line.kind,
-            BreakKind::Binary | BreakKind::Factor | BreakKind::Inner
-        );
-        end.saturating_sub(line.before) + u32::from(indent) * 1000
-    });
+    let widths = lines
+        .iter()
+        .zip(ends)
+        .map(|(line, end)| end.saturating_sub(line.before) + u32::from(indented(line.kind)) * 1000);
     widths.max().unwrap_or(0)
 }
 
@@ -1076,7 +1224,8 @@ fn broken(row: &EquationRow, limit: u32) -> Option<Broken> {
                         _ => 0,
                     };
                     let kind = match l.kind {
-                        BreakKind::Inner => 3,
+                        BreakKind::Inner | BreakKind::Argument => 3,
+                        BreakKind::Tall(..) => 2,
                         BreakKind::Factor => 1,
                         _ => 0,
                     };
@@ -1121,7 +1270,8 @@ fn broken(row: &EquationRow, limit: u32) -> Option<Broken> {
     let indent = anchor.map_or(0, |a| a.width);
     let widest = indent + widest_line(&lines, row);
     let wide = widest > limit * 51 / 50;
-    let inner = lines.iter().any(|l| l.kind == BreakKind::Inner);
+    let inner = lines.iter().any(|l| splits(l.kind));
+    let kinds: Vec<BreakKind> = lines.iter().map(|l| l.kind).collect();
     let lines = lines
         .iter()
         .enumerate()
@@ -1142,7 +1292,7 @@ fn broken(row: &EquationRow, limit: u32) -> Option<Broken> {
         })
         .collect();
     Some(Broken {
-        lines,
+        lines: reopened(lines, &kinds),
         widest,
         wide,
         inner,
@@ -1165,10 +1315,8 @@ impl Line {
         let text = &row.tex[self.from..self.to];
         match self.kind {
             BreakKind::Relation => format!("&{}", text.trim()),
-            BreakKind::Binary | BreakKind::Factor | BreakKind::Inner => {
-                format!("&\\quad {}", text.trim())
-            }
-            BreakKind::Clause | BreakKind::Comma => {
+            kind if indented(kind) => format!("&\\quad {}", text.trim()),
+            _ => {
                 // Another statement lines up at its own relation.
                 let own = row
                     .breaks
@@ -1194,9 +1342,159 @@ impl Line {
     }
 }
 
-/// Fills lines of the given width from `start` on, breaking at the best kind of
-/// place that fits.
+/// Whether a break splits something that belongs together.
+fn splits(kind: BreakKind) -> bool {
+    matches!(
+        kind,
+        BreakKind::Inner | BreakKind::Argument | BreakKind::Tall(..)
+    )
+}
+
+/// Whether the line after a break starts further to the right.
+fn indented(kind: BreakKind) -> bool {
+    splits(kind) || matches!(kind, BreakKind::Binary | BreakKind::Factor)
+}
+
+/// Lines of the given width from `start` on.
 fn fold(row: &EquationRow, start: usize, offset: u32, room: u32) -> Vec<Line> {
+    let lines = even(row, start, offset, room);
+    let ends = lines.iter().skip(1).map(|l| l.before).chain([row.width]);
+    let widths = lines.iter().zip(ends);
+    let total: u32 = widths
+        .map(|(l, end)| line_cost(l.kind, end.saturating_sub(l.before), room))
+        .sum();
+    let poor = lines.iter().any(|l| splits(l.kind)) || total >= lines.len() as u32 * 10 + 20;
+    if poor {
+        if let Some((best, cost)) = cheapest(row, start, offset, room) {
+            if cost < total {
+                return best;
+            }
+        }
+    }
+    lines
+}
+
+/// How bad a line is that comes after such a break.
+fn line_cost(kind: BreakKind, width: u32, room: u32) -> u32 {
+    let width = width + u32::from(indented(kind)) * 1000;
+    let place = match kind {
+        BreakKind::Clause | BreakKind::Relation | BreakKind::Binary => 0,
+        BreakKind::Comma => 2,
+        BreakKind::Factor => 6,
+        BreakKind::Tall(_, rank) => 10 + 2 * u32::from(rank),
+        BreakKind::Argument => 14,
+        BreakKind::Inner => 18,
+    };
+    let over = match width.saturating_sub(room) * 100 / room.max(1) {
+        0..=2 => 0,
+        percent => 20 + percent,
+    };
+    10 + place + over + if width < room / 6 { 8 } else { 0 }
+}
+
+/// The best way of all to break a row that has no good one.
+fn cheapest(row: &EquationRow, start: usize, offset: u32, room: u32) -> Option<(Vec<Line>, u32)> {
+    let mut places = vec![(start, offset, BreakKind::Relation)];
+    places.extend(
+        row.breaks
+            .iter()
+            .filter(|b| {
+                b.at > start
+                    && !row.tex[start..b.at].trim().is_empty()
+                    && row.tex[b.at..].trim().len() > 1
+            })
+            .map(|b| (b.at, b.width, b.kind)),
+    );
+    places.push((row.tex.len(), row.width, BreakKind::Relation));
+    // The cheapest way to each place, and the place before it on that way.
+    let mut ways = vec![(0u32, 0usize)];
+    for j in 1..places.len() {
+        let way = (0..j).map(|i| {
+            let (_, before, kind) = places[i];
+            let line = line_cost(kind, places[j].1.saturating_sub(before), room);
+            (ways[i].0 + line, i)
+        });
+        ways.push(way.min()?);
+    }
+    let cost = ways.last()?.0;
+    let mut lines = Vec::new();
+    let mut j = places.len() - 1;
+    while j > 0 {
+        let i = ways[j].1;
+        let (from, before, kind) = places[i];
+        lines.push(Line {
+            kind,
+            from,
+            to: places[j].0,
+            before,
+        });
+        j = i;
+    }
+    lines.reverse();
+    Some((lines, cost))
+}
+
+/// Brackets that open on one line and close on another get a fixed size.
+/// `kinds`: the breaks before the lines.
+fn reopened(mut lines: Vec<String>, kinds: &[BreakKind]) -> Vec<String> {
+    /// `\left`, `\middle`, `\right` and where they stand.
+    type Sign = (usize, usize, &'static str);
+    let mut open: Vec<Vec<Sign>> = Vec::new();
+    let mut edits: Vec<(Sign, String)> = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        for (at, _) in line.match_indices('\\') {
+            let name = ["\\left", "\\middle", "\\right"].into_iter().find(|name| {
+                line[at..]
+                    .strip_prefix(name)
+                    .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_alphabetic()))
+            });
+            let Some(name) = name else { continue };
+            match name {
+                "\\left" => open.push(vec![(i, at, name)]),
+                _ => {
+                    let Some(signs) = open.last_mut() else {
+                        continue;
+                    };
+                    signs.push((i, at, name));
+                }
+            }
+            if name != "\\right" {
+                continue;
+            }
+            let Some(signs) = open.pop() else { continue };
+            let first = signs[0].0;
+            let size = kinds
+                .iter()
+                .take(i + 1)
+                .skip(first + 1)
+                .find_map(|k| match k {
+                    BreakKind::Tall(size, _) => Some(*size),
+                    _ => None,
+                });
+            if first == i {
+                continue;
+            }
+            let size =
+                ["\\big", "\\Big", "\\bigg", "\\Bigg"][usize::from(size.unwrap_or(3).min(3))];
+            edits.extend(signs.into_iter().map(|sign| {
+                let side = match sign.2 {
+                    "\\left" => "l",
+                    "\\middle" => "m",
+                    _ => "r",
+                };
+                (sign, format!("{size}{side}"))
+            }));
+        }
+    }
+    edits.sort();
+    for ((line, at, name), text) in edits.into_iter().rev() {
+        lines[line].replace_range(at..at + name.len(), &text);
+    }
+    lines
+}
+
+/// Fills lines, the last one not too short.
+fn even(row: &EquationRow, start: usize, offset: u32, room: u32) -> Vec<Line> {
     let (lines, last) = fill(row, start, offset, room);
     if last < room / 4 {
         // A lone word on the last line: spread the text more evenly.
@@ -1210,7 +1508,8 @@ fn fold(row: &EquationRow, start: usize, offset: u32, room: u32) -> Vec<Line> {
     lines
 }
 
-/// The lines, and the width of the last one.
+/// Fills lines, breaking at the best kind of place that fits. Also returns the
+/// width of the last one.
 fn fill(row: &EquationRow, start: usize, offset: u32, room: u32) -> (Vec<Line>, u32) {
     let mut lines = Vec::new();
     let mut from = start;
@@ -1222,6 +1521,7 @@ fn fill(row: &EquationRow, start: usize, offset: u32, room: u32) -> (Vec<Line>, 
             .iter()
             .filter(|b| {
                 b.at > from
+                    && !matches!(b.kind, BreakKind::Argument | BreakKind::Tall(..))
                     && !row.tex[from..b.at].trim().is_empty()
                     && row.tex[b.at..].trim().len() > 1
                     // No lone `\frac{1}{2}` on a line.
@@ -1269,6 +1569,12 @@ fn fill(row: &EquationRow, start: usize, offset: u32, room: u32) -> (Vec<Line>, 
 fn unspaced(line: &str) -> &str {
     let line = line.trim();
     let line = line.strip_prefix("\\qquad").unwrap_or(line).trim_start();
+    if let Some((_, rest)) = line
+        .strip_prefix("\\hspace{")
+        .and_then(|l| l.split_once('}'))
+    {
+        return rest.trim_start();
+    }
     line.strip_prefix("\\quad").unwrap_or(line).trim_start()
 }
 

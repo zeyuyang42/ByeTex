@@ -351,6 +351,11 @@ pub enum BreakKind {
     Factor,
     /// Before an operator inside brackets.
     Inner,
+    /// After a comma inside brackets.
+    Argument,
+    /// Inside `\left … \right`, which have to be of a fixed size then: that of
+    /// `\big`, `\Big`, `\bigg` or `\Bigg`. Then how bad a place it is.
+    Tall(u8, u8),
 }
 
 #[derive(Debug, Clone)]

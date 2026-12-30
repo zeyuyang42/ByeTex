@@ -78,12 +78,25 @@ impl Printed {
 /// Break points of a row, shifted by the cells before them. Only the cell after
 /// the last alignment point can be broken without moving the others.
 pub fn row_breaks(row: &Row, tex: &str) -> Vec<ir::Break> {
-    let Some(last) = row.cells.last() else {
+    if row.cells.len() > 2 {
+        let (left, right) = (&row.cells[0], &row.cells[1]);
+        let Some(at) = tex
+            .find('&')
+            .filter(|at| tex[at + 1..].starts_with(&right.tex))
+        else {
+            return Vec::new();
+        };
+        let before = (left.extent.width * 1000.0) as u32;
+        let breaks = right.breaks.iter().map(|b| ir::Break {
+            at: b.at + at + 1,
+            width: b.width + before,
+            kind: b.kind,
+        });
+        return breaks.collect();
+    }
+    let Some(last) = row.cells.last().filter(|last| tex.ends_with(&last.tex)) else {
         return Vec::new();
     };
-    if row.cells.len() > 2 || !tex.ends_with(&last.tex) {
-        return Vec::new();
-    }
     let at = tex.len() - last.tex.len();
     let before: f32 = row.cells[..row.cells.len() - 1]
         .iter()

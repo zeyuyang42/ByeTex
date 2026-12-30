@@ -117,6 +117,8 @@ pub struct Item {
     pub length: f32,
     /// Scripts that belong to nothing, as in `""^b`.
     pub bare: bool,
+    /// Where a formula may break inside its brackets.
+    pub breaks: Vec<Break>,
 }
 
 impl Item {
@@ -139,6 +141,7 @@ impl Item {
             stretched: false,
             length: 0.0,
             bare: false,
+            breaks: Vec::new(),
         }
     }
 
@@ -1312,7 +1315,12 @@ fn write(out: &mut Group, token: &Token, compact: bool, depth: &mut usize) {
     match &token.raw {
         Raw::Skip { em, .. } => {
             let tex = skip(*em);
-            if *em > 0.9 && *depth == 0 {
+            // A word such as `for` stays with what follows.
+            let word = || {
+                let last = out.breaks.last().filter(|b| b.kind == BreakKind::Clause);
+                last.is_some_and(|b| lone_word(&out.tex[b.at..]))
+            };
+            if *em > 0.9 && *depth == 0 && !word() {
                 out.breaks.push(Break {
                     at: out.tex.len(),
                     width: milli(out.extent.width),
@@ -1376,6 +1384,15 @@ fn write(out: &mut Group, token: &Token, compact: bool, depth: &mut usize) {
                     });
                 }
             }
+            // The bar of `\left\{ x \middle| … \right\}`
+            let middle = tex.contains("\\middle") && !tex.contains("\\left");
+            if middle && !compact && *depth == 0 {
+                out.breaks.push(Break {
+                    at: out.tex.len(),
+                    width: milli(out.extent.width),
+                    kind: BreakKind::Relation,
+                });
+            }
             // `∀ x, y : …`
             match item.symbol {
                 Some('∀' | '∃' | '∄') => out.bound = true,
@@ -1386,7 +1403,7 @@ fn write(out: &mut Group, token: &Token, compact: bool, depth: &mut usize) {
                 }
                 _ => {}
             }
-            if item.class == MathClass::Punctuation && !compact && *depth == 0 && !out.bound {
+            if item.class == MathClass::Punctuation && !compact && !out.bound {
                 comma = true;
             }
             // `\left( … \right) \exp( … )`
@@ -1395,7 +1412,9 @@ fn write(out: &mut Group, token: &Token, compact: bool, depth: &mut usize) {
                 && !compact
                 && token.infix.is_none()
                 && (out.after_tall && matches!(item.class, MathClass::Large | MathClass::Opening)
-                    || closed && (tex.starts_with("\\frac") || item.class == MathClass::Opening));
+                    || closed
+                        && (tex.starts_with("\\frac")
+                            || matches!(item.class, MathClass::Large | MathClass::Opening)));
             if factor {
                 out.breaks.push(Break {
                     at: out.tex.len(),
@@ -1411,20 +1430,48 @@ fn write(out: &mut Group, token: &Token, compact: bool, depth: &mut usize) {
                 .strip_suffix("\\,")
                 .is_some_and(|t| !t.is_empty() && !t.ends_with([' ', '-', '+', '/']));
             glue(&mut out.tex, &tex, token.space || after_skip || hugged);
+            if !compact && *depth == 0 {
+                let from = out.tex.len() - tex.len();
+                let before = milli(out.extent.width);
+                out.breaks.extend(item.breaks.iter().map(|b| Break {
+                    at: from + b.at,
+                    width: before + b.width,
+                    kind: b.kind,
+                }));
+            }
             out.extent.beside(item.extent);
-            if item.rclass == MathClass::Opening {
+            if item.rclass == MathClass::Opening && !middle {
                 *depth += 1;
             }
             if comma {
                 out.breaks.push(Break {
                     at: out.tex.len(),
                     width: milli(out.extent.width),
-                    kind: BreakKind::Comma,
+                    kind: match *depth {
+                        0 => BreakKind::Comma,
+                        _ => BreakKind::Argument,
+                    },
                 });
             }
         }
         _ => {}
     }
+}
+
+/// Whether a piece is a wide space and a word, and nothing else.
+fn lone_word(tex: &str) -> bool {
+    let tex = tex.trim();
+    let word = ["\\text{", "\\textup{"].iter().find_map(|command| {
+        let (space, rest) = tex.split_once(command)?;
+        let space = space.trim();
+        let wide = space.starts_with("\\quad")
+            || space.starts_with("\\qquad")
+            || space.starts_with("\\hspace{");
+        (wide && !space.contains(' '))
+            .then_some(rest)?
+            .strip_suffix('}')
+    });
+    word.is_some_and(|w| w.trim().chars().all(char::is_alphabetic))
 }
 
 /// Appends, keeping `\alpha` and a letter apart.

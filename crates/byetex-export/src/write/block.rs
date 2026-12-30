@@ -164,6 +164,12 @@ impl Writer<'_> {
                 out.push_str(&rules);
                 out.push('\n');
             }
+            Block::Par(body) if self.wide_rule(body).is_some() => {
+                let rule = self.wide_rule(body).unwrap_or_default();
+                let rule = self.rules(&rule);
+                out.push_str(&rule);
+                out.push('\n');
+            }
             Block::Par(body) => {
                 // The sentence goes on below something set off from it.
                 if out.ends_with("\\end{center}\n\n") && goes_on(body) {

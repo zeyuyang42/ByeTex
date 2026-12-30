@@ -23,7 +23,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::item::*;
 use super::symbols::{self, Alphabet, Glyph};
-use crate::ir::{self, Inline};
+use crate::ir::{self, Break, BreakKind, Inline};
 use crate::lower::{end_of, started, Ctx, Look};
 use crate::tex;
 
@@ -861,7 +861,14 @@ fn symbol(
         }
         let marked = rest.iter().any(|c| symbols::is_mark(*c));
         // Two kinds of dots must not become one.
-        let item = character(c, &rest, styles).filter(|_| !taken(ctx, c));
+        let larger = symbols::larger(c, |other| ctx.shapes.contains(&other));
+        let item = match (character(c, &rest, styles), larger) {
+            (Some(mut item), Some(tex)) if rest.is_empty() => {
+                item.body = Body::Tex(tex.into());
+                Some(item)
+            }
+            (item, _) => item.filter(|_| !taken(ctx, c)),
+        };
         match item {
             // Letters of other scripts, as running text has them.
             None if c.is_alphabetic()
@@ -988,6 +995,11 @@ fn character(c: char, rest: &[char], styles: StyleChain) -> Option<Item> {
     item.extent = letter_extent(c, &item, unit);
     if styles.get(EquationElem::bold) && c.is_alphabetic() {
         item.extent.width *= 1.13;
+    }
+    if matches!(c, '⋮' | '⋱' | '⋰') && size <= MathSize::Script {
+        // LaTeX has them in one size.
+        let tex = item.tex();
+        item.body = Body::Tex(format!("\\mathinner{{\\scalebox{{{unit}}}{{${tex}$}}}}"));
     }
     Some(item)
 }
@@ -2248,8 +2260,11 @@ pub fn fenced(
     tex.push_str(&format!(" {r}"));
     let mut extent = body.extent;
     // Brackets get wider as they grow, and `\left … \right` adds room.
-    extent.width += (0.5 + 0.35 * (extent.up + extent.down)).min(1.9);
+    let brackets = (0.5 + 0.35 * (extent.up + extent.down)).min(1.9);
+    extent.width += brackets;
+    let from = tex.len() - r.len() - 1 - body.tex.len();
     let mut item = made(tex, MathClass::Normal, styles, extent);
+    item.breaks = tall_breaks(&body, from, brackets / 2.0);
     if open.is_some() {
         item.class = MathClass::Opening;
     }
@@ -2258,6 +2273,30 @@ pub fn fenced(
     }
     out.push(Raw::Item(Box::new(item)));
     out.extend(tail);
+}
+
+/// The places where a formula may break between brackets that grow.
+fn tall_breaks(body: &Group, from: usize, bracket: f32) -> Vec<Break> {
+    let size = match body.extent.up + body.extent.down {
+        s if s < 1.5 => 0,
+        s if s < 2.1 => 1,
+        s if s < 2.7 => 2,
+        _ => 3,
+    };
+    let rank = |kind| match kind {
+        BreakKind::Clause | BreakKind::Comma => Some(0),
+        BreakKind::Relation => Some(1),
+        BreakKind::Binary => Some(2),
+        _ => None,
+    };
+    let places = body.breaks.iter().filter_map(|b| {
+        Some(Break {
+            at: b.at + from,
+            width: b.width + (bracket * 1000.0) as u32,
+            kind: BreakKind::Tall(size, rank(b.kind)?),
+        })
+    });
+    places.collect()
 }
 
 fn big(size: f32) -> Option<&'static str> {

@@ -1458,15 +1458,30 @@ fn several_bars_with_room_around_them_separate() {
 
 #[test]
 fn a_line_that_stays_too_wide_after_breaking_is_made_smaller() {
-    let set = "lr({(italic(\"sk\"), italic(\"ct\")_0, italic(\"ct\")_1, K) : (italic(\"ct\")_0, sigma) limits(<-)^(\"RR\") sans(\"Encaps\")_0, (italic(\"ct\")_1, K) <- sans(\"Encaps\")_1 (sigma, italic(\"pk\"))})";
+    let sum = (1..24).map(|i| format!("a_{i}")).collect::<Vec<_>>();
+    let set = format!("({})/b", sum.join(" + "));
     let out = tex(
         "too-wide",
         &format!("= One\n$ {set} quad \"and\" quad {{sans(\"Sim\")(italic(\"sk\"))}} $"),
     );
     assert!(out.contains("\\adjustbox{max width"), "{out}");
+    // Brackets are such a place, too.
+    let set = "lr({(italic(\"sk\"), italic(\"ct\")_0, italic(\"ct\")_1, K) : (italic(\"ct\")_0, sigma) limits(<-)^(\"RR\") sans(\"Encaps\")_0, (italic(\"ct\")_1, K) <- sans(\"Encaps\")_1 (sigma, italic(\"pk\"))})";
+    let out = tex(
+        "too-wide",
+        &format!("= One\n$ {set} quad \"and\" quad {{sans(\"Sim\")(italic(\"sk\"))}} $"),
+    );
+    assert!(
+        out.contains("\\Bigl\\{") && out.contains("\\Bigr\\}"),
+        "{out}"
+    );
     let rows = "$ r U &= b \\ &quad + max_(macron(x)) {lambda mu integral_0^(macron(x)) integral_(w_R (x))^infinity [W(w, x) - U] dif F(w) dif x - c(macron(x)) + c(x)} $";
     let out = tex("too-wide", &format!("= One\n{rows}"));
-    assert!(out.contains("\\adjustbox{max width"), "{out}");
+    assert!(!out.contains("adjustbox"), "{out}");
+    assert!(
+        out.contains("\\Biggl\\{") && out.contains("\\Biggr\\}"),
+        "{out}"
+    );
     // With a place to break, the size stays.
     let out = tex("too-wide", "= One\n$ a_1 + a_2 + a_3 + a_4 + a_5 + a_6 + a_7 + a_8 + a_9 + a_10 + a_11 + a_12 + a_13 + a_14 = b_1 + b_2 $");
     assert!(!out.contains("adjustbox") && out.contains("\\\\"), "{out}");
@@ -2032,4 +2047,120 @@ fn drawings_keep_their_width_beside_small_letters() {
     );
     assert!(tex.contains("width=0.3"), "{tex}");
     assert!(tex.contains("\\begin{split}"), "{tex}");
+}
+
+#[test]
+fn a_larger_and_a_smaller_triangle_are_both_signs() {
+    let tex = body(
+        "two-triangles",
+        "Let $triangle.r$ and $triangle.r.small A -> A$ and $x triangle.l y$, $triangle.l.small z$.",
+    );
+    assert!(tex.contains("\\rhd"), "{tex}");
+    assert!(tex.contains("$\\triangleright A \\to A$"), "{tex}");
+    assert!(
+        tex.contains("\\lhd") && tex.contains("\\triangleleft"),
+        "{tex}"
+    );
+    assert!(!tex.contains("includegraphics"), "{tex}");
+}
+
+#[test]
+fn dots_in_small_fractions_are_small() {
+    let tex = body(
+        "small-dots",
+        "$ x = 1/(b - 1/(c - 1/(d - dots.down))), quad mat(1, dots.h; dots.v, dots.down) $",
+    );
+    assert!(tex.contains("\\scalebox{0.5}{$\\ddots$}"), "{tex}");
+    assert!(tex.contains("\\vdots & \\ddots"), "{tex}");
+}
+
+#[test]
+fn long_brackets_break_with_a_fixed_size() {
+    let tex = journal(
+        "tall-break",
+        "ieee",
+        "$ Omega = 1/(-2 V) { 5/6912 (V_1/V_2)^4 (77 + 188 alpha^2) - 1/384 (V_3^2 V_4)/V_5^3 (51 + 100 alpha^2) + 1/7 W }, $\n",
+    );
+    assert!(!tex.contains("adjustbox"), "{tex}");
+    assert!(
+        tex.contains("\\Biggl\\{") && tex.contains("\\Biggr\\}"),
+        "{tex}"
+    );
+    // The inner ones stay as they are.
+    assert!(tex.contains("\\left( \\frac{V_1}{V_2} \\right)^4"), "{tex}");
+}
+
+#[test]
+fn a_bar_in_broken_brackets_has_their_size() {
+    let tex = journal(
+        "tall-bar",
+        "ieee",
+        "$ cal(P)_n = lr({ p_(F, sigma) mid(|) F = sum_(j >= 1) w_j delta_(theta_j), abs(theta_j) <= R_n \"for\" j <= H_n, sum_(j > H_n) w_j <= epsilon_n, sigma in [a_n, b_n] }) $\n",
+    );
+    assert!(!tex.contains("adjustbox"), "{tex}");
+    assert!(
+        !tex.contains("\\middle") && !tex.contains("\\left"),
+        "{tex}"
+    );
+    assert!(tex.matches("gl\\{").count() == 1, "{tex}");
+    assert!(tex.matches("gm|").count() == 1, "{tex}");
+}
+
+#[test]
+fn an_operator_after_brackets_may_start_a_line() {
+    let tex = journal(
+        "before-log",
+        "ieee",
+        "$ (T_1, dots, T_m) = limits(\"arg min\")_(T_1 < dots < T_m) sum_(j=1)^(m+1) (T_j - T_(j-1)) log det(1/(T_j - T_(j-1)) sum_(t = T_(j-1) + 1)^(T_j) g_t g'_t) . $\n",
+    );
+    assert!(tex.contains("(T_j - T_{j-1}) \\\\\n"), "{tex}");
+    assert!(tex.contains("\\log \\det"), "{tex}");
+}
+
+#[test]
+fn a_word_between_wide_spaces_goes_with_what_follows() {
+    let tex = journal(
+        "for-goes-on",
+        "ieee",
+        "$ \"Nu\"/\"Nu\"_0 = 1 + 4.9 (delta/D)^(0.85) (\"Re\"/10^4)^(-0.04) + a_1 + b_1 quad \"for\" quad 0.1 <= delta <= 0.3. $\n",
+    );
+    assert!(!tex.contains("\\text{for} \\\\"), "{tex}");
+    assert!(tex.contains("\\text{for} \\quad"), "{tex}");
+}
+
+#[test]
+fn remarks_beside_wide_formulas_go_below() {
+    let tex = journal(
+        "remarks-below",
+        "ieee",
+        "$ q_theta (v) v - alpha_theta p_theta (v) - c_theta t_theta (v) &>= q_(theta') (v') v - alpha_theta p_(theta') (v') && quad \"for all\" (v, theta), (v', theta'), \\\n\
+         q_theta (v) v &>= 0 && quad \"for all\" (v, theta). $\n",
+    );
+    assert!(!tex.contains("adjustbox"), "{tex}");
+    assert!(tex.contains("\\\\\n&\\quad \\text{for all }"), "{tex}");
+    assert!(tex.contains("&\\geq 0 \\quad \\text{for all }"), "{tex}");
+}
+
+#[test]
+fn premises_without_room_stand_on_two_lines() {
+    let tex = journal(
+        "premises",
+        "ieee",
+        "#let rule(name, a, b) = math.display(math.frac(a, b)) + $thick #smallcaps(name)$\n\
+         #align(center, rule(\"Handle\", $Gamma tack.r c : A quad Gamma, x : A tack.r c_r : B times C times D quad [Gamma, x : A_i, k : A_i -> B times C tack.r c_i : B times C]_(i in I)$, $Gamma tack.r h(c) : B$))\n",
+    );
+    assert!(tex.contains("\\dfrac{\\begin{array}{@{}c@{}}"), "{tex}");
+    assert!(tex.contains("\\\\\n{}["), "{tex}");
+}
+
+#[test]
+fn long_numbers_keep_their_room() {
+    let tex = journal(
+        "long-number",
+        "ieee",
+        "#set math.equation(numbering: \"(1.1.1)\")\n#set heading(numbering: \"1.\")\n= One\n\
+         $ P = (a + b + c + d + e + f + g + h + k + l + m + n + p + q + r + s + t + u + v + w + x + y + z)/(1 + 2 + 3 + 4 + 5) $\n",
+    );
+    let share = tex.split("max width=0.").nth(1).map(|t| &t[..2]);
+    assert!(share.is_none_or(|s| s <= "88"), "{tex}");
 }

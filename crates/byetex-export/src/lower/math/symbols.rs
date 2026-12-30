@@ -132,6 +132,17 @@ pub fn is_shape(c: char) -> bool {
         && !"∗∕∶∼⋅−∎".contains(c)
 }
 
+/// The larger sign of a pair that shares a command, when the paper has both.
+pub fn larger(c: char, has: impl Fn(char) -> bool) -> Option<&'static str> {
+    let (small, tex) = match c {
+        '▷' if !has('⊳') => ('▹', "\\rhd"),
+        '◁' if !has('⊲') => ('◃', "\\lhd"),
+        '▽' => ('▿', "\\bigtriangledown"),
+        _ => return None,
+    };
+    has(small).then_some(tex)
+}
+
 /// The letter behind a styled one.
 pub fn plain(c: char) -> Option<char> {
     STYLED.get(&c).map(|(base, _)| *base)
