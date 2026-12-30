@@ -6,7 +6,7 @@ use typst::diag::SourceResult;
 use typst::foundations::{
     Content, Derived, Packed, Resolve, Smart, StyleChain, Target, TargetElem,
 };
-use typst::introspection::SplitLocator;
+use typst::introspection::{Locator, SplitLocator};
 use typst::layout::{
     Abs, Axes, Dir, Frame, FrameItem, PageElem, Point, Ratio, Region, Rel, Sides, Size, Sizing,
     Transform,
@@ -259,6 +259,20 @@ pub fn draw(
     locator: &mut SplitLocator,
 ) -> SourceResult<Option<ir::Graphic>> {
     draw_as(ctx, content, styles, locator, None)
+}
+
+/// Whether the page shows one drawing here, whatever it is made of.
+pub fn is_drawing(ctx: &mut Ctx, content: &Content, styles: StyleChain) -> SourceResult<bool> {
+    let paged = TargetElem::target.set(Target::Paged).wrap();
+    let region = Size::new(Abs::pt(available(ctx, styles)), Abs::inf());
+    let frame = (ctx.engine.library.routines.layout_frame)(
+        ctx.engine,
+        content,
+        Locator::root(),
+        styles.chain(&paged),
+        Region::new(region, Axes::splat(false)),
+    )?;
+    Ok(super::joined::is_drawing(&frame))
 }
 
 fn draw_as(

@@ -572,6 +572,40 @@ pub fn column_rule(grid: &CellGrid, x: usize, columns: usize, rows: usize) -> bo
     lined > 0 && lined * 2 > open
 }
 
+/// Coloured squares with a sign in some: a board, not data.
+fn is_board(grid: &CellGrid, table: &ir::Table, styles: StyleChain) -> bool {
+    let size = |s: &Sizing| match s {
+        Sizing::Rel(rel) if rel.rel.is_zero() => Some(rel.abs.resolve(styles).to_pt()),
+        _ => None,
+    };
+    let step = step(grid);
+    let sides = grid.cols.iter().chain(&grid.rows);
+    let sizes: Option<Vec<f64>> = match step {
+        1 => sides.map(size).collect(),
+        _ => None,
+    };
+    let Some(sizes) = sizes.filter(|s| s.len() > 5) else {
+        return false;
+    };
+    let square = sizes.iter().all(|s| (s / sizes[0] - 1.0).abs() < 0.2);
+    let fills = grid.entries.iter().filter_map(|e| match e {
+        Entry::Cell(cell) => Some(&cell.fill),
+        _ => None,
+    });
+    let filled = fills.clone().filter(|f| f.is_some()).count();
+    let mixed = filled > 1 && fills.clone().any(|f| Some(f) != fills.clone().next());
+    let mut signs = table.rows.iter().flat_map(|r| &r.cells).map(|c| {
+        let mut text = String::new();
+        super::front::text::visit(&mut c.body.clone(), &mut |line| {
+            text.push_str(super::front::text::plain(line).trim());
+        });
+        text
+    });
+    square
+        && mixed
+        && signs.all(|t| t.chars().count() < 2 && !t.starts_with(|c: char| c.is_ascii_digit()))
+}
+
 /// Lowers a grid. Most are layout, not data, and are read in order; but a grid
 /// also holds side-by-side pictures, numbered examples and small tables.
 pub fn grid(
@@ -586,6 +620,13 @@ pub fn grid(
     };
     let seen = ctx.seen;
     let mut table = cells(ctx, &grid, styles, locator)?;
+    if is_board(&grid, &table, styles) {
+        ctx.seen.frames += 2;
+        ctx.seen.places += 1;
+        let cells = table.rows.into_iter().flat_map(|r| r.cells);
+        out.extend(cells.flat_map(|c| c.body));
+        return Ok(());
+    }
     if ctx.figures > 0 || !ctx.watch.before_headings() {
         fold_lines(&mut table);
     }

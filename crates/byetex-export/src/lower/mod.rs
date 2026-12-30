@@ -20,6 +20,7 @@ pub mod front;
 pub mod graphic;
 pub mod headings;
 pub mod inline;
+mod joined;
 pub mod lenient;
 pub mod math;
 pub mod refs;
