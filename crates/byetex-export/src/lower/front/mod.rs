@@ -3118,7 +3118,7 @@ fn lines_of_arguments(blocks: &mut [Block]) -> Vec<usize> {
 /// Takes the marks of the title page out again.
 fn clean(front: &mut ir::Front, body: &mut Vec<Block>) {
     let mut sweep = |line: &mut Inlines| {
-        line.retain(|i| !matches!(i, Inline::Anchor(name) if name.starts_with("byetex-")));
+        line.retain(|i| !matches!(i, Inline::Anchor(name) if name.starts_with("byetex-") && name != crate::lower::HANGS));
         for inline in line.iter_mut() {
             if let Inline::Text(t) = inline {
                 if t.contains(text::GAP) {

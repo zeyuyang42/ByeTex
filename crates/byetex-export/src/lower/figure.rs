@@ -543,6 +543,7 @@ fn own_mark<'a>(blocks: &'a mut Vec<Block>, number: &str) -> Option<&'a mut ir::
             ordered: true,
             pattern: None,
             start: digits,
+            look: None,
             tight: true,
             items: vec![ir::ListItem {
                 number: Some(digits),

@@ -271,6 +271,8 @@ pub struct List {
     /// Numbering pattern as Typst writes it, e.g. `(a)`; ordered lists only.
     pub pattern: Option<String>,
     pub start: u64,
+    /// The command for marks in bold or italics, e.g. `textbf`.
+    pub look: Option<&'static str>,
     pub tight: bool,
     pub items: Vec<ListItem>,
 }

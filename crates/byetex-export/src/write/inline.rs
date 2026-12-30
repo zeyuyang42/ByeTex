@@ -154,6 +154,8 @@ fn nearby(body: &[Inline]) -> &[Inline] {
 impl Writer<'_> {
     pub fn inlines(&mut self, body: &[Inline]) -> String {
         let before = self.before.take().unwrap_or_default();
+        let free = set_free(body, self.raises_citations());
+        let body = free.as_deref().unwrap_or(body);
         let mut out = String::new();
         let mut skip = false;
         for (i, inline) in body.iter().enumerate() {
@@ -190,6 +192,14 @@ impl Writer<'_> {
             out.insert_str(0, "{}");
         }
         out
+    }
+
+    /// Whether the class prints citations as raised numbers.
+    fn raises_citations(&self) -> bool {
+        let aip = ["apl", "jap", "jcp", "rsi", "pof", "pop"];
+        matches!(self.journal.class, "achemso" | "nature" | "spie")
+            || self.journal.id == "rsc"
+            || aip.contains(&self.journal.id)
     }
 
     /// Prints the inside of some markup, which goes on with the sentence.
@@ -1128,6 +1138,100 @@ fn capital(word: &str) -> String {
         Some(first) if first.is_lowercase() => first.to_uppercase().chain(chars).collect(),
         _ => word.to_string(),
     }
+}
+
+/// Citations that stand raised or tight behind a word or a full stop, as fits
+/// raised numbers: in brackets they need a space and come before the stop.
+fn set_free(body: &[Inline], raises: bool) -> Option<Vec<Inline>> {
+    let raised = |i: &Inline| match i {
+        Inline::Super(inner) => {
+            let between = |i: &Inline| match i {
+                Inline::Cite(_) => true,
+                Inline::Text(t) => t.chars().all(|c| c == ',' || c.is_whitespace()),
+                _ => false,
+            };
+            inner.iter().all(between) && inner.iter().any(is_citation)
+        }
+        _ => false,
+    };
+    let tight = |i: usize| {
+        i > 0
+            && !raises
+            && (is_citation(&body[i]) || raised(&body[i]))
+            && match &body[i - 1] {
+                Inline::Text(t) => t.chars().last().is_some_and(is_closed),
+                Inline::Emph(_) | Inline::Strong(_) | Inline::Quoted(_) | Inline::Math(_) => true,
+                _ => false,
+            }
+    };
+    if !(0..body.len()).any(|i| tight(i) || raised(&body[i])) {
+        return None;
+    }
+    let mut out: Vec<Inline> = Vec::new();
+    // Punctuation that goes behind the citation.
+    let mut stop: Option<char> = None;
+    for (i, inline) in body.iter().enumerate() {
+        if tight(i) {
+            let next = match body.get(i + 1) {
+                Some(Inline::Text(t)) => Some(t.as_str()),
+                Some(Inline::Break) | None => Some(""),
+                _ => None,
+            };
+            match out.last_mut() {
+                Some(Inline::Text(t)) => {
+                    stop = next.and_then(|next| take_stop(t, next));
+                    t.push(' ');
+                }
+                _ => out.push(Inline::Text(" ".into())),
+            }
+        }
+        match inline {
+            Inline::Super(inner) if raised(inline) => out.extend(inner.iter().cloned()),
+            Inline::Text(t) => match stop.take() {
+                Some(stop) => out.push(Inline::Text(format!("{stop}{t}"))),
+                None => out.push(inline.clone()),
+            },
+            _ => out.push(inline.clone()),
+        }
+        if let Some(stop) = stop.filter(|_| !matches!(body.get(i + 1), Some(Inline::Text(_)))) {
+            out.push(Inline::Text(stop.to_string()));
+        }
+        if !matches!(body.get(i + 1), Some(Inline::Text(_))) {
+            stop = None;
+        }
+    }
+    Some(out)
+}
+
+fn is_citation(inline: &Inline) -> bool {
+    matches!(inline, Inline::Cite(cite) if cite.form == CiteForm::Normal)
+}
+
+/// The end of a word, of a number or of something in brackets.
+fn is_closed(c: char) -> bool {
+    let cjk = ('\u{2e80}'..='\u{9fff}').contains(&c) || ('\u{ac00}'..='\u{ffef}').contains(&c);
+    c.is_alphanumeric() && !cjk || ".,;:!?)]”’»%".contains(c)
+}
+
+/// Takes the full stop or comma off the end of `text`, if the sentence ends
+/// there and not an abbreviation.
+fn take_stop(text: &mut String, next: &str) -> Option<char> {
+    let stop = text.chars().last().filter(|c| ".,;:".contains(*c))?;
+    let bare = &text[..text.len() - 1];
+    let word = last_word(bare);
+    let word_ends = bare
+        .chars()
+        .last()
+        .is_some_and(|c| c.is_alphanumeric() || ")]”’»%".contains(c));
+    let goes_on = next.trim_start().starts_with(char::is_lowercase);
+    let one = word.chars().count() < 2 || ABBREVIATIONS.contains(&word.as_str());
+    if !word_ends
+        || stop == '.' && (goes_on || one)
+        || !next.starts_with([' ', '\n']) && !next.is_empty()
+    {
+        return None;
+    }
+    text.pop()
 }
 
 /// Turns the space at the end into a tie.

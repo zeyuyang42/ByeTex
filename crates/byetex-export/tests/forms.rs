@@ -332,3 +332,182 @@ fn acm_keeps_dates_that_stand_only_in_a_note() {
     let printed: Vec<&str> = shown.lines().filter(|l| !l.starts_with('%')).collect();
     has(&printed.join("\n"), &["January 9, 2025", "April 22, 2025"]);
 }
+
+fn lacks(tex: &str, parts: &[&str]) {
+    for part in parts {
+        assert!(!tex.contains(part), "has {part}\n{tex}");
+    }
+}
+
+const FIGURES: &str = "#let thm(kind, word) = (body, name: none) => figure(body, caption: name, kind: kind, supplement: word, numbering: none)\n#let proof = thm(\"proof\", [Proof])\n#show figure.where(kind: \"proof\"): it => block[_#it.supplement#if it.caption != none [ #it.caption.body]._ #it.body #h(1fr) $square$]\n";
+
+#[test]
+fn a_proof_of_something_is_still_called_a_proof() {
+    let body = format!("{FIGURES}*Theorem 1.* _Oxen stand._ <t>\n\n#proof(name: [of Theorem 1 (i)])[They do.]\n\n#proof(name: [sketch])[They do so.]");
+    has(
+        &tex("lncs", &body),
+        &[
+            "\\begin{proofof}{Proof of Theorem 1 (i)}",
+            "{Proof (sketch)}",
+        ],
+    );
+    has(
+        &tex("ieee", &body),
+        &["\\begin{proof}[Proof of Theorem 1 (i)]"],
+    );
+}
+
+#[test]
+fn a_statement_goes_on_below_its_formulas() {
+    let body = format!("*Definition 1.* A _herd_ is a map\n$ h : A -> B $ <h>\nthat satisfies\n$ h(a) = a, \\\n h(b) = b $\nand is not empty.\n\n{SAID}");
+    let shown = tex("prl", &body);
+    let end = shown.find("\\end{definition}").unwrap();
+    assert!(shown.find("and is not empty").unwrap() < end, "{shown}");
+    assert!(shown.find("standing on the hill").unwrap() > end, "{shown}");
+}
+
+#[test]
+fn two_pictures_side_by_side_stay_so() {
+    let long = "= Hills\n#lorem(900)\n\n".repeat(4);
+    let body = format!("#set page(width: 21cm, margin: 2cm)\n{long}#figure(grid(columns: 2, rect(width: 8cm, height: 3cm), rect(width: 8cm, height: 3cm)), caption: [Two.])\n\n{long}");
+    for journal in ["ieee", "acm-sigconf", "prl"] {
+        let shown = bare(journal, &body);
+        has(&shown, &["\\begin{figure*}", "\\hfill"]);
+    }
+}
+
+#[test]
+fn statements_look_as_the_author_set_them() {
+    let body = "#let th(word, body) = block[*#word 1.* #emph(body)]\n#th[Assumption][The oxen stand.]\n\n#th[Remark][The oxen lie.]\n\n#th[Definition][An _ox_ is an ox.]\n\n#block[*Example 1.* An ox that stands.]";
+    let shown = tex("ieee", body);
+    let (plain, rest) = shown.split_once("\\theoremstyle{definition}").unwrap();
+    has(plain, &["{Assumption}", "{Remark}", "{Definition}"]);
+    has(rest, &["{Example}"]);
+    lacks(&shown, &["\\theoremstyle{remark}"]);
+}
+
+#[test]
+fn a_sentence_goes_on_below_a_formula_with_an_empty_line() {
+    let shown = tex(
+        "prl",
+        "We take\n\n$ a = b $\n\nwith ten oxen.\n\n$ b = c $\n\nThen we go.",
+    );
+    has(
+        &shown,
+        &["\\end{equation*}\nwith ten", "\\end{equation*}\n\nThen we"],
+    );
+}
+
+#[test]
+fn boxes_and_bold_heads_start_at_the_margin() {
+    let shown = tex("lncs", &format!("#block(stroke: 1pt, inset: 8pt)[*Finding 1.* {SAID}]\n\n{SAID}\n\n*Names of oxen*\n\n{SAID}"));
+    has(
+        &shown,
+        &[
+            "\\begin{framed}\n\\noindent",
+            "\n\\noindent \\textbf{Names of oxen}",
+        ],
+    );
+}
+
+#[test]
+fn entries_hang() {
+    let shown = tex("elsevier", &format!("#[#set par(hanging-indent: 1.5em)\n*c. 12* Ada Smith has to give for an ox: £ 16 \\\n_has_: for grain: £ 9\n\n{SAID}]\n\n{SAID}"));
+    has(&shown, &["\\hangindent=1.5em\\noindent \\textbf{c. 12}"]);
+    assert_eq!(shown.matches("\\hangindent").count(), 1, "{shown}");
+}
+
+#[test]
+fn proofs_end_with_one_sign() {
+    let own = "_Proof._ The oxen stand. #h(1fr) $qed$\n\n== Proof of the rest\n\nThe oxen lie down as well. #h(1fr) $qed$";
+    let shown = tex("ieee", &format!("*Theorem 1.* _Oxen stand._\n\n{own}"));
+    has(&shown, &["as well.\\qed"]);
+    lacks(&shown, &["blacksquare"]);
+    let shown = tex("lncs", &format!("*Theorem 1.* _Oxen stand._\n\n{own}"));
+    has(&shown, &["as well.\\qed"]);
+    // No proof has another sign.
+    let shown = tex("ieee", "The oxen lie down as well. #h(1fr) $qed$");
+    has(&shown, &["\\hspace*{\\fill}$\\blacksquare$"]);
+}
+
+const BOOKS: &str = "\n\n#bibliography(bytes(\"@book{lee, author={Ann Lee}, title={Oxen}, year={1984}}\\n@book{kim, author={Bo Kim}, title={Hills}, year={1990}}\"))";
+
+#[test]
+fn citations_in_brackets_stand_free() {
+    let body = format!("Hills are old#super[@lee]. Since then,@kim oxen stand@lee and _walk_@lee. The end is structural.@kim Oxen agree, see Fig.@lee there. Both et al.@kim say so.@lee{BOOKS}");
+    has(
+        &tex("ieee", &body),
+        &[
+            "are old~\\cite{lee}.",
+            "Since then~\\cite{kim}, oxen",
+            "stand~\\cite{lee} and",
+            "\\emph{walk}~\\cite{lee}. The",
+            "structural~\\cite{kim}. Oxen",
+            "al.~\\cite{kim} say so~\\cite{lee}.",
+        ],
+    );
+    // These raise the numbers themselves.
+    let shown = tex("jacs", &body);
+    has(
+        &shown,
+        &[
+            "old\\cite{lee}.",
+            "then,\\cite{kim} oxen",
+            "structural.\\cite{kim} Oxen",
+        ],
+    );
+}
+
+#[test]
+fn a_row_is_named_at_its_first_line() {
+    let body = "#figure(table(columns: 3, [], [(1) \\ All], [(2) \\ Few], table.hline(), [Oxen], [0.13 \\ (0.02)], [0.15 \\ (0.03)], [Cows], [0.23 \\ (0.02)], [0.25 \\ (0.03)]), caption: [Oxen.])";
+    has(
+        &tex("lncs", body),
+        &[
+            "\\makecell[c]{(1)",
+            "\\makecell[tc]{0.13",
+            "\\makecell[tc]{0.25",
+        ],
+    );
+}
+
+#[test]
+fn numbers_of_items_are_bold_where_the_author_has_them_so() {
+    let list = "#enum(numbering: n => strong[RQ#n], [Do they stand?], [Do they lie?])";
+    has(
+        &tex("ieee", list),
+        &["\\labelenumi}{\\textbf{RQ\\arabic{enumi}}}"],
+    );
+    has(&tex("elsevier", list), &["label=\\textbf{RQ\\arabic*}"]);
+}
+
+#[test]
+fn keys_keep_their_boxes_and_quotations_their_marks() {
+    let key = |k: &str| format!("#box(stroke: .5pt, inset: 3pt)[`{k}`]");
+    let shown = tex("ieee", &format!("Pressing {}+{} opens it.\n\n#quote(block: true, quotes: true)[{SAID}]\n\n#quote(block: true)[{SAID} Then they went.]", key("Alt"), key("O")));
+    has(
+        &shown,
+        &[
+            "$\\fbox{\\texttt{Alt}}$+$\\fbox{\\texttt{O}}$",
+            "\\begin{quote}\n``The oxen",
+            "every morning.''",
+            "\\begin{quote}\nThe oxen",
+        ],
+    );
+}
+
+#[test]
+fn letters_number_the_sections_that_statements_count_by() {
+    let body = "#set heading(numbering: \"3.1.1\")\n#counter(heading).update((3,))\n== Herds\n*Definition 3.1.1.* An ox stands.\n\nThen *Theorem 3.1.2.* _Oxen stand._\n\n== Hills\n*Theorem 3.2.1.* _Hills stand._";
+    has(&tex("prl", body), &["\\setcounter{secnumdepth}"]);
+}
+
+#[test]
+fn a_note_to_a_wide_table_stays_with_it() {
+    let row = "[Ox and cow and calf], [stands on the hill], [lies in the grass below], [walks along the road to town], [24.4], ";
+    let body = format!("#figure(table(columns: 5, {} [Ox], [stands], [lies], [walks], [24.4#footnote[Seen at night.]]), caption: [Oxen.])\n\nMore.#footnote[Later.]", row.repeat(4));
+    let shown = tex("ieee", &body);
+    let end = shown.find("\\end{table*}").unwrap();
+    assert!(shown.find("Seen at night").unwrap() < end, "{shown}");
+    lacks(&shown, &["footnotetext"]);
+}

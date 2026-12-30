@@ -376,7 +376,14 @@ pub fn block(
     } else if let Some(elem) = child.to_packed::<ParElem>() {
         // A paragraph all in one font has nothing to stand out from.
         let mono = std::mem::replace(&mut ctx.base.mono, Look::of(styles).mono);
+        let from = out.len();
         let done = par(ctx, out, |ctx| ctx.inlines(&elem.body, locator, styles));
+        let hangs = elem.hanging_indent.get(styles) != typst::layout::Length::zero();
+        if let (true, [Block::Par(line)]) = (hangs, &mut out[from..]) {
+            if line.iter().any(|i| matches!(i, ir::Inline::Break)) {
+                line.push(ir::Inline::Anchor(super::HANGS.into()));
+            }
+        }
         ctx.base.mono = mono;
         done?;
     } else if let Some(rule) = rule(ctx, child, styles, locator)? {
@@ -538,7 +545,12 @@ pub fn block(
             push_par(out, vec![ir::Inline::Code(super::raw_text(child))]);
         }
     } else if let Some(elem) = child.to_packed::<QuoteElem>() {
-        let body = ctx.blocks(&elem.body, locator, styles)?;
+        let mut body = ctx.blocks(&elem.body, locator, styles)?;
+        if elem.quotes.get(styles) == Smart::Custom(true) {
+            if let [Block::Par(said)] = body.as_mut_slice() {
+                *said = vec![ir::Inline::Quoted(std::mem::take(said))];
+            }
+        }
         let attribution = match elem.attribution.get_ref(styles) {
             Some(Attribution::Content(content)) => Some(ctx.inlines(content, locator, styles)?),
             Some(Attribution::Label(label)) => {
@@ -561,6 +573,7 @@ pub fn block(
             ordered: false,
             pattern: None,
             start: 1,
+            look: None,
             tight: elem.tight.get(styles),
             items,
         }));
@@ -1419,6 +1432,7 @@ fn enumeration(
         .unwrap_or(if reversed { count } else { 1 });
     let mut number = start;
     let mut items = Vec::new();
+    let mut look: Option<Option<&'static str>> = None;
     for item in &elem.children {
         number = item.number.get(styles).unwrap_or(number);
         let mark = match numbering {
@@ -1435,11 +1449,16 @@ fn enumeration(
                     [number].into_iter().collect()
                 };
                 let context = Context::new(None, Some(styles));
-                numbering
+                let shown = numbering
                     .apply(ctx.engine, context.track(), item.span(), &numbers)?
-                    .display()
-                    .plain_text()
-                    .to_string()
+                    .display();
+                let own = match ctx.inlines(&shown, locator, styles)?.as_slice() {
+                    [ir::Inline::Strong(_)] => Some("textbf"),
+                    [ir::Inline::Emph(_)] => Some("emph"),
+                    _ => None,
+                };
+                look = Some(look.map_or(own, |l| l.filter(|l| Some(*l) == own)));
+                shown.plain_text().to_string()
             }
         };
         let body = item
@@ -1462,6 +1481,7 @@ fn enumeration(
         ordered: true,
         pattern,
         start,
+        look: look.flatten(),
         tight: elem.tight.get(styles),
         items,
     })

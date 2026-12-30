@@ -455,6 +455,7 @@ pub fn finish(paper: &mut crate::ir::Paper) {
             }
         }
     });
+    each(&mut paper.body, &mut call_proof);
     each(&mut paper.body, &mut |t| {
         if let Some(label) = t.number.as_ref().and_then(|n| n.strip_prefix('@')) {
             let number = numbers.get(label);
@@ -464,6 +465,27 @@ pub fn finish(paper: &mut crate::ir::Paper) {
             }
         }
     });
+}
+
+/// The name of a proof takes the place of the word: "of Theorem 3", which stood
+/// behind it, needs it back.
+fn call_proof(t: &mut Theorem) {
+    let Some(name) = t.name.as_mut().filter(|_| t.kind == "proof") else {
+        return;
+    };
+    let text = super::front::text::plain(name).to_lowercase();
+    let mut words = text.split(|c: char| !c.is_alphabetic());
+    if words.any(|w| family(w) == Some("proof")) || text.trim().is_empty() {
+        return;
+    }
+    let word = if t.word.is_empty() { "Proof" } else { &t.word };
+    let first = text.split([' ', '\u{a0}']).next().unwrap_or_default();
+    if ABOUT.contains(&first) {
+        name.insert(0, Inline::Text(format!("{word} ")));
+    } else {
+        name.insert(0, Inline::Text(format!("{word} (")));
+        name.push(Inline::Text(")".into()));
+    }
 }
 
 fn each(blocks: &mut [Block], f: &mut dyn FnMut(&mut Theorem)) {
@@ -542,24 +564,26 @@ fn take_proof_head(blocks: &mut Vec<Block>) -> Option<Option<Inlines>> {
     Some(name)
 }
 
+/// Words between "Proof" and what it proves.
+const ABOUT: &[&str] = &[
+    "of", "von", "de", "du", "des", "der", "del", "di", "for", "zu", "to",
+];
+
 /// " of Theorem 3", " of the main result".
 fn is_about(rest: &str) -> bool {
     let rest = rest.trim();
     let mut words = rest.split([' ', '\u{a0}']);
     let first = words.next().unwrap_or_default();
     let first = first.trim_end_matches(is_separator);
-    if ![
-        "of", "von", "de", "du", "des", "der", "del", "di", "for", "sketch", "outline", "(sketch)",
-    ]
-    .contains(&first)
-    {
+    let sketch = ["sketch", "outline", "(sketch)"].contains(&first);
+    if !ABOUT.contains(&first) && !sketch {
         return false;
     }
     // The atom stands for a live reference.
     rest.contains(ATOM)
         || rest.contains(|c: char| c.is_ascii_digit())
         || words.any(|w| family(w.trim_matches(|c: char| !c.is_alphabetic())).is_some())
-        || matches!(first, "sketch" | "outline" | "(sketch)")
+        || sketch
 }
 
 /// Turns the body of one block into a theorem or a proof, if that is what it
@@ -697,12 +721,14 @@ pub fn in_flow(blocks: Vec<Block>) -> Vec<Block> {
                 }
                 let italic = is_emph(&one);
                 while matches!(rest.front(), Some(Block::Equation(_))) {
+                    let same_par =
+                        matches!(rest.front(), Some(Block::Equation(eq)) if !eq.ends_par);
                     one.extend(rest.pop_front());
-                    if italic
-                        && rest
-                            .front()
-                            .is_some_and(|b| is_emph(std::slice::from_ref(b)))
-                    {
+                    let goes_on = rest.front().is_some_and(|b| match italic {
+                        true => is_emph(std::slice::from_ref(b)),
+                        false => same_par && matches!(b, Block::Par(_)),
+                    });
+                    if goes_on {
                         one.extend(rest.pop_front());
                     }
                 }

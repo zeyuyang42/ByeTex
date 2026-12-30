@@ -1052,6 +1052,7 @@ fn numbered_rows(table: &ir::Table) -> Option<ir::List> {
         ordered: true,
         pattern: None,
         start: 1,
+        look: None,
         tight: false,
         items,
     })

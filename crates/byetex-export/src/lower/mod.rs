@@ -42,6 +42,9 @@ use typst_html::HtmlNode;
 
 use crate::ir;
 
+/// Anchor at the end of an entry whose later lines are set in.
+pub const HANGS: &str = "byetex-hangs";
+
 /// Things found while the paper was evaluated.
 pub struct Captured<'a> {
     /// Calls that may carry the title page, such as `#show: paper.with(…)`,

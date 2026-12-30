@@ -109,8 +109,10 @@ impl Writer<'_> {
         let loaded =
             self.packages.contains_key("amsthm") || self.journal.provides.contains(&"amsthm");
         let sign = self.inlines(std::slice::from_ref(last));
+        let own = self.theorem_plan.proofs && (loaded || self.journal.class == "llncs");
         Some(match sign.trim() {
             "$\\square$" if loaded => "\\qed".into(),
+            "$\\square$" | "$\\blacksquare$" if own => "\\qed".into(),
             sign => format!("\\hspace*{{\\fill}}{sign}"),
         })
     }
@@ -166,8 +168,27 @@ impl Writer<'_> {
             }
             Block::Par(body) => {
                 // The sentence goes on below something set off from it.
-                if out.ends_with("\\end{center}\n\n") && goes_on(body) {
+                let below = |end: &str| out.ends_with(&format!("{end}}}\n\n"));
+                let below = [
+                    "{center",
+                    "equation*",
+                    "equation",
+                    "align*",
+                    "align",
+                    "gather*",
+                    "gather",
+                ]
+                .into_iter()
+                .any(below);
+                if below && goes_on(body) {
                     out.pop();
+                }
+                if !self.in_table && !self.in_argument && self.in_list == 0 {
+                    if is_bold_head(body) {
+                        out.push_str("\\noindent ");
+                    } else if hangs(body) {
+                        out.push_str("\\hangindent=1.5em\\noindent ");
+                    }
                 }
                 let mark = self.end_mark(body);
                 let body = self.inlines(&body[..body.len() - usize::from(mark.is_some())]);
@@ -507,7 +528,10 @@ impl Writer<'_> {
             let body = self.blocks(&item.body);
             out.push_str("\\item");
             if own_marks {
-                let mark = self.text(item.mark.as_deref().unwrap_or_default());
+                let mut mark = self.text(item.mark.as_deref().unwrap_or_default());
+                if let Some(look) = list.look {
+                    mark = format!("\\{look}{{{mark}}}");
+                }
                 out.push_str(&format!("[{{{mark}}}]"));
             } else if let (Some(number), true) = (item.number, i > 0) {
                 // A jump in the numbers.
@@ -593,9 +617,9 @@ impl Writer<'_> {
             } else {
                 from
             };
-            return Some(self.list_setup(counter, Some(pattern), start));
+            return Some(self.list_setup(counter, Some(pattern), start, list.look));
         };
-        Some(self.list_setup(counter, pattern, start))
+        Some(self.list_setup(counter, pattern, start, None))
     }
 
     fn list_setup(
@@ -603,10 +627,14 @@ impl Writer<'_> {
         counter: &str,
         pattern: Option<(String, &'static str, String)>,
         start: u64,
+        look: Option<&str>,
     ) -> String {
         let shown = pattern.map(|(before, command, after)| {
             let (before, after) = (self.text(&before), self.text(&after));
-            (before, command, after)
+            match look {
+                Some(look) => (format!("\\{look}{{{before}"), command, format!("{after}}}")),
+                None => (before, command, after),
+            }
         });
         // These classes set lists their own way, which enumitem would undo.
         if matches!(self.journal.class, "IEEEtran" | "revtex4-2" | "llncs") {
@@ -754,6 +782,17 @@ fn without_nocite(text: &str) -> (String, String) {
         cited.push_str(&format!("\n\\nocite{{{keys}}}"));
     }
     (out, cited)
+}
+
+/// A few bold words alone on their line.
+fn is_bold_head(body: &[Inline]) -> bool {
+    matches!(body, [Inline::Strong(words)]
+        if crate::lower::figure::words_inline(words) <= 8 && !words.iter().any(|w| matches!(w, Inline::Break)))
+}
+
+/// An entry of several lines, those after the first set in.
+fn hangs(body: &[Inline]) -> bool {
+    matches!(body.last(), Some(Inline::Anchor(name)) if name == crate::lower::HANGS)
 }
 
 /// Whether a paragraph starts in the middle of a sentence.

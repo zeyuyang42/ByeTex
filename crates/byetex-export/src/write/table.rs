@@ -405,6 +405,7 @@ impl Writer<'_> {
                 }
                 let wraps = span == 1 && fit.wraps.get(x).copied().flatten().is_some();
                 let head = y < table.header_rows.max(1) && span == 1 && !wraps;
+                self.in_body = y >= table.header_rows.max(1) && cell.rowspan < 2;
                 let around = std::mem::replace(&mut self.on_fill, cell.fill.is_some());
                 // In a paragraph the line is the cell.
                 let room = (!wraps).then(|| self.room_of(table, row, cell));
@@ -417,6 +418,7 @@ impl Writer<'_> {
                     }
                     _ => self.cell(cell, wraps),
                 };
+                self.in_body = false;
                 self.on_fill = around;
                 self.cell_room = outer;
                 if !wraps && !(span > 1 && is_prose(&cell.body)) && has_paragraphs(&body) {
@@ -605,6 +607,11 @@ impl Writer<'_> {
         }
         self.need("makecell");
         let align = letter(align.unwrap_or(Align::Left));
+        // The name of a row stands beside the first line of its values.
+        let align = match self.in_body {
+            true => format!("t{align}"),
+            false => align.to_string(),
+        };
         format!("\\makecell[{align}]{{{}}}", lines.join(" \\\\ "))
     }
 }

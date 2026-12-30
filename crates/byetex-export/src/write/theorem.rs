@@ -28,6 +28,8 @@ pub struct Plan {
     uses: Vec<Use>,
     /// Theorems printed so far.
     next: usize,
+    /// Some proof is an environment, which ends with the sign of the class.
+    pub(super) proofs: bool,
     /// Some theorem stands in the appendix.
     in_appendix: bool,
 }
@@ -42,8 +44,9 @@ struct Env {
     base: usize,
     /// Environment that it is counted within, as in "Claim 3.1" in Theorem 3.
     under: Option<usize>,
-    /// Some statement of this kind is in italics.
+    /// Some statement of this kind is in italics, some is not.
     italic: bool,
+    upright: bool,
     style: usize,
 }
 
@@ -91,6 +94,14 @@ const DEFINITIONS: &[&str] = &[
 ];
 const REMARKS: &[&str] = &["remark", "note", "observation", "fact", "claim"];
 
+/// Formulas alone do not tell whether a statement is in italics.
+fn has_words(body: &[Block]) -> bool {
+    body.iter().any(|b| match b {
+        Block::Par(p) => crate::lower::front::text::plain(p).contains(char::is_alphabetic),
+        _ => false,
+    })
+}
+
 /// Order in which the styles are declared.
 fn style(kind: &str) -> usize {
     if DEFINITIONS.contains(&kind) {
@@ -118,6 +129,7 @@ impl Plan {
             env.style = match style(&env.kind) {
                 // Upright only where the author makes the difference.
                 0 if italics && !env.italic => 1,
+                1 | 2 if env.italic && !env.upright => 0,
                 style => style,
             };
         }
@@ -238,7 +250,11 @@ impl Plan {
 
     /// Whether `2.1` stands for the first theorem of section 2.
     pub fn by_section(&self) -> bool {
-        self.within > 0 && self.envs.iter().any(|e| e.numbered)
+        let dotted = |u: &Use| {
+            let number = u.shown.1.as_deref().unwrap_or_default();
+            number.contains('.') && !number.starts_with('@') && self.envs[u.env].under.is_none()
+        };
+        (self.within > 0 || self.uses.iter().any(dotted)) && self.envs.iter().any(|e| e.numbered)
     }
 
     fn base(&self, env: &Env) -> &str {
@@ -262,7 +278,10 @@ impl Plan {
                 )),
                 Block::AppendixStart => events.push(Event::Zone(Zone::Letters)),
                 Block::Series(series) => events.push(Event::Zone(Zone::Own(series.clone()))),
-                Block::Theorem(t) if t.kind == "proof" => self.collect(&t.body, events),
+                Block::Theorem(t) if t.kind == "proof" => {
+                    self.proofs = true;
+                    self.collect(&t.body, events);
+                }
                 Block::Theorem(t) => {
                     let env = self.env(t);
                     events.push(Event::Theorem {
@@ -319,7 +338,9 @@ impl Plan {
     fn env(&mut self, t: &Theorem) -> usize {
         let same = |e: &Env| e.word == t.word && e.numbered == t.numbered;
         if let Some(found) = self.envs.iter().position(same) {
-            self.envs[found].italic |= t.italic;
+            let words = has_words(&t.body);
+            self.envs[found].italic |= t.italic && words;
+            self.envs[found].upright |= !t.italic && words;
             return found;
         }
         // Two words of one family need two names.
@@ -342,6 +363,7 @@ impl Plan {
         while self.envs.iter().any(|e| e.name == name) {
             name.push('x');
         }
+        let words = has_words(&t.body);
         self.envs.push(Env {
             name,
             word: t.word.clone(),
@@ -349,7 +371,8 @@ impl Plan {
             numbered: t.numbered,
             base: 0,
             under: None,
-            italic: t.italic,
+            italic: t.italic && (words || style(&t.kind) == 0),
+            upright: !t.italic && words,
             style: 0,
         });
         self.envs.len() - 1

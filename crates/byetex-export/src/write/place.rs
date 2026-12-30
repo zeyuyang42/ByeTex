@@ -194,8 +194,7 @@ impl Writer<'_> {
         figure.wide
             || tables.any(|t| self.fit(t, true, false).wide)
             || self.has_wide_drawing(figure)
-            || (figure.panels.len() > 2 || figure.sided && !self.is_letter())
-                && self.squeezed(figure)
+            || (figure.panels.len() > 2 || !self.is_short()) && self.squeezed(figure)
     }
 
     /// The pictures of a figure, with the share of the line that each may
