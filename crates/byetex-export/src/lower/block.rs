@@ -950,7 +950,7 @@ fn is_centred_inside(body: &Content) -> bool {
 
 /// From both sides, or so far from the left that it is no list. In ems.
 fn is_set_in(left: f64, right: f64) -> bool {
-    left.min(right) >= 0.5 || left >= 2.2
+    left.min(right) >= 0.5 || left >= 2.1
 }
 
 /// What is quoted before a list of its parts: `deep` if it is set in so far
@@ -1471,7 +1471,8 @@ fn enumeration(
 fn em(length: typst::layout::Rel<typst::layout::Length>, styles: StyleChain) -> f64 {
     use typst::foundations::Resolve;
     let size = styles.resolve(typst::text::TextElem::size).to_pt();
-    length.abs.resolve(styles).to_pt() / size.max(1.0)
+    let part = length.rel.get() * super::graphic::column_width(styles);
+    (length.abs.resolve(styles).to_pt() + part) / size.max(1.0)
 }
 
 /// A long horizontal line separates; anything else is part of a drawing.

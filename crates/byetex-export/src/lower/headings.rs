@@ -524,7 +524,8 @@ fn front(body: &Inlines) -> Option<(Vec<u64>, usize)> {
     let after = &rest[number.len()..];
     // `1 — Hills`, `2 | Rivers`
     let title = after.trim_start_matches(|c: char| c.is_whitespace() || "—–|:·".contains(c));
-    let digits = number.chars().all(|c| c.is_ascii_digit() || c == '.');
+    let digits = number.trim_start_matches('§');
+    let digits = digits.chars().all(|c| c.is_ascii_digit() || c == '.');
     // `I think` and `A model` are words.
     let closed = number.ends_with(['.', ')', ':']) || digits;
     if !closed
