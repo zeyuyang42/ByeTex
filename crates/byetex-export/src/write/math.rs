@@ -516,7 +516,8 @@ impl Writer<'_> {
                     Some(b)
                         if row.width <= b.widest * 23 / 20
                             && (b.wide || row.width <= room * 23 / 20)
-                            || b.inner && row.width <= room * 23 / 20 =>
+                            || b.inner && row.width <= room * 23 / 20
+                            || b.product && row.width <= limit.min(room * 23 / 20) =>
                     {
                         (shrunk(&row.tex, room_for, line), "equation")
                     }
@@ -1241,6 +1242,8 @@ struct Broken {
     wide: bool,
     /// Whether it breaks inside brackets.
     inner: bool,
+    /// Whether it breaks between two factors, where no sign shows that it goes on.
+    product: bool,
 }
 
 /// Breaks a long one-line formula, for `split`.
@@ -1335,6 +1338,7 @@ fn broken(row: &EquationRow, limit: u32) -> Option<Broken> {
     let widest = indent + widest_line(&lines, row);
     let wide = widest > limit * 52 / 50;
     let inner = lines.iter().any(|l| splits(l.kind));
+    let product = lines.iter().any(|l| l.kind == BreakKind::Factor);
     let kinds: Vec<BreakKind> = lines.iter().map(|l| l.kind).collect();
     let lines = lines
         .iter()
@@ -1360,6 +1364,7 @@ fn broken(row: &EquationRow, limit: u32) -> Option<Broken> {
         widest,
         wide,
         inner,
+        product,
     })
 }
 

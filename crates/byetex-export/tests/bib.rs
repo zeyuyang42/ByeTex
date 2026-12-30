@@ -495,3 +495,32 @@ fn formulas_in_titles_have_their_packages() {
         .tex;
     has(&tex, &["\\usepackage{amsmath}", "amssymb}"]);
 }
+
+/// Styles such as `splncs04` print titles in lower case, but for what is in braces.
+#[test]
+fn no_style_lowers_names_and_formulas_in_titles() {
+    let out = bib("@article{a, title={Special surfaces in {R}3; e.g., surfaces satisfying aH + bK = 1, where a and b are positive}, year={2000}}
+@article{b, title={Semi-Markov Conditional Random Fields for Schrödinger Operators}, year={2000}}
+@article{c, title={Coloring $K_4$-free Graphs over $\\Gamma$ and $x$}, year={2000}}
+@article{d, title={{Own} words and DNA in the Ising model}, year={2000}}
+@article{e, title={Who Helps? Pain Points and Needs}, year={2000}}
+@article{h, title={Who Helps? {Pain} Points and Needs}, year={2000}}
+@article{f, title={{All of This Is Kept as DNA}}, year={2000}}
+@article{g, title={Optimal Auctions with Ambiguity? A Survey}, year={2000}}");
+    has(
+        &out,
+        &[
+            "in {R}3; e.g., surfaces satisfying {aH} + {bK} = 1, where a and b",
+            "Semi-{Markov} Conditional Random Fields for {Schr{\\\"o}dinger} Operators",
+            "Coloring {$K_4$}-free Graphs over {$\\Gamma$} and $x$",
+            "{{Own} words and {DNA} in the {Ising} model}",
+            "{{All of This Is Kept as DNA}}",
+            "Optimal Auctions with Ambiguity? {A} Survey",
+        ],
+    );
+    assert_eq!(
+        out.matches("Who Helps? {Pain} Points and Needs").count(),
+        2,
+        "{out}"
+    );
+}

@@ -2287,6 +2287,8 @@ fn tall_breaks(body: &Group, from: usize, bracket: f32) -> Vec<Break> {
         BreakKind::Clause | BreakKind::Comma => Some(0),
         BreakKind::Relation => Some(1),
         BreakKind::Binary => Some(2),
+        // Inside brackets of its own.
+        BreakKind::Tall(_, rank) if rank < 3 => Some(rank + 3),
         _ => None,
     };
     let places = body.breaks.iter().filter_map(|b| {

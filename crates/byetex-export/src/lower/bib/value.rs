@@ -579,11 +579,11 @@ pub fn url(raw: &str) -> String {
     out
 }
 
-/// Many styles print titles in lower case; braces keep names and acronyms.
+/// Many styles print titles in lower case; braces keep names, acronyms and
+/// formulas. What the author has put in braces stays as it is.
 pub fn protect(title: &str) -> String {
     let words = words(title);
-    // Who sets braces has thought of this already.
-    if words.is_empty() || has_own_braces(title) {
+    if words.is_empty() {
         return title.to_string();
     }
     let text = |w: &Word| title[w.range.clone()].to_string();
@@ -607,11 +607,18 @@ pub fn protect(title: &str) -> String {
             let t = text(w);
             let inner = letters(&t).skip(1).any(char::is_uppercase);
             let lone = letters(&t).count() == 1 && is_capital(&t) && !matches!(&*t, "A" | "I");
-            inner || lone && w.range.start > 0 || (sentence || german) && !w.first && is_capital(&t)
+            let name = || NAMES.contains(&letters(&t).collect::<String>().as_str());
+            inner
+                || w.formula
+                || lone && w.range.start > 0
+                || (sentence || german) && !w.first && is_capital(&t)
+                // After a question BibTeX takes the next one for a common word.
+                || w.asked && is_capital(&t)
+                || is_capital(&t) && name()
         })
         .collect();
     // German nouns, or a title full of names: one pair of braces is cleaner.
-    if keep.len() > 4 {
+    if keep.len() > 4 && !has_own_braces(title) {
         return format!("{{{title}}}");
     }
     let mut out = String::with_capacity(title.len() + 2 * keep.len());
@@ -626,6 +633,204 @@ pub fn protect(title: &str) -> String {
     out.push_str(&title[at..]);
     out
 }
+
+/// Names that a title with capitals everywhere does not show to be names,
+/// without their accents.
+const NAMES: &[&str] = &[
+    "Abel",
+    "Abelian",
+    "Africa",
+    "African",
+    "America",
+    "American",
+    "Asia",
+    "Asian",
+    "Australia",
+    "Australian",
+    "Austria",
+    "Austrian",
+    "Banach",
+    "Bayes",
+    "Bayesian",
+    "Belgium",
+    "Bernoulli",
+    "Bessel",
+    "Boltzmann",
+    "Boolean",
+    "Borel",
+    "Bose",
+    "Brazil",
+    "Brazilian",
+    "Britain",
+    "British",
+    "Brownian",
+    "California",
+    "Canada",
+    "Canadian",
+    "Cartesian",
+    "Cauchy",
+    "Chebyshev",
+    "China",
+    "Chinese",
+    "Cholesky",
+    "Christian",
+    "Coulomb",
+    "Cox",
+    "Danish",
+    "Darwin",
+    "Darwinian",
+    "Denmark",
+    "Dirac",
+    "Dirichlet",
+    "Dutch",
+    "Egypt",
+    "Egyptian",
+    "Einstein",
+    "England",
+    "English",
+    "Erdos",
+    "Euclid",
+    "Euclidean",
+    "Euler",
+    "Eulerian",
+    "Europe",
+    "European",
+    "Fermi",
+    "Feynman",
+    "Finland",
+    "Finnish",
+    "Fourier",
+    "France",
+    "French",
+    "Galerkin",
+    "Galois",
+    "Gauss",
+    "Gaussian",
+    "German",
+    "Germany",
+    "Gibbs",
+    "Ginzburg",
+    "Godel",
+    "Greece",
+    "Greek",
+    "Hamilton",
+    "Hamiltonian",
+    "Hausdorff",
+    "Hebrew",
+    "Heisenberg",
+    "Helmholtz",
+    "Hermite",
+    "Hermitian",
+    "Hessian",
+    "Hilbert",
+    "Holder",
+    "Hubbard",
+    "Hungarian",
+    "Hungary",
+    "India",
+    "Indian",
+    "Ireland",
+    "Irish",
+    "Ising",
+    "Islam",
+    "Islamic",
+    "Israel",
+    "Italian",
+    "Italy",
+    "Jacobi",
+    "Jacobian",
+    "Japan",
+    "Japanese",
+    "Jewish",
+    "Josephson",
+    "Kalman",
+    "Kolmogorov",
+    "Korea",
+    "Korean",
+    "Kripke",
+    "Lagrange",
+    "Lagrangian",
+    "Landau",
+    "Laplace",
+    "Laplacian",
+    "Latin",
+    "Lebesgue",
+    "Leibniz",
+    "Levy",
+    "Lie",
+    "Lipschitz",
+    "London",
+    "Lorentz",
+    "Lyapunov",
+    "Markov",
+    "Markovian",
+    "Maxwell",
+    "Mexican",
+    "Mexico",
+    "Minkowski",
+    "Monte",
+    "Carlo",
+    "Muslim",
+    "Nash",
+    "Navier",
+    "Neumann",
+    "Newton",
+    "Newtonian",
+    "Noether",
+    "Norway",
+    "Norwegian",
+    "Ornstein",
+    "Pareto",
+    "Pearson",
+    "Peano",
+    "Petri",
+    "Planck",
+    "Poincare",
+    "Poisson",
+    "Portugal",
+    "Portuguese",
+    "Potts",
+    "Quechua",
+    "Ramanujan",
+    "Raman",
+    "Ramsey",
+    "Rayleigh",
+    "Renyi",
+    "Reynolds",
+    "Riemann",
+    "Riemannian",
+    "Roman",
+    "Rome",
+    "Russia",
+    "Russian",
+    "Sanskrit",
+    "Schrodinger",
+    "Schur",
+    "Scotland",
+    "Scottish",
+    "Sobolev",
+    "Spain",
+    "Spanish",
+    "Stokes",
+    "Sweden",
+    "Swedish",
+    "Swiss",
+    "Switzerland",
+    "Taylor",
+    "Turing",
+    "Turkish",
+    "Uhlenbeck",
+    "Ukraine",
+    "Ukrainian",
+    "Vietnam",
+    "Vietnamese",
+    "Voronoi",
+    "Wasserstein",
+    "Weyl",
+    "Wiener",
+    "Wigner",
+    "Zipf",
+];
 
 /// Longer words that stay small in a title with capitals.
 const LINKING: &[&str] = &[
@@ -692,6 +897,10 @@ struct Word {
     range: std::ops::Range<usize>,
     /// Starts the title or a part after a colon or full stop.
     first: bool,
+    /// Starts a part after a question or an exclamation.
+    asked: bool,
+    /// `$K_4$`, whose capitals BibTeX lowers like any others.
+    formula: bool,
 }
 
 /// The words of a cleaned title that BibTeX would change.
@@ -700,6 +909,7 @@ fn words(title: &str) -> Vec<Word> {
     let mut out: Vec<Word> = Vec::new();
     let mut start: Option<usize> = None;
     let mut first = true;
+    let mut asked = false;
     let mut at = 0;
     while at < bytes.len() {
         let c = title[at..].chars().next().unwrap_or(' ');
@@ -709,12 +919,27 @@ fn words(title: &str) -> Vec<Word> {
                 let end = closing(title, at);
                 if bytes.get(at + 1) == Some(&b'\\') && !title[at..end].contains('$') {
                     start.get_or_insert(at);
+                } else {
+                    asked = false;
                 }
                 end - at
             }
-            '$' => title[at + 1..]
-                .find('$')
-                .map_or(title.len() - at, |i| i + 2),
+            '$' => {
+                let len = title[at + 1..]
+                    .find('$')
+                    .map_or(title.len() - at, |i| i + 2);
+                let range = at..at + len;
+                let formula = title[range.clone()].contains(char::is_uppercase);
+                if formula && start.is_none() && len > 2 && title[range.clone()].ends_with('$') {
+                    out.push(Word {
+                        range,
+                        first: false,
+                        asked: false,
+                        formula,
+                    });
+                }
+                len
+            }
             '\\' => {
                 let name = title[at + 1..]
                     .find(|c: char| !c.is_ascii_alphabetic())
@@ -730,9 +955,13 @@ fn words(title: &str) -> Vec<Word> {
                     out.push(Word {
                         range: from..at,
                         first,
+                        asked,
+                        formula: false,
                     });
                     first = false;
+                    asked = false;
                 }
+                asked |= matches!(c, '?' | '!');
                 if matches!(c, ':' | '.' | '?' | '!') || title[at..].starts_with("--") {
                     first = true;
                 }
@@ -745,6 +974,8 @@ fn words(title: &str) -> Vec<Word> {
         out.push(Word {
             range: from..title.len(),
             first,
+            asked,
+            formula: false,
         });
     }
     out

@@ -471,9 +471,18 @@ pub fn separators(raw: &mut [Raw]) {
 fn separator(raw: &mut [Raw], sign: char, tex: &str) {
     let mut depth = 0i32;
     let mut bars = Vec::new();
+    // `⟨ g | g² = 1 ⟩` is a presentation, `⟨ ψ | φ ⟩` a product: chevrons that
+    // no `lr` pairs do not count around a relation.
+    let chevrons = |i: &Item| matches!(i.symbol, Some('⟨' | '⟩'));
+    let relation = |r: &Raw| {
+        r.item()
+            .is_some_and(|i| i.class == MathClass::Relation && i.symbol != Some('⊥'))
+    };
+    let open = sign == '|' && raw.iter().any(relation);
     for (i, piece) in raw.iter().enumerate() {
         let Some(item) = piece.item() else { continue };
         match item.class {
+            _ if open && chevrons(item) => {}
             MathClass::Opening if item.rclass == MathClass::Opening => depth += 1,
             MathClass::Closing => depth -= 1,
             _ if depth == 0 && item.symbol == Some(sign) && item.scripts == (false, false) => {
@@ -505,8 +514,10 @@ fn separator(raw: &mut [Raw], sign: char, tex: &str) {
     let between = |i: &usize| {
         let before = raw[..*i].iter().rev().find_map(|r| r.item());
         let after = raw[i + 1..].iter().find_map(|r| r.item());
-        operand(before.map(|b| b.rclass).filter(|c| *c != MathClass::Unary))
-            && operand(after.map(|a| a.class))
+        // Beside a bar `⊥` is a formula, not a relation.
+        let falsum = |i: Option<&Item>| i.is_some_and(|i| i.symbol == Some('⊥'));
+        (falsum(before) || operand(before.map(|b| b.rclass).filter(|c| *c != MathClass::Unary)))
+            && (falsum(after) || operand(after.map(|a| a.class)))
     };
     if several && !bars.iter().all(between) {
         return;
