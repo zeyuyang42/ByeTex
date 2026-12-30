@@ -770,6 +770,16 @@ fn signature(line: &str, range: Range<usize>, several: bool) -> Option<(Signed, 
             return Some((one, true));
         }
     }
+    if let [own] = rest {
+        if words::is_own_house(text(own)) {
+            let one = Signed {
+                name: first.clone(),
+                posts: Vec::new(),
+                town: Some(own.clone()),
+            };
+            return Some((one, true));
+        }
+    }
     // `Ann Bee, Dachwerk, Bonn` has the house in front of the town.
     let town = rest.last().filter(|r| is_town(text(r)));
     let house = rest.len().checked_sub(2).map(|at| &rest[at]).filter(|r| {

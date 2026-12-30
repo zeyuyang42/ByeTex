@@ -41,7 +41,7 @@ impl Given {
 
     fn places(&self, line: &str) -> bool {
         let line = letters(line);
-        !line.is_empty() && self.places.iter().any(|p| *p == line)
+        !line.is_empty() && self.places.contains(&line)
     }
 }
 
@@ -270,7 +270,41 @@ pub fn first(items: &mut [Item], looks: &[Look], tags: &mut [Tag], known: &Known
         surely(items, looks, tags, known, at);
     }
     for_whom(items, looks, tags);
+    below_a_row(items, looks, tags);
     who_leads(items, looks, tags, known)
+}
+
+/// `Ann Bee, Cid Dee` over `Kestrel Water, North College`: two people and one
+/// house, not two people with a house each.
+fn below_a_row(items: &[Item], looks: &[Look], tags: &mut [Tag]) {
+    let parts = |i: usize| -> Vec<&str> {
+        let text = looks[i].text.as_str();
+        let parts = text.split(", ").flat_map(|p| p.split(" and "));
+        parts.map(str::trim).filter(|p| !p.is_empty()).collect()
+    };
+    let house = |t: &str| words::is_place(t) || words::is_firm(t);
+    let full = |t: &&str| words::is_name(t) && t.contains(' ') && !house(t);
+    for at in 1..tags.len() {
+        let rows = tags[at] == Tag::Names && tags[at - 1] == Tag::Names;
+        let bare = |i: usize| !looks[i].marked && !looks[i].mail && looks[i].head.is_none();
+        if !rows || !bare(at) || !bare(at - 1) || items[at].cell != items[at - 1].cell {
+            continue;
+        }
+        let (above, below) = (parts(at - 1), parts(at));
+        let [first, rest @ ..] = below.as_slice() else {
+            continue;
+        };
+        let named = words::is_given(first) || words::without_title(first) != *first;
+        if above.len() > 1
+            && above.iter().all(full)
+            && !named
+            && !rest.is_empty()
+            && !rest.iter().any(|p| words::is_given(p))
+            && rest.iter().any(|p| house(p))
+        {
+            tags[at] = Tag::Place;
+        }
+    }
 }
 
 /// `Prepared for:` over a client and his street in one cell: nobody of those
@@ -450,7 +484,20 @@ pub fn lines(items: &[Item], looks: &[Look], tags: &mut [Tag], known: &Known) {
             };
             !all.is_empty() && all.iter().all(below)
         });
-        if better && !again || proof == Proof::Against {
+        // `Henrike Vollbrecht` over `Samuel Bee`, both set alike
+        let twin = proof == Proof::Shape
+            && looks[at].count <= 3
+            && names.iter().any(|&(i, p)| {
+                let text = looks[i].text.trim();
+                i == at + 1
+                    && p == Proof::Sure
+                    && !unlike(i, at)
+                    && !looks[i].byline
+                    && looks[i].head.is_none()
+                    && !text.contains([',', ':'])
+                    && words::without_title(text) == text
+            });
+        if better && !again && !twin || proof == Proof::Against {
             wrong.push(at);
         }
     }
@@ -506,7 +553,7 @@ pub fn lines(items: &[Item], looks: &[Look], tags: &mut [Tag], known: &Known) {
     }
     let mut below = names.iter().map(|(i, _)| *i).filter(|i| *i > title);
     let first = below.next();
-    let last = below.last().or(first);
+    let last = below.next_back().or(first);
     for at in 0..tags.len() {
         let look = &looks[at];
         // Between the title and names that have their own places below.
@@ -658,11 +705,26 @@ fn credit(text: &str) -> Option<usize> {
     // `udarbejdet af`, but not `Pflichten der Verleiher von Rollern`
     let done = list.len() == 1 || last.starts_with(char::is_lowercase);
     let people = people::persons(&[ir::Inline::Text(after.to_string())]);
+    // `… by Ann Bee and Cid Dee, Bee Conservation Ltd, June 2016`
+    let whole = |p: &people::Person| {
+        let name = p.author.name.as_str();
+        words::is_place(name) || words::is_firm(name) || words::date(name).is_some()
+    };
+    let count = people.iter().take_while(|p| !whole(p)).count();
+    let behind = people[count..].iter().all(whole);
+    let people = if behind {
+        &people[..count]
+    } else {
+        &people[..]
+    };
+    let long = tokens(before)
+        .first()
+        .is_some_and(|w| w == "report" || w == "prepared");
     let named = |p: &people::Person| {
         let name = p.author.name.split(", ").next().unwrap_or_default();
         name.contains(' ') && words::is_name(name) && !words::is_place(name) && !has_link(name)
     };
-    let fits = list.len() <= 5
+    let fits = list.len() <= if long { 10 } else { 5 }
         && done
         && !list.iter().any(|w| NOT.contains(&w.as_str()))
         && !people.is_empty()
@@ -816,6 +878,21 @@ fn places(front: &mut ir::Front, given: &Given, layout: &Layout) {
             .collect();
         if who.is_empty() {
             continue;
+        }
+        // `Ann Bee is a curator at the Old Museum.`
+        if let [one] = who.as_slice() {
+            let line = people::describe(&front.affiliations[at]);
+            let name = front.authors[*one]
+                .name
+                .split(", ")
+                .next()
+                .unwrap_or_default();
+            let rest = line.strip_prefix(words::without_title(name));
+            let rest = rest.or_else(|| line.strip_prefix(name)).map(str::trim);
+            if let Some(place) = rest.and_then(words::works_at) {
+                front.affiliations[at] = words::affiliation(&place);
+                guard::add_note(&mut front.authors[*one], &line);
+            }
         }
         strip_codes(front, at, &who);
         strip_parts(front, at, &who);

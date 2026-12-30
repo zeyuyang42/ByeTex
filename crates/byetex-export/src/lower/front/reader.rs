@@ -92,6 +92,7 @@ pub fn tidy(items: &mut Vec<Item>) {
     letterheads(items);
     with_years(items);
     roles_below(items);
+    two_by_slash(items);
     then_house(items);
     in_columns(items);
     with_their_houses(items);
@@ -2006,6 +2007,32 @@ fn letterheads(items: &mut Vec<Item>) {
     }
 }
 
+/// `Dr. Ann Bee / Cid Dee, Lindach*`: the stroke stands for `and`.
+fn two_by_slash(items: &mut [Item]) {
+    for item in items.iter_mut().take(24) {
+        let What::Line(line) = &mut item.what else {
+            continue;
+        };
+        let text = plain(&line.body);
+        let Some((a, b)) = text.split_once(" / ") else {
+            continue;
+        };
+        let b = b.split(", ").next().unwrap_or(b);
+        let b = b.trim_end_matches(people::is_symbol_char);
+        if !is_full_name(a.trim()) || !is_full_name(b.trim()) || b.contains(" / ") {
+            continue;
+        }
+        for inline in &mut line.body {
+            if let Inline::Text(t) = inline {
+                if t.contains(" / ") {
+                    *t = t.replacen(" / ", " and ", 1);
+                    break;
+                }
+            }
+        }
+    }
+}
+
 /// Two or more full names with one of these signs between them.
 fn in_row(line: &str) -> Option<(&'static str, Vec<String>)> {
     let sign = [" | ", " · ", " • ", " / "]
@@ -2262,17 +2289,6 @@ fn bold_name(items: &mut Vec<Item>) {
     }
 }
 
-/// `independent scholar`, small as it may be
-fn is_own(house: &str) -> bool {
-    let mut letters = house.chars();
-    let first = letters.next().map(|c| c.to_uppercase().to_string());
-    words::is_independent(&format!(
-        "{}{}",
-        first.unwrap_or_default(),
-        letters.as_str()
-    ))
-}
-
 /// `Ann Bee / North College` in two rows or more
 fn slashed(items: &mut Vec<Item>) {
     let halves = |i: &Item| {
@@ -2284,7 +2300,7 @@ fn slashed(items: &mut Vec<Item>) {
         let house = house.trim();
         let fits = is_full_name(name.trim())
             && !house.contains(" / ")
-            && (words::is_place(house) || words::is_firm(house) || is_own(house));
+            && (words::is_place(house) || words::is_firm(house) || words::is_own_house(house));
         fits.then_some(name.len() + 3)
     };
     let rows: Vec<(usize, usize)> = (0..items.len().min(40))
@@ -2348,7 +2364,9 @@ fn with_years(items: &mut Vec<Item>) {
         // `Universiteit Oostwijk, 30 juni 2017`
         let found = found.or_else(|| {
             let (house, when) = line.rsplit_once(", ")?;
-            words::date(when)?;
+            if words::date(when).is_none() && !words::is_season(when) {
+                return None;
+            }
             let alone = tokens(when).len() > 1 || !house.contains(',');
             alone.then_some((house.len(), (house, when)))
         });
@@ -2359,6 +2377,7 @@ fn with_years(items: &mut Vec<Item>) {
         let year = when.contains(|c: char| c.is_ascii_digit())
             && tokens(when).len() <= 5
             && (words::date(when).is_some()
+                || words::is_season(when)
                 || words::beside_place(when) == Some(words::Beside::Paper));
         let bare = !house.contains(|c: char| c.is_ascii_digit() || matches!(c, ':' | '.'));
         if year && bare && words::is_place(house) && !words::is_kind_of_text(house) {
@@ -2869,7 +2888,7 @@ fn crowd(
                 if words::is_post(&looks[at].text)
                     && !looks[at].place
                     && (looks[at].mark.is_none()
-                        || !is_own(text::plain_no_marks(&line.body).trim()))
+                        || !words::is_own_house(text::plain_no_marks(&line.body).trim()))
                     && signs_too(&looks[at].text).is_none() =>
             {
                 let text = looks[at].text.clone();

@@ -1482,6 +1482,37 @@ fn split_roles(line: Inlines) -> Vec<Inlines> {
     parts
 }
 
+/// Takes `Ann Bee, North College` apart into a cell with two lines.
+fn housed(items: &mut Vec<Item>, at: usize, cells: &mut usize) -> bool {
+    let free = items[at].cell.is_none();
+    let Some(line) = items[at].line().filter(|l| l.heading.is_none() && free) else {
+        return false;
+    };
+    let all = text::plain(&line.body);
+    let Some((name, rest)) = all.split_once(", ") else {
+        return false;
+    };
+    let full = words::is_name(name) && name.contains(' ') && !words::is_place(name);
+    if !full || !(words::is_place(rest) || words::is_firm(rest)) || people::signed(&all).is_some() {
+        return false;
+    }
+    *cells += 1;
+    let halves = [0..name.len(), name.len() + 2..usize::MAX];
+    let lines = halves.map(|r| Line {
+        body: between(&line.body, r),
+        ..line.clone()
+    });
+    let item = items.remove(at);
+    for (n, line) in lines.into_iter().enumerate() {
+        let mut item = item.clone();
+        item.what = What::Line(line);
+        item.cell = Some(*cells);
+        item.row = Some(n == 0);
+        items.insert(at + n, item);
+    }
+    true
+}
+
 /// Takes a line signed as in law reviews apart: the name with its notes, and
 /// the town below it.
 pub fn signatures(items: &mut Vec<Item>) {
@@ -1495,6 +1526,19 @@ pub fn signatures(items: &mut Vec<Item>) {
             at += 1;
             continue;
         };
+        // The rows around `Cid Dee, independent scholar` have the same form.
+        if found.len() == 1 && found[0].town.is_some() {
+            let par = items[at].par;
+            let mut next = at + 1;
+            while next < items.len() && items[next].par == par && housed(items, next, &mut cells) {
+                next += 2;
+            }
+            let mut above = at;
+            while above > 1 && items[above - 1].par == par && housed(items, above - 1, &mut cells) {
+                above -= 1;
+                at += 1;
+            }
+        }
         let item = items.remove(at);
         let mut from = 0;
         // `Ann Bee, Lecturer, and Cid Dee, Dean, North College`: it is for all.
@@ -1590,7 +1634,14 @@ pub fn late_marks(items: &mut [Item]) {
                 .iter()
                 .find_map(|w| part.strip_prefix(w))
                 .unwrap_or(part);
-            let full = words::is_name(start) && start.contains(' ') && !words::is_place(start);
+            let whole = |t: &str| words::is_name(t) && t.contains(' ') && !words::is_place(t);
+            let two = [" and ", " und ", " et ", " y ", " & "]
+                .iter()
+                .find_map(|w| start.split_once(w));
+            let full = match two {
+                Some((a, b)) => whole(a) && whole(b),
+                None => whole(start),
+            };
             if full {
                 name = Some(from + part.len());
             }

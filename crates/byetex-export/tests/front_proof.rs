@@ -247,7 +247,7 @@ fn a_firm_below_the_names_is_nobody() {
 
 #[test]
 fn marks_in_brackets_with_stars() {
-    let p = whole(&format!("#text(15pt)[*Slow Snails*]\n\nANN BEE (\\*) - CID DEE (\\*\\*)\n\n*Abstract.* We looked at thirty bridges and found that most were red.\n\n#text(8pt)[(\\*) North College, Oslo. \\\n(\\*\\*) Old Museum, Lorne. E-mail: cid\\@x.org]\n\n= Introduction\nThe town lies by the sea."));
+    let p = whole("#text(15pt)[*Slow Snails*]\n\nANN BEE (\\*) - CID DEE (\\*\\*)\n\n*Abstract.* We looked at thirty bridges and found that most were red.\n\n#text(8pt)[(\\*) North College, Oslo. \\\n(\\*\\*) Old Museum, Lorne. E-mail: cid\\@x.org]\n\n= Introduction\nThe town lies by the sea.");
     assert_eq!(p.front.authors.len(), 2);
     assert!(people(&p)[0].ends_with("@ North College, Oslo"));
     assert!(people(&p)[1].ends_with("@ Old Museum, Lorne"));
@@ -557,4 +557,64 @@ fn an_independent_scholar_with_a_mark() {
     let p = page("Ann Bee#super[a], Cid Dee#super[b]\n\n#super[a] North College \\\n#super[b] Independent scholar");
     let want = ["Ann Bee @ North College", "Cid Dee @ Independent scholar"];
     assert_eq!(people(&p), want);
+}
+
+#[test]
+fn two_people_over_one_house() {
+    for (names, house) in [
+        ("Ann Bee, Cid Dee", "Kestrel Water, North College"),
+        (
+            "Ann Bee and Cid Dee",
+            "Kestrel Water, North College, Norway",
+        ),
+        (
+            "Ann Bee, Cid Dee",
+            "Kenniscentrum Water, Hogeschool Oostwijk",
+        ),
+    ] {
+        let p = page(&format!("{names}\n\n{house}"));
+        let want = [format!("Ann Bee @ {house}"), format!("Cid Dee @ {house}")];
+        assert_eq!(people(&p), want);
+    }
+    let p = page("Ann Bee, Old Museum\n\nCid Dee, North College");
+    assert_eq!(
+        people(&p),
+        ["Ann Bee @ Old Museum", "Cid Dee @ North College"]
+    );
+}
+
+#[test]
+fn somebody_without_a_house_among_others() {
+    let p = page("Ann Bee, North College \\\nCid Dee, independent scholar \\\nEve Fay, Old Museum");
+    let want = [
+        "Ann Bee @ North College",
+        "Cid Dee @ ",
+        "Eve Fay @ Old Museum",
+    ];
+    assert_eq!(people(&p), want);
+    assert!(note(&p, 1).contains("independent scholar"));
+}
+
+#[test]
+fn a_name_no_list_knows_is_still_an_author() {
+    let p = page("Henrike Vollbrecht\n\nSamuel Bee\n\nNorth College");
+    let want = [
+        "Henrike Vollbrecht @ North College",
+        "Samuel Bee @ North College",
+    ];
+    assert_eq!(people(&p), want);
+}
+
+#[test]
+fn the_last_words_of_a_derivation_are_no_address() {
+    let p = whole(&format!("#align(center)[#text(17pt)[*Slow Snails*] \\ Ann Bee]\n\n{TEXT}\n\nInserting this gives\n$ x = v , $\nwhich, solved for $v$, is up to the sign convention for $x$.\n"));
+    assert_eq!(people(&p), ["Ann Bee @ "]);
+    assert!(tex(&p, "prl").contains("sign convention"));
+}
+
+#[test]
+fn a_sentence_about_the_author_gives_the_place() {
+    let p = page("Ann Bee\n\nAnn Bee is a curator at the Old Museum of Lorne.");
+    assert_eq!(people(&p), ["Ann Bee @ Old Museum of Lorne"]);
+    assert!(note(&p, 0).contains("is a curator"));
 }

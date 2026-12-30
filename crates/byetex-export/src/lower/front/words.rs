@@ -3574,6 +3574,10 @@ pub fn head_prefix(line: &str) -> Option<(Head, usize)> {
 
 /// Degrees and memberships behind a name.
 const DEGREES: &[&str] = &[
+    "acr",
+    "ficon",
+    "frics",
+    "mrics",
     "jurdr",
     "fildr",
     "meddr",
@@ -4692,6 +4696,24 @@ pub fn is_graduate(text: &str) -> bool {
 /// `Commissioned by the Oakmoor Civic Trust`, `Funded by …`, `Based in Lima`:
 /// what was done to the paper, not where somebody works.
 fn is_done_by(text: &str) -> bool {
+    const FOR: &[&str] = &[
+        "in opdracht van ",
+        "im auftrag ",
+        "på oppdrag ",
+        "på uppdrag ",
+        "på bestilling ",
+        "à la demande ",
+        "por encargo ",
+        "su incarico ",
+        "na zlecenie ",
+        "a pedido ",
+        "toimeksiantaja",
+        "på vegne af ",
+    ];
+    let small = text.to_lowercase();
+    if FOR.iter().any(|w| small.starts_with(w)) {
+        return true;
+    }
     let mut words = text.split(' ').map(str::to_lowercase);
     let first = words.next().unwrap_or_default();
     let second = words.next().unwrap_or_default();
@@ -4721,60 +4743,75 @@ fn is_done_by(text: &str) -> bool {
     done && LINKS.contains(&second.as_str())
 }
 
+const SEASONS: &[&str] = &[
+    "våren",
+    "hösten",
+    "høsten",
+    "sommaren",
+    "sommeren",
+    "vintern",
+    "vinteren",
+    "podzim",
+    "jaro",
+    "léto",
+    "zima",
+    "spring",
+    "summer",
+    "autumn",
+    "fall",
+    "winter",
+    "frühjahr",
+    "sommer",
+    "herbst",
+    "printemps",
+    "été",
+    "automne",
+    "hiver",
+    "primavera",
+    "verano",
+    "otoño",
+    "invierno",
+    "estate",
+    "autunno",
+    "inverno",
+    "outono",
+    "wiosna",
+    "lato",
+    "jesień",
+    "vår",
+    "sommar",
+    "höst",
+    "vinter",
+    "efterår",
+    "forår",
+    "høst",
+    "kevät",
+    "kesä",
+    "syksy",
+    "talvi",
+    "lente",
+    "zomer",
+    "herfst",
+    "весна",
+    "лето",
+    "осень",
+    "літо",
+    "осінь",
+];
+
+/// `våren 2020`
+pub fn is_season(text: &str) -> bool {
+    let list = tokens(text);
+    let year = |w: &String| w.len() == 4 && w.parse::<i32>().is_ok();
+    matches!(list.as_slice(), [season, y] if SEASONS.contains(&season.as_str()) && year(y))
+}
+
 /// `Lužany 2018`, `Lindach, May 2021`: where and when a thesis was handed in.
 pub fn is_imprint(text: &str) -> bool {
     let list = tokens(text);
     let year =
         |w: &String| w.len() == 4 && w.parse::<i32>().is_ok_and(|y| (1900..2100).contains(&y));
     let town = text.split([',', ' ']).next().unwrap_or_default();
-    const SEASONS: &[&str] = &[
-        "podzim",
-        "jaro",
-        "léto",
-        "zima",
-        "spring",
-        "summer",
-        "autumn",
-        "fall",
-        "winter",
-        "frühjahr",
-        "sommer",
-        "herbst",
-        "printemps",
-        "été",
-        "automne",
-        "hiver",
-        "primavera",
-        "verano",
-        "otoño",
-        "invierno",
-        "estate",
-        "autunno",
-        "inverno",
-        "outono",
-        "wiosna",
-        "lato",
-        "jesień",
-        "vår",
-        "sommar",
-        "höst",
-        "vinter",
-        "efterår",
-        "forår",
-        "høst",
-        "kevät",
-        "kesä",
-        "syksy",
-        "talvi",
-        "lente",
-        "zomer",
-        "herfst",
-        "весна",
-        "лето",
-        "осень",
-        "літо",
-        "осінь",
-    ];
     let month = list.len() == 3
         && (MONTHS.contains(&list[1].as_str()) || SEASONS.contains(&list[1].as_str()));
     list.last().is_some_and(year)
@@ -5008,6 +5045,9 @@ pub fn beside_place(part: &str) -> Option<Beside> {
         if COURSES.contains(&first.as_str()) && named {
             return Some(Beside::Paper);
         }
+    }
+    if is_season(part) {
+        return Some(Beside::Paper);
     }
     if is_independent(part) {
         return None;
@@ -6117,6 +6157,21 @@ pub fn is_kind_line(text: &str) -> bool {
 /// wrote it.
 fn is_kind(words: &[&str]) -> bool {
     const KINDS: &[&str] = &[
+        "lecture",
+        "lectures",
+        "tezi",
+        "tez",
+        "ders",
+        "sermon",
+        "speech",
+        "talk",
+        "poster",
+        "workbook",
+        "catalogue",
+        "catalog",
+        "inventory",
+        "atlas",
+        "chronicle",
         "evidence",
         "experience",
         "experiences",
@@ -6399,15 +6454,8 @@ const PLACES: &[&str] = &[
     "abtei",
     "kloster",
     "monastery",
-    "convent",
-    "foro",
-    "seminary",
     "cathedral",
-    "parish",
-    "diocese",
     "archives",
-    "embassy",
-    "regiment",
     "ministry",
     "freelance",
     "leerstoel",
@@ -6896,6 +6944,17 @@ pub fn language(text: &str) -> Option<&'static str> {
     }
 }
 
+/// `independent scholar`, small as it may be
+pub fn is_own_house(text: &str) -> bool {
+    let mut letters = text.chars();
+    let first = letters.next().map(|c| c.to_uppercase().to_string());
+    is_independent(&format!(
+        "{}{}",
+        first.unwrap_or_default(),
+        letters.as_str()
+    ))
+}
+
 /// `Independent, Porto`, `Self-employed`, `Independent scholar`: what stands
 /// where others have their institution.
 pub fn is_independent(text: &str) -> bool {
@@ -6918,6 +6977,33 @@ pub fn is_independent(text: &str) -> bool {
         .trim()
         .to_lowercase();
     let mut words = first.split_whitespace();
+    // `chercheur indépendant`
+    const OWN: &[&str] = &[
+        "chercheur",
+        "chercheuse",
+        "investigador",
+        "investigadora",
+        "pesquisador",
+        "pesquisadora",
+        "ricercatore",
+        "ricercatrice",
+        "autor",
+        "autora",
+        "auteur",
+        "autrice",
+    ];
+    const FREE: &[&str] = &[
+        "indépendant",
+        "indépendante",
+        "independiente",
+        "independente",
+        "indipendente",
+    ];
+    if let [who, how] = first.split_whitespace().collect::<Vec<_>>().as_slice() {
+        if OWN.contains(who) && FREE.contains(how) {
+            return true;
+        }
+    }
     let one = words.next().is_some_and(|w| WORDS.contains(&w));
     let rest: Vec<&str> = words.collect();
     let role = [
@@ -7835,6 +7921,11 @@ pub fn is_firm(text: &str) -> bool {
         }
     }
     const FIRMS: &[&str] = &[
+        "parish",
+        "diocese",
+        "seminary",
+        "foro",
+        "convent",
         "sąd",
         "soud",
         "суд",

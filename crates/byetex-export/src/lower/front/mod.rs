@@ -2683,6 +2683,10 @@ fn signature(
             let text = i.text();
             let mail = text.contains('@');
             // `Let G be a group.` is no address.
+            // `which, solved for v, is up to a convention` goes on with the text.
+            if text.starts_with(char::is_lowercase) && tokens(&text).len() > 5 && !mail {
+                return false;
+            }
             let here = words::is_place(&text) && !words::is_plain_talk(&text)
                 || words::is_street(&text)
                 || tags::ends_in_country(&text);
