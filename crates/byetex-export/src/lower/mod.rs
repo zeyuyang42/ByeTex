@@ -274,7 +274,9 @@ pub fn document(
     let (front, mut body) = front::resolve(&mut ctx, captured, &info, parts, &mut locator, styles)?;
     math::typed::settle(&mut body);
 
-    let lang = info.locale.unwrap_or_default().rfc_3066().to_string();
+    let printed = &captured.pages.layout().print;
+    let lang = printed.language(info.locale.unwrap_or_default());
+    let lang = lang.rfc_3066().to_string();
     let glyphs =
         ctx.lenient(|ctx| graphic::glyphs(ctx, &front, &body, &lang, &mut locator, styles));
     let (cjk, glyphs) = glyphs.unwrap_or_default();

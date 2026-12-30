@@ -963,6 +963,8 @@ impl Writer<'_> {
     pub(super) fn algorithm(&mut self, algorithm: &Algorithm, out: &mut String) {
         let (env, own) = self.algorithm_float();
         out.push_str(&self.algorithm_named(&algorithm.word));
+        let count = self.count_float(env, &super::zones::float_of(algorithm));
+        out.push_str(&count);
         // Not even `[H]` can stand in a cell or another float.
         let inside = self.in_table || self.in_float;
         let own = own || inside;

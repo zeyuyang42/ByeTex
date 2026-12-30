@@ -521,6 +521,7 @@ fn captions(body: &mut Vec<Block>) -> HashSet<Sort> {
         }
     }
     let mut count: HashMap<Sort, u64> = HashMap::new();
+    let mut own: HashMap<Sort, u64> = HashMap::new();
     let mut hits: HashSet<usize> = HashSet::new();
     for (at, block) in blocks.iter().enumerate() {
         let (found, auto) = match (owner.get(&at), block) {
@@ -536,8 +537,11 @@ fn captions(body: &mut Vec<Block>) -> HashSet<Sort> {
         };
         let n = count.entry(sort).or_default();
         *n += 1;
+        // The author counts the typed ones, the compiler the others.
+        let own = own.entry(sort).or_default();
+        *own += u64::from(auto.is_none());
         match found {
-            Some(t) if t.sort == sort && t.number == *n => {
+            Some(t) if t.sort == sort && (t.number == *n || t.number == *own) => {
                 hits.insert(at);
             }
             Some(_) if auto.is_none() => {
@@ -627,6 +631,9 @@ fn link(paper: &mut ir::Paper, printed: &HashMap<String, String>, failed: &HashS
     let mut twice = failed.clone();
     let mut count: HashMap<Sort, u64> = HashMap::new();
     let mut labels: HashMap<usize, String> = HashMap::new();
+    // The numbers that the compiler gave out: the text refers to those by
+    // label, and only to typed ones by number.
+    let mut made: HashSet<usize> = HashSet::new();
     for (at, block) in paper.body.iter().enumerate() {
         let Block::Figure(f) = block else { continue };
         labels.extend(f.label.clone().map(|label| (at, label)));
@@ -635,13 +642,22 @@ fn link(paper: &mut ir::Paper, printed: &HashMap<String, String>, failed: &HashS
         };
         let n = count.entry(sort).or_default();
         *n += 1;
-        let number = match printed.get(&text::plain(caption)) {
-            Some(number) => single(number),
-            None => Some(*n),
+        let own = printed.get(&text::plain(caption));
+        let number = match (own, &f.number) {
+            (Some(number), _) | (None, Some(number)) => single(number),
+            (None, None) => Some(*n),
         };
-        if let Some(number) = number {
-            if places.insert((sort, number), at).is_some() {
+        if own.is_some() {
+            made.insert(at);
+        }
+        let Some(number) = number else { continue };
+        match places.get(&(sort, number)) {
+            Some(other) if made.contains(&at) == made.contains(other) => {
                 twice.insert(sort);
+            }
+            Some(_) if made.contains(&at) => {}
+            _ => {
+                places.insert((sort, number), at);
             }
         }
     }

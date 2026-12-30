@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use super::Writer;
-use crate::ir::{Block, Figure, FigureKind, Numerals, Series};
+use crate::ir::{Algorithm, Block, Figure, FigureKind, Numerals, Series};
 
 /// How the sections here are counted.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -92,6 +92,25 @@ pub(super) struct Zones {
 }
 
 /// The counter of a figure, before LaTeX's name for it is known.
+/// The float around lines of pseudocode, for counting.
+pub(super) fn float_of(algorithm: &Algorithm) -> Figure {
+    Figure {
+        kind: FigureKind::Other("Algorithm".into()),
+        word: algorithm.word.clone(),
+        body: Vec::new(),
+        caption: algorithm.caption.clone(),
+        label: algorithm.label.clone(),
+        numbered: algorithm.numbered,
+        number: algorithm.number.clone(),
+        wide: false,
+        placement: crate::ir::Placement::Here,
+        panels: Vec::new(),
+        panel_columns: 0,
+        sided: false,
+        letters: crate::ir::Letters::Lower,
+    }
+}
+
 fn key(figure: &Figure) -> String {
     match &figure.kind {
         FigureKind::Table => "table".into(),
@@ -148,6 +167,13 @@ fn walk(
                 if let Some(number) = figure.number.clone().filter(|_| has_number(figure)) {
                     let shown = (zone.clone(), *section, number);
                     found.entry(key(figure)).or_default().push(shown);
+                }
+            }
+            Block::Algorithm(algorithm) => {
+                let figure = float_of(algorithm);
+                if let Some(number) = figure.number.clone().filter(|_| has_number(&figure)) {
+                    let shown = (zone.clone(), *section, number);
+                    found.entry(key(&figure)).or_default().push(shown);
                 }
             }
             Block::Align(_, inner) | Block::Boxed(inner) | Block::Quote { body: inner, .. } => {
@@ -377,7 +403,7 @@ impl Writer<'_> {
         let mut out = String::new();
         let class = self.journal.class;
         // nature.cls counts its figures all by itself.
-        let by_class = env == "algorithm" || class == "nature" && env == "figure";
+        let by_class = class == "nature" && env == "figure";
         if by_class || !has_number(figure) {
             return out;
         }
@@ -442,7 +468,10 @@ impl Writer<'_> {
                 (Some(format!("{prefix}{}", counter(Numerals::Arabic))), n)
             }
             // Tables in Roman numbers are a matter of the class.
-            Err(_) if number == super::block::roman(due) && count.look != letters => (None, due),
+            Err(_) if number == super::block::roman(due) && count.look != letters => {
+                let own = (env == "algorithm").then(|| counter(Numerals::Roman));
+                (own, due)
+            }
             Err(_) if letter.is_some_and(|n| n == 1 || n == due) => {
                 (letters, letter.unwrap_or(due))
             }

@@ -344,6 +344,7 @@ pub fn figure(
                     caption,
                     label,
                     numbered,
+                    number: printed_number(ctx, elem, styles).filter(|_| numbered),
                     lines,
                     line_numbers,
                 }));
@@ -658,6 +659,7 @@ pub fn typed_algorithm(
             caption,
             label: None,
             numbered: true,
+            number: Some(due.to_string()),
             lines,
             line_numbers,
         })))
