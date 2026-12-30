@@ -727,19 +727,31 @@ fn is_emph(blocks: &[Block]) -> bool {
 /// go. Says whether the author's own style was italic; without any words it is
 /// taken to be.
 pub fn upright(blocks: &mut [Block]) -> bool {
-    let all = blocks.iter().all(|b| match b {
-        Block::Par(p) => p.iter().all(|i| match i {
-            Inline::Text(t) => t.trim().is_empty() || !t.chars().any(char::is_alphabetic),
-            Inline::Strong(b) => matches!(b.as_slice(), [Inline::Emph(_)]),
-            _ => true,
-        }),
-        _ => true,
-    });
-    if !all {
+    if !blocks.iter().all(all_italic) {
         return false;
     }
+    set_upright(blocks);
+    true
+}
+
+fn all_italic(block: &Block) -> bool {
+    let Block::Par(p) = block else { return true };
+    p.iter().all(|i| match i {
+        Inline::Text(t) => !t.chars().any(char::is_alphabetic),
+        Inline::Strong(b) => matches!(b.as_slice(), [Inline::Emph(_)]),
+        _ => true,
+    })
+}
+
+fn set_upright(blocks: &mut [Block]) {
     for block in blocks {
-        if let Block::Par(p) = block {
+        if let Block::List(list) = block {
+            for item in &mut list.items {
+                if item.body.iter().all(all_italic) {
+                    set_upright(&mut item.body);
+                }
+            }
+        } else if let Block::Par(p) = block {
             let mut out = Vec::new();
             for inline in std::mem::take(p) {
                 match inline {
@@ -750,7 +762,6 @@ pub fn upright(blocks: &mut [Block]) -> bool {
             *p = super::inline::tidy(out);
         }
     }
-    true
 }
 
 /// Ask for the text or the picture form of the sign before them.
