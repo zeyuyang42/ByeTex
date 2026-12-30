@@ -107,6 +107,10 @@ fn front(w: &mut Writer) -> String {
     let subtitle = w.inlines(&subtitle);
     let subtitle = w.keep_case(subtitle);
     if !subtitle.is_empty() {
+        // The class writes the colon between them.
+        if let Some(at) = out.rfind(":}\n").filter(|at| at + 3 == out.len()) {
+            out.remove(at);
+        }
         out.push_str(&format!("\\subtitle{{{subtitle}}}\n"));
         for note in notes {
             let note = w.blocks(&note);

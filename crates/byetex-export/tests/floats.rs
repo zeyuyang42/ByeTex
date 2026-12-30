@@ -1337,3 +1337,21 @@ fn a_title_above_numbered_steps_is_no_step() {
         lacks(&out, &["tabular"]);
     }
 }
+
+#[test]
+fn an_example_that_is_a_picture_is_a_float() {
+    let own = |body: &str| {
+        format!("= Hills\nWe see @e.\n\n#figure({body}, caption: [Three oxen, seen from the hill], kind: \"example\", supplement: [Example]) <e>\n\nMore.")
+    };
+    let out = run(&own("rect(width: 4cm, height: 2cm, fill: blue)"));
+    has(
+        &out,
+        &[
+            "\\caption{Three oxen, seen from the hill}",
+            "\\includegraphics",
+        ],
+    );
+    lacks(&out, &["newtheorem"]);
+    let out = run(&own("[We take three oxen and count them from the hill.]"));
+    has(&out, &["\\begin{example}[Three oxen"]);
+}

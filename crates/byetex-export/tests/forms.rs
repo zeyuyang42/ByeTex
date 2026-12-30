@@ -314,3 +314,9 @@ fn acm_prints_the_dates_of_a_paper_once() {
     has(&shown, &["\\received{2 February 2023}"]);
     assert_eq!(shown.matches("2 February 2023").count(), 1, "{shown}");
 }
+
+#[test]
+fn acm_writes_the_colon_before_a_subtitle() {
+    let shown = bare("acm", "#align(center)[#text(17pt)[*Counting Oxen Twice:*] \\ #text(13pt)[Hills and Their Beasts]\n\nAda Smith]\n\n= Hills\nWe count.");
+    has(&shown, &["\\title{Counting Oxen Twice}\n\\subtitle{Hills"]);
+}

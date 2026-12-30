@@ -188,6 +188,22 @@ fn is_text(
     Ok((plain && body.iter().all(text)).then(|| words(&body)))
 }
 
+/// Whether the figure has a picture and hardly a word beside it.
+fn is_picture(
+    ctx: &mut Ctx,
+    elem: &Packed<FigureElem>,
+    styles: StyleChain,
+    locator: &mut SplitLocator,
+) -> SourceResult<bool> {
+    let mark = Mark::set(ctx);
+    ctx.figures += 1;
+    let body = ctx.blocks(&elem.body, locator, styles);
+    ctx.figures -= 1;
+    mark.undo(ctx);
+    let body = body?;
+    Ok(crate::write::has_graphic(&body) && words(&body) <= 20)
+}
+
 /// The name and number that a show rule prints in the heading of a theorem.
 /// `shown` is what the rule made of the figure.
 pub fn shown_head(
@@ -270,6 +286,12 @@ pub fn figure(
         let entry = ["bib", "ref", "cit"].iter().any(|w| word.starts_with(w));
         if !entry && is_text(ctx, elem, styles, locator)?.is_some_and(|n| n > 0) {
             role = Role::Theorem(theorem::slug(word));
+        }
+    }
+    // "Example 2" under a picture is its caption.
+    if let (Role::Theorem(kind), Some(_), true) = (&role, &caption, numbered) {
+        if is_picture(ctx, elem, styles, locator)? {
+            role = Role::Float(ir::FigureKind::Other(word(elem, kind)));
         }
     }
     match role {
