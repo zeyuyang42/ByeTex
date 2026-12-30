@@ -341,6 +341,33 @@ fn typed(line: &Inlines) -> Option<Typed> {
     })
 }
 
+/// `*Table 2*` on a line of its own, its title on the next one: one caption.
+fn join_labels(blocks: &mut Vec<Block>) {
+    let mut at = 0;
+    while at + 2 < blocks.len() {
+        let label = line(&blocks[at]).map(|l| text::plain(l).trim().to_string());
+        let label = label.unwrap_or_default();
+        let named = label.split_once([' ', '\u{a0}', '\u{202f}']);
+        let named = named.is_some_and(|(word, number)| {
+            word.starts_with(char::is_uppercase)
+                && Sort::named(word).is_some()
+                && single(number.trim().trim_end_matches(['.', ':'])).is_some()
+        });
+        let title = line(&blocks[at + 1]).filter(|t| {
+            let words = text::plain(t);
+            named && typed(t).is_none() && (1..=60).contains(&words.split_whitespace().count())
+        });
+        if let (Some(title), true) = (title, is_thing(&blocks[at + 2])) {
+            let label = format!("{}. ", label.trim_end_matches(['.', ':']));
+            let mut whole = vec![Inline::Text(label)];
+            whole.extend(title.iter().cloned());
+            blocks[at] = Block::Par(whole);
+            blocks.remove(at + 1);
+        }
+        at += 1;
+    }
+}
+
 fn single(number: &str) -> Option<u64> {
     match count_of(number).as_slice() {
         [n @ 1..=99] => Some(*n),
@@ -396,6 +423,7 @@ fn captions(body: &mut Vec<Block>) -> HashSet<Sort> {
             other => blocks.push(other),
         }
     }
+    join_labels(&mut blocks);
     // The caption that goes with each block, and the captions themselves.
     let mut owner: HashMap<usize, usize> = HashMap::new();
     let mut taken: HashSet<usize> = HashSet::new();

@@ -583,6 +583,10 @@ pub fn block(
                 }
             }
             Some(BlockBody::Content(body)) => {
+                if let Some(found) = figure::typed_algorithm(ctx, body, styles, locator)? {
+                    out.push(found);
+                    return Ok(());
+                }
                 let text = in_text(ctx, out);
                 let framed = has_frame(elem, styles);
                 let spare = elem.inset.get_cloned(styles).left;

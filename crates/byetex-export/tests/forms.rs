@@ -200,3 +200,37 @@ fn long_lines_of_code_in_a_float_are_not_centred() {
     let shown = tex("prl", code);
     assert!(!shown.contains("formatcom"), "{shown}");
 }
+
+#[test]
+fn a_label_and_a_title_on_two_lines_are_a_caption() {
+    let table = "#table(columns: 2, [a], [b], [1], [2])";
+    for typed in [
+        "*Table 1*\n\n_Oxen and Their Hills_\n",
+        "#block(breakable: false)[*Table 1*\n\n_Oxen and Their Hills_\n#table(columns: 2, [a], [b], [1], [2])\n_Note._ All large.]\n\n*Table 2*\n\nMore Oxen\n",
+        "Table 1.\n\nOxen and Their Hills\n",
+    ] {
+        let shown = tex("ieee", &format!("We see Table 1.\n\n{typed}\n{table}\n\nMore."));
+        has(&shown, &["\\caption{Oxen and Their Hills}", "Table~\\ref{tab-1}"]);
+        assert!(!shown.contains("textbf{Table"), "{shown}");
+    }
+}
+
+#[test]
+fn an_algorithm_typed_in_a_block_keeps_its_steps() {
+    let head = "Before.\n\n#block(stroke: (y: .6pt), inset: 4pt, width: 100%)[";
+    for steps in [
+        "*Algorithm 1* (count) \\\n1: $n <- 0$ \\\n2: *while* oxen *do* \\\n3: #h(1.5em) $n <- n + 1$ \\\n4: *end while* \\\n5: *return* $n$",
+        "*Algorithm 1.* count\n#line(length: 100%)\n+ $n <- 0$\n+ *while* oxen *do*\n  + $n <- n + 1$\n+ *end while*\n+ *return* $n$",
+        "*Algorithm 1: count* \\ $n <- 0$ \\ *while* oxen *do* \\ #h(1em) $n <- n + 1$ \\ *end while* \\ *return* $n$",
+    ] {
+        let shown = tex("ieee", &format!("{head}{steps}]\n\nAfter Algorithm 1."));
+        has(&shown, &["\\caption{", "\\While{oxen}\n  \\State $n", "\\Return"]);
+        assert!(!shown.contains("textbf{Algorithm"), "{shown}");
+    }
+    // The class would print another number.
+    let shown = tex(
+        "ieee",
+        &format!("{head}*Algorithm 4* (count) \\\n1: one \\\n2: two \\\n3: three]"),
+    );
+    has(&shown, &["Algorithm 4"]);
+}
