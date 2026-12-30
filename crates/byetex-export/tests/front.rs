@@ -5477,3 +5477,53 @@ fn people_with_their_places_between_semicolons() {
     assert_eq!(homes(&p, 0), ["Orchard University"]);
     assert_eq!(homes(&p, 1), ["Tidal Institute"]);
 }
+
+#[test]
+fn notes_about_the_paper_do_not_hang_on_the_first_author() {
+    let page = |more: &str| {
+        one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]\n\nHedda Lunde#super[1], Marek Zelny#super[2]\n\n#super[1]Orchard University \\\n#super[2]Tidal Institute\n\n{more}]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"))
+    };
+    let tex = tex_of(&page("_Dedicated to the keepers of the lamps_"), "prl");
+    assert!(
+        tex.contains("\\date[\\emph{Dedicated to the keepers of the lamps}]{}"),
+        "{tex}"
+    );
+    assert_eq!(count(&tex, "Dedicated"), 1, "{tex}");
+    // The date has the line.
+    let tex = tex_of(
+        &page("_Dedicated to the keepers of the lamps_\n\n7 June 2024"),
+        "prl",
+    );
+    assert_eq!(count(&tex, "Dedicated"), 1, "{tex}");
+    assert!(tex.contains("\\date{7 June 2024}"), "{tex}");
+}
+
+#[test]
+fn a_grant_goes_to_whom_it_names() {
+    let mut p = one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]\n\nHedda Lunde#super[1], Marek Zelny#super[2]\n\n#super[1]Orchard University \\\n#super[2]Tidal Institute]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+    let text = |t: &str| vec![byetex_export::ir::Inline::Text(t.to_string())];
+    p.front.thanks = vec![text(
+        "Funding Marek Zelny: supported by grant 7 of the Fog Fund.",
+    )];
+    let tex = tex_of(&p, "prl");
+    let (first, second) = tex.split_once("\\author{Marek Zelny}").unwrap();
+    assert!(!first.contains("grant 7"), "{tex}");
+    assert!(
+        second.contains("\\thanks{Funding Marek Zelny: supported"),
+        "{tex}"
+    );
+    p.front.thanks = vec![text("Hedda Lunde and Marek Zelny: supported by grant 7.")];
+    let tex = tex_of(&p, "prl");
+    assert_eq!(count(&tex, "grant 7"), 1, "{tex}");
+}
+
+#[test]
+fn two_addresses_of_one_author_stay_in_one_note() {
+    let p = one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]\n\nHedda Lunde#footnote[Orchard University, Leith, Scotland (#link(\"mailto:hl@example.org\"), #link(\"mailto:tbk@example.org\")).], Marek Zelny#footnote[Tidal Institute, Oslo, Norway (#link(\"mailto:mz@example.org\")).]]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+    let tex = tex_of(&p, "ieee");
+    assert_eq!(count(&tex, "tbk@example.org"), 1, "{tex}");
+    assert!(
+        tex.contains("(e-mail: \\texttt{hl@example.org}; \\texttt{tbk@example.org})"),
+        "{tex}"
+    );
+}

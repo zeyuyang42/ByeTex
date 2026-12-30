@@ -950,9 +950,14 @@ pub fn funding(w: &mut Writer) -> Vec<String> {
         .front
         .thanks
         .iter()
-        .map(|t| w.inlines(&plain(t)))
+        .map(|t| note(w, t))
         .filter(|t| !t.is_empty())
         .collect()
+}
+
+/// A note about the paper as the class prints it.
+pub fn note(w: &mut Writer, line: &Inlines) -> String {
+    w.inlines(&plain(line))
 }
 
 /// `\thanks{…}` per funding note.
