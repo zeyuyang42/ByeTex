@@ -2421,13 +2421,15 @@ fn references_in_headings_survive_the_capitals_of_the_class() {
         };
         // LaTeX changes the case of a label here, except in `\ref` and `\cite`.
         let proof = line("Proof of");
-        assert!(!proof.contains("\\eqref"), "{class}: {proof}");
+        assert!(proof.contains("(\\ref{eq-main})"), "{class}: {proof}");
         assert!(proof.contains("\\ref{zero}"), "{class}: {proof}");
-        assert!(tex.contains("{\\eqref{eq-main}}"), "{class}: {tex}");
         let after = line("After");
         assert!(!after.contains("\\citet"), "{class}: {after}");
         assert_eq!(tex.contains("{\\citet{alpha}}"), prose, "{class}: {tex}");
     }
+    // TeX's own way to capitals changes every label.
+    let tex = journal("capitals", "mnras", &source);
+    assert!(tex.contains("{\\eqref{eq-main}}"), "{tex}");
     let tex = journal("capitals", "ieee", &source);
     assert!(tex.contains("\\eqref{eq-main} and"), "{tex}");
 }
