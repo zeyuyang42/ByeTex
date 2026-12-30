@@ -1166,6 +1166,15 @@ fn split_caption(body: Vec<Block>) -> (Vec<Block>, Option<Inlines>) {
 /// prints its own. Returns the alphabet they were from.
 fn take_letters(panels: &mut [ir::Panel]) -> ir::Letters {
     use ir::Letters::{Cyrillic, Lower, Roman, Upper};
+    // `($a$)` is a letter too.
+    for caption in panels.iter_mut().filter_map(|p| p.caption.as_mut()) {
+        if let [Inline::Text(open), Inline::Math(m), Inline::Text(close), ..] = caption.as_slice() {
+            let letter = m.trim();
+            if open.trim() == "(" && letter.len() == 1 && close.starts_with(')') {
+                caption[1] = Inline::Text(letter.to_string());
+            }
+        }
+    }
     let style = [Lower, Upper, Roman, Cyrillic].into_iter().find(|style| {
         let captions = panels.iter().enumerate();
         let captions = captions.filter_map(|(i, p)| Some((i, p.caption.as_ref()?)));
@@ -1192,7 +1201,7 @@ fn take_letters(panels: &mut [ir::Panel]) -> ir::Letters {
 fn letter_end(caption: &[Inline], letter: &str) -> Option<usize> {
     let mut text = String::new();
     let mut set_off = 0;
-    for (i, inline) in caption.iter().take(2).enumerate() {
+    for (i, inline) in caption.iter().take(4).enumerate() {
         match inline {
             Inline::Text(t) => text.push_str(t),
             Inline::Strong(b) | Inline::Emph(b) => match b.as_slice() {

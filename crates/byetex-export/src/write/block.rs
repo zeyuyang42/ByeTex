@@ -294,7 +294,15 @@ impl Writer<'_> {
                 self.narrow(from, out);
             }
             Block::Quote { body, attribution } => {
-                let body = self.blocks(body);
+                let stanza = |b: &Block| matches!(b, Block::Par(p) if has_lines(p));
+                let body = match body.len() > 1 && body.iter().all(stanza) {
+                    true => {
+                        let stanzas = body.iter().map(|b| self.blocks(std::slice::from_ref(b)));
+                        let stanzas: Vec<_> = stanzas.map(|s| s.trim().to_string()).collect();
+                        stanzas.join("\n\n\\medskip\n")
+                    }
+                    false => self.blocks(body),
+                };
                 out.push_str(&format!("\\begin{{quote}}\n{}\n", body.trim()));
                 if let Some(who) = attribution {
                     let who = self.inlines(who);
@@ -909,6 +917,15 @@ fn is_bold_head(body: &[Inline]) -> bool {
             // `end for`
             && !crate::lower::front::text::plain(words).starts_with(char::is_lowercase)
             && !words.iter().any(|w| matches!(w, Inline::Break)))
+}
+
+/// Whether the author breaks the lines, as in verse.
+fn has_lines(body: &[Inline]) -> bool {
+    body.iter().any(|i| match i {
+        Inline::Break => true,
+        Inline::Emph(b) | Inline::Strong(b) => has_lines(b),
+        _ => false,
+    })
 }
 
 /// Whether a paragraph starts in the middle of a sentence.

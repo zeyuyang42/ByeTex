@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use crate::ir::{self, Paper};
 use crate::journals::{Citations, Journal};
 use crate::{tex, Asset, Export};
+pub use measure::text as width_of;
 
 /// Shared state while printing one paper for one journal.
 pub struct Writer<'a> {
@@ -66,6 +67,8 @@ pub struct Writer<'a> {
     wide: bool,
     /// By how much the pictures of a figure give way for it to fit the page.
     shrink: f64,
+    /// The same for the pictures next to each other in a row of panels.
+    row_scale: f64,
     /// Share of the line the current panel takes.
     panel: Option<f64>,
     /// Footnotes waiting for the end of the float or table they stand in.
@@ -432,6 +435,7 @@ impl<'a> Writer<'a> {
             in_argument: false,
             wide: false,
             shrink: 1.0,
+            row_scale: 1.0,
             panel: None,
             held_notes: Vec::new(),
             pairs_span: Default::default(),
