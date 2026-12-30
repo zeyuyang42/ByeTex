@@ -319,8 +319,8 @@ fn line_breaks_work_in_every_kind_of_cell() {
             "\\makecell[c]{\\href{https://a.org}{Link one} \\\\ \\href{https://a.org}{two}}",
             "\\makecell[c]{\\sout{Strike one} \\\\ \\sout{two}}",
             "High one} \\\\ \\",
-            "\\makecell[c]{\\textsuperscript{Up one} \\\\ \\textsuperscript{two}}",
-            "\\makecell[c]{``Said one \\\\ two''}",
+            "\\makecell[tc]{\\textsuperscript{Up one} \\\\ \\textsuperscript{two}}",
+            "\\makecell[tc]{``Said one \\\\ two''}",
         ],
     );
     missing(&tex, &["\\newline"]);

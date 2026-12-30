@@ -766,7 +766,7 @@ fn panels_stay_large_enough_to_read() {
     let source = "#set page(width: 21cm, margin: 2cm)\nWords.\n\n\
         #figure(grid(columns: 2, image(\"a.png\", width: 100%), image(\"b.png\", width: 100%)), caption: [Two.])";
     let out = run_for(source, "mnras");
-    has(&out, &["[width=\\linewidth]{figures/a.png}\n\\\\[1ex]\n"]);
+    has(&out, &["\\begin{figure*}", "\\hfill"]);
     has(&run_for(source, "lncs"), &["\\hfill"]);
     let three = source.replace("columns: 2", "columns: 3").replace(
         "image(\"a.png\", width: 100%)",
@@ -1247,9 +1247,11 @@ fn left_and_right_stay_left_and_right() {
         let out = journal(text);
         has(&out, &["\\begin{figure*}", "\\hfill"]);
     }
-    // Nobody says so: one above the other is easier to read.
     let out = journal(pair("What is left of the error."));
-    has(&out, &["\\begin{figure}"]);
+    has(&out, &["\\begin{figure*}", "\\hfill"]);
+    // A paper this short may have no page for it.
+    let out = run_for(&format!("= One\n#lorem(700)\n\n{}", pair("Two.")), "ieee");
+    has(&out, &["\\begin{figure}", "\\\\[1ex]"]);
 }
 
 #[test]

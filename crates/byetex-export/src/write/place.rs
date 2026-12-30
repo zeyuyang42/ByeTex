@@ -99,12 +99,16 @@ impl Writer<'_> {
 
     /// Not much more than a page of text.
     fn is_short(&self) -> bool {
+        (0.5 * PAGE..1.4 * PAGE).contains(&self.length())
+    }
+
+    /// Lines of the paper without its figures.
+    fn length(&self) -> f64 {
         let text = self.paper.body.iter().map(|b| match b {
             Block::Figure(_) => 0.0,
             other => self.height(other, false),
         });
-        let lines = self.title_lines() + text.sum::<f64>();
-        (0.5 * PAGE..1.4 * PAGE).contains(&lines)
+        self.title_lines() + text.sum::<f64>()
     }
 
     /// Height of the title and the abstract in lines of a column.
@@ -191,10 +195,12 @@ impl Writer<'_> {
             Block::Table(t) => Some(t),
             _ => None,
         });
+        // Else a pair would go behind the text.
+        let has_next_page = !(0.5 * PAGE..PAGE).contains(&self.length());
         figure.wide
             || tables.any(|t| self.fit(t, true, false).wide)
             || self.has_wide_drawing(figure)
-            || (figure.panels.len() > 2 || !self.is_short()) && self.squeezed(figure)
+            || (figure.panels.len() > 2 || has_next_page) && self.squeezed(figure)
     }
 
     /// The pictures of a figure, with the share of the line that each may
