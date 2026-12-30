@@ -795,7 +795,10 @@ fn without_nocite(text: &str) -> (String, String) {
 /// A few bold words alone on their line.
 fn is_bold_head(body: &[Inline]) -> bool {
     matches!(body, [Inline::Strong(words)]
-        if crate::lower::figure::words_inline(words) <= 8 && !words.iter().any(|w| matches!(w, Inline::Break)))
+        if crate::lower::figure::words_inline(words) <= 8
+            // `end for`
+            && !crate::lower::front::text::plain(words).starts_with(char::is_lowercase)
+            && !words.iter().any(|w| matches!(w, Inline::Break)))
 }
 
 /// An entry of several lines, those after the first set in.

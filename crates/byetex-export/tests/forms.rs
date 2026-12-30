@@ -401,7 +401,7 @@ fn a_sentence_goes_on_below_a_formula_with_an_empty_line() {
 
 #[test]
 fn boxes_and_bold_heads_start_at_the_margin() {
-    let shown = tex("lncs", &format!("#block(stroke: 1pt, inset: 8pt)[*Finding 1.* {SAID}]\n\n{SAID}\n\n*Names of oxen*\n\n{SAID}"));
+    let shown = tex("lncs", &format!("#block(stroke: 1pt, inset: 8pt)[*Finding 1.* {SAID}]\n\n{SAID}\n\n*Names of oxen*\n\n{SAID}\n\n*end for*\n\n{SAID}"));
     has(
         &shown,
         &[
@@ -409,6 +409,7 @@ fn boxes_and_bold_heads_start_at_the_margin() {
             "\n\\noindent \\textbf{Names of oxen}",
         ],
     );
+    has(&shown, &["\n\n\\textbf{end for}"]);
 }
 
 #[test]
