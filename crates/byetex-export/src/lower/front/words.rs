@@ -4814,7 +4814,10 @@ pub fn places(line: &str) -> Vec<String> {
         let house = |s: &str| starts_with_any(s, HOUSES);
         // `Laboratoire Paroles et Territoires, Université de X` is one: what
         // stands right behind the word has to be a house by itself.
-        let next = b.split(',').next().unwrap_or(b);
+        let next = match word {
+            "; " => b,
+            _ => b.split(',').next().unwrap_or(b),
+        };
         let list = last.contains(" of ") && !next.contains(" of ") && word != "; ";
         // `Institute for Law and School Reform`
         let whole = whole && (word == "; " || is_whole_house(next, HOUSES));

@@ -5469,3 +5469,11 @@ fn the_parts_of_a_series_stay_in_one_line() {
         "{tex}"
     );
 }
+
+#[test]
+fn people_with_their_places_between_semicolons() {
+    let p = one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]]\n\n#align(center)[Hedda Lunde, Orchard University; Marek Zelny, Tidal Institute]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+    assert_eq!(names(&p.front), ["Hedda Lunde", "Marek Zelny"]);
+    assert_eq!(homes(&p, 0), ["Orchard University"]);
+    assert_eq!(homes(&p, 1), ["Tidal Institute"]);
+}
