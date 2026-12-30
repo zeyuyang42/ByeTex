@@ -44,6 +44,11 @@ fn text_set_in_is_a_quotation_right_from_the_start() {
             &["\\begin{quote}"],
         );
     }
+    // A box of a kind of its own.
+    let clue = format!(
+        "#block(inset: (left: 1em), stroke: (left: 2pt + blue))[#text(blue)[*Note*] \\ {SAID}]"
+    );
+    assert!(!tex("ieee", &clue).contains("{quote}"));
     // In the middle it is something else.
     let shown = tex(
         "ieee",

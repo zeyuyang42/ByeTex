@@ -982,6 +982,7 @@ fn is_quotation(ctx: &Ctx, inner: &[Block], in_text: bool) -> bool {
         .skip_while(|i| matches!(i, Inline::Text(t) if t.trim().is_empty()));
     let head = match shown.next() {
         Some(Inline::Strong(_) | Inline::SmallCaps(_)) => true,
+        Some(Inline::Colored(_, b)) => matches!(b.first(), Some(Inline::Strong(_))),
         Some(Inline::Emph(b)) => {
             let words = super::front::text::plain(b);
             let closed =
