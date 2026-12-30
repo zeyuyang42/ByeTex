@@ -318,7 +318,7 @@ pub fn fill(
 }
 
 /// The conference and what belongs to it, by the name of the argument.
-fn event_field(name: &str) -> Option<&'static str> {
+pub fn event_field(name: &str) -> Option<&'static str> {
     let name = name.to_lowercase().replace('_', "-");
     let name = name.strip_prefix("acm-").unwrap_or(&name);
     match name {
@@ -638,6 +638,27 @@ fn field(key: &str) -> Option<Field> {
 }
 
 /// Reads one affiliation, whatever its shape.
+/// `[North College \\ Oslo]`: commas stand for the ends of the lines.
+fn in_one_line(data: &Data) -> String {
+    let Data::Text(body) = data else {
+        return data.plain();
+    };
+    let mut out = String::new();
+    for line in text::split(body, &|_| false, true) {
+        let line = squeeze(&plain(&line));
+        // `Department of \\ Botany`
+        let word = out.rsplit(' ').next().unwrap_or_default();
+        let open = word.starts_with(char::is_lowercase) && word.chars().count() < 5;
+        let small = line.starts_with(|c: char| !c.is_uppercase() && !c.is_ascii_digit());
+        if !out.is_empty() && !line.is_empty() {
+            let closed = out.ends_with([',', ';', ':']) || open || small;
+            out.push_str(if closed { " " } else { ", " });
+        }
+        out.push_str(&line);
+    }
+    out
+}
+
 fn one_affiliation(people: &mut People, data: Data) -> Option<Affiliation> {
     match data {
         Data::Map(fields) => {
@@ -647,7 +668,7 @@ fn one_affiliation(people: &mut People, data: Data) -> Option<Affiliation> {
                 if value.is_empty() || matches!(value, Data::Bool(_)) {
                     continue;
                 }
-                let text = value.plain();
+                let text = in_one_line(&value);
                 let add = |slot: &mut Option<String>| match slot {
                     Some(old) => old.push_str(&format!(", {text}")),
                     None => *slot = Some(text.clone()),
@@ -697,7 +718,7 @@ fn one_affiliation(people: &mut People, data: Data) -> Option<Affiliation> {
         }
         data => {
             // Its members' addresses may stand behind it.
-            let (mails, line) = words::emails(&data.plain());
+            let (mails, line) = words::emails(&in_one_line(&data));
             people.open.extend(mails);
             let line = super::page::without_empty(&line);
             let line = line.trim_matches(|c: char| c.is_whitespace() || ";,".contains(c));
@@ -1414,8 +1435,75 @@ fn resolve(people: &mut People, data: Data, who: &mut Person) -> Vec<usize> {
     }
 }
 
+/// `We thank … Authors: Ann Bee, North College (ann@x.org) & Cid Dee, South
+/// College.` in the note of one of them tells where all of them work.
+fn everybody(people: &mut People) {
+    if people.persons.len() < 2 {
+        return;
+    }
+    for at in 0..people.persons.len() {
+        let said = people.persons[at].author.note.as_ref();
+        let said = said.map(|n| squeeze(&plain(n))).unwrap_or_default();
+        let mut names: Vec<(usize, usize, usize)> = Vec::new();
+        for (i, person) in people.persons.iter().enumerate() {
+            let name = person.author.name.split([',', '(']).next();
+            let name = squeeze(name.unwrap_or_default());
+            let found = said.rfind(&name).filter(|_| name.contains(' '));
+            names.extend(found.map(|at| (at, at + name.len(), i)));
+        }
+        names.sort_unstable();
+        if names.len() < people.persons.len() {
+            continue;
+        }
+        // Nothing but `Authors:` stands between the last sentence and them.
+        let before = said[..names[0].0].trim_end();
+        let label = before.strip_suffix(':').map(|b| {
+            let from = b.rfind(['.', ';']).map_or(0, |i| i + 1);
+            (from, b[from..].split_whitespace().count())
+        });
+        let cut = match label {
+            Some((from, 1..=3)) => from,
+            None if before.is_empty() || before.ends_with(['.', ';']) => before.len(),
+            _ => continue,
+        };
+        let ends = names.iter().skip(1).map(|n| n.0).chain([said.len()]);
+        let parts: Vec<(usize, Vec<String>, String)> = names
+            .iter()
+            .zip(ends)
+            .map(|(&(_, from, who), to)| {
+                let (mails, rest) = words::emails(&said[from..to]);
+                let rest = super::page::without_empty(&rest);
+                let rest = rest.trim_matches(|c: char| {
+                    c.is_whitespace() || matches!(c, ',' | ';' | '&' | '.' | ':' | '–' | '—')
+                });
+                let rest = rest.strip_suffix(" and").unwrap_or(rest);
+                (who, mails, rest.trim_end_matches([',', ' ']).to_string())
+            })
+            .collect();
+        let whole = |(_, mails, rest): &(usize, Vec<String>, String)| {
+            mails.len() < 2 && words::is_place(rest) && words::sentences(rest).len() == 1
+        };
+        if !parts.iter().all(whole) {
+            continue;
+        }
+        for (who, mails, rest) in parts {
+            let place = people.affiliation(words::affiliation(&rest), Vec::new());
+            let author = &mut people.persons[who].author;
+            if !author.affiliations.contains(&place) {
+                author.affiliations.push(place);
+            }
+            author.email = author.email.take().or(mails.into_iter().next());
+        }
+        let left = said[..cut].trim();
+        let note = &mut people.persons[at].author.note;
+        *note = (!left.is_empty()).then(|| vec![Inline::Text(left.to_string())]);
+        return;
+    }
+}
+
 /// Reads what the notes behind the names say.
 pub fn notes(people: &mut People) {
+    everybody(people);
     for i in 0..people.persons.len() {
         for mark in people.persons[i].marks.clone() {
             if mark == "✉" {

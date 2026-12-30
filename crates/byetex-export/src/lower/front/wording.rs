@@ -81,6 +81,8 @@ fn corresponding(front: &Front, line: &str) -> Option<String> {
         return None;
     }
     let (_, rest) = words::emails(line);
+    // `a) Author to whom correspondence should be addressed`
+    let rest = page::leading_mark(&rest).1;
     let phrase = rest
         .split(|c| {
             matches!(c, ':' | '：' | ';' | '；' | ',' | '，' | '.' | '。' | '(')

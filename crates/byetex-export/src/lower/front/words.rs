@@ -331,7 +331,7 @@ pub fn role(name: &str) -> Option<Role> {
     let direct = |key: &str| {
         ROLES
             .iter()
-            .find(|(_, words)| words.contains(&key))
+            .find(|(_, words)| words.iter().any(|w| *w == key || is_plain_for(w, key)))
             .map(|(role, _)| *role)
     };
     let name = base_name(name);
@@ -358,6 +358,20 @@ pub fn role(name: &str) -> Option<Role> {
             },
         }
     })
+}
+
+/// `schluesselwoerter`, `resume`: names of arguments are often typed without
+/// the signs over the letters.
+fn is_plain_for(word: &str, key: &str) -> bool {
+    if word.is_ascii() || !key.is_ascii() {
+        return false;
+    }
+    let german = word
+        .replace('ä', "ae")
+        .replace('ö', "oe")
+        .replace('ü', "ue")
+        .replace('ß', "ss");
+    german == key || super::text::fold(word) == key
 }
 
 const LANGUAGES: &[&str] = &[
@@ -4895,6 +4909,16 @@ pub fn affiliation(text: &str) -> Affiliation {
     let mut text = text.trim_matches(|c: char| {
         c.is_whitespace() || matches!(c, ',' | ';' | '·' | '|' | '—' | '–')
     });
+    // `… Georgia. E-mail address:` without the address it held.
+    if let Some((before, word)) = text
+        .trim_end_matches([':', ' ', '.'])
+        .rsplit_once(['.', ',', ';'])
+    {
+        let mail = word.to_lowercase().replace(['-', ' '], "");
+        if mail.starts_with("email") && head(word) == Some(Head::Contact) {
+            text = before.trim_end();
+        }
+    }
     // `by Ann Bee from the University of Oslo`
     for word in ["from the ", "from ", "at the ", "of the "] {
         if let Some(rest) = text.strip_prefix(word).filter(|r| is_place(r)) {

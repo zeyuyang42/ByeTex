@@ -328,6 +328,28 @@ impl Layout {
         Some(spot)
     }
 
+    /// All places of these letters.
+    pub fn all<'a>(&'a self, part: &'a [char]) -> impl Iterator<Item = Range<usize>> + 'a {
+        let len = part.len();
+        let last = self.letters.len().saturating_sub(len.max(1) - 1);
+        let from = if len == 0 { last } else { 0 };
+        (from..last)
+            .filter(move |&at| &self.letters[at..at + len] == part)
+            .map(move |at| at..at + len)
+    }
+
+    /// The print of the letter before `end`, and what stands behind it there.
+    pub fn rest_of_print(&self, end: usize) -> (usize, String) {
+        let at = self.of[end - 1];
+        let mut left = end - self.of.partition_point(|o| *o < at);
+        let mut text = self.prints[at].text.as_str();
+        while let Some(c) = text.chars().next().filter(|_| left > 0) {
+            left = left.saturating_sub(letters(c.encode_utf8(&mut [0; 4])).len());
+            text = &text[c.len_utf8()..];
+        }
+        (at, text.to_string())
+    }
+
     /// The page on which these words stand first.
     pub fn page_of(&self, text: &str) -> Option<usize> {
         let part = letters(text);
@@ -380,14 +402,33 @@ impl Layout {
         let goes_on = |print: &Print| {
             let near = -0.5..print.size * 0.6;
             self.prints.iter().any(|p| {
+                // An index stands lower than its line.
+                let index = p.size > print.size * 1.2 && (p.y - print.y).abs() < p.size * 0.6;
                 p.page == print.page
-                    && (p.y - print.y).abs() < 0.5
+                    && ((p.y - print.y).abs() < 0.5 || index)
                     && p.x.start > print.x.start
                     && p.x.end >= left
                     && near.contains(&(p.x.start - print.x.end))
             })
         };
+        let is_index = |at: usize| {
+            let print = &self.prints[at];
+            let small = |b: &Print| b.page == print.page && print.size < b.size * 0.8;
+            let near = |b: &Print| (print.x.start - b.x.end).abs() < 1.5;
+            let before = self.prints[..at].iter().rev().take(4);
+            let level = |b: &Print| (print.y - b.y).abs() < b.size * 0.6;
+            let mut before = before.take_while(|b| level(b));
+            let mut last = print.x.start;
+            before.any(|b| {
+                let joined = (last - b.x.end).abs() < 1.5;
+                last = b.x.start;
+                joined && small(b) && (near(b) || b.x.end < print.x.start)
+            })
+        };
         for (index, print) in self.prints.iter().enumerate() {
+            if is_index(index) {
+                continue;
+            }
             let outside = print.y < edge.clamp(60.0, 72.0)
                 || print.y > self.height - edge * 0.97
                 || print.x.start < left - 10.0 && !goes_on(print);

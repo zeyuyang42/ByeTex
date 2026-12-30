@@ -626,13 +626,16 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
         let quoted = look.text.trim().starts_with(['"', '“', '«', '„', '»', '”'])
             && look.text.trim().ends_with(['"', '“', '”', '»', '«']);
         // Neither the thesis nor a motto is where somebody works.
-        if words::is_thesis(&look.text) {
+        if words::is_thesis(&look.text) || other_work(look) {
             *tag = Tag::Label;
         } else if quoted && !look.mail {
             *tag = Tag::Note;
         }
     }
     named_like_a_subtitle(items, &looks, &mut tags);
+    if front.authors.is_empty() && !known.anonymous && !tags.contains(&Tag::Names) {
+        only_names(items, &looks, &mut tags);
+    }
     let certain = sure_title || !front.title.is_empty() || !front.authors.is_empty();
     if !tags::is_title_page(items, &looks, &tags, certain) {
         // The paper begins with its text.
@@ -897,6 +900,55 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
         start,
         other_title,
         marks,
+    }
+}
+
+/// `Ideals on ω and their cardinal invariants` between a name and the
+/// university is the thesis, and no department.
+pub fn other_work(look: &tags::Look) -> bool {
+    const SMALL: &[&str] = &[
+        "their", "its", "how", "why", "between", "under", "from", "with", "without", "über",
+        "ihre", "seine", "zwischen", "leurs", "leur", "entre", "sus", "loro", "tra", "towards",
+        "through", "against", "after", "before", "beyond",
+    ];
+    let said = look.place || look.street || look.country || look.mail || look.date;
+    let words: Vec<&str> = look.text.split_whitespace().collect();
+    !said
+        && look.mark.is_none()
+        && (4..=20).contains(&words.len())
+        && !look.text.contains([',', '@'])
+        && words.iter().skip(1).any(|w| SMALL.contains(w))
+        && !words::is_house(&look.text)
+        && !words::is_post(&look.text)
+}
+
+/// `HEDDA LUNDE, SUKI ARAI` over the title of a page that names nobody else.
+fn only_names(items: &[Item], looks: &[tags::Look], tags: &mut [Tag]) {
+    let Some(title) = tags.iter().position(|t| *t == Tag::Title) else {
+        return;
+    };
+    let place = |t: &Tag| matches!(t, Tag::Place | Tag::Contact | Tag::Body);
+    if tags[..title].iter().any(place) {
+        return;
+    }
+    let who = |i: &usize| {
+        let text = &looks[*i].text;
+        let line = vec![Inline::Text(text.clone())];
+        let all = people::persons(&line);
+        // One name alone may be that of a journal.
+        let whole =
+            |p: &people::Person| words::is_name(&p.author.name) && p.author.name.contains(' ');
+        let several = all.len() > 1 && all.iter().all(whole);
+        tags[*i] == Tag::Label
+            && looks[*i].names > 0.9
+            && several
+            && !looks[*i].old
+            && !looks[*i].place
+            && items[*i].line().is_some()
+    };
+    let mut found = (0..title).filter(who);
+    if let (Some(at), None) = (found.next(), found.next()) {
+        tags[at] = Tag::Names;
     }
 }
 
@@ -3282,10 +3334,23 @@ fn merge(front: &mut ir::Front, mut people: People, linked: bool) {
                     && words::is_place(&page)
             })
     };
+    // `id: ("c", "b")` beside his own address: the marks on the page tell of the
+    // second one, too.
+    let more_marks = || {
+        let whole = |l: Vec<String>| -> Vec<String> { l.iter().map(|p| fold_words(p)).collect() };
+        let mut found = false;
+        let all = front.authors.iter().zip(&people.persons).all(|(a, p)| {
+            let told = whole(lines(&front.affiliations, &a.affiliations));
+            let page = whole(lines(&people.affiliations, &p.author.affiliations));
+            found |= page.len() > told.len();
+            !told.is_empty() && !p.marks.is_empty() && told.iter().all(|t| page.contains(t))
+        });
+        all && found && people.affiliations.len() <= front.affiliations.len()
+    };
     // Better all addresses for everybody than none at all.
     let take = (sure || front.affiliations.is_empty())
         && !people.affiliations.is_empty()
-        && (!linked || one_address() || more_said());
+        && (!linked || one_address() || more_said() || more_marks());
     if take {
         front.affiliations = std::mem::take(&mut people.affiliations);
         front.unplaced.clear();

@@ -5087,3 +5087,251 @@ fn marks_may_be_a_range_and_dots_part_the_houses() {
     );
     assert_eq!(homes(&p, 1), ["Tidal Institute"]);
 }
+
+#[test]
+fn the_title_of_an_event_is_not_the_title_of_the_paper() {
+    let p = with_template(
+        "#let conf(title: [], authors: (), abstract: [], event: (:), body) = {\n  text(17pt, strong(title))\n  for a in authors [\\ #a.name, #a.affiliation]\n  [\\ #event.title (#event.short) \\ *Abstract.* #abstract]\n  body\n}\n",
+        &format!("#import \"template.typ\": *\n#show: conf.with(title: [Fog and Lamps], authors: ((name: \"Hedda Lunde\", affiliation: [Orchard University]),), abstract: [{LONG}], event: (title: \"14th Workshop on Lamps\", short: \"WL\", year: 2025))\n\n= One\n{PROSE}"),
+    );
+    assert_eq!(words(&p.front.title), "Fog and Lamps");
+}
+
+#[test]
+fn names_in_capitals_over_the_title() {
+    let p = one(&format!("#text(10pt)[HEDDA LUNDE-ZELNY, SUKI ARAI]\n#v(.3em)\n#text(17pt)[La ruota che non gira]\n#v(-.4em)\n#text(12pt, style: \"italic\")[Acqua e tempo nei mulini di Valbrenta di Sotto]\n\n#block(inset: (left: 1.5cm))[*Sommario* -- {LONG}]\n\n= One\n{PROSE}"));
+    assert_eq!(names(&p.front), ["HEDDA LUNDE-ZELNY", "SUKI ARAI"]);
+    // One line that could be the name of a journal is nobody.
+    let p = one(&format!("#text(10pt)[QUARTERLY LAMPS]\n#v(.3em)\n#text(17pt)[La ruota che non gira]\n\n#block(inset: (left: 1.5cm))[*Sommario* -- {LONG}]\n\n= One\n{PROSE}"));
+    assert!(p.front.authors.is_empty(), "{:?}", names(&p.front));
+}
+
+#[test]
+fn the_note_of_one_tells_where_all_of_them_work() {
+    let p = one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]]\n\n#align(center)[Hedda Lunde & Marek Zelny#footnote(numbering: \"*\")[We are grateful to Katerina Doe, who fed the ducks. Authors: Hedda Lunde, Orchard University (hl\\@example.org) & Marek Zelny, Tidal Institute (mz\\@example.org).]]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+    assert_eq!(homes(&p, 0), ["Orchard University"]);
+    assert_eq!(homes(&p, 1), ["Tidal Institute"]);
+    assert_eq!(p.front.authors[0].email.as_deref(), Some("hl@example.org"));
+    assert_eq!(p.front.authors[1].email.as_deref(), Some("mz@example.org"));
+    let note = words(p.front.authors[1].note.as_ref().unwrap());
+    assert_eq!(note, "We are grateful to Katerina Doe, who fed the ducks.");
+}
+
+#[test]
+fn a_note_behind_the_comma_belongs_to_the_name_before_it() {
+    let p = one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]]\n\nHedda Lunde,#super[1,2,]#footnote(numbering: \"*\")[Corresponding author: hl\\@example.org] Marek Zelny,#super[1] and Suki Arai#super[2]\n\n#super[1]Orchard University \\\n#super[2]Tidal Institute\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+    let who: Vec<bool> = p.front.authors.iter().map(|a| a.corresponding).collect();
+    assert_eq!(who, [true, false, false]);
+    assert_eq!(p.front.authors[0].email.as_deref(), Some("hl@example.org"));
+}
+
+#[test]
+fn a_sign_as_a_formula_is_a_mark() {
+    let p = one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]]\n\nHedda Lunde#super[1$dagger$], Marek Zelny#super[1$dagger$], Suki Arai#super[2]\n\n#super[1]Orchard University \\\n#super[2]Tidal Institute\n\n$dagger$ Equal contribution.\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+    let who: Vec<bool> = p
+        .front
+        .authors
+        .iter()
+        .map(|a| a.equal_contribution)
+        .collect();
+    assert_eq!(who, [true, true, false]);
+    assert!(!tex_of(&p, "acm-sigconf").contains("dagger"));
+}
+
+#[test]
+fn a_second_id_is_a_second_place() {
+    let p = with_template(
+        "#let conf(title: [], authors: (), abstract: [], body) = {\n  text(17pt, strong(title))\n  parbreak()\n  authors.map(a => [#a.name#super(a.id.join(\",\"))]).join([, ])\n  parbreak()\n  for a in authors [#super(a.id.first())#a.affiliation \\ ]\n  [*Abstract.* #abstract]\n  body\n}\n",
+        &format!("#import \"template.typ\": *\n#show: conf.with(title: [Fog and Lamps], authors: ((name: \"H. Lunde\", affiliation: [Orchard University, Oslo], id: (\"a\",)), (name: \"M. Zelny\", affiliation: [Tidal Institute, Leith], id: (\"b\",)), (name: \"V. Arai\", affiliation: [Arai & Partners Engineers, Cluj], id: (\"c\", \"b\"))), abstract: [{LONG}])\n\n= One\n{PROSE}"),
+    );
+    assert_eq!(homes(&p, 0), ["Orchard University, Oslo"]);
+    assert_eq!(homes(&p, 2).len(), 2, "{:?}", homes(&p, 2));
+    assert!(homes(&p, 2)[1].starts_with("Tidal Institute"));
+}
+
+#[test]
+fn the_word_for_an_address_goes_with_it() {
+    let p = one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]]\n\n*Hedda Lunde*#footnote[Institut für Lampen, Universität Hallstedt, E-Mail: hl\\@example.org (Korrespondenz)] \\\n*Marek Zelny*#footnote[Forschungsstelle Nebel, Hochschule Neukirch, E-Mail: mz\\@example.org]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+    assert!(p.front.authors[0].corresponding);
+    assert!(!p.front.authors[1].corresponding);
+    for at in 0..2 {
+        assert!(!homes(&p, at)[0].contains("Mail"), "{:?}", homes(&p, at));
+    }
+}
+
+#[test]
+fn addresses_below_the_paper_in_the_order_of_the_names() {
+    let paper = |who: &str| {
+        one(&format!("#align(center)[#text(14pt)[FOG AND LAMPS]\n\n{who}]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}\n\n= Two\n{PROSE}\n\n#text(9pt)[\n  _Department of Lamps, Orchard University, Oslo, Norway_\n\n  _Dipartimento di Nebbia, Università di Montecavallo, Italy_\n\n  Email: `hedda.lunde@example.org`, `m.zelny@example.org`\n]"))
+    };
+    let p = paper("HEDDA LUNDE AND MAREK ZELNY");
+    assert_eq!(
+        homes(&p, 0),
+        ["Department of Lamps, Orchard University, Oslo, Norway"]
+    );
+    assert_eq!(
+        homes(&p, 1),
+        ["Dipartimento di Nebbia, Università di Montecavallo, Italy"]
+    );
+    assert_eq!(
+        p.front.authors[1].email.as_deref(),
+        Some("m.zelny@example.org")
+    );
+    // Two places for three: nobody can tell, so the lines stay.
+    let p = paper("HEDDA LUNDE, SUKI ARAI AND MAREK ZELNY");
+    assert!(p.front.authors.iter().all(|a| a.affiliations.is_empty()));
+    let tex = tex_of(&p, "ieee");
+    assert_eq!(count(&tex, "Montecavallo"), 1, "{tex}");
+}
+
+#[test]
+fn a_thesis_is_no_place_to_work_at() {
+    let p = one(&format!("#align(right)[#text(9pt)[Hedda Lunde \\ _Lamps in the fog and their keepers_ \\ Universität Altenfurt]]\n\n#text(20pt)[*Bounding the Wick*]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+    assert_eq!(homes(&p, 0), ["Universität Altenfurt"]);
+    assert!(tex_of(&p, "ieee").contains("Lamps in the fog and their keepers"));
+}
+
+#[test]
+fn only_the_one_with_the_star_is_to_be_written_to() {
+    for note in [
+        "#super[\\*] Corresponding author. \\\n_Email addresses:_ hl\\@example.org (H. Lunde), mz\\@example.org (M. Zelny)",
+        "\\* Corresponding author. E-mail: hl\\@example.org (H. Lunde), mz\\@example.org (M. Zelny). This version: May 2024.",
+    ] {
+        let p = one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]]\n\n#align(center)[Hedda Lunde#super[a], Marek Zelny#super[a,b,\\*], Suki Arai#super[c]\n\n#super[a]Orchard University \\\n#super[b]Tidal Institute \\\n#super[c]Quay College]\n\n*Abstract.* {LONG}\n\n#place(bottom, float: true)[#text(8pt)[{note}]]\n\n= One\n{PROSE}"));
+        let who: Vec<bool> = p.front.authors.iter().map(|a| a.corresponding).collect();
+        assert_eq!(who, [false, true, false], "{note}");
+        assert_eq!(p.front.authors[0].email.as_deref(), Some("hl@example.org"));
+        for journal in ["ieee", "prl", "lncs", "elsevier", "acm-sigconf"] {
+            let tex = tex_of(&p, journal);
+            assert!(count(&tex, "orresponding") < 2, "{journal}: {tex}");
+        }
+    }
+}
+
+#[test]
+fn arguments_without_the_signs_over_their_letters() {
+    let p = with_template(
+        "#let vorlage(titel: [], autoren: (), zusammenfassung: [], schluesselwoerter: [], keywords-en: [], body) = {\n  text(17pt, strong(titel))\n  parbreak()\n  autoren.join([, ])\n  [\\ *Zusammenfassung:* #zusammenfassung \\ *Schlüsselwörter:* #schluesselwoerter \\ *Keywords:* #keywords-en]\n  body\n}\n",
+        &format!("#import \"template.typ\": *\n#set text(lang: \"de\")\n#show: vorlage.with(titel: [Nebel und Lampen], autoren: (\"Hedda Lunde\",), zusammenfassung: [{LONG}], schluesselwoerter: [Nebel, Lampe], keywords-en: [fog, lamp])\n\n= Eins\n{PROSE}"),
+    );
+    assert_eq!(keywords(&p.front), ["Nebel", "Lampe"]);
+}
+
+#[test]
+fn acm_prints_the_dates_and_the_colon_once() {
+    let p = one(&format!("#align(center)[#text(15pt)[*FOG AND LAMPS:*] \\\n#text(12pt)[*A STUDY OF NINE STREETS*]\n\nHedda Lunde \\\nOrchard University]\n\n#text(8pt)[Received: 14 January 2025 \\ Accepted: 3 March 2025 \\ Published: 11 March 2025]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+    let tex = tex_of(&p, "acm-sigconf");
+    assert_eq!(count(&tex, "14 January 2025"), 1, "{tex}");
+    assert_eq!(count(&tex, "11 March 2025"), 1, "{tex}");
+    assert!(!tex.contains("LAMPS:"), "{tex}");
+}
+
+#[test]
+fn the_dictionary_with_the_authors_has_the_title() {
+    for args in [
+        "meta: (title: [Fog and Lamps], authors: ((name: \"Hedda Lunde\", affiliation: [Orchard University]),)), venue: (title: \"14th Workshop on Lamps\", short: \"WL\"), abstract: [ABS]",
+        "venue: (short: \"WL\", title: \"14th Workshop on Lamps\"), abstract: [ABS], meta: (title: [Fog and Lamps], authors: ((name: \"Hedda Lunde\", affiliation: [Orchard University]),))",
+    ] {
+        let args = args.replace("ABS", LONG);
+        let p = with_template(
+            "#let paper(meta: (:), abstract: [], venue: (:), body) = {\n  text(8pt)[#venue.title, #venue.short]\n  parbreak()\n  text(17pt, strong(meta.title))\n  parbreak()\n  for a in meta.authors [*#a.name* \\ #a.affiliation \\ ]\n  [*Abstract.* #abstract]\n  body\n}\n",
+            &format!("#import \"template.typ\": *\n#show: paper.with({args})\n\n= One\n{PROSE}"),
+        );
+        assert_eq!(words(&p.front.title), "Fog and Lamps");
+        assert_eq!(homes(&p, 0), ["Orchard University"]);
+    }
+}
+
+#[test]
+fn the_word_for_an_address_behind_a_full_stop() {
+    let p = one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]\n\nHedda Lunde, Marek Zelny]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}\n\n#text(9pt)[\nHedda Lunde, Orchard University, Oslo, Norway. _E-mail address:_ hl\\@example.org\n\nMarek Zelny, Tidal Institute, Leith, UK. _E-mail address:_ mz\\@example.org\n]"));
+    for (at, mail) in ["hl@example.org", "mz@example.org"].iter().enumerate() {
+        assert!(!homes(&p, at)[0].contains("mail"), "{:?}", homes(&p, at));
+        assert_eq!(p.front.authors[at].email.as_deref(), Some(*mail));
+    }
+}
+
+#[test]
+fn lines_of_an_address_are_parted_by_commas() {
+    let p = with_template(
+        "#let paper(title: [], authors: (), affiliations: (:), abstract: [], body) = {\n  text(17pt, strong(title))\n  parbreak()\n  for a in authors [#a.at(0) \\ #affiliations.at(a.at(1)) \\ ]\n  [*Abstract.* #abstract]\n  body\n}\n",
+        &format!("#import \"template.typ\": *\n#show: paper.with(title: [Fog and Lamps], authors: ((\"Hedda Lunde\", \"no\"),), affiliations: (no: [Department of \\ Oxen \\ Northern College \\ Norway]), abstract: [{LONG}])\n\n= One\n{PROSE}"),
+    );
+    assert_eq!(
+        homes(&p, 0),
+        ["Department of Oxen, Northern College, Norway"]
+    );
+}
+
+#[test]
+fn an_orcid_behind_a_name_is_no_mark() {
+    let p = one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]]\n\n#align(center)[Hedda Lunde#super[1]#super[\\[0000-0001-2345-6789\\]], Marek Zelny#super[1,2]#super[\\[0000-0002-1825-0097\\]], Suki Arai#super[3]\n\n#super[1]Orchard University \\\n#super[2]Tidal Institute \\\n#super[3]Quay College]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+    assert_eq!(homes(&p, 0), ["Orchard University"]);
+    assert_eq!(homes(&p, 1), ["Orchard University", "Tidal Institute"]);
+}
+
+#[test]
+fn one_address_for_three_goes_by_the_name() {
+    let p = one(&format!("#place(top + center, scope: \"parent\", float: true)[#text(18pt)[Fog and Lamps]\n\nHedda B. Lunde, Marek Zelny, and Suki Arai]\n\n#place(bottom, float: true)[#set text(8pt)\nManuscript received February 2, 2023. _(Corresponding author: Hedda B. Lunde.)_\n\nH. B. Lunde and M. Zelny are with the Orchard University, Oslo, Norway (e-mail: hbl\\@example.org).\n\nS. Arai is with the Tidal Institute, Leith, UK.]\n\n*_Abstract_*--- *{LONG}*\n\n= One\n{PROSE}"));
+    assert_eq!(p.front.authors[0].email.as_deref(), Some("hbl@example.org"));
+    assert_eq!(count(&tex_of(&p, "prl"), "hbl@example.org"), 1);
+}
+
+const PLACES: &str = "#super[1]Orchard University \\\n#super[2]Tidal Institute, Leith, UK";
+
+fn who_writes(p: &Paper) -> Vec<bool> {
+    p.front.authors.iter().map(|a| a.corresponding).collect()
+}
+
+#[test]
+fn a_letter_with_a_bracket_is_a_mark() {
+    // As in the journals of the AIP, behind addresses with numbers.
+    for (marks, note) in [
+        (
+            ["1,2", "1,a)"],
+            "#super[a)]Author to whom correspondence should be addressed: mz\\@example.org",
+        ),
+        (
+            ["1,2", "2a)"],
+            "a) Author to whom correspondence should be addressed: mz\\@example.org",
+        ),
+    ] {
+        let p = one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]\n\nHedda Lunde,#super[{}] and Marek Zelny#super[{}]\n\n{PLACES}\n\n#text(9pt)[(Dated: 11 November 2024) \\ {note}]]\n\n{LONG}\n\n= One\n{PROSE}", marks[0], marks[1]));
+        assert_eq!(who_writes(&p), [false, true], "{note}");
+        assert_eq!(homes(&p, 0).len(), 2, "{note}");
+        assert_eq!(homes(&p, 1).len(), 1, "{note}");
+        assert!(!tex_of(&p, "prl").contains("a)"), "{note}");
+    }
+}
+
+#[test]
+fn a_note_in_the_line_of_an_address() {
+    for note in [
+        "¶ Corresponding author",
+        "#super[¶]Corresponding author",
+        "¶Corresponding author",
+    ] {
+        let p = one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]\n\nHedda Lunde#super[1,¶], Marek Zelny#super[1,2]\n\n{PLACES} {note}]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+        assert_eq!(who_writes(&p), [true, false], "{note}");
+        assert_eq!(
+            homes(&p, 1),
+            ["Orchard University", "Tidal Institute, Leith, UK"],
+            "{note}"
+        );
+    }
+}
+
+#[test]
+fn a_role_is_nobodys_whose_mark_the_page_does_not_show() {
+    let p = with_template(
+        "#let conf(title: [], authors: (), abstract: [], body) = {\n  align(center)[#text(17pt, strong(title))\n\n  #authors.map(a => [#a.name#super(a.mark)]).join([, ])\n\n  #super[1]Orchard University, Leith, UK \\ #super[2]Independent Researcher, Greece \\ ¶ Corresponding author]\n  [*Abstract.* #abstract]\n  body\n}\n",
+        &format!("#import \"template.typ\": *\n#show: conf.with(title: [Fog and Lamps], authors: ((name: \"Hedda Lunde\", mark: [1,¶]), (name: \"Marek Zelny\", mark: [1,2]), (name: \"Suki Arai\", mark: [2])), abstract: [{LONG}])\n\n= One\n{PROSE}"),
+    );
+    assert_eq!(who_writes(&p), [true, false, false]);
+}
+
+#[test]
+fn a_star_in_a_sentence_stays_a_formula() {
+    let p = one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]\n\nHedda Lunde]\n\n*Abstract.* {LONG}\n\n*Notation.* The symbol $star$ in matrices stands for blocks.\n\n= One\n{PROSE}"));
+    assert!(tex_of(&p, "prl").contains("symbol $\\star$ in"));
+}
