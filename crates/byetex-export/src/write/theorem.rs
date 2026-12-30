@@ -96,10 +96,15 @@ const REMARKS: &[&str] = &["remark", "note", "observation", "fact", "claim"];
 
 /// Formulas alone do not tell whether a statement is in italics.
 fn has_words(body: &[Block]) -> bool {
-    body.iter().any(|b| match b {
-        Block::Par(p) => crate::lower::front::text::plain(p).contains(char::is_alphabetic),
-        _ => false,
-    })
+    fn said(i: &Inline) -> bool {
+        match i {
+            Inline::Text(t) => t.contains(char::is_alphabetic),
+            Inline::Emph(b) | Inline::Strong(b) | Inline::Quoted(b) => b.iter().any(said),
+            _ => false,
+        }
+    }
+    body.iter()
+        .any(|b| matches!(b, Block::Par(p) if p.iter().any(said)))
 }
 
 /// Order in which the styles are declared.

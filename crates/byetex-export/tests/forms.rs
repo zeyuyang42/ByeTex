@@ -378,12 +378,13 @@ fn two_pictures_side_by_side_stay_so() {
 
 #[test]
 fn statements_look_as_the_author_set_them() {
-    let body = "#let th(word, body) = block[*#word 1.* #emph(body)]\n#th[Assumption][The oxen stand.]\n\n#th[Remark][The oxen lie.]\n\n#th[Definition][An _ox_ is an ox.]\n\n#block[*Example 1.* An ox that stands.]";
+    let body = "#let th(word, body) = block[*#word 1.* #emph(body)]\n#th[Assumption][The oxen stand.]\n\n#th[Remark][The oxen lie.]\n\n#th[Claim][$Pr(a) = b$.]\n\n#th[Definition][An _ox_ is an ox.]\n\n#block[*Example 1.* An ox that stands.]";
     let shown = tex("ieee", body);
     let (plain, rest) = shown.split_once("\\theoremstyle{definition}").unwrap();
     has(plain, &["{Assumption}", "{Remark}", "{Definition}"]);
     has(rest, &["{Example}"]);
-    lacks(&shown, &["\\theoremstyle{remark}"]);
+    // Formulas alone do not tell.
+    has(rest, &["\\theoremstyle{remark}\n\\newtheorem{claim}"]);
 }
 
 #[test]
