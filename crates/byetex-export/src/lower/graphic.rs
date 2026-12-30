@@ -62,7 +62,7 @@ pub fn column_width(styles: StyleChain) -> f64 {
 }
 
 /// Space there is at this point of the author's layout.
-fn available(ctx: &Ctx, styles: StyleChain) -> f64 {
+pub fn available(ctx: &Ctx, styles: StyleChain) -> f64 {
     (column_width(styles) * ctx.share).max(20.0)
 }
 
@@ -90,6 +90,25 @@ pub fn shrink_inline(text: &mut ir::Inlines, part: f64) {
     for inline in text {
         if let ir::Inline::Graphic(g) = inline {
             shrink_one(g, part);
+        }
+    }
+}
+
+/// Gives the pictures of figures the size they have in a cell this wide.
+pub fn fix_size(blocks: &mut [ir::Block], width: f64) {
+    for block in blocks {
+        match block {
+            ir::Block::Figure(figure) if figure.panels.is_empty() => {
+                for part in &mut figure.body {
+                    if let ir::Block::Graphic(g) = part {
+                        if let Some(ir::Size::Relative(share)) = g.width {
+                            g.width = Some(ir::Size::Points(share * width));
+                        }
+                    }
+                }
+            }
+            ir::Block::Align(_, inner) => fix_size(inner, width),
+            _ => {}
         }
     }
 }

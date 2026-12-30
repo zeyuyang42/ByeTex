@@ -594,7 +594,12 @@ pub fn grid(
         ctx.mark(out, super::front::CELLS_END);
         return Ok(());
     }
-    for cell in table.rows.into_iter().flat_map(|r| r.cells) {
+    let widths = widths_of(&table);
+    let full = super::graphic::available(ctx, styles);
+    for mut cell in table.rows.into_iter().flat_map(|r| r.cells) {
+        // Figures that stood side by side come one by one, in their size.
+        let share: f64 = widths.iter().skip(cell.x).take(cell.colspan).sum();
+        super::graphic::fix_size(&mut cell.body, share * full);
         ctx.mark(out, super::front::CELL);
         out.extend(cell.body);
     }
@@ -701,7 +706,8 @@ pub fn rejoin(blocks: &mut Vec<Block>) {
     }
 }
 
-pub fn side_by_side(table: ir::Table) -> ir::Grid {
+/// The parts of the line that the columns take.
+fn widths_of(table: &ir::Table) -> Vec<f64> {
     let given: f64 = table.columns.iter().filter_map(|c| c.width).sum();
     let open = table.columns.iter().filter(|c| c.width.is_none()).count();
     let rest = ((1.0 - given) / open.max(1) as f64).max(0.05);
@@ -715,6 +721,11 @@ pub fn side_by_side(table: ir::Table) -> ir::Grid {
     if sum > 1.0 {
         widths.iter_mut().for_each(|w| *w /= sum);
     }
+    widths
+}
+
+pub fn side_by_side(table: ir::Table) -> ir::Grid {
+    let widths = widths_of(&table);
     let cells = table
         .rows
         .into_iter()

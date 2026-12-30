@@ -702,11 +702,25 @@ pub fn block(
         if mark {
             ctx.seen.places -= 1;
         }
-        let mut body = ctx.blocks(&elem.body, locator, styles)?;
+        let share = ctx.share;
+        let across = elem.scope.get(styles) == PlacementScope::Parent;
+        if across {
+            ctx.share *= styles.get(typst::layout::PageElem::columns).get() as f64;
+        }
+        let body = ctx.blocks(&elem.body, locator, styles);
+        ctx.share = share;
+        let mut body = body?;
         if let (true, [Block::Par(line)]) = (mark, body.as_mut_slice()) {
             line.insert(0, ir::Inline::Anchor(MARK.into()));
         }
-        if elem.scope.get(styles) == PlacementScope::Parent {
+        // Several figures next to each other had a part of the page each.
+        let parts = in_columns(&elem.body)
+            && body
+                .iter()
+                .filter(|b| matches!(b, Block::Figure(_)))
+                .count()
+                > 1;
+        if across && !parts {
             body.iter_mut().for_each(widen);
         }
         out.extend(body);
@@ -1121,6 +1135,17 @@ fn turned(
     }
     out.extend(inner);
     Ok(())
+}
+
+fn in_columns(body: &Content) -> bool {
+    let grid = body.traverse(&mut |c: Content| {
+        let grid = c.to_packed::<GridElem>();
+        match grid.map(|g| g.columns.get_ref(StyleChain::default()).0.len()) {
+            Some(2..) => std::ops::ControlFlow::Break(()),
+            _ => std::ops::ControlFlow::Continue(()),
+        }
+    });
+    grid.is_break()
 }
 
 /// Figures across the page, like the content they stand in.

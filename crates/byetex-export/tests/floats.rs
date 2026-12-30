@@ -1303,3 +1303,18 @@ fn text_set_far_in_from_the_left_is_a_quotation() {
         );
     }
 }
+
+#[test]
+fn figures_side_by_side_keep_their_size() {
+    let row = "#grid(columns: (1fr, 1fr), gutter: 10pt, [#figure(image(\"wide.svg\"), caption: [Hills]) <h>], [#figure(image(\"wide.svg\", width: 100%), caption: [Oxen]) <o>])";
+    let wide = SVG.replace("\"80\" height=\"40\"", "\"800\" height=\"400\"");
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("wide.svg"), wide).unwrap();
+    let paper = dir.path().join("paper.typ");
+    let source = format!("#set page(columns: 2)\n= Hills\nWe see @h and @o.\n\n#place(bottom, scope: \"parent\", float: true)[{row}]\n\nMore.");
+    std::fs::write(&paper, source).unwrap();
+    let out = export(&paper, &Options::default()).unwrap();
+    // Half a page each: one column.
+    has(&out, &["\\caption{Hills}", "\\caption{Oxen}"]);
+    lacks(&out, &["figure*", "width=0.4", "width=0.2"]);
+}
