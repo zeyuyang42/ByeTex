@@ -1318,3 +1318,22 @@ fn figures_side_by_side_keep_their_size() {
     has(&out, &["\\caption{Hills}", "\\caption{Oxen}"]);
     lacks(&out, &["figure*", "width=0.4", "width=0.2"]);
 }
+
+#[test]
+fn a_title_above_numbered_steps_is_no_step() {
+    let rows = "table.hline(), table.cell(colspan: 2)[*Algorithm* Look], table.hline(), [1:], [*while* oxen *do*], [2:], [#h(1em) $n <- n + 1$], [3:], [#h(1em) look], [4:], [*return* $n$], table.hline()";
+    for table in ["table", "grid"] {
+        let rows = rows.replace("table.", &format!("{table}."));
+        let out = run(&format!("#figure(kind: \"algorithm\", supplement: [Algorithm], caption: [Looking.], {table}(columns: (auto, 1fr), stroke: none, {rows}))"));
+        has(
+            &out,
+            &[
+                "\\caption{Looking.}",
+                "\\While{oxen}\n",
+                "Look\n",
+                "\\Return $n$",
+            ],
+        );
+        lacks(&out, &["tabular"]);
+    }
+}

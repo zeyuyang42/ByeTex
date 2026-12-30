@@ -514,6 +514,7 @@ pub fn grid(
         fold_lines(&mut table);
     }
     if ctx.pseudocode {
+        out.extend(title_of_steps(&mut table));
         pseudocode_rows(table, out);
         return Ok(());
     }
@@ -816,6 +817,34 @@ pub fn is_gallery(table: &ir::Table) -> bool {
         && count > 1
         && words.count() <= pictures.count()
         && rows.next().is_some_and(|(_, pictures)| pictures > 0)
+}
+
+/// Takes the title off that stands across the columns above numbered steps.
+pub fn title_of_steps(table: &mut ir::Table) -> Vec<Block> {
+    let columns = table.columns.len();
+    let across = |row: &ir::Row| match row.cells.as_slice() {
+        [title] => title.colspan == columns,
+        [title, rest @ ..] => title.colspan == 1 && rest.iter().all(|c| c.body.is_empty()),
+        _ => false,
+    };
+    let steps = |row: &ir::Row| {
+        row.cells.first().is_some_and(|c| match c.body.as_slice() {
+            [Block::Par(line)] => algorithm::line_number(line).is_some(),
+            [Block::Align(_, inner)] => matches!(inner.as_slice(),
+                [Block::Par(line)] if algorithm::line_number(line).is_some()),
+            _ => false,
+        })
+    };
+    let [first, rest @ ..] = table.rows.as_slice() else {
+        return Vec::new();
+    };
+    if columns < 2 || rest.len() < 2 || !across(first) || !rest.iter().all(steps) {
+        return Vec::new();
+    }
+    table.rules.remove(0);
+    table.header_rows = table.header_rows.saturating_sub(1);
+    let title = table.rows.remove(0).cells.into_iter().next();
+    title.map(|c| c.body).unwrap_or_default()
 }
 
 /// Lines with their numbers in a column of their own.

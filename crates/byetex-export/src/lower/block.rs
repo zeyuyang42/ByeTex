@@ -501,7 +501,11 @@ pub fn block(
         ctx.seen = seen;
         ctx.seen.text += 1;
     } else if let Some(elem) = child.to_packed::<TableElem>() {
-        match super::table::table(ctx, elem, styles, locator)? {
+        let mut table = super::table::table(ctx, elem, styles, locator)?;
+        if let Some(table) = table.as_mut().filter(|_| ctx.pseudocode) {
+            out.extend(super::table::title_of_steps(table));
+        }
+        match table {
             Some(table) if ctx.pseudocode && super::table::is_plain(&table) => {
                 super::table::pseudocode_rows(table, out);
             }
