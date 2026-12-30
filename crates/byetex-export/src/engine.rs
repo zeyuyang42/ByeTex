@@ -29,8 +29,8 @@ use typst::introspection::{
 use typst::layout::{BlockElem, GridCell, LayoutElem};
 use typst::math::EquationElem;
 use typst::model::{
-    CiteGroup, DirectLinkElem, EmphElem, FootnoteElem, LinkElem, Numbering, QuoteElem, RefElem,
-    StrongElem, TableCell,
+    CiteGroup, DirectLinkElem, EmphElem, FigureElem, FootnoteElem, HeadingElem, LinkElem,
+    Numbering, QuoteElem, RefElem, StrongElem, TableCell,
 };
 use typst::routines::Routines;
 use typst::syntax::ast;
@@ -487,13 +487,11 @@ struct PaperIntrospector {
 
 impl PaperIntrospector {
     fn placed(mut self, places: &lower::front::layout::Places) -> Self {
-        let mut met = HashMap::new();
+        let ours: Vec<Content> = self.elements.elements().all().cloned().collect();
         let mut near = None;
-        for elem in self.elements.elements().all() {
-            let n = met.entry((elem.func(), elem.span())).or_insert(0);
+        for (elem, twin) in ours.iter().zip(places.twins(&ours)) {
             // What only we have stands behind what comes before it.
-            near = places.twin(elem, *n).or(near);
-            *n += 1;
+            near = twin.or(near);
             if let (Some(at), Some(twin)) = (elem.location(), near) {
                 self.twins.insert(at, twin);
             }
@@ -597,7 +595,18 @@ impl Introspector for PaperIntrospector {
         }
     }
     fn locator(&self, key: u128, base: Location) -> Option<Location> {
-        self.elements.locator(key, self.home(base))
+        let base = self.home(base);
+        let found = self.elements.locator(key, base)?;
+        // The number of a figure is read at the figure. The next element that
+        // comes from its numbering belongs to another one.
+        let whole = self.elements.query_first(&Selector::Location(base));
+        let closed = whole.is_some_and(|e| e.is::<FigureElem>() || e.is::<HeadingElem>());
+        let within = Selector::Within {
+            selector: Arc::new(Selector::Location(found)),
+            ancestor: Arc::new(Selector::Location(base)),
+        };
+        let own = !closed || self.elements.query_first(&within).is_some();
+        own.then_some(found)
     }
     fn pages(&self, _: Location) -> Option<NonZeroUsize> {
         Some(self.pages)
