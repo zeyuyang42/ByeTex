@@ -948,6 +948,31 @@ fn panels(body: Vec<Block>) -> (Vec<Block>, Vec<ir::Panel>, usize) {
             }
         }
     }
+    // `image(width: 49%) image(width: 49%)` on one line.
+    let share = |b: &Block| match b {
+        Block::Graphic(g) => match g.width {
+            Some(ir::Size::Relative(share)) => Some(share),
+            _ => None,
+        },
+        _ => None,
+    };
+    let shares: Option<Vec<f64>> = body.iter().map(share).collect();
+    if let Some(shares) = shares.filter(|s| s.len() > 1 && s.iter().sum::<f64>() <= 1.0) {
+        let columns = body.len();
+        let part = |(mut block, width): (Block, f64)| {
+            if let Block::Graphic(g) = &mut block {
+                g.width = Some(ir::Size::Relative(1.0));
+            }
+            ir::Panel {
+                width,
+                body: vec![block],
+                caption: None,
+                label: None,
+            }
+        };
+        let panels = body.into_iter().zip(shares).map(part).collect();
+        return (Vec::new(), panels, columns);
+    }
     (body, Vec::new(), 0)
 }
 

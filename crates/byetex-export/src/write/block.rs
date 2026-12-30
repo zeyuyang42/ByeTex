@@ -112,7 +112,13 @@ impl Writer<'_> {
         let own = self.theorem_plan.proofs && (loaded || self.journal.class == "llncs");
         Some(match sign.trim() {
             "$\\square$" if loaded => "\\qed".into(),
-            "$\\square$" | "$\\blacksquare$" if own => "\\qed".into(),
+            sign if own
+                && ["$\\square$", "$\\blacksquare$"]
+                    .iter()
+                    .any(|s| sign.contains(s)) =>
+            {
+                "\\qed".into()
+            }
             sign => format!("\\hspace*{{\\fill}}{sign}"),
         })
     }

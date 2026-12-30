@@ -529,3 +529,19 @@ fn a_statement_ends_where_its_block_does() {
     assert!(shown.find("h(a) = a").unwrap() < end, "{shown}");
     assert!(shown.find("standing on the hill").unwrap() > end, "{shown}");
 }
+
+#[test]
+fn lists_and_pictures_on_one_line_stay_together() {
+    let shown = tex(
+        "ieee",
+        &format!("*Theorem 1.* _An ox has_\n+ _legs, and_\n+ _horns._\n\n{SAID}"),
+    );
+    has(&shown, &["\\item horns.\n\\end{enumerate}\n\\end{theorem}"]);
+    let dot = "image(bytes(\"<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'><circle cx='4' cy='4' r='3'/></svg>\"), width: 48%)";
+    let long = "#lorem(900)\n\n".repeat(3);
+    let shown = tex(
+        "ieee",
+        &format!("{long}#figure([#{dot} #{dot}], caption: [Two.])\n\n{long}"),
+    );
+    has(&shown, &["\\begin{figure*}", "\\hfill"]);
+}

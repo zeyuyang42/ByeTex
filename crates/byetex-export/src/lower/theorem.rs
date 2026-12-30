@@ -720,7 +720,11 @@ pub fn in_flow(blocks: Vec<Block>) -> Vec<Block> {
                     }
                 }
                 let italic = is_emph(&one);
-                while matches!(rest.front(), Some(Block::Equation(_))) {
+                while rest.front().is_some_and(|b| match b {
+                    Block::Equation(_) => true,
+                    Block::List(list) => italic && list.items.iter().all(|i| is_emph(&i.body)),
+                    _ => false,
+                }) {
                     let same_par =
                         matches!(rest.front(), Some(Block::Equation(eq)) if !eq.ends_par);
                     one.extend(rest.pop_front());

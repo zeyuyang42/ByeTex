@@ -209,7 +209,9 @@ fn ends_par(ctx: &Ctx, elem: &Packed<EquationElem>) -> bool {
         // It may be the last thing in a block of its own.
         let blank = &rest[..rest.len() - rest.trim_start_matches(after).len()];
         let mut lines = blank.split([']', ')', '}']);
-        Some(lines.any(|l| l.matches('\n').count() > 1))
+        let closed =
+            lines.clone().count() > 1 && blank.trim_start_matches([' ', '\t']).starts_with('\n');
+        Some(closed || lines.any(|l| l.matches('\n').count() > 1))
     };
     blank_line().unwrap_or(false)
 }

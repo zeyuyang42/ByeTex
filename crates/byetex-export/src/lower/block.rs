@@ -1453,9 +1453,15 @@ fn enumeration(
                 let shown = numbering
                     .apply(ctx.engine, context.track(), item.span(), &numbers)?
                     .display();
-                let own = match ctx.inlines(&shown, locator, styles)?.as_slice() {
-                    [ir::Inline::Strong(_)] => Some("textbf"),
-                    [ir::Inline::Emph(_)] => Some("emph"),
+                let parts = ctx.inlines(&shown, locator, styles)?;
+                let all = |set: fn(&ir::Inline) -> bool| {
+                    let blank =
+                        |i: &ir::Inline| matches!(i, ir::Inline::Text(t) if t.trim().is_empty());
+                    parts.iter().any(set) && parts.iter().all(|i| set(i) || blank(i))
+                };
+                let own = match () {
+                    _ if all(|i| matches!(i, ir::Inline::Strong(_))) => Some("textbf"),
+                    _ if all(|i| matches!(i, ir::Inline::Emph(_))) => Some("emph"),
                     _ => None,
                 };
                 look = Some(look.map_or(own, |l| l.filter(|l| Some(*l) == own)));
