@@ -545,6 +545,19 @@ pub fn finish(mut raw: Vec<Raw>, env: Env) -> Group {
         .last()
         .is_some_and(|i| matches!(i.rclass, MathClass::Relation | MathClass::Binary));
 
+    // The bracket of `⟨j|` has no partner, so nothing after it is inside.
+    let mut open = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        let Some(item) = token.raw.item() else {
+            continue;
+        };
+        if item.class == MathClass::Closing {
+            open.pop();
+        } else if item.rclass == MathClass::Opening {
+            open.push(i);
+        }
+    }
+
     let mut depth = 0usize;
     let mut i = 0;
     while i < tokens.len() {
@@ -569,8 +582,12 @@ pub fn finish(mut raw: Vec<Raw>, env: Env) -> Group {
         }
         let whole = i == 0 && j == tokens.len();
         let mut part = Group::default();
-        for token in &tokens[i..j] {
+        for (at, token) in tokens.iter().enumerate().take(j).skip(i) {
+            let before = depth;
             write(&mut part, token, compact, &mut depth);
+            if open.contains(&at) {
+                depth = before;
+            }
         }
         let mut tex = part.tex;
         if key.0 != env.size {

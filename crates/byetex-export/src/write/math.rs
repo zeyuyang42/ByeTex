@@ -1245,6 +1245,7 @@ fn broken(row: &EquationRow, limit: u32) -> Option<Broken> {
                         BreakKind::Deep => 5,
                         BreakKind::Tall(..) => 2,
                         BreakKind::Factor => 1,
+                        BreakKind::Relation if strands(row, l.from) => 2,
                         _ => 0,
                     };
                     1 + wide + kind
@@ -1391,6 +1392,21 @@ impl Line {
             }
         }
     }
+}
+
+/// `a = b, \\quad c \\\\ = d`: the left side of a statement stays behind when the
+/// line ends there.
+fn strands(row: &EquationRow, at: usize) -> bool {
+    let before = row.breaks.iter().filter(|b| b.at < at);
+    let last = before
+        .filter(|b| {
+            matches!(
+                b.kind,
+                BreakKind::Relation | BreakKind::Clause | BreakKind::Comma
+            )
+        })
+        .max_by_key(|b| b.at);
+    last.is_some_and(|b| b.kind != BreakKind::Relation)
 }
 
 /// Whether a break splits something that belongs together.

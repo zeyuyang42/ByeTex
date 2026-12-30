@@ -2222,3 +2222,13 @@ fn breaks_stay_out_of_brackets_within_brackets() {
     );
     assert!(tex.contains("\\\\\n& \\text{where} \\quad r = 1"), "{tex}");
 }
+
+#[test]
+fn a_left_side_is_not_left_behind() {
+    let tex = journal(
+        "stranded",
+        "ieee",
+        "#set math.equation(numbering: \"(1)\")\n$ rho_(A B) = sum_(i, j) sqrt(p_i p_j) thin |i chevron.r chevron.l j| times.o |i chevron.r chevron.l j|, quad S(rho) = - tr(rho log_2 rho), quad F(rho, sigma) = (tr sqrt(sqrt(rho) sigma sqrt(rho)))^2 $\n",
+    );
+    assert!(tex.contains("\\\\\nS(\\rho) &= "), "{tex}");
+}
