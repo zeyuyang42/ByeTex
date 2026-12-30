@@ -69,7 +69,7 @@ case("z-head-not", f'= Introduction{P}#align(center)[_Slow is the water, slow th
 
 # --- quotations
 Q = "The gate was heavy, and my father held it with his back while the horse stood and looked at him."
-for i, b in enumerate(['#block(inset: (left: 1cm))[#set text(9.5pt)\n@@]', '#block(stroke: (left: 1.5pt + gray), inset: (left: 0.8em, y: 0.2em))[@@]', '#rect(stroke: (left: 2pt), inset: (left: 1em))[@@]', '#pad(left: 2.2em)[@@]', '#block(inset: (left: 0.4in, right: 0.4in))[_@@_]']):
+for i, b in enumerate(['#block(inset: (left: 1cm))[#set text(9.5pt)\n@@]', '#block(stroke: (left: 1.5pt + gray), inset: (left: 0.8em, y: 0.2em))[@@]', '#rect(stroke: (left: 2pt), inset: (left: 1em))[@@]', '#pad(left: 2.4em)[@@]', '#block(inset: (left: 0.4in, right: 0.4in))[_@@_]']):
     case(f"z-quote-{i}", f'= Voices\n{E * 2}\n\n{b.replace('@@', Q)}\n\n{E}', [r"(?s)\\begin\{quot[^\n]*\n.*The gate was heavy"], [], ("ieee", "acm-sigconf"), head=EN)
 case("z-quote-rule", f'= Law\n{E * 2} We propose:\n\n#block(inset: (x: 0.5in), above: 1em, below: 1em)[\n  A boat may pass the gate before another boat that waits there only if\n  #set enum(numbering: "(a)")\n  + it carries slate that was paid for; or\n  + the keeper asks for it, namely\n    #set enum(numbering: "(i)")\n    + in winter, or\n    + at night.\n]\n\n{E}', [r"(?s)begin\{quot.*begin\{enumerate\}.*in winter.*end\{quot"], [], ("ieee", "elsevier"), head=EN)
 case("z-quote-not", f'= Tips\n{E * 2}\n\n#block(inset: (left: 1em))[Short line here.]\n\n#block(inset: 8pt)[*Tip.* {Q}]\n\n{E}', [r"Short line here", r"Tip"], [r"begin\{quot"], ("ieee",), head=EN)

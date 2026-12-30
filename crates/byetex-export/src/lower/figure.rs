@@ -3,7 +3,9 @@
 
 use typst::diag::SourceResult;
 use typst::engine::Engine;
-use typst::foundations::{Content, NativeElement, Packed, Smart, StyleChain, Value};
+use typst::foundations::{
+    Content, NativeElement, Packed, Smart, StyleChain, Transformation, Value,
+};
 use typst::introspection::{Location, Locator, SplitLocator, TagElem};
 use typst::layout::{AlignElem, Alignment, PlacementScope};
 use typst::math::EquationElem;
@@ -195,6 +197,16 @@ fn is_picture(
     styles: StyleChain,
     locator: &mut SplitLocator,
 ) -> SourceResult<bool> {
+    // Where the author's rule prints the word, it is a heading.
+    let whole = elem.clone().pack();
+    let own = styles.recipes().any(|recipe| {
+        let hit = recipe.selector();
+        !matches!(recipe.transform(), Transformation::Style(_))
+            && hit.is_some_and(|s| s.matches(&whole, Some(styles)))
+    });
+    if own {
+        return Ok(false);
+    }
     let mark = Mark::set(ctx);
     ctx.figures += 1;
     let body = ctx.blocks(&elem.body, locator, styles);

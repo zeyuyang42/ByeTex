@@ -77,3 +77,13 @@ fn a_boxed_number_keeps_its_box() {
     let shown = table("", "[a], box(stroke: 1pt, inset: 2pt)[2.4], [c]");
     has(&shown, &["\\fbox{2.4}"]);
 }
+
+#[test]
+fn a_note_to_bold_words_is_not_bold() {
+    let shown = tex("*Oxen $q_1$ stand#footnote[As $q_2$ and _others_ say.]* and _cows#footnote[And _calves_.]_.");
+    has(
+        &shown,
+        &["\\boldsymbol{q_1}", "As $q_2$ and", "\\emph{calves}"],
+    );
+    assert!(!shown.contains("boldsymbol{q_2"), "{shown}");
+}

@@ -950,7 +950,7 @@ fn is_centred_inside(body: &Content) -> bool {
 
 /// From both sides, or so far from the left that it is no list. In ems.
 fn is_set_in(left: f64, right: f64) -> bool {
-    left.min(right) >= 0.5 || left >= 2.0
+    left.min(right) >= 0.5 || left >= 2.2
 }
 
 /// What is quoted before a list of its parts: `deep` if it is set in so far

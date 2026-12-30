@@ -590,7 +590,12 @@ pub fn element(
     } else if let Some(elem) = child.to_packed::<FootnoteElem>() {
         match &elem.body {
             FootnoteBody::Content(body) => {
-                let body = ctx.blocks(body, locator, styles)?;
+                // A note to bold words is not bold itself.
+                let body = body
+                    .clone()
+                    .set(TextElem::delta, WeightDelta(-styles.get(TextElem::delta).0))
+                    .set(TextElem::emph, styles.get(TextElem::emph));
+                let body = ctx.blocks(&body, locator, styles)?;
                 let number = note_number(ctx, elem, styles);
                 out.push(Inline::Footnote {
                     body,
