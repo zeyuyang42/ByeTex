@@ -684,9 +684,18 @@ impl Writer<'_> {
             }
             lines.extend(parts);
         }
-        let env = if columns == 0 { "gather" } else { "align" };
+        let env = match columns {
+            0 => "gather",
+            1 => "align",
+            // `align` would push remarks out to the margin.
+            _ => "alignat",
+        };
+        let pairs = match columns {
+            0 | 1 => String::new(),
+            _ => format!("{{{}}}", columns / 2 + 1),
+        };
         let body = self.math(&lines.join(" \\\\\n"));
-        let mut text = format!("\\begin{{{env}}}\n{body}\n\\end{{{env}}}\n");
+        let mut text = format!("\\begin{{{env}}}{pairs}\n{body}\n\\end{{{env}}}\n");
         if letters {
             let label = match label {
                 Some(label) => format!("\\label{{{}}}", self.label(&label)),

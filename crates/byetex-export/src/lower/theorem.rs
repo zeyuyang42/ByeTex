@@ -698,11 +698,9 @@ pub fn in_flow(blocks: Vec<Block>) -> Vec<Block> {
                 let italic = is_emph(&one);
                 while matches!(rest.front(), Some(Block::Equation(_))) {
                     one.extend(rest.pop_front());
-                    if italic
-                        && rest
-                            .front()
-                            .is_some_and(|b| is_emph(std::slice::from_ref(b)))
-                    {
+                    let next = rest.front().map(std::slice::from_ref);
+                    // A sentence that goes on below the formula stays whole.
+                    if next.is_some_and(|b| if italic { is_emph(b) } else { goes_on(b) }) {
                         one.extend(rest.pop_front());
                     }
                 }
@@ -712,6 +710,12 @@ pub fn in_flow(blocks: Vec<Block>) -> Vec<Block> {
         }
     }
     out
+}
+
+/// Whether a paragraph starts in the middle of a sentence.
+fn goes_on(blocks: &[Block]) -> bool {
+    matches!(blocks, [Block::Par(p)] if matches!(p.first(), Some(Inline::Text(t))
+        if t.trim_start().starts_with(char::is_lowercase)))
 }
 
 /// Set in italics as a whole, but for maths and the like.

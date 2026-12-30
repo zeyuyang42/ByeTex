@@ -230,7 +230,11 @@ fn words(
 ) -> String {
     let word = !(before || after || prose)
         && !plain.is_empty()
-        && plain.chars().all(|c| c.is_ascii_alphanumeric());
+        && !plain.ends_with([',', '.'])
+        && plain.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && plain
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ",.".contains(c));
     if look == TextLook::default() && units::is_unit(plain) {
         return format!("\\mathrm{{{}}}", plain.replace(' ', "\\,"));
     }
@@ -525,6 +529,9 @@ pub fn finish(mut raw: Vec<Raw>, env: Env) -> Group {
     }
     let mut tokens = tokens(raw);
     colons(&mut tokens);
+    if env.size >= MathSize::Text {
+        ordinary(&mut tokens);
+    }
     let compact = env.size <= MathSize::Script;
 
     let mut out = Group::default();
@@ -1232,6 +1239,33 @@ fn degree(out: &mut [Token], item: &Item) -> bool {
     prev.symbol = None;
     prev.extent.width += 0.3;
     true
+}
+
+/// TeX takes `!` for a closing sign, which has no gap after `=`, and ends a line
+/// after the `\leq` of `(M, \leq, 0)`. In braces they are signs like letters.
+fn ordinary(tokens: &mut [Token]) {
+    use MathClass::*;
+    for i in 0..tokens.len() {
+        let near = |t: Option<&Token>| t.and_then(|t| t.raw.item()).map(|i| (i.class, i.rclass));
+        let before = i.checked_sub(1).and_then(|i| near(tokens.get(i)));
+        let after = near(tokens.get(i + 1));
+        let Raw::Item(item) = &mut tokens[i].raw else {
+            continue;
+        };
+        let tex = item.tex();
+        if let Some(scripts) = tex.strip_prefix('!').filter(|t| !t.starts_with('=')) {
+            if matches!(before, Some((_, Relation | Binary | Punctuation))) {
+                item.body = Body::Tex(format!("{{!}}{scripts}"));
+            }
+        } else if item.class == Relation
+            && item.symbol.is_some()
+            && item.scripts == (false, false)
+            && matches!(after, Some((Punctuation | Closing, _)))
+            && !matches!(before, None | Some((_, Opening)))
+        {
+            item.body = Body::Tex(format!("{{{tex}}}"));
+        }
+    }
 }
 
 /// `f : A → B` reads `f \colon A \to B`.

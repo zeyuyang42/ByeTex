@@ -17,6 +17,7 @@ const KNOWN: &[&str] = &[
     "algorithm",
     "algorithmic",
     "align",
+    "alignat",
     "aligned",
     "alignedat",
     "array",

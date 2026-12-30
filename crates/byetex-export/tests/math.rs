@@ -2232,3 +2232,52 @@ fn a_left_side_is_not_left_behind() {
     );
     assert!(tex.contains("\\\\\nS(\\rho) &= "), "{tex}");
 }
+
+#[test]
+fn signs_that_stand_like_letters_are_in_braces() {
+    let tex = body(
+        "ordinary",
+        "Let $(M, <=, dot, 1)$ and $Gamma tack.r !_n A$ and $n! <= m!$ and $a = b$.",
+    );
+    assert!(tex.contains("(M, {\\leq}, "), "{tex}");
+    assert!(tex.contains("\\vdash {!}_n A"), "{tex}");
+    assert!(tex.contains("n! \\leq m!"), "{tex}");
+}
+
+#[test]
+fn short_lists_in_scripts_have_the_face_of_words() {
+    let tex = body(
+        "listed",
+        "$t_\"d,min\" + R_\"DS,on\" + V_\"in\"$ and $p \" < .001\"$",
+    );
+    assert!(tex.contains("t_{\\mathrm{d,min}}"), "{tex}");
+    assert!(tex.contains("p < .001"), "{tex}");
+}
+
+#[test]
+fn rows_with_remarks_and_numbers_keep_them_near() {
+    let tex = body(
+        "alignat",
+        &format!(
+            "{PER_ROW}#show: rows.with(\"(1a)\")\n\
+             $ a &= b && quad \"in\" Omega #<first> \\ c &= d && quad \"on\" S #<second> $ <both>"
+        ),
+    );
+    assert!(tex.contains("\\begin{alignat}{2}\n"), "{tex}");
+    assert!(tex.contains("\\end{alignat}"), "{tex}");
+    assert!(!tex.contains("newenvironment{alignat}"), "{tex}");
+}
+
+#[test]
+fn a_sentence_goes_on_below_a_formula() {
+    let tex = body(
+        "goes-on",
+        "#set par(first-line-indent: 1em)\n*Definition 1.1* (trace)*.* A trace on $C$ is a family of functions\n$ f : A -> B quad (m > 0) $\nthat satisfies\n\n$ f(a) = b. $\n\nThe ratio is\n\n$ r = a/b $\n\nwith a small error.\n",
+    );
+    let (inside, outside) = tex.split_once("\\end{definition}").expect(&tex);
+    assert!(
+        inside.contains("that satisfies") && inside.contains("f(a) = b"),
+        "{tex}"
+    );
+    assert!(outside.contains("\\end{equation*}\nwith a small"), "{tex}");
+}

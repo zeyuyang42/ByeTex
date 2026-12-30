@@ -1306,7 +1306,7 @@ fn comparison(content: &str) -> Option<(char, &str)> {
         .filter(|c| matches!(c, '<' | '>' | '=' | '≤' | '≥' | '≈' | '∼'))?;
     let number = chars.as_str().trim_start();
     let digits = number.trim_start_matches(['−', '-']);
-    let fits = digits.starts_with(|c: char| c.is_ascii_digit())
+    let fits = digits.starts_with(|c: char| c.is_ascii_digit() || c == '.')
         && digits.ends_with(|c: char| c.is_ascii_digit())
         && digits
             .chars()
