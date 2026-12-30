@@ -35,6 +35,9 @@ fn text_set_in_is_a_quotation_right_from_the_start() {
         format!("#block(inset: (x: 2em))[_{SAID}_ \\ — Woman, 77]"),
         format!("#block(width: 100%, inset: (left: 1.5cm, right: 1.5cm), text(9pt)[{SAID}])"),
         format!("#align(center, block(width: 80%, align(left)[{SAID}]))"),
+        format!("#block(inset: (left: 1cm))[#set text(9pt)\n{SAID}]"),
+        format!("#block(inset: (left: 1em), stroke: (left: 2pt + luma(180)))[{SAID}]"),
+        format!("#block(inset: (x: 0.4in))[{SAID} They bind if\n#set enum(numbering: \"(a)\")\n+ they stand; or\n+ they were asked.]"),
     ] {
         has(
             &tex("ieee", &format!("{set_in}\n\nMore.")),
@@ -59,6 +62,16 @@ fn end_marks_in_words_end_the_proof() {
             &tex("lncs", &proof),
             &[&format!("and they stand.\\hfill {mark}\n\\end{{")],
         );
+    }
+    // A sign of logicians, too, also with a word below it.
+    for (mark, shown) in [
+        ("⊣", "$\\dashv$"),
+        ("$tack.l$", "$\\dashv$"),
+        ("⊣#sub[Claim]", "$\\dashv$\\textsubscript{Claim}"),
+    ] {
+        let proof = format!("*Theorem 1.* _Oxen stand._\n\n_Proof._ We look, and they stand. #h(1fr) {mark}\n\nMore.");
+        let symbol = format!("\\qedsymbol}}{{{shown}}}");
+        has(&tex("ieee", &proof), &["and they stand.\n\\end{", &symbol]);
     }
     let not = "*Theorem 1.* _Oxen stand._\n\n_Proof._ We look at them and at the aqed.\n\nMore.";
     has(&tex("ieee", not), &["aqed"]);

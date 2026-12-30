@@ -370,6 +370,9 @@ fn finish_head(
     let mut name = None;
     let start = skip(chars, at, char::is_whitespace);
     if let Some((range, end)) = bracketed(chars, start) {
+        // "Theorem 2. (a) Under … (b) If …" begins a list.
+        let mark: String = chars[range.0..range.1].iter().map(|(c, _)| *c).collect();
+        let is_mark = ["a", "A", "i", "I", "1"].contains(&mark.trim());
         // "Definition. (We write …)" is text, not a name.
         let next = skip(chars, end, char::is_whitespace);
         let of = |i: usize| chars.get(i).copied().unwrap_or((' ', false));
@@ -383,7 +386,7 @@ fn finish_head(
             || of(next).1 && numbered
             || title
             || !separated;
-        if closes {
+        if closes && !is_mark {
             name = Some(plain_name(slice(first, range.0, range.1)));
             at = end;
         }
@@ -989,11 +992,55 @@ fn take_qed_words(inline: &mut Inline) -> Option<String> {
     }
 }
 
-/// Takes `Q.E.D.` off the end of a proof.
-pub fn take_end_words(blocks: &mut Vec<Block>) -> Option<String> {
+/// The signs of logicians that end a proof, also with what is proved below.
+fn take_end_sign(body: &mut Inlines) -> Option<Inlines> {
+    const SIGNS: [&str; 4] = ["⊣", "\\dashv", "\\lhd", "\\triangleleft"];
+    let end = body
+        .iter()
+        .rposition(|i| !matches!(i, Inline::Text(t) if t.trim().is_empty()))?;
+    let at = match &body[end] {
+        Inline::Sub(_) => end.checked_sub(1)?,
+        _ => end,
+    };
+    let before = super::front::text::plain(&body[..at]);
+    if before
+        .trim_end_matches([' ', '\u{a0}'])
+        .ends_with(char::is_alphanumeric)
+    {
+        return None;
+    }
+    let sign = match &mut body[at] {
+        Inline::Math(tex) if SIGNS.contains(&class_off(tex.trim())) => body[at].clone(),
+        Inline::Text(t) => {
+            let rest = t.trim_end().strip_suffix(SIGNS[0])?.len();
+            t.truncate(rest);
+            Inline::Text(SIGNS[0].into())
+        }
+        _ => return None,
+    };
+    let below = body.drain(at + 1..=end).collect::<Vec<_>>();
+    let keep = match &body[at] {
+        Inline::Text(t) => at + usize::from(!t.is_empty()),
+        _ => at,
+    };
+    body.truncate(keep);
+    if let Some(Inline::Text(t)) = body.last_mut() {
+        t.truncate(
+            t.trim_end_matches([' ', crate::lower::algorithm::FILL])
+                .len(),
+        );
+    }
+    Some([vec![sign], below].concat())
+}
+
+/// Takes `Q.E.D.` or `⊣` off the end of a proof.
+pub fn take_end_words(blocks: &mut Vec<Block>) -> Option<Inlines> {
     let (words, empty) = match blocks.last_mut()? {
         Block::Par(body) => {
-            let words = take_qed_words(body.last_mut()?)?;
+            let words = match take_qed_words(body.last_mut()?) {
+                Some(words) => vec![Inline::Text(words)],
+                None => take_end_sign(body)?,
+            };
             let blank = super::front::text::plain(body).trim().is_empty();
             (
                 words,
@@ -1028,9 +1075,10 @@ fn strip_qed_inline(body: &mut Inlines) -> bool {
         return false;
     };
     // Words are printed as they are.
-    if take_qed_words(&mut last.clone()).is_some() {
+    if take_qed_words(&mut last.clone()).is_some() || take_end_sign(&mut body.clone()).is_some() {
         return true;
     }
+    let last = &mut body[end - 1];
     let found = if is_qed(last) || closed && is_ornament(last) {
         body.truncate(end - 1);
         true

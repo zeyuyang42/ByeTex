@@ -615,9 +615,11 @@ pub fn block(
                         }
                     }
                     let inset = is_set_in(side(sides.left), side(sides.right))
+                        || side(sides.left) >= 0.5 && has_bar(elem, styles)
                         || part < 0.95 && is_centred(styles) && !is_centred_inside(body);
+                    let deep = side(sides.left).min(side(sides.right)) >= 1.5;
                     if !framed
-                        && (inset && is_quotation(ctx, &inner, text)
+                        && (inset && is_quotation(ctx, without_list(&inner, deep), text)
                             || set_in && is_verse(ctx, &inner, text))
                     {
                         out.push(Block::Quote {
@@ -929,7 +931,16 @@ fn is_centred_inside(body: &Content) -> bool {
 
 /// From both sides, or so far from the left that it is no list. In ems.
 fn is_set_in(left: f64, right: f64) -> bool {
-    left.min(right) >= 0.5 || left >= 2.8
+    left.min(right) >= 0.5 || left >= 2.0
+}
+
+/// What is quoted before a list of its parts: `deep` if it is set in so far
+/// that the list does not explain it.
+fn without_list(inner: &[Block], deep: bool) -> &[Block] {
+    match inner {
+        [text @ .., Block::List(_)] if deep && !text.is_empty() => text,
+        _ => inner,
+    }
 }
 
 /// Whether text set in from both sides is a quotation: whole sentences without
@@ -1040,6 +1051,13 @@ pub(super) fn is_framed_box(child: &Content, styles: StyleChain) -> bool {
         let sides = stroke.iter().filter(|s| matches!(s, Some(Some(_))));
         is_framed(elem.fill.get_ref(styles).as_ref(), sides.count())
     })
+}
+
+/// A line down the left side only, as web pages mark a quotation.
+fn has_bar(elem: &BlockElem, styles: StyleChain) -> bool {
+    let sides = elem.stroke.get_cloned(styles);
+    let drawn = |s: &Option<Option<_>>| matches!(s, Some(Some(_)));
+    drawn(&sides.left) && sides.iter().filter(|s| drawn(s)).count() == 1
 }
 
 fn has_frame(elem: &BlockElem, styles: StyleChain) -> bool {

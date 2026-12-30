@@ -933,3 +933,16 @@ fn an_end_mark_of_any_size_is_printed_once() {
         );
     }
 }
+
+#[test]
+fn a_list_right_behind_the_number_is_no_name() {
+    for mark in ["(a)", "(i)", "(1)"] {
+        let out = run(&format!(
+            "= Hills\nText.\n\n*Theorem 1.* _{mark} Oxen stand. (b) Cows lie._\n\nMore."
+        ));
+        has(&out, &[&format!("{mark} Oxen stand. (b)")]);
+        lacks(&out, &["\\begin{theorem}["]);
+    }
+    let out = run("= Hills\nText.\n\n*Theorem 1* (Oxen). _They stand._\n\nMore.");
+    has(&out, &["\\begin{theorem}[Oxen]"]);
+}
