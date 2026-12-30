@@ -379,9 +379,12 @@ pub fn block(
         let mono = std::mem::replace(&mut ctx.base.mono, Look::of(styles).mono);
         let from = out.len();
         let done = par(ctx, out, |ctx| ctx.inlines(&elem.body, locator, styles));
+        // Entries of several lines, and those after them.
         let hangs = elem.hanging_indent.get(styles) != typst::layout::Length::zero();
+        let mark = |b: &Block| matches!(b, Block::Par(p) if is_hung(p));
+        let follows = from > 0 && mark(&out[from - 1]);
         if let (true, [Block::Par(line)]) = (hangs, &mut out[from..]) {
-            if line.iter().any(|i| matches!(i, ir::Inline::Break)) {
+            if follows || line.iter().any(|i| matches!(i, ir::Inline::Break)) {
                 line.push(ir::Inline::Anchor(super::HANGS.into()));
             }
         }
@@ -1617,6 +1620,11 @@ fn split(body: ir::Inlines) -> Vec<Result<ir::Inlines, Vec<Block>>> {
         }
     }
     out
+}
+
+/// Marked as an entry whose later lines are set in.
+pub fn is_hung(body: &[ir::Inline]) -> bool {
+    matches!(body.last(), Some(ir::Inline::Anchor(name)) if name == super::HANGS)
 }
 
 /// Bold around a list is bold in every item.

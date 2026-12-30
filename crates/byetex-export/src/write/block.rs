@@ -192,7 +192,7 @@ impl Writer<'_> {
                 if !self.in_table && !self.in_float && !self.in_argument && self.in_list == 0 {
                     if is_bold_head(body) {
                         out.push_str("\\noindent ");
-                    } else if hangs(body) {
+                    } else if crate::lower::block::is_hung(body) {
                         out.push_str("\\hangindent=1.5em\\noindent ");
                     }
                 }
@@ -799,11 +799,6 @@ fn is_bold_head(body: &[Inline]) -> bool {
             // `end for`
             && !crate::lower::front::text::plain(words).starts_with(char::is_lowercase)
             && !words.iter().any(|w| matches!(w, Inline::Break)))
-}
-
-/// An entry of several lines, those after the first set in.
-fn hangs(body: &[Inline]) -> bool {
-    matches!(body.last(), Some(Inline::Anchor(name)) if name == crate::lower::HANGS)
 }
 
 /// Whether a paragraph starts in the middle of a sentence.

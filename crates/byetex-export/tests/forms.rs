@@ -423,9 +423,10 @@ fn boxes_and_bold_heads_start_at_the_margin() {
 
 #[test]
 fn entries_hang() {
-    let shown = tex("elsevier", &format!("#[#set par(hanging-indent: 1.5em)\n*c. 12* Ada Smith has to give for an ox: £ 16 \\\n_has_: for grain: £ 9\n\n{SAID}]\n\n{SAID}"));
+    let shown = tex("elsevier", &format!("#[#set par(hanging-indent: 1.5em)\n*c. 12* Ada Smith has to give for an ox: £ 16 \\\n_has_: for grain: £ 9\n\n*c. 13* Bo Lee.]\n\n{SAID}"));
     has(&shown, &["\\hangindent=1.5em\\noindent \\textbf{c. 12}"]);
-    assert_eq!(shown.matches("\\hangindent").count(), 1, "{shown}");
+    has(&shown, &["\\hangindent=1.5em\\noindent \\textbf{c. 13}"]);
+    assert_eq!(shown.matches("\\hangindent").count(), 2, "{shown}");
 }
 
 #[test]
