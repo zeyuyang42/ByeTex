@@ -216,19 +216,20 @@ fn is_picture(
     Ok(crate::write::has_graphic(&body) && words(&body) <= 20)
 }
 
-/// The name and number that a show rule prints in the heading of a theorem.
+/// The name and number that a show rule prints in the heading of a theorem, and
+/// whether it sets the statement in italics.
 /// `shown` is what the rule made of the figure.
 pub fn shown_head(
     ctx: &mut Ctx,
     elem: &Packed<FigureElem>,
     shown: &[Pair],
-) -> SourceResult<(Option<Inlines>, Option<String>)> {
+) -> SourceResult<(Option<Inlines>, Option<String>, bool)> {
     let own = |c: &Content| c.is::<TagElem>() || c.is::<FigureElem>();
     let Some(at) = elem
         .location()
         .filter(|_| !shown.iter().all(|(c, _)| own(c)))
     else {
-        return Ok((None, None));
+        return Ok((None, None, false));
     };
     let outer = std::mem::replace(&mut ctx.words_only, true);
     // Counters in the heading have to see where it stands.
@@ -240,11 +241,12 @@ pub fn shown_head(
     let mut blocks = blocks?;
     blocks.retain(|b| !is_blank(b));
     if let Some(Block::Theorem(t)) = blocks.first() {
-        return Ok((t.name.clone(), t.number.clone()));
+        return Ok((t.name.clone(), t.number.clone(), t.italic));
     }
     let word = supplement_word(elem);
     let head = theorem::take_head(&mut blocks, Some(&word)).unwrap_or_default();
-    Ok((head.name, head.number))
+    let italic = !blocks.is_empty() && theorem::upright(&mut blocks);
+    Ok((head.name, head.number, italic))
 }
 
 pub fn figure(
@@ -543,6 +545,7 @@ fn own_mark<'a>(blocks: &'a mut Vec<Block>, number: &str) -> Option<&'a mut ir::
             ordered: true,
             pattern: None,
             start: digits,
+            look: None,
             tight: true,
             items: vec![ir::ListItem {
                 number: Some(digits),
@@ -944,6 +947,50 @@ fn panels(body: Vec<Block>) -> (Vec<Block>, Vec<ir::Panel>, usize) {
                 return (rest, panels, columns);
             }
         }
+    }
+    // `image(width: 49%) image(width: 49%)` on one line.
+    let share = |b: &Block| match b {
+        Block::Graphic(g) => match g.width {
+            Some(ir::Size::Relative(share)) => Some(share),
+            _ => None,
+        },
+        _ => None,
+    };
+    let blank = |c: char| c.is_whitespace() || c == super::front::text::GAP;
+    let line = match body.as_slice() {
+        [Block::Par(line)] => {
+            let pictures = line.iter().filter_map(|i| match i {
+                Inline::Graphic(g) => Some(Block::Graphic(g.clone())),
+                _ => None,
+            });
+            let only = line.iter().all(|i| {
+                matches!(i, Inline::Graphic(_) | Inline::NoBreakSpace)
+                    || matches!(i, Inline::Text(t) if t.trim_matches(blank).is_empty())
+            });
+            if only {
+                pictures.collect()
+            } else {
+                Vec::new()
+            }
+        }
+        _ => body.clone(),
+    };
+    let shares: Option<Vec<f64>> = line.iter().map(share).collect();
+    if let Some(shares) = shares.filter(|s| s.len() > 1 && s.iter().sum::<f64>() <= 1.0) {
+        let columns = line.len();
+        let part = |(mut block, width): (Block, f64)| {
+            if let Block::Graphic(g) = &mut block {
+                g.width = Some(ir::Size::Relative(1.0));
+            }
+            ir::Panel {
+                width,
+                body: vec![block],
+                caption: None,
+                label: None,
+            }
+        };
+        let panels = line.into_iter().zip(shares).map(part).collect();
+        return (Vec::new(), panels, columns);
     }
     (body, Vec::new(), 0)
 }

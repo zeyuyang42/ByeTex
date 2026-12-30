@@ -317,7 +317,7 @@ fn springer_counts_as_the_author_does() {
         &out,
         &[
             "envcountsect,envcountsame",
-            "\\spnewtheorem{assumption}[theorem]{Assumption}{\\bfseries}{\\rmfamily}",
+            "\\spnewtheorem{assumption}[theorem]{Assumption}{\\bfseries}{\\itshape}",
         ],
     );
     lacks(&out, &["\\setcounter", "\\renewcommand{\\the"]);
@@ -390,7 +390,7 @@ fn a_title_bar_is_the_heading() {
     let out = run_for(&bar("Convention", "Never wrong."), "elsevier");
     has(
         &out,
-        &["\\begin{framed}\n\\textbf{Convention}\n\nNever wrong.\n\\end{framed}"],
+        &["\\begin{framed}\n\\noindent \\textbf{Convention}\n\nNever wrong.\n\\end{framed}"],
     );
     lacks(&out, &["white", "\\fbox"]);
 }

@@ -193,7 +193,8 @@ pub fn display(
 fn ends_par(ctx: &Ctx, elem: &Packed<EquationElem>) -> bool {
     let span = elem.span();
     let world = &ctx.engine.world;
-    let after = || {
+    let after = |c: char| c.is_whitespace() || "])}".contains(c);
+    let blank_line = || {
         let source = world.source(span.id()?).ok()?;
         let range = world.range(span)?;
         let text = source.text();
@@ -205,10 +206,14 @@ fn ends_par(ctx: &Ctx, elem: &Packed<EquationElem>) -> bool {
             Some(label) => label.split_once('>')?.1,
             None => rest,
         };
-        let blank = &rest[..rest.len() - rest.trim_start().len()];
-        Some(blank.matches('\n').count() > 1)
+        // It may be the last thing in a block of its own.
+        let blank = &rest[..rest.len() - rest.trim_start_matches(after).len()];
+        let mut lines = blank.split([']', ')', '}']);
+        let closed =
+            lines.clone().count() > 1 && blank.trim_start_matches([' ', '\t']).starts_with('\n');
+        Some(closed || lines.any(|l| l.matches('\n').count() > 1))
     };
-    after().unwrap_or(false)
+    blank_line().unwrap_or(false)
 }
 
 /// A tagged equation between blocks; `shown` is what its show rules made of it.

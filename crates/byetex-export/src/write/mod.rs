@@ -70,6 +70,10 @@ pub struct Writer<'a> {
     panel: Option<f64>,
     /// Footnotes waiting for the end of the float or table they stand in.
     held_notes: Vec<String>,
+    /// Whether two pictures side by side go across the page.
+    pairs_span: std::cell::OnceCell<bool>,
+    /// In a row of a table below its head.
+    in_body: bool,
     /// Notes that go below the table they are in.
     table_notes: Vec<String>,
     numbers: numbers::Counter,
@@ -430,6 +434,8 @@ impl<'a> Writer<'a> {
             shrink: 1.0,
             panel: None,
             held_notes: Vec::new(),
+            pairs_span: Default::default(),
+            in_body: false,
             table_notes: Vec::new(),
             numbers: Default::default(),
             appendix_sep: None,

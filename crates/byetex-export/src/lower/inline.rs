@@ -492,6 +492,15 @@ pub fn element(
                             inner = vec![Inline::Math(format!("\\fbox{{{text}}}"))];
                         }
                     }
+                    // The name of a key.
+                    if let (true, [Inline::Code(t)]) =
+                        (outlined && !ctx.words_only, inner.as_slice())
+                    {
+                        if (1..=12).contains(&t.trim().chars().count()) {
+                            let text = crate::tex::escape(t.trim());
+                            inner = vec![Inline::Math(format!("\\fbox{{\\texttt{{{text}}}}}"))];
+                        }
+                    }
                     if let [Inline::Held(blocks)] = inner.as_slice() {
                         if let Some(words) = lone_words(blocks) {
                             inner = words.clone();

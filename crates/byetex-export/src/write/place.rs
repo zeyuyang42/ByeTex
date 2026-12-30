@@ -99,12 +99,16 @@ impl Writer<'_> {
 
     /// Not much more than a page of text.
     fn is_short(&self) -> bool {
+        (0.5 * PAGE..1.4 * PAGE).contains(&self.length())
+    }
+
+    /// Lines of the paper without its figures.
+    fn length(&self) -> f64 {
         let text = self.paper.body.iter().map(|b| match b {
             Block::Figure(_) => 0.0,
             other => self.height(other, false),
         });
-        let lines = self.title_lines() + text.sum::<f64>();
-        (0.5 * PAGE..1.4 * PAGE).contains(&lines)
+        self.title_lines() + text.sum::<f64>()
     }
 
     /// Height of the title and the abstract in lines of a column.
@@ -125,12 +129,11 @@ impl Writer<'_> {
     /// The height with or without figures: where these go depends on that of
     /// the rest.
     fn height(&self, block: &Block, figures: bool) -> f64 {
-        let room = self.line_width() / self.page().sizes[0];
+        let text = |body: &[Inline]| self.text_lines(body);
         let all = |blocks: &[Block]| {
             let each = blocks.iter().map(|b| self.height(b, figures));
             each.sum::<f64>()
         };
-        let text = |body: &[Inline]| (super::measure::inlines(body) / room).ceil();
         match block {
             Block::Heading { .. } => 2.5,
             Block::Par(body) => text(body),
@@ -145,25 +148,9 @@ impl Writer<'_> {
             Block::Code { text, .. } => text.lines().count() as f64,
             Block::Table(t) => 1.0 + t.rows.len() as f64,
             Block::Figure(_) if !figures => 0.0,
-            Block::Figure(f) => {
-                let caption = f.caption.as_deref().map_or(0.0, text);
-                let body: f64 = f
-                    .body
-                    .iter()
-                    .map(|b| match b {
-                        Block::Graphic(_) => 0.6 * self.line_width() / 11.0,
-                        other => self.lines(other),
-                    })
-                    .sum();
-                let panels = f.panels.len().div_ceil(f.panel_columns.max(1)) as f64;
-                let one = 2.0 + caption + body + 10.0 * panels;
-                // Both columns give way.
-                if self.spans_page(f) {
-                    2.0 * one
-                } else {
-                    one
-                }
-            }
+            // Both columns give way.
+            Block::Figure(f) if self.spans_page(f) => 2.0 * self.float_lines(f),
+            Block::Figure(f) => self.float_lines(f),
             Block::References(items) => 2.5 * items.len() as f64,
             Block::Graphic(_) => 10.0,
             Block::Grid(_) => 10.0,
@@ -172,6 +159,62 @@ impl Writer<'_> {
     }
 
     /// Whether a label is on a part of a figure.
+    fn text_lines(&self, body: &[Inline]) -> f64 {
+        let room = self.line_width() / self.page().sizes[0];
+        (super::measure::inlines(body) / room).ceil()
+    }
+
+    fn float_lines(&self, f: &Figure) -> f64 {
+        let caption = f.caption.as_deref().map_or(0.0, |c| self.text_lines(c));
+        let body = f.body.iter().map(|b| match b {
+            Block::Graphic(_) => 0.6 * self.line_width() / 11.0,
+            other => self.lines(other),
+        });
+        let panels = f.panels.len().div_ceil(f.panel_columns.max(1)) as f64;
+        2.0 + caption + body.sum::<f64>() + 10.0 * panels
+    }
+
+    /// Whether pairs of pictures go across the page. In a short paper they
+    /// would come behind the text, and with many floats on one page there is
+    /// no room for the text about them.
+    fn pairs_span(&self) -> bool {
+        *self.pairs_span.get_or_init(|| {
+            let length = self.length();
+            // A letter is known to be short, anything else may be a part.
+            let letter = matches!(self.journal.id, "prl" | "apl");
+            if length < PAGE && (letter || length > 0.5 * PAGE) {
+                return false;
+            }
+            let body = &self.paper.body;
+            let (mut line, mut pairs, mut taken) = (self.title_lines(), 0.0, 0.0);
+            for block in body {
+                let Block::Figure(f) = block else {
+                    line += self.height(block, false);
+                    continue;
+                };
+                let pair = self.is_pair(f);
+                pairs += f64::from(u8::from(pair));
+                let wide = pair || self.is_wide(f);
+                let height = self.float_lines(f) * if wide { 2.0 } else { 1.0 };
+                let labels = labels(f);
+                let before = body.iter().take_while(|b| !mentions(b, &labels));
+                let mentioned = before.map(|b| self.height(b, false)).sum::<f64>();
+                let mentioned = (self.title_lines() + mentioned).min(line);
+                // They go about a page up, all onto the second one.
+                let second = wide && mentioned + taken < 1.9 * PAGE;
+                if second && taken + height < 0.8 * PAGE {
+                    taken += height;
+                }
+            }
+            taken < 0.6 * PAGE && (pairs < 2.0 || length > (pairs + 1.0) * PAGE)
+        })
+    }
+
+    /// Two pictures that have no room beside each other in a column.
+    fn is_pair(&self, figure: &Figure) -> bool {
+        figure.panels.len() == 2 && !self.is_wide(figure) && self.squeezed(figure)
+    }
+
     pub(super) fn is_part(&self, label: &str) -> bool {
         self.paper.body.iter().any(|b| match b {
             Block::Figure(f) => f.panels.iter().any(|p| p.label.as_deref() == Some(label)),
@@ -181,9 +224,13 @@ impl Writer<'_> {
 
     /// Whether a figure goes across both columns.
     pub(super) fn spans_page(&self, figure: &Figure) -> bool {
-        if self.journal.columns < 2 || self.in_box {
-            return false;
-        }
+        let columns = self.journal.columns;
+        columns > 1
+            && !self.in_box
+            && (self.is_wide(figure) || self.pairs_span() && self.is_pair(figure))
+    }
+
+    fn is_wide(&self, figure: &Figure) -> bool {
         if figure.wide && self.fits_column(figure) {
             return false;
         }

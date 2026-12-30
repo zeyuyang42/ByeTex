@@ -220,11 +220,12 @@ pub fn blocks(
                                 let nameless = t.name.as_ref().is_none_or(Vec::is_empty);
                                 // The rule may print `2.1` where the figure counts 1.
                                 let short = t.number.as_ref().is_some_and(|n| !n.contains('.'));
-                                if (nameless || short) && t.kind != "proof" {
+                                if (nameless || short || !t.italic) && t.kind != "proof" {
                                     let shown = &pairs[i + 1..end];
                                     let head =
                                         ctx.lenient(|ctx| figure::shown_head(ctx, elem, shown));
-                                    let (name, number) = head.unwrap_or_default();
+                                    let (name, number, italic) = head.unwrap_or_default();
+                                    t.italic |= italic;
                                     if nameless {
                                         t.name = name;
                                     }
@@ -376,7 +377,17 @@ pub fn block(
     } else if let Some(elem) = child.to_packed::<ParElem>() {
         // A paragraph all in one font has nothing to stand out from.
         let mono = std::mem::replace(&mut ctx.base.mono, Look::of(styles).mono);
+        let from = out.len();
         let done = par(ctx, out, |ctx| ctx.inlines(&elem.body, locator, styles));
+        // Entries of several lines, and those after them.
+        let hangs = elem.hanging_indent.get(styles) != typst::layout::Length::zero();
+        let mark = |b: &Block| matches!(b, Block::Par(p) if is_hung(p));
+        let follows = from > 0 && mark(&out[from - 1]);
+        if let (true, [Block::Par(line)]) = (hangs, &mut out[from..]) {
+            if follows || line.iter().any(|i| matches!(i, ir::Inline::Break)) {
+                line.push(ir::Inline::Anchor(super::HANGS.into()));
+            }
+        }
         ctx.base.mono = mono;
         done?;
     } else if let Some(rule) = rule(ctx, child, styles, locator)? {
@@ -538,7 +549,12 @@ pub fn block(
             push_par(out, vec![ir::Inline::Code(super::raw_text(child))]);
         }
     } else if let Some(elem) = child.to_packed::<QuoteElem>() {
-        let body = ctx.blocks(&elem.body, locator, styles)?;
+        let mut body = ctx.blocks(&elem.body, locator, styles)?;
+        if elem.quotes.get(styles) == Smart::Custom(true) {
+            if let [Block::Par(said)] = body.as_mut_slice() {
+                *said = vec![ir::Inline::Quoted(std::mem::take(said))];
+            }
+        }
         let attribution = match elem.attribution.get_ref(styles) {
             Some(Attribution::Content(content)) => Some(ctx.inlines(content, locator, styles)?),
             Some(Attribution::Label(label)) => {
@@ -561,6 +577,7 @@ pub fn block(
             ordered: false,
             pattern: None,
             start: 1,
+            look: None,
             tight: elem.tight.get(styles),
             items,
         }));
@@ -1419,6 +1436,7 @@ fn enumeration(
         .unwrap_or(if reversed { count } else { 1 });
     let mut number = start;
     let mut items = Vec::new();
+    let mut look: Option<Option<&'static str>> = None;
     for item in &elem.children {
         number = item.number.get(styles).unwrap_or(number);
         let mark = match numbering {
@@ -1435,11 +1453,22 @@ fn enumeration(
                     [number].into_iter().collect()
                 };
                 let context = Context::new(None, Some(styles));
-                numbering
+                let shown = numbering
                     .apply(ctx.engine, context.track(), item.span(), &numbers)?
-                    .display()
-                    .plain_text()
-                    .to_string()
+                    .display();
+                let parts = ctx.inlines(&shown, locator, styles)?;
+                let all = |set: fn(&ir::Inline) -> bool| {
+                    let blank =
+                        |i: &ir::Inline| matches!(i, ir::Inline::Text(t) if t.trim().is_empty());
+                    parts.iter().any(set) && parts.iter().all(|i| set(i) || blank(i))
+                };
+                let own = match () {
+                    _ if all(|i| matches!(i, ir::Inline::Strong(_))) => Some("textbf"),
+                    _ if all(|i| matches!(i, ir::Inline::Emph(_))) => Some("emph"),
+                    _ => None,
+                };
+                look = Some(look.map_or(own, |l| l.filter(|l| Some(*l) == own)));
+                shown.plain_text().to_string()
             }
         };
         let body = item
@@ -1462,6 +1491,7 @@ fn enumeration(
         ordered: true,
         pattern,
         start,
+        look: look.flatten(),
         tight: elem.tight.get(styles),
         items,
     })
@@ -1590,6 +1620,11 @@ fn split(body: ir::Inlines) -> Vec<Result<ir::Inlines, Vec<Block>>> {
         }
     }
     out
+}
+
+/// Marked as an entry whose later lines are set in.
+pub fn is_hung(body: &[ir::Inline]) -> bool {
+    matches!(body.last(), Some(ir::Inline::Anchor(name)) if name == super::HANGS)
 }
 
 /// Bold around a list is bold in every item.

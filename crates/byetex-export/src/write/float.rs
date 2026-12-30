@@ -51,8 +51,40 @@ impl Writer<'_> {
             out.insert_str(start + at, &count);
         }
         (self.in_box, self.in_float) = outer;
+        self.notes_below(start, out);
         let notes = self.release_notes();
         out.push_str(&notes);
+    }
+
+    /// Notes to a float across the page, which goes to a later page than the
+    /// text around it: they stand below it.
+    fn notes_below(&mut self, from: usize, out: &mut String) {
+        let plain = |n: &String| {
+            !["\\label", "\\begin{", "\\endgraf"]
+                .iter()
+                .any(|c| n.contains(c))
+        };
+        let end = ["\\end{table*}\n", "\\end{figure*}\n"]
+            .iter()
+            .filter_map(|e| out[from..].rfind(e))
+            .max();
+        let Some(end) = end.filter(|_| self.held_notes.iter().all(plain)) else {
+            return;
+        };
+        let notes = std::mem::take(&mut self.held_notes);
+        let mut text = String::new();
+        for (i, note) in notes.iter().enumerate() {
+            text.push_str(match (i, notes.len()) {
+                (0, 1) => "\\par\\smallskip\n",
+                (0, _) => "\\par\\smallskip\n\\addtocounter{footnote}{-LAST}",
+                _ => "\\stepcounter{footnote}",
+            });
+            text.push_str(&format!(
+                "{{\\footnotesize\\textsuperscript{{\\thefootnote}}\\,{note}\\par}}\n"
+            ));
+        }
+        let last = notes.len().saturating_sub(1).to_string();
+        out.insert_str(from + end, &text.replace("LAST", &last));
     }
 
     fn float(&mut self, figure: &Figure, out: &mut String) {
@@ -948,6 +980,7 @@ impl Writer<'_> {
         let outer = std::mem::replace(&mut self.in_box, true);
         // `\parbox` forgets that a figure is centred.
         let rules = only_rules(body).filter(|_| self.in_float);
+        let inner = body;
         let body = match &rules {
             Some(rules) => format!("\\centering\n{}", self.blocks(&join_rules(rules))),
             None => self.blocks(body),
@@ -964,6 +997,9 @@ impl Writer<'_> {
             ));
         } else {
             self.load("framed");
+            if matches!(inner.first(), Some(Block::Par(_))) && !body.starts_with("\\noindent") {
+                body.insert_str(0, "\\noindent ");
+            }
             out.push_str(&format!("\\begin{{framed}}\n{body}\n\\end{{framed}}\n\n"));
         }
     }
