@@ -159,13 +159,12 @@ fn cells(
             let Some(Entry::Cell(cell)) = grid.entries.get(y * col_count + x) else {
                 continue;
             };
-            // Side by side with text, a cell is as wide as its columns.
+            // A cell much wider or narrower than the others says so by its columns.
+            let even = 1.0 / col_count.max(1) as f64;
             let columns = table.columns.iter().skip(x).take(cell.colspan.get());
             let known: Option<f64> = columns.map(|c| c.width).sum();
-            ctx.share = match known.filter(|_| !ctx.in_cell) {
-                Some(part) => share * part.min(1.0),
-                None => share / col_count.max(1) as f64,
-            };
+            let known = known.filter(|part| !ctx.in_cell && (part / even - 1.0).abs() > 0.1);
+            ctx.share = share * known.unwrap_or(even).min(1.0);
             let own_place = own_align(&cell_body(cell), styles, false);
             let own = own_place
                 .and_then(|a| a.x())
