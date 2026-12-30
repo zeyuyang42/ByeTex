@@ -5335,3 +5335,25 @@ fn a_star_in_a_sentence_stays_a_formula() {
     let p = one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]\n\nHedda Lunde]\n\n*Abstract.* {LONG}\n\n*Notation.* The symbol $star$ in matrices stands for blocks.\n\n= One\n{PROSE}"));
     assert!(tex_of(&p, "prl").contains("symbol $\\star$ in"));
 }
+
+#[test]
+fn llncs_marks_who_has_no_place_too() {
+    let p = one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]\n\nHedda Lunde#super[1], Marek Zelny#super[2]\n\n#super[1]Orchard University, hl\\@example.org \\\n#super[2]mz\\@example.org]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+    assert_eq!(homes(&p, 0), ["Orchard University"]);
+    assert!(p.front.authors[1].affiliations.is_empty());
+    let tex = tex_of(&p, "lncs");
+    assert!(tex.contains("Hedda Lunde\\inst{1}"), "{tex}");
+    assert!(tex.contains("Marek Zelny\\inst{2}"), "{tex}");
+}
+
+#[test]
+fn where_the_full_version_is_stands_in_a_note() {
+    let p = with_template(
+        "#let lipics(title: [], authors: (), related: none, abstract: [], body) = {\n  text(17pt, strong(title))\n  parbreak()\n  for a in authors [*#a.name* \\ #a.affiliation \\ \\ ]\n  [*Abstract* #abstract]\n  parbreak()\n  [*Related Version* #related]\n  body\n}\n",
+        &format!("#import \"template.typ\": *\n#show: lipics.with(title: [Fog and Lamps], authors: ((name: \"Hedda Lunde\", affiliation: [Orchard University]),), related: [A full version with all proofs is available at #link(\"https://example.org/full\")[`https://example.org/full`].], abstract: [{LONG}])\n\n= One\n{PROSE}"),
+    );
+    let tex = tex_of(&p, "lncs");
+    let printed: Vec<&str> = tex.lines().filter(|l| !l.starts_with('%')).collect();
+    let printed = printed.join("\n");
+    assert_eq!(count(&printed, "with all proofs"), 1, "{tex}");
+}

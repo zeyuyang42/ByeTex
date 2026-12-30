@@ -62,7 +62,15 @@ fn llncs(w: &mut Writer) -> String {
     if let Some(short) = parts::short_title(w, 62) {
         out.push_str(&format!("\\titlerunning{{{short}}}\n"));
     }
-    let one_place = front.affiliations.len() < 2;
+    // Addresses of people without a place are an entry of their own.
+    let homeless: Vec<String> = front
+        .authors
+        .iter()
+        .filter(|a| a.affiliations.is_empty())
+        .filter_map(|a| a.email.as_deref())
+        .map(|m| w.text(m))
+        .collect();
+    let one_place = front.affiliations.len() + usize::from(!homeless.is_empty()) < 2;
     let mut names = Vec::new();
     let say = parts::Say {
         url: true,
@@ -72,7 +80,10 @@ fn llncs(w: &mut Writer) -> String {
     let notes = parts::thanks_behind(w, say, before, between);
     for (author, note) in front.authors.iter().zip(notes) {
         let mut name = w.name(&author.name);
-        let marks = parts::marks(author);
+        let mut marks = parts::marks(author);
+        if marks.is_empty() && author.email.is_some() {
+            marks = (front.affiliations.len() + 1).to_string();
+        }
         if !marks.is_empty() && !one_place {
             name.push_str(&format!("\\inst{{{marks}}}"));
         }
@@ -109,13 +120,6 @@ fn llncs(w: &mut Writer) -> String {
         }
         places.push(place);
     }
-    let homeless: Vec<String> = front
-        .authors
-        .iter()
-        .filter(|a| a.affiliations.is_empty())
-        .filter_map(|a| a.email.as_deref())
-        .map(|m| w.text(m))
-        .collect();
     if !homeless.is_empty() {
         places.push(format!("\\email{{{}}}", homeless.join(", ")));
     }

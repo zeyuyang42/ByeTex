@@ -310,6 +310,10 @@ const ROLES: &[(Role, &[&str])] = &[
     (
         Role::Note,
         &[
+            "related",
+            "relatedversion",
+            "relatedversions",
+            "fullversion",
             "note",
             "notes",
             "footnote",
