@@ -185,6 +185,7 @@ impl Writer<'_> {
                 }
             }
             Block::Terms(items) => {
+                let from = out.len();
                 let (begin, end) = self.description(items);
                 out.push_str(&format!("{begin}\n"));
                 self.in_list += 1;
@@ -204,6 +205,7 @@ impl Writer<'_> {
                 }
                 self.in_list -= 1;
                 out.push_str(&format!("{end}\n\n"));
+                self.narrow(from, out);
             }
             Block::Quote { body, attribution } => {
                 let body = self.blocks(body);
@@ -479,6 +481,7 @@ impl Writer<'_> {
             }
             return;
         }
+        let from = out.len();
         let env = if list.ordered { "enumerate" } else { "itemize" };
         out.push_str(&format!("\\begin{{{env}}}"));
         self.in_list += 1;
@@ -533,6 +536,33 @@ impl Writer<'_> {
         }
         self.in_list -= 1;
         out.push_str(&format!("\\end{{{env}}}\n\n"));
+        self.narrow(from, out);
+    }
+
+    /// In two columns REVTeX leaves `\linewidth` as it is inside a list.
+    fn narrow(&mut self, from: usize, out: &mut String) {
+        let inside = self.in_list > 0 || !out[from..].contains("\\linewidth");
+        if inside || !self.journal.class.starts_with("revtex") {
+            return;
+        }
+        let list = out.split_off(from);
+        // What stands in a box finds the width of the box.
+        let mut depth = 0;
+        for line in list.split_inclusive('\n') {
+            let opens = line.contains("\\begin{minipage}");
+            out.push_str(&match depth {
+                0 => line.replace("\\linewidth", "\\listwidth"),
+                _ => line.to_string(),
+            });
+            depth += usize::from(opens);
+            depth -= usize::from(line.contains("\\end{minipage}")).min(depth);
+        }
+        self.define(
+            "\\makeatletter % the width of the lines in a list\n\\newdimen\\listwidth\n\
+             \\appdef\\set@listindent@{\\listwidth\\linewidth\\advance\\listwidth-\\leftskip}\n\
+             \\appdef\\set@listindent@parshape{\\listwidth\\linewidth}\n\
+             \\let\\set@listindent\\set@listindent@parshape\n\\makeatother",
+        );
     }
 
     /// What follows `\begin{enumerate}` so that it counts as the author's list

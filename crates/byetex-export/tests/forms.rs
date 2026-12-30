@@ -280,3 +280,14 @@ fn headings_of_the_authors_own_making_are_headings() {
         assert!(!shown.contains("begin{center}\n\\textsc{I"), "{shown}");
     }
 }
+
+#[test]
+fn boxes_in_lists_of_revtex_keep_to_the_line() {
+    let long = "Hottentottententoonstelling";
+    let list = format!("+ We see:\n  #table(columns: 4, stroke: 1pt, [{long}], [{long}], [{long}], [{long}], [a], [b], [c], [d])\n+ More.\n\nEnd.");
+    has(
+        &tex("prl", &list),
+        &["max width=\\listwidth", "\\newdimen\\listwidth"],
+    );
+    assert!(!tex("ieee", &list).contains("listwidth"));
+}

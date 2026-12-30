@@ -1078,8 +1078,12 @@ pub fn escape(text: &str) -> String {
                 }
             }
             c if is_greek(c) => {
-                let word = (i > 0 && is_greek(chars[i - 1]))
-                    || chars.get(i + 1).is_some_and(|n| is_greek(*n));
+                let greek = |at: usize| chars.get(at).is_some_and(|c| is_greek(*c));
+                let gap = |at: usize| chars.get(at).is_some_and(|c| c.is_whitespace());
+                // The article `η` before its noun is a word, too.
+                let word = (i > 0 && greek(i - 1))
+                    || greek(i + 1)
+                    || gap(i + 1) && greek(i + 2) && greek(i + 3);
                 let unit = c == 'μ' && chars.get(i + 1).is_some_and(char::is_ascii_alphabetic);
                 match lookup(GREEK, c) {
                     _ if unit => t.push('µ'),
