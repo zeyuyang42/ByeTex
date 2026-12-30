@@ -722,6 +722,13 @@ pub fn caseless(text: &str, raw: bool, parts: &mut Vec<String>) -> String {
     let mut at = 0;
     while let Some(c) = text[at..].chars().next() {
         let rest = &text[at..];
+        // Prints the same, and the label stays as it is.
+        let equation = rest.strip_prefix("\\eqref{").filter(|_| !raw);
+        if let Some((label, _)) = equation.and_then(|r| r.split_once('}')) {
+            out.push_str(&format!("(\\ref{{{label}}})"));
+            at += "\\eqref{}".len() + label.len();
+            continue;
+        }
         let drawn = rest.strip_prefix('\\').and_then(|after| {
             let letters = |c: char| c.is_ascii_alphabetic();
             let name = &after[..after.find(|c| !letters(c)).unwrap_or(after.len())];

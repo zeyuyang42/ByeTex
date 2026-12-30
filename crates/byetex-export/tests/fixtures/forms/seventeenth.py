@@ -55,7 +55,7 @@ note("note-small", "", f"#text(8pt)[{NOTE}]")
 
 def ref(name, body, want, journals=("acm", "prl", "worlddev", "ieee", "aas"), no=()):
     case(name, f'#set heading(numbering: "1.1")\n#set math.equation(numbering: "(1)")\n= Gate <sec-gate>\n{B}\n$ a = b + c $ <eq-bee>\n{body}\n{B}', want, list(no), journals, head=HEAD)
-ref("ref-equation", "= Proof of @eq-bee", [r"\\section\{[^\n]*(\\eqref|\(\\ref)\{eq-bee"])
+ref("ref-equation", "= Proof of @eq-bee", [r"(\\section\{[^\n]*|\\caselessa\}\{)(\\eqref|\(\\ref)\{eq-bee"])
 
 def mail(name, authors, journals=("acm-sigconf", "acm-sigplan", "ieee-conference")):
     case(name, f"= Gate\n{B}", [r"@.*example"], [], journals, head=f'''#set page(margin: 2.6cm)
