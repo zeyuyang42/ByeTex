@@ -965,6 +965,14 @@ pub fn is_codes(text: &str) -> bool {
     let start = words.iter().skip_while(|w| w.parse::<u32>().is_ok());
     let start: Vec<&str> = start.take(8).map(String::as_str).collect();
     match start.as_slice() {
+        // `MSc student, Orchard University`
+        ["msc", next, ..]
+            if !next.contains(|c: char| c.is_ascii_digit())
+                && !["primary", "secondary", "code", "codes", "numbers"].contains(next)
+                && !next.starts_with("class") =>
+        {
+            false
+        }
         [first, ..] if ["jel", "msc", "pacs", "udc", "удк", "ccs"].contains(first) => true,
         ["acm", next, ..] if ["subject", "ccs"].contains(next) => true,
         ["general", "terms", ..] | ["categories", "and", "subject", ..] => true,
@@ -3315,6 +3323,19 @@ pub fn is_post(text: &str) -> bool {
     const POSTS: &[&str] = &[
         "professor",
         "professorin",
+        "mitarbeiter",
+        "mitarbeiterin",
+        "ingenieur",
+        "ingenieurin",
+        "wissenschaftler",
+        "wissenschaftlerin",
+        "leiter",
+        "leiterin",
+        "ingeniero",
+        "ingeniera",
+        "ingénieur",
+        "ingénieure",
+        "ingegnere",
         "üyesi",
         "gör",
         "görevlisi",
@@ -3400,6 +3421,31 @@ pub fn is_post(text: &str) -> bool {
         && matches!(words[1].as_str(), "em" | "en" | "in" | "of" | "de" | "por")
     {
         return true;
+    }
+    // `Maîtresse de conférences en histoire`
+    let french = [
+        "maître",
+        "maîtresse",
+        "chargé",
+        "chargée",
+        "directeur",
+        "directrice",
+    ];
+    if let [first, of, what, ..] = words.as_slice() {
+        let work = [
+            "conférences",
+            "recherche",
+            "recherches",
+            "cours",
+            "enseignement",
+        ];
+        if words.len() <= 12
+            && french.contains(&first.as_str())
+            && (of == "de" || of == "d")
+            && work.contains(&what.as_str())
+        {
+            return true;
+        }
     }
     if is_independent(text) && !text.contains(' ') {
         return false;
@@ -4754,7 +4800,7 @@ pub fn is_place(text: &str) -> bool {
     if text.trim() != end && text.chars().count() <= 24 && office.iter().any(|w| end.ends_with(w)) {
         return true;
     }
-    if is_independent(text) {
+    if is_independent(text) || is_same(text) {
         return true;
     }
     let words = tokens(text);
@@ -4868,6 +4914,8 @@ pub fn places(line: &str) -> Vec<String> {
 const UNITS: &[&str] = &[
     "department",
     "dept",
+    "dpto",
+    "depto",
     "departments",
     "département",
     "departement",
@@ -4958,11 +5006,86 @@ pub fn is_unit_only(text: &str) -> bool {
     is_unit(text) && !text.contains(", ")
 }
 
-const COUNTRIES: &str = "|afghanistan|albania|algeria|andorra|angola|argentina|armenia|australia|austria|azerbaijan|bahrain|bangladesh|belarus|belgium|benin|bhutan|bolivia|bosnia and herzegovina|botswana|brazil|brunei|bulgaria|burkina faso|burundi|cambodia|cameroon|canada|chad|chile|china|p.r. china|pr china|colombia|congo|costa rica|croatia|cuba|cyprus|czechia|czech republic|the czech republic|denmark|dominican republic|ecuador|egypt|el salvador|england|estonia|ethiopia|fiji|finland|france|gabon|gambia|georgia|germany|ghana|greece|guatemala|guinea|haiti|honduras|hong kong|hungary|iceland|india|indonesia|iran|iraq|ireland|israel|italy|ivory coast|jamaica|japan|jordan|kazakhstan|kenya|korea|south korea|north korea|republic of korea|kosovo|kuwait|kyrgyzstan|laos|latvia|lebanon|lesotho|liberia|libya|liechtenstein|lithuania|luxembourg|macau|macedonia|north macedonia|madagascar|malawi|malaysia|mali|malta|mauritania|mauritius|mexico|moldova|monaco|mongolia|montenegro|morocco|mozambique|myanmar|namibia|nepal|netherlands|the netherlands|new zealand|nicaragua|niger|nigeria|norway|oman|pakistan|palestine|panama|paraguay|peru|philippines|the philippines|poland|portugal|qatar|romania|russia|russian federation|rwanda|saudi arabia|scotland|senegal|serbia|singapore|slovakia|slovenia|somalia|south africa|spain|sri lanka|sudan|sweden|switzerland|syria|taiwan|tajikistan|tanzania|thailand|togo|tunisia|turkey|türkiye|turkmenistan|uganda|ukraine|united arab emirates|uae|united kingdom|uk|u.k.|united states|united states of america|usa|u.s.a.|u.s.|us|uruguay|uzbekistan|venezuela|vietnam|viet nam|wales|yemen|zambia|zimbabwe|deutschland|österreich|schweiz|frankreich|italien|spanien|niederlande|belgien|polen|dänemark|schweden|norwegen|finnland|tschechien|ungarn|griechenland|suisse|allemagne|belgique|espagne|italie|royaume-uni|états-unis|pays-bas|autriche|pologne|maroc|algérie|tunisie|sénégal|méxico|españa|alemania|francia|italia|brasil|perú|estados unidos|reino unido|panamá|suiza|bélgica|norge|noreg|sverige|danmark|suomi|eesti|latvija|lietuva|rumänien|türkei|russland|großbritannien|vereinigtes königreich|kanada|brasilien|indien|danemark|suède|norvège|finlande|hongrie|roumanie|grèce|turquie|russie|brésil|japon|chine|inde|côte d’ivoire|côte d'ivoire|cameroun|irlande|suecia|noruega|dinamarca|finlandia|países bajos|canadá|japón|polonia|grecia|turquía|república dominicana|alemanha|frança|espanha|itália|suíça|moçambique|cabo verde|suécia|germania|svizzera|spagna|regno unito|stati uniti|paesi bassi|norvegia|svezia|polska|niemcy|francja|włochy|hiszpania|szwecja|norwegia|wielka brytania|česko|česká republika|slovensko|magyarország|românia|slovenija|hrvatska|srbija|crna gora|bosna i hercegovina|shqipëria|nederland|belgië|éire|ísland|россия|российская федерация|украина|україна|беларусь|республика беларусь|білорусь|казахстан|қазақстан|кыргызстан|узбекистан|таджикистан|туркменистан|армения|грузия|азербайджан|молдова|эстония|латвия|литва|польша|германия|франция|италия|испания|финляндия|швеция|норвегия|китай|япония|сша|великобритания|чехия|болгария|българия|србија|македонија|северна македонија|монголия|монгол улс|турция|израиль|індія|індонезія|польща|німеччина|ελλάδα|ελλάς|κύπρος|日本|中国|中國|中華民國|台灣|臺灣|台湾|대한민국|한국|ישראל|مصر|ایران|السعودية|المغرب|الجزائر|تونس|الأردن|لبنان|العراق|भारत|ไทย|ประเทศไทย|việt nam|";
+const COUNTRIES: &str = "|afghanistan|albania|algeria|andorra|angola|argentina|armenia|australia|austria|azerbaijan|bahrain|bangladesh|belarus|belgium|benin|bhutan|bolivia|bosnia and herzegovina|botswana|brazil|brunei|bulgaria|burkina faso|burundi|cambodia|cameroon|canada|chad|chile|china|p.r. china|pr china|colombia|congo|costa rica|croatia|cuba|cyprus|czechia|czech republic|the czech republic|denmark|dominican republic|ecuador|egypt|el salvador|england|estonia|ethiopia|fiji|finland|france|gabon|gambia|georgia|germany|ghana|greece|guatemala|guinea|haiti|honduras|hong kong|hungary|iceland|india|indonesia|iran|iraq|ireland|israel|italy|ivory coast|jamaica|japan|jordan|kazakhstan|kenya|korea|south korea|north korea|republic of korea|kosovo|kuwait|kyrgyzstan|laos|latvia|lebanon|lesotho|liberia|libya|liechtenstein|lithuania|luxembourg|macau|macedonia|north macedonia|madagascar|malawi|malaysia|mali|malta|mauritania|mauritius|mexico|moldova|monaco|mongolia|montenegro|morocco|mozambique|myanmar|namibia|nepal|netherlands|the netherlands|new zealand|aotearoa new zealand|nicaragua|niger|nigeria|norway|oman|pakistan|palestine|panama|paraguay|peru|philippines|the philippines|poland|portugal|qatar|romania|russia|russian federation|rwanda|saudi arabia|scotland|senegal|serbia|singapore|slovakia|slovenia|somalia|south africa|spain|sri lanka|sudan|sweden|switzerland|syria|taiwan|tajikistan|tanzania|thailand|togo|tunisia|turkey|türkiye|turkmenistan|uganda|ukraine|united arab emirates|uae|united kingdom|uk|u.k.|united states|united states of america|usa|u.s.a.|u.s.|us|uruguay|uzbekistan|venezuela|vietnam|viet nam|wales|yemen|zambia|zimbabwe|deutschland|österreich|schweiz|frankreich|italien|spanien|niederlande|belgien|polen|dänemark|schweden|norwegen|finnland|tschechien|ungarn|griechenland|suisse|allemagne|belgique|espagne|italie|royaume-uni|états-unis|pays-bas|autriche|pologne|maroc|algérie|tunisie|sénégal|méxico|españa|alemania|francia|italia|brasil|perú|estados unidos|reino unido|panamá|suiza|bélgica|norge|noreg|sverige|danmark|suomi|eesti|latvija|lietuva|rumänien|türkei|russland|großbritannien|vereinigtes königreich|kanada|brasilien|indien|danemark|suède|norvège|finlande|hongrie|roumanie|grèce|turquie|russie|brésil|japon|chine|inde|côte d’ivoire|côte d'ivoire|cameroun|irlande|suecia|noruega|dinamarca|finlandia|países bajos|canadá|japón|polonia|grecia|turquía|república dominicana|alemanha|frança|espanha|itália|suíça|moçambique|cabo verde|suécia|germania|svizzera|spagna|regno unito|stati uniti|paesi bassi|norvegia|svezia|polska|niemcy|francja|włochy|hiszpania|szwecja|norwegia|wielka brytania|česko|česká republika|slovensko|magyarország|românia|slovenija|hrvatska|srbija|crna gora|bosna i hercegovina|shqipëria|nederland|belgië|éire|ísland|россия|российская федерация|украина|україна|беларусь|республика беларусь|білорусь|казахстан|қазақстан|кыргызстан|узбекистан|таджикистан|туркменистан|армения|грузия|азербайджан|молдова|эстония|латвия|литва|польша|германия|франция|италия|испания|финляндия|швеция|норвегия|китай|япония|сша|великобритания|чехия|болгария|българия|србија|македонија|северна македонија|монголия|монгол улс|турция|израиль|індія|індонезія|польща|німеччина|ελλάδα|ελλάς|κύπρος|日本|中国|中國|中華民國|台灣|臺灣|台湾|대한민국|한국|ישראל|مصر|ایران|السعودية|المغرب|الجزائر|تونس|الأردن|لبنان|العراق|भारत|ไทย|ประเทศไทย|việt nam|";
 
 pub fn is_country(text: &str) -> bool {
     let text = squeeze(text).to_lowercase();
     !text.is_empty() && !text.contains('|') && COUNTRIES.contains(&format!("|{text}|"))
+}
+
+/// `S. A.`, `Kerkstede Capital`, `Fundação Moura`: behind a comma this goes on
+/// with the house and is no town.
+fn is_trade(part: &str) -> bool {
+    const FORMS: &[&str] = &[
+        "sa",
+        "sl",
+        "sau",
+        "slu",
+        "srl",
+        "spa",
+        "sas",
+        "sarl",
+        "bv",
+        "nv",
+        "inc",
+        "ltd",
+        "llc",
+        "llp",
+        "plc",
+        "gmbh",
+        "ag",
+        "kg",
+        "corp",
+        "co",
+        "pty",
+        "coltd",
+        "incorporated",
+        "limited",
+    ];
+    const WORDS: &[&str] = &[
+        "fundação",
+        "fundación",
+        "fundació",
+        "fondation",
+        "fondazione",
+        "stiftung",
+        "stichting",
+        "foundation",
+        "bank",
+        "securities",
+        "gmbh",
+        "ltd",
+        "inc",
+        "llc",
+    ];
+    const ENDS: &[&str] = &[
+        "capital",
+        "management",
+        "partners",
+        "holdings",
+        "investments",
+    ];
+    let form: String = part.chars().filter(|c| c.is_alphanumeric()).collect();
+    let words = tokens(part);
+    // `SA` alone is a state.
+    let form = FORMS.contains(&form.to_lowercase().as_str())
+        && (part.contains('.') || form.chars().count() > 2);
+    form || words.len() > 1
+        && (words.iter().any(|w| WORDS.contains(&w.as_str()))
+            || words.last().is_some_and(|w| ENDS.contains(&w.as_str())))
+}
+
+/// `TB1 4QX`, `901 03`: a postal code and nothing else.
+fn is_postcode(part: &str) -> bool {
+    let digits = part.chars().filter(char::is_ascii_digit).count();
+    (2..=10).contains(&digits)
+        && part.len() <= 10
+        && part
+            .chars()
+            .all(|c| c.is_ascii_digit() || c.is_ascii_uppercase() || c == ' ' || c == '-')
+        && !part
+            .split(' ')
+            .any(|w| w.len() > 5 && !w.contains(|c: char| c.is_ascii_digit()))
 }
 
 /// Reads an affiliation written as one line. The parts stay in their order,
@@ -4990,7 +5113,7 @@ pub fn affiliation(text: &str) -> Affiliation {
         }
     }
     // `by Ann Bee from the University of Oslo`
-    for word in ["from the ", "from ", "at the ", "of the "] {
+    for word in ["from the ", "from ", "at the ", "of the ", "the "] {
         if let Some(rest) = text.strip_prefix(word).filter(|r| is_place(r)) {
             text = rest;
             break;
@@ -5015,6 +5138,14 @@ pub fn affiliation(text: &str) -> Affiliation {
     }
     let mut parts: Vec<&str> = text.split(", ").map(str::trim).collect();
     let mut out = Affiliation::default();
+    // `University of Lorne, 2024` under a thesis: the year is no town.
+    let year = |p: &&str| {
+        let year = p.trim_end_matches('.').parse::<u32>();
+        p.len() <= 5 && year.is_ok_and(|y| (1900..2100).contains(&y))
+    };
+    if parts.len() > 1 && parts.last().is_some_and(year) {
+        parts.pop();
+    }
     if parts.len() > 1 {
         let last = parts[parts.len() - 1];
         let bare = last.trim_end_matches('.');
@@ -5028,7 +5159,11 @@ pub fn affiliation(text: &str) -> Affiliation {
     // Everything up to the last organisation belongs to the institution.
     let last_org = parts
         .iter()
-        .rposition(|p| starts_with_any(p, ORGS) || is_place(p) || is_unit(p))
+        .rposition(|p| {
+            let house = starts_with_any(p, ORGS) || is_place(p) || is_unit(p) || is_trade(p);
+            // `12 Observatory Lane`
+            house && !is_no_town(p)
+        })
         .unwrap_or(0);
     let rest = parts.split_off(last_org + 1);
     let first_org = parts.len() - 1;
@@ -5154,7 +5289,7 @@ pub fn together(line: &str) -> Option<std::ops::Range<usize>> {
 pub fn post_at(text: &str) -> Option<(&str, &str)> {
     const LINKS: &[&str] = &[
         " da ", " do ", " de la ", " del ", " de l’", " à l’", " an der ", " at the ", " at ",
-        " alla ", " presso ",
+        " alla ", " presso ", " au ", " am ", " en la ",
     ];
     let cut = |(at, len): (usize, usize)| {
         let (post, place) = (&text[..at], &text[at + len..]);
@@ -5274,6 +5409,18 @@ fn is_no_town(part: &str) -> bool {
         "ul",
         "blvd",
         "boulevard",
+        "quai",
+        "allée",
+        "chemin",
+        "platz",
+        "weg",
+        "gasse",
+        "allee",
+        "carrer",
+        "plaza",
+        "piazza",
+        "praça",
+        "rúa",
     ];
     let lower = part.to_lowercase();
     let mut words = lower
@@ -5289,6 +5436,14 @@ fn is_no_town(part: &str) -> bool {
 /// Reads what follows the organisation: street, town, region.
 pub fn place(parts: &[&str], out: &mut Affiliation) {
     let own = |s: &str| Some(s.to_string());
+    // `12 Weir Lane, Leith, EH6 4QX`
+    if let [before @ .., town, code] = parts {
+        if is_postcode(code) && !is_region(code) && !is_no_town(town) && !is_region(town) {
+            out.postcode = own(code);
+            let before: Vec<&str> = before.iter().chain([town]).copied().collect();
+            return place(&before, out);
+        }
+    }
     // `000025 Town, ул. Лесная, 8` has the town in front.
     let town = parts.iter().rposition(|p| !is_no_town(p));
     if let Some(at) = town.filter(|&at| at + 1 < parts.len()) {
@@ -5298,12 +5453,16 @@ pub fn place(parts: &[&str], out: &mut Affiliation) {
     }
     match parts {
         [] => {}
+        [street] if is_no_town(street) && street.contains(char::is_alphabetic) => {
+            out.address = own(street);
+        }
+        [region] if is_county(region, out.country.as_deref()) => out.region = own(region),
         [city] => out.city = own(city),
-        [city, region] if is_region(region) => {
+        [city, region] if is_region(region) && !is_no_town(city) => {
             out.city = own(city);
             out.region = own(region);
         }
-        [address @ .., city, region] if is_region(region) => {
+        [address @ .., city, region] if is_region(region) && !is_no_town(city) => {
             out.address = Some(address.join(", "));
             out.city = own(city);
             out.region = own(region);
@@ -5313,6 +5472,16 @@ pub fn place(parts: &[&str], out: &mut Affiliation) {
             out.city = own(city);
         }
     }
+}
+
+/// `BA` in Brazil, `Co. Sligo`: a region with no town before it.
+fn is_county(text: &str, country: Option<&str>) -> bool {
+    let brazil = country.is_some_and(|c| matches!(c, "Brasil" | "Brazil"));
+    let state = brazil && text.len() == 2 && text.chars().all(|c| c.is_ascii_uppercase());
+    state
+        || text
+            .strip_prefix("Co. ")
+            .is_some_and(|r| r.starts_with(char::is_uppercase))
 }
 
 /// Whether this is a whole organisation rather than a part of one.
@@ -5491,6 +5660,761 @@ pub fn is_one_name(text: &str) -> bool {
         && !says_corresponding(text)
 }
 
+/// What a line under a name is that names no place where one works.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoHome {
+    /// `Same`: the place of the author before.
+    Same,
+    /// `Supervised by Prof. E. Fox`, `Candidate number 4017`: true of the author.
+    Remark,
+    /// `12 November 2024`, `Working paper`: about the text.
+    Text,
+}
+
+/// `Supervised by Prof. E. Fox`, `betreut von …`, `Advisor: E. Fox`,
+/// `Prof. E. Fox (supervisor)`: who helped with a thesis, wherever that one
+/// works.
+pub fn is_supervision(text: &str) -> bool {
+    /// Somebody follows at once.
+    const BY: &[&str] = &[
+        "supervised by",
+        "co supervised by",
+        "jointly supervised by",
+        "advised by",
+        "mentored by",
+        "directed by",
+        "under the supervision of",
+        "under the direction of",
+        "under the guidance of",
+        "under supervision of",
+        "betreut von",
+        "betreut durch",
+        "unter der betreuung von",
+        "unter der leitung von",
+        "unter anleitung von",
+        "encadré par",
+        "encadrée par",
+        "dirigé par",
+        "dirigée par",
+        "sous la direction de",
+        "sous la direction du",
+        "sous la direction d",
+        "sous la supervision de",
+        "dirigido por",
+        "dirigida por",
+        "dirigit per",
+        "bajo la dirección de",
+        "bajo la supervisión de",
+        "tutorizado por",
+        "orientado por",
+        "orientada por",
+        "sob a orientação de",
+        "sotto la supervisione di",
+        "sotto la guida di",
+        "begeleid door",
+        "onder begeleiding van",
+        "handledd av",
+        "handledare",
+        "vejledt af",
+        "veiledet av",
+        "pod kierunkiem",
+        "pod vedením",
+        "под руководством",
+    ];
+    /// What such a person is called.
+    const WHO: &[&str] = &[
+        "supervisor",
+        "supervisors",
+        "co supervisor",
+        "co supervisors",
+        "advisor",
+        "advisors",
+        "adviser",
+        "advisers",
+        "mentor",
+        "examiner",
+        "examiners",
+        "betreuer",
+        "betreuerin",
+        "betreuung",
+        "erstbetreuer",
+        "erstbetreuerin",
+        "zweitbetreuer",
+        "zweitbetreuerin",
+        "doktorvater",
+        "doktormutter",
+        "gutachter",
+        "gutachterin",
+        "erstgutachter",
+        "erstgutachterin",
+        "zweitgutachter",
+        "zweitgutachterin",
+        "directeur de thèse",
+        "directrice de thèse",
+        "directeur de mémoire",
+        "directrice de mémoire",
+        "encadrant",
+        "encadrante",
+        "encadrants",
+        "encadrement",
+        "director de tesis",
+        "directora de tesis",
+        "director del trabajo",
+        "directora del trabajo",
+        "orientador",
+        "orientadora",
+        "coorientador",
+        "coorientadora",
+        "relatore",
+        "relatrice",
+        "correlatore",
+        "correlatrice",
+        "begeleider",
+        "begeleiders",
+        "promotor",
+        "vejleder",
+        "veileder",
+        "handledare",
+        "ohjaaja",
+        "vedoucí práce",
+        "témavezető",
+        "danışman",
+        "научный руководитель",
+        "指導教員",
+        "指导教师",
+        "指導教授",
+    ];
+    /// Which work it is about.
+    const OF: &[&str] = &[
+        "thesis ",
+        "phd ",
+        "ph d ",
+        "doctoral ",
+        "masters ",
+        "master s ",
+        "academic ",
+        "main ",
+        "primary ",
+        "second ",
+        "first ",
+        "faculty ",
+        "project ",
+        "dissertation ",
+    ];
+    let text = text.trim_matches(['(', ')', '[', ']', ' ', '.']);
+    let words = tokens(text).join(" ");
+    let mut start = words.as_str();
+    while let Some(rest) = OF.iter().find_map(|w| start.strip_prefix(w)) {
+        start = rest;
+    }
+    let begins = |w: &&str| {
+        let rest = start.strip_prefix(*w);
+        rest.is_some_and(|r| r.starts_with(' ') && r.len() > 1)
+    };
+    if BY.iter().any(begins) {
+        return true;
+    }
+    let titled = |t: &str| without_title(t.trim()) != t.trim();
+    // `Advisor: E. Fox`, `Supervisor Prof. E. Fox`; `Mentor Graphics` is a house.
+    if let Some((label, name)) = text.split_once([':', '：']) {
+        let label = tokens(label).join(" ");
+        let role = |w: &&str| label == **w || label.ends_with(&format!(" {w}"));
+        if !name.trim().is_empty() && WHO.iter().any(role) {
+            return true;
+        }
+    }
+    let after = |w: &&str| {
+        let skip = w.split(' ').count() + words[..words.len() - start.len()].split(' ').count() - 1;
+        let rest: Vec<&str> = text.split_whitespace().skip(skip).collect();
+        titled(&rest.join(" "))
+    };
+    if WHO.iter().any(|w| begins(w) && after(w)) {
+        return true;
+    }
+    // `Prof. E. Fox, supervisor`
+    let ends = |w: &&str| words.ends_with(&format!(" {w}"));
+    titled(text) && WHO.iter().any(ends)
+}
+
+/// `Candidate number: 4017`, `Matr.-Nr. 40 17 22`, `Student ID 4017`
+fn is_enrolment(text: &str) -> bool {
+    const WHOSE: &[&str] = &[
+        "candidate",
+        "student",
+        "matriculation",
+        "matric",
+        "registration",
+        "enrolment",
+        "enrollment",
+        "exam",
+        "examination",
+        "roll",
+        "kandidaten",
+        "prüfungs",
+        "étudiant",
+        "étudiante",
+        "estudiante",
+        "alumno",
+        "matrícula",
+        "expediente",
+        "matricola",
+        "albumu",
+        "indeksu",
+        "kandidat",
+        "зачетной",
+        "зачётной",
+        "студенческий",
+    ];
+    const NUMBER: &[&str] = &[
+        "number",
+        "no",
+        "nr",
+        "id",
+        "code",
+        "nummer",
+        "numéro",
+        "número",
+        "num",
+        "n",
+        "numero",
+        "numer",
+        "номер",
+    ];
+    const ONE: &[&str] = &[
+        "matrikel",
+        "matr",
+        "matrikelnr",
+        "matrikelnummer",
+        "kandidatennummer",
+        "studentnummer",
+        "studentnr",
+        "studienummer",
+        "studentnumber",
+        "kandidatnummer",
+        "opiskelijanumero",
+        "matricola",
+        "matrícula",
+        "學號",
+        "学号",
+        "学籍番号",
+        "학번",
+    ];
+    let words = tokens(text);
+    let digits = text.chars().filter(char::is_ascii_digit).count();
+    let first = words
+        .iter()
+        .take_while(|w| !w.contains(|c: char| c.is_ascii_digit()));
+    let label: Vec<&str> = first.map(String::as_str).collect();
+    let has = |list: &[&str]| label.iter().any(|w| list.contains(w));
+    digits >= 2
+        && (1..=4).contains(&label.len())
+        && (ONE.contains(&label[0]) || has(WHOSE) && has(NUMBER))
+}
+
+/// Whether a line begins with somebody's post: `PhD student`, `Head of Data`.
+/// `Ann Partner` and `Studio Lead` may be anything.
+fn is_own_post(text: &str) -> bool {
+    const FIRST: &[&str] = &[
+        "professor",
+        "professorin",
+        "prof",
+        "phd",
+        "doctoral",
+        "postdoctoral",
+        "postdoc",
+        "associate",
+        "assistant",
+        "adjunct",
+        "senior",
+        "junior",
+        "full",
+        "visiting",
+        "graduate",
+        "undergraduate",
+        "msc",
+        "bsc",
+        "master",
+        "masters",
+        "research",
+        "lecturer",
+        "reader",
+        "doktorand",
+        "doktorandin",
+        "doctorant",
+        "doctorante",
+        "profesor",
+        "profesora",
+        "professeur",
+        "professeure",
+        "dottorando",
+        "dottoranda",
+        "student",
+        "candidate",
+        "director",
+        "curator",
+        "librarian",
+        "teaching",
+        "honorary",
+        "chief",
+        "principal",
+        "data",
+        "software",
+        "staff",
+        "lead",
+        "engineer",
+        "scientist",
+        "researcher",
+        "manager",
+        "analyst",
+        "statistician",
+        "consultant",
+        "coordinator",
+        "investigator",
+        "maître",
+        "maîtresse",
+        "chargé",
+        "chargée",
+        "chercheur",
+        "chercheuse",
+        "investigador",
+        "investigadora",
+        "pesquisador",
+        "pesquisadora",
+        "ricercatore",
+        "ricercatrice",
+        "wissenschaftlicher",
+        "wissenschaftliche",
+        "akademischer",
+        "akademische",
+        "leiter",
+        "leiterin",
+        "ingenieur",
+        "ingenieurin",
+        "ingeniero",
+        "ingeniera",
+        "ingénieur",
+        "ingénieure",
+        "ingegnere",
+    ];
+    /// Posts that are no part of the name of a firm.
+    const ALONE: &[&str] = &[
+        "teacher",
+        "founder",
+        "cofounder",
+        "co founder",
+        "ceo",
+        "cto",
+        "lehrer",
+        "lehrerin",
+        "studentin",
+        "enseignant",
+        "enseignante",
+        "étudiant",
+        "étudiante",
+        "estudiante",
+        "studente",
+        "studentessa",
+    ];
+    let words = tokens(text);
+    let line = words.join(" ");
+    let head = line.starts_with("head of ") || line.starts_with("leader of ");
+    let first = words.first().is_some_and(|w| FIRST.contains(&w.as_str()));
+    let alone = |w: &&str| {
+        let rest = line.strip_prefix(*w);
+        rest.is_some_and(|r| r.is_empty() || r.starts_with(' ')) && words.len() <= 5
+    };
+    // `MSc student in Fog`
+    let what = [" in ", " für ", " en ", " em "].iter();
+    let what = what
+        .filter_map(|w| text.find(w))
+        .min()
+        .unwrap_or(text.len());
+    let named = is_post(text) || is_post(&text[..what]);
+    !is_firm(text) && (named && (first || head) || ALONE.iter().any(alone))
+}
+
+/// Whether a remark tells what somebody is and needs the name in front:
+/// `PhD student`, `Member of the Fog Society`, `Retired`.
+pub fn is_of_person(text: &str) -> bool {
+    const STARTS: &[&str] = &[
+        "member",
+        "fellow",
+        "mitglied",
+        "membre",
+        "miembro",
+        "membro",
+        "retired",
+        "emerit",
+        "deceased",
+        "im ruhestand",
+        "verstorben",
+        "jubilad",
+        "retraité",
+        "now at",
+        "currently",
+        "formerly",
+        "on leave",
+        "lives in",
+        "born in",
+        "based in",
+    ];
+    let line = tokens(text).join(" ");
+    let first = text.split(", ").next().unwrap_or_default();
+    is_own_post(first)
+        || is_degree(first)
+        || is_enrolment(text)
+        || STARTS.iter().any(|w| line.starts_with(w))
+}
+
+/// `Fog Letters 12 (2024)`: where something was printed.
+fn is_dated_issue(text: &str) -> bool {
+    let year = text.trim_end_matches('.').strip_suffix(')');
+    let year = year.and_then(|t| t.rsplit_once(" ("));
+    year.is_some_and(|(before, year)| {
+        year.len() == 4
+            && year.bytes().all(|b| b.is_ascii_digit())
+            && before.ends_with(|c: char| c.is_ascii_digit())
+            && before.starts_with(char::is_alphabetic)
+    })
+}
+
+/// `Written during a stay at Orchard University`, `Based in Lima`: begins with
+/// what was done, and where or by whom.
+fn is_done(text: &str) -> bool {
+    const DONE: &[&str] = &[
+        "written",
+        "presented",
+        "prepared",
+        "produced",
+        "completed",
+        "created",
+        "typeset",
+        "revised",
+        "delivered",
+        "published",
+        "translated",
+        "edited",
+        "based",
+        "funded",
+        "supported",
+        "sponsored",
+        "educated",
+        "supervised",
+        "advised",
+        "read",
+        "posted",
+        "geschrieben",
+        "erstellt",
+        "verfasst",
+        "angefertigt",
+        "vorgetragen",
+        "gehalten",
+        "gefördert",
+        "écrit",
+        "écrite",
+        "rédigé",
+        "rédigée",
+        "présenté",
+        "présentée",
+        "préparé",
+        "préparée",
+        "réalisé",
+        "réalisée",
+        "financé",
+        "financée",
+        "escrito",
+        "presentado",
+        "realizado",
+        "realizada",
+        "elaborado",
+        "elaborada",
+        "financiado",
+        "financiada",
+        "scritto",
+        "presentato",
+        "svolto",
+        "svolta",
+        "realizzato",
+        "realizzata",
+        "geschreven",
+        "gepresenteerd",
+    ];
+    const HOW: &[&str] = &[
+        "by", "during", "at", "for", "in", "on", "while", "with", "under", "as", "von", "durch",
+        "während", "bei", "beim", "im", "am", "an", "unter", "für", "als", "par", "à", "au", "en",
+        "dans", "lors", "pour", "sous", "avec", "pendant", "por", "para", "durante", "bajo", "con",
+        "da", "per", "nel", "presso", "door", "tijdens", "voor", "bij",
+    ];
+    let words = tokens(text);
+    matches!(&words[..], [done, how, _, ..]
+        if DONE.contains(&done.as_str()) && HOW.contains(&how.as_str()))
+}
+
+/// `Group 4`, `Section 3, Group B`, `Class 7b`: who sits in which class.
+fn is_class(words: &[String]) -> bool {
+    const CLASSES: &[&str] = &[
+        "group",
+        "team",
+        "section",
+        "class",
+        "year",
+        "table",
+        "bench",
+        "gruppe",
+        "klasse",
+        "semester",
+        "groupe",
+        "classe",
+        "grupo",
+        "clase",
+        "gruppo",
+        "groep",
+        "klas",
+        "группа",
+        "класс",
+        "курс",
+    ];
+    let digits = |w: &String| w.contains(|c: char| c.is_ascii_digit());
+    let any = words.iter().any(digits);
+    // `ФХ-301` is one number.
+    let number = |w: &String| {
+        let len = w.chars().count();
+        len == 1 || len <= 5 && digits(w) || len <= 3 && any
+    };
+    let (names, rest): (Vec<_>, Vec<_>) = words.iter().partition(|w| CLASSES.contains(&w.as_str()));
+    !names.is_empty()
+        && rest.len() >= names.len()
+        && rest.len() <= 2 * names.len()
+        && rest.into_iter().all(number)
+}
+
+/// The place in a line under a name, and what else the line says of the
+/// author: `Orchard University, supervised by E. Fox`, `Engineer, Kestrel Inc.`
+pub fn place_and_remark(text: &str) -> (&str, Option<&str>) {
+    // `Student at Orchard University`
+    if let Some((post, place)) = post_at(text) {
+        if is_own_post(post) && no_home(place).is_none() {
+            return (place, Some(post));
+        }
+    }
+    // `Orchard University (now at Stellar Robotics)`
+    let inside = text.strip_suffix(')').and_then(|t| t.rsplit_once(" ("));
+    if let Some((place, remark)) = inside {
+        if no_home(remark) == Some(NoHome::Remark) {
+            return (place, Some(remark));
+        }
+    }
+    let commas = || text.match_indices(", ").map(|(at, _)| at);
+    if let Some(at) = commas().next() {
+        let (first, rest) = (&text[..at], text[at + 2..].trim_start());
+        let house = is_place(rest) || is_firm(rest);
+        let head = first.to_lowercase().starts_with("head of ");
+        // Behind a supervisor stands the supervisor's place.
+        let own = is_of_person(first) || is_class(&tokens(first));
+        let remark = head || own && !is_place(first);
+        if house && remark {
+            return (rest, Some(first));
+        }
+    }
+    let remark = |at: usize| {
+        let rest = text[at + 2..].trim_start();
+        let dated = is_date_without_year(rest) && rest.contains(|c: char| c.is_ascii_digit());
+        dated || no_home(rest) == Some(NoHome::Remark)
+    };
+    match commas().find(|at| remark(*at)) {
+        Some(at) => (&text[..at], Some(text[at + 2..].trim_start())),
+        None => (text, None),
+    }
+}
+
+/// `Same as above`: the place of the author before.
+fn is_same(text: &str) -> bool {
+    const SAME: &[&str] = &[
+        "same",
+        "same as above",
+        "as above",
+        "same affiliation",
+        "same institution",
+        "same address",
+        "same place",
+        "same department",
+        "same university",
+        "idem",
+        "id",
+        "ibid",
+        "ibidem",
+        "ditto",
+        "ebenda",
+        "ebd",
+        "wie oben",
+        "siehe oben",
+        "dasselbe",
+        "même adresse",
+        "même affiliation",
+        "même établissement",
+        "ídem",
+        "la misma",
+        "misma institución",
+        "mesma instituição",
+        "stesso istituto",
+        "stessa affiliazione",
+        "там же",
+        "同上",
+    ];
+    let line = tokens(text).join(" ");
+    SAME.contains(&line.as_str()) || matches!(text.trim(), "\"" | "″" | "〃" | "”")
+}
+
+/// Why a whole line is no place where somebody works; nothing if it may be one.
+pub fn no_home(text: &str) -> Option<NoHome> {
+    /// What the text was handed in for or done with.
+    const STARTS: &[&str] = &[
+        "submitted to",
+        "submitted for",
+        "submitted in partial",
+        "in partial fulfil",
+        "eingereicht",
+        "vorgelegt",
+        "zur erlangung",
+        "soumis à",
+        "soumise à",
+        "présenté à",
+        "présentée à",
+        "presentado en",
+        "presentada en",
+        "presentata a",
+        "apresentada à",
+        "apresentada a",
+        "defended on",
+        "soutenue le",
+        "soutenu le",
+        "member of",
+        "members of",
+        "fellow of",
+        "mitglied de",
+        "mitglied im",
+        "mitglied von",
+        "membre de",
+        "membre du",
+        "miembro de",
+        "membro d",
+        "scholar of the",
+        "joint work with",
+        "with support",
+        "formerly",
+        "now at",
+        "currently",
+        "on leave",
+        "visiting from",
+        "lives in",
+        "born in",
+        "under review",
+        "in review",
+        "to appear",
+        "accepted for",
+        "accepted at",
+        "accepted by",
+        "conference on",
+        "workshop on",
+        "symposium on",
+        "proceedings of",
+        "in proceedings",
+        "journal of",
+        "annals of",
+        "transactions on",
+        "lecture notes",
+    ];
+    const COMPANIONS: &[&str] = &[
+        "lab partner",
+        "lab partners",
+        "partner",
+        "partners",
+        "teammate",
+        "teammates",
+        "group members",
+        "team members",
+        "laborpartner",
+        "laborpartnerin",
+        "versuchspartner",
+        "binôme",
+    ];
+    let text = text.trim();
+    let words = tokens(text);
+    let line = words.join(" ");
+    if is_same(text) {
+        return Some(NoHome::Same);
+    }
+    let bare = text.trim_start_matches(['(', '[']);
+    let starts = tokens(bare).join(" ");
+    let label = bare
+        .split_once([':', '：'])
+        .map(|(l, r)| (tokens(l).join(" "), r.trim()));
+    let companion = |(label, name): &(String, &str)| {
+        COMPANIONS.contains(&label.as_str()) && !is_place(name) && !name.is_empty()
+    };
+    if is_supervision(text)
+        || is_enrolment(text) && !is_place(text)
+        || label.as_ref().is_some_and(companion)
+        || STARTS.iter().any(|w| starts.starts_with(w))
+        || is_done(bare)
+        || bare.starts_with('@')
+        || is_dated_issue(bare)
+        || is_class(&words)
+        || label
+            .as_ref()
+            .is_some_and(|(l, _)| ABOUT.contains(&l.as_str()))
+    {
+        return Some(NoHome::Remark);
+    }
+    if is_place(text) {
+        return None;
+    }
+    let numbers = words
+        .iter()
+        .all(|w| MONTHS.contains(&w.as_str()) || w.chars().all(|c| c.is_ascii_digit()));
+    let (mails, rest) = emails(text);
+    let mail = !mails.is_empty() && !rest.contains(char::is_alphanumeric);
+    let version = matches!(&words[..], [first, second, ..]
+        if ["version", "draft", "revision", "entwurf", "preprint"].contains(&first.as_str())
+            && second.contains(|c: char| c.is_ascii_digit()));
+    if !words.is_empty() && numbers
+        || mail
+        || version
+        || is_date_without_year(text)
+        || is_kind_of_text(text)
+    {
+        return Some(NoHome::Text);
+    }
+    const LEFT: &[&str] = &[
+        "retired",
+        "emeritus",
+        "emerita",
+        "deceased",
+        "im ruhestand",
+        "verstorben",
+        "jubilado",
+        "jubilada",
+        "retraité",
+        "retraitée",
+        "professor emeritus",
+        "professor emerita",
+    ];
+    let post = is_own_post(text);
+    // `Senior Engineer, Kestrel`: the whole of it tells who that is.
+    let post = post || {
+        let parts = text.split_once(", ");
+        parts.is_some_and(|(first, _)| no_home(first) == Some(NoHome::Remark))
+    };
+    let says = LEFT.contains(&line.as_str())
+        || post
+        || is_degree(text) && !is_region(text)
+        || says_corresponding(text)
+        || says_equal(text)
+        || says_thanks(text)
+        || sentences(text).into_iter().any(tells);
+    says.then_some(NoHome::Remark)
+}
+
 /// Whether a note may say where somebody works, for all that its form
 /// tells: `Kestrel & Daughters`, but not `Corresponding author`.
 pub fn is_lodging(text: &str) -> bool {
@@ -5623,6 +6547,12 @@ fn is_region(text: &str) -> bool {
         "Wyoming",
     ];
     if NAMES.contains(&text) {
+        return true;
+    }
+    // `Michigan 49801`, `New York 12099`
+    let zip = |z: &str| z.len() == 5 && z.bytes().all(|b| b.is_ascii_digit());
+    let named = |n: &str| NAMES.contains(&n) || matches!(n, "New York" | "Washington");
+    if (text.rsplit_once(' ')).is_some_and(|(name, code)| zip(code) && named(name)) {
         return true;
     }
     let mut words = text.split_whitespace();

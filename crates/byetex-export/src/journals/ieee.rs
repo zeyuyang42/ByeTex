@@ -60,7 +60,9 @@ pub static JOURNALS: &[Journal] = &[
 fn without_stop<'a>(places: &'a str, mails: &str) -> &'a str {
     let bare = places.trim_end_matches('.');
     let last = bare.rsplit(' ').next().unwrap_or_default();
-    match last.contains('.') && !mails.is_empty() {
+    // `Kestrel S.A.`, `Kestrel, S. A.`
+    let short = last.contains('.') || last.len() == 1 && last.chars().all(char::is_uppercase);
+    match short && !mails.is_empty() {
         true => places,
         false => bare,
     }
@@ -117,7 +119,7 @@ fn whereabouts(w: &mut Writer, authors: &[Author]) -> Vec<String> {
         let places: Vec<String> = group[0]
             .affiliations
             .iter()
-            .map(|&i| with_article(w.affiliation(i)))
+            .map(|&i| w.affiliation(i))
             .collect();
         let mails: Vec<String> = group
             .iter()
@@ -151,6 +153,7 @@ fn whereabouts(w: &mut Writer, authors: &[Author]) -> Vec<String> {
         if !places.is_empty() {
             out.push(if w.lang() == "en" && !alone {
                 let is = if group.len() > 1 { "are" } else { "is" };
+                let places: Vec<String> = places.into_iter().map(with_article).collect();
                 let places = places.join(", and also with ");
                 let places = without_stop(&places, &mails);
                 format!("{names} {is} with {places}{mails}.")

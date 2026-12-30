@@ -491,6 +491,7 @@ pub fn resolve(
     }
     settle(&mut front);
     guard::check(&mut front, layout);
+    guard::homes(&mut front);
     hidden_fields(&mut front);
     for at in 0..front.authors.len() {
         // Only the old society wants to know.

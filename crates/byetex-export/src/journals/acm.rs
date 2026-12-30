@@ -469,6 +469,13 @@ fn split_postcode(town: &str) -> Option<(&str, String)> {
     };
     let words: Vec<&str> = town.split(' ').collect();
     let before = words.iter().take_while(|w| code(w)).count();
+    // `5700 XX Marnewater`
+    let dutch = words.len() > 2
+        && before == 1
+        && words[0].len() == 4
+        && words[1].len() == 2
+        && words[1].bytes().all(|b| b.is_ascii_uppercase());
+    let before = before + usize::from(dutch);
     let behind = words.iter().rev().take_while(|w| code(w)).count();
     let (name, found) = match (before, behind) {
         (1..=2, 0) => {

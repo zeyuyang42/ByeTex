@@ -768,6 +768,7 @@ fn tidy_place(a: &mut Affiliation) {
     }
     a.city = out.city;
     a.region = out.region;
+    a.postcode = out.postcode;
     a.country = out.country;
 }
 

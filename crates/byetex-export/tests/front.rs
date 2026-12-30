@@ -5607,3 +5607,329 @@ fn a_dateline_without_years_is_printed() {
         "{tex}"
     );
 }
+
+/// One author with a line under the name, and nothing else.
+fn under_the_name(line: &str) -> Paper {
+    one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]\n\n#text(12pt)[Hedda Lunde]\n\n#text(10pt)[{line}]]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"))
+}
+
+const AFFILIATIONS: [(&str, &str); 5] = [
+    ("ieee", " with "),
+    ("prl", "\\affiliation{"),
+    ("acm-sigconf", "\\institution{"),
+    ("elsevier", "organization={"),
+    ("lncs", "\\institute{"),
+];
+
+#[test]
+fn a_line_that_is_no_place_is_no_affiliation() {
+    for line in [
+        "Supervised by Prof. Osric Vandeleur",
+        "Supervised by Prof. Osric Vandeleur, Orchard University",
+        "Supervisor: Osric Vandeleur",
+        "Thesis advisor: Prof. Osric Vandeleur",
+        "Advisor: Osric Vandeleur",
+        "Advised by Osric Vandeleur",
+        "Under the supervision of Osric Vandeleur",
+        "Betreuer: Prof. Dr. Osric Vandeleur",
+        "(betreut von Prof. Dr. Osric Vandeleur)",
+        "Directeur de thèse : Osric Vandeleur",
+        "Sous la direction de Osric Vandeleur",
+        "Dirigido por Osric Vandeleur",
+        "Relatore: Prof. Osric Vandeleur",
+        "Lab partner: Osric Vandeleur",
+        "Candidate number: 40172",
+        "Candidate number 40172",
+        "Student ID 40172",
+        "Matr.-Nr. 40 17 22",
+        "Submitted to the Faculty of Fog",
+        "Submitted to Fog Letters",
+        "PhD student",
+        "Professor of Lamps",
+        "Retired",
+        "12 November 2024",
+        "Member of the Fog Society",
+        "Based in Lima",
+        "Written during a stay at Orchard University",
+        "Under review at Fog Letters",
+        "Group 4",
+        "Group QX-301",
+        "Version 2",
+        "Data Scientist",
+        "Teacher",
+        "Senior Engineer, Kestrel",
+        "Fog Letters 12 (2024)",
+        "\\@hlunde",
+    ] {
+        let p = under_the_name(line);
+        assert_eq!(names(&p.front), ["Hedda Lunde"], "{line}");
+        assert!(homes(&p, 0).is_empty(), "{line}: {:?}", homes(&p, 0));
+        // It is not lost either, be it only in a comment.
+        let bare = line.trim_matches(['(', ')']);
+        let bare = bare.split([' ', '@']).next_back().unwrap();
+        for (journal, start) in AFFILIATIONS {
+            let tex = tex_of(&p, journal);
+            let head = tex.split("\\section").next().unwrap();
+            assert!(head.contains(bare), "{line} in {journal}: {head}");
+            for at in head.match_indices(start).map(|(at, _)| at) {
+                let row = head[at..].lines().next().unwrap();
+                assert!(!row.contains(bare), "{line} in {journal}: {row}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_supervisor_is_printed_as_a_sentence() {
+    let p = under_the_name("Supervised by Prof. Osric Vandeleur");
+    for journal in ["ieee", "prl", "acm-sigconf", "elsevier", "lncs"] {
+        let tex = tex_of(&p, journal);
+        assert_eq!(count(&tex, "Supervised by Prof."), 1, "{journal}: {tex}");
+        assert!(!tex.contains(" is with "), "{journal}: {tex}");
+    }
+}
+
+#[test]
+fn places_without_a_word_for_it_stay_affiliations() {
+    for line in [
+        "Orchard University",
+        "Kestrel Software",
+        "Stellar Robotics, Lima",
+        "Freelance",
+        "Independent researcher",
+        "Independent researcher, Utrecht",
+        "Ingenieurbüro Aydın & Partner",
+        "Advisory Board on Fog, Lima",
+        "Student Observatory, Lima",
+        "Retirement Research Institute, Oslo",
+        "Data Systems, Lima",
+        "Master Lock, Lima",
+        "Principal Finance Group",
+    ] {
+        let p = under_the_name(line);
+        assert_eq!(homes(&p, 0), [line], "{line}");
+    }
+}
+
+#[test]
+fn the_same_place_as_the_author_before() {
+    let block = |name: &str, home: &str| format!("[{name} \\ {home}]");
+    let first = block("Hedda Lunde", "Tidal Institute, University of Lorne");
+    let p = one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]]\n#grid(columns: (1fr, 1fr), {first}, {})\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}", block("Marek Zelny", "Same")));
+    assert_eq!(names(&p.front), ["Hedda Lunde", "Marek Zelny"]);
+    assert_eq!(homes(&p, 1), homes(&p, 0));
+    let tex = tex_of(&p, "ieee");
+    assert_eq!(count(&tex, "Same"), 0, "{tex}");
+    let p = with_template(
+        "#let conf(title: none, authors: (), body) = { align(center)[#text(17pt)[*#title*] \\ #for a in authors [#a.name \\ #a.affiliation \\ ]]; body }",
+        &format!("#import \"template.typ\": conf\n#show: conf.with(title: [Fog and Lamps], authors: ((name: \"Hedda Lunde\", affiliation: \"Tidal Institute, Oslo\"), (name: \"Marek Zelny\", affiliation: \"Same as above\")))\n= One\n{PROSE}"),
+    );
+    assert_eq!(homes(&p, 1), homes(&p, 0));
+    assert_eq!(homes(&p, 0), ["Tidal Institute, Oslo"]);
+}
+
+#[test]
+fn the_parts_of_an_address() {
+    use byetex_export::lower::front::words::affiliation;
+    let read = |line: &str| {
+        let a = affiliation(line);
+        let get = |o: &Option<String>| o.clone().unwrap_or_default();
+        format!(
+            "{}|{}|{}|{}|{}|{}|{}",
+            get(&a.department),
+            a.institution,
+            get(&a.address),
+            get(&a.city),
+            get(&a.region),
+            get(&a.postcode),
+            get(&a.country)
+        )
+    };
+    for (line, want) in [
+        // The year is that of the thesis.
+        ("University of Lorne, 2024", "|University of Lorne|||||"),
+        (
+            "the Institute for Fog, University of Lorne, Oslo",
+            "Institute for Fog|University of Lorne||Oslo|||",
+        ),
+        // A house and what it is called by law, or a house without a word for it
+        (
+            "Canal del Alto Sil, S. A.",
+            "|Canal del Alto Sil, S. A.|||||",
+        ),
+        (
+            "Quantitative Research, Kerkstede Capital",
+            "|Quantitative Research, Kerkstede Capital|||||",
+        ),
+        (
+            "Behavioral Insights Lab, Fundação Moura",
+            "Behavioral Insights Lab|Fundação Moura|||||",
+        ),
+        (
+            "Universidad de Lorne, Dpto. de Faros",
+            "|Universidad de Lorne, Dpto. de Faros|||||",
+        ),
+        // Streets
+        (
+            "School of Fog, University of Lorne, 12 Observatory Lane, Lorne",
+            "School of Fog|University of Lorne|12 Observatory Lane|Lorne|||",
+        ),
+        (
+            "Institute of Fog, University of Lorne, Str. Observatorului 9, Romania",
+            "Institute of Fog|University of Lorne|Str. Observatorului 9||||Romania",
+        ),
+        (
+            "University of Lorne, 3 quai des Marées, France",
+            "|University of Lorne|3 quai des Marées||||France",
+        ),
+        (
+            "Uniwersytet Lorne, ul. Łąkowa 4, Poland",
+            "|Uniwersytet Lorne|ul. Łąkowa 4||||Poland",
+        ),
+        // Codes and states
+        (
+            "University of Lorne, 1 Weir Lane, Tarnbrook, TB1 4QX, United Kingdom",
+            "|University of Lorne|1 Weir Lane|Tarnbrook||TB1 4QX|United Kingdom",
+        ),
+        (
+            "Lakeshore College, Marquette Bay, Michigan 49801, USA",
+            "|Lakeshore College||Marquette Bay|Michigan 49801||USA",
+        ),
+        (
+            "Universidade de Lorne, BA, Brasil",
+            "|Universidade de Lorne|||BA||Brasil",
+        ),
+        (
+            "Tidal Institute, Co. Sligo, Ireland",
+            "|Tidal Institute|||Co. Sligo||Ireland",
+        ),
+        (
+            "University of Lorne, Aotearoa New Zealand",
+            "|University of Lorne|||||Aotearoa New Zealand",
+        ),
+        (
+            "Ashgrove College, Ashgrove, VT 05000",
+            "|Ashgrove College||Ashgrove|VT 05000||",
+        ),
+        // As before
+        (
+            "University of Lorne, 600 Northfell, Iceland",
+            "|University of Lorne||600 Northfell|||Iceland",
+        ),
+        (
+            "University of Lorne, 0371 Oslo",
+            "|University of Lorne||0371 Oslo|||",
+        ),
+        (
+            "Kestrel Institute, New York",
+            "|Kestrel Institute||New York|||",
+        ),
+    ] {
+        assert_eq!(read(line), want, "{line}");
+    }
+}
+
+#[test]
+fn a_french_post_stands_before_the_place() {
+    let p = under_the_name("Maîtresse de conférences en histoire moderne, Université de Lorne");
+    assert_eq!(homes(&p, 0), ["Université de Lorne"]);
+    let tex = tex_of(&p, "prl");
+    assert!(
+        tex.contains("Maîtresse de conférences en histoire moderne"),
+        "{tex}"
+    );
+    assert!(!tex.contains("\\affiliation{Maîtresse"), "{tex}");
+}
+
+#[test]
+fn a_remark_below_all_names_is_told_once() {
+    let p = one(&format!("#align(center)[#text(18pt)[*Fog and Lamps*]\n\n#text(12pt)[Hedda Lunde and Marek Zelny]\n\n#text(10pt)[Lab partner: Suki Arai]]\n\n*Abstract.* {LONG}\n\n= One\n{PROSE}"));
+    assert_eq!(names(&p.front), ["Hedda Lunde", "Marek Zelny"]);
+    for (journal, _) in AFFILIATIONS {
+        let tex = tex_of(&p, journal);
+        assert_eq!(count(&tex, "Lab partner: Suki Arai"), 1, "{journal}: {tex}");
+        assert_eq!(count(&tex, ": Lab partner"), 0, "{journal}: {tex}");
+    }
+}
+
+#[test]
+fn a_postcode_in_an_address_field_is_kept() {
+    let p = with_template(
+        "#let conf(title: none, authors: (), places: (), body) = { align(center)[#text(17pt)[*#title*] \\ #authors.join[, ] \\ #for p in places [#p.dept, #p.org, #p.address \\ ]]; body }",
+        &format!("#import \"template.typ\": conf\n#show: conf.with(title: [Fog and Lamps], authors: (\"Hedda Lunde\",), places: ((dept: \"Department of Fog\", org: \"University of Lorne\", address: \"1 Weir Lane, Tarnbrook, TB1 4QX, United Kingdom\"),))\n= One\n{PROSE}"),
+    );
+    for journal in ["ieee", "prl", "elsevier", "lncs", "acm-sigconf"] {
+        let tex = tex_of(&p, journal);
+        assert_eq!(count(&tex, "TB1 4QX"), 1, "{journal}: {tex}");
+    }
+}
+
+#[test]
+fn a_remark_beside_a_place_is_apart_from_it() {
+    for (line, home, remark) in [
+        (
+            "Orchard University \\ Supervised by Osric Vandeleur",
+            "Orchard University",
+            "Supervised by Osric Vandeleur",
+        ),
+        (
+            "Orchard University, supervised by Osric Vandeleur",
+            "Orchard University",
+            "supervised by Osric Vandeleur",
+        ),
+        (
+            "Orchard University, PhD student",
+            "Orchard University",
+            "Hedda Lunde: PhD student",
+        ),
+        (
+            "PhD student, Kestrel Software",
+            "Kestrel Software",
+            "Hedda Lunde: PhD student",
+        ),
+        (
+            "Head of Research, Kestrel Software",
+            "Kestrel Software",
+            "Hedda Lunde: Head of Research",
+        ),
+        (
+            "Orchard University \\ Retired",
+            "Orchard University",
+            "Hedda Lunde: Retired",
+        ),
+        (
+            "Orchard University (now at Stellar Robotics)",
+            "Orchard University",
+            "Hedda Lunde: now at Stellar Robotics",
+        ),
+        (
+            "Student at Orchard University",
+            "Orchard University",
+            "Hedda Lunde: Student",
+        ),
+        (
+            "MSc student in Fog, Orchard University",
+            "Orchard University",
+            "Hedda Lunde: MSc student in Fog",
+        ),
+        (
+            "Wissenschaftlicher Mitarbeiter, Universität Lorne",
+            "Universität Lorne",
+            "Hedda Lunde: Wissenschaftlicher Mitarbeiter",
+        ),
+    ] {
+        let p = under_the_name(line);
+        assert_eq!(homes(&p, 0), [home], "{line}");
+        let tex = tex_of(&p, "ieee");
+        assert!(tex.contains(&format!("is with {home}.")), "{line}: {tex}");
+        let remark = remark.replace("Hedda Lunde", "H. Lunde");
+        assert_eq!(count(&tex, &remark), 1, "{line}: {tex}");
+    }
+}
+
+#[test]
+fn a_state_with_the_letters_of_a_degree_stays_with_its_town() {
+    let line = "Secretaria de Saúde, Serra Verde, MA, Brasil";
+    let p = under_the_name(line);
+    assert_eq!(homes(&p, 0), [line]);
+}
