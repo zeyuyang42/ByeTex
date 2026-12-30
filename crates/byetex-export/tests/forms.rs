@@ -511,3 +511,21 @@ fn a_note_to_a_wide_table_stays_with_it() {
     assert!(shown.find("Seen at night").unwrap() < end, "{shown}");
     lacks(&shown, &["footnotetext"]);
 }
+
+#[test]
+fn italics_from_the_authors_rule_count_too() {
+    let body = "#let mk(word, it, name, body) = figure(body, caption: name, kind: \"thm\", supplement: word, outlined: it, numbering: \"1\")\n#show figure.where(kind: \"thm\"): it => block[*#it.supplement #it.counter.display(it.numbering)* (#it.caption.body) #if it.outlined [#emph(it.body)] else [#it.body]]\n#mk(\"Theorem\", true)[Oxen][Oxen stand on hills.]\n\n#mk(\"Definition\", true)[Calf][A _calf_ is a small ox with\n$ a = b $\nlegs.]\n\n#mk(\"Example\", false)[Yaks][Yaks stand as well.]";
+    let shown = tex("ieee", body);
+    let (plain, rest) = shown.split_once("\\theoremstyle{definition}").unwrap();
+    has(plain, &["{Theorem}", "{Definition}"]);
+    has(rest, &["{Example}"]);
+}
+
+#[test]
+fn a_statement_ends_where_its_block_does() {
+    let body = format!("#let c = counter(\"x\")\n#let defn(body) = {{ c.step(); v(1em); [*Definition #context c.display().* ]; body; v(1em) }}\n#defn[A _herd_ is a map\n$ h : A -> B $\nthat satisfies\n$ h(a) = a $\n]\n\n{SAID}");
+    let shown = tex("prl", &body);
+    let end = shown.find("\\end{definition}").unwrap();
+    assert!(shown.find("h(a) = a").unwrap() < end, "{shown}");
+    assert!(shown.find("standing on the hill").unwrap() > end, "{shown}");
+}

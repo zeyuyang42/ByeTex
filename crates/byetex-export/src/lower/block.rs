@@ -220,11 +220,12 @@ pub fn blocks(
                                 let nameless = t.name.as_ref().is_none_or(Vec::is_empty);
                                 // The rule may print `2.1` where the figure counts 1.
                                 let short = t.number.as_ref().is_some_and(|n| !n.contains('.'));
-                                if (nameless || short) && t.kind != "proof" {
+                                if (nameless || short || !t.italic) && t.kind != "proof" {
                                     let shown = &pairs[i + 1..end];
                                     let head =
                                         ctx.lenient(|ctx| figure::shown_head(ctx, elem, shown));
-                                    let (name, number) = head.unwrap_or_default();
+                                    let (name, number, italic) = head.unwrap_or_default();
+                                    t.italic |= italic;
                                     if nameless {
                                         t.name = name;
                                     }

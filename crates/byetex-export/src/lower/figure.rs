@@ -216,19 +216,20 @@ fn is_picture(
     Ok(crate::write::has_graphic(&body) && words(&body) <= 20)
 }
 
-/// The name and number that a show rule prints in the heading of a theorem.
+/// The name and number that a show rule prints in the heading of a theorem, and
+/// whether it sets the statement in italics.
 /// `shown` is what the rule made of the figure.
 pub fn shown_head(
     ctx: &mut Ctx,
     elem: &Packed<FigureElem>,
     shown: &[Pair],
-) -> SourceResult<(Option<Inlines>, Option<String>)> {
+) -> SourceResult<(Option<Inlines>, Option<String>, bool)> {
     let own = |c: &Content| c.is::<TagElem>() || c.is::<FigureElem>();
     let Some(at) = elem
         .location()
         .filter(|_| !shown.iter().all(|(c, _)| own(c)))
     else {
-        return Ok((None, None));
+        return Ok((None, None, false));
     };
     let outer = std::mem::replace(&mut ctx.words_only, true);
     // Counters in the heading have to see where it stands.
@@ -240,11 +241,12 @@ pub fn shown_head(
     let mut blocks = blocks?;
     blocks.retain(|b| !is_blank(b));
     if let Some(Block::Theorem(t)) = blocks.first() {
-        return Ok((t.name.clone(), t.number.clone()));
+        return Ok((t.name.clone(), t.number.clone(), t.italic));
     }
     let word = supplement_word(elem);
     let head = theorem::take_head(&mut blocks, Some(&word)).unwrap_or_default();
-    Ok((head.name, head.number))
+    let italic = !blocks.is_empty() && theorem::upright(&mut blocks);
+    Ok((head.name, head.number, italic))
 }
 
 pub fn figure(
