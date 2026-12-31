@@ -69,6 +69,9 @@ pub struct Writer<'a> {
     shrink: f64,
     /// The same for the pictures next to each other in a row of panels.
     row_scale: f64,
+    /// On the title page an address stands as it is in an argument, and is
+    /// compared with the old page.
+    long_words: bool,
     /// The width that the author's page has for the pictures here.
     theirs: f64,
     /// Share of the line the current panel takes.
@@ -438,6 +441,7 @@ impl<'a> Writer<'a> {
             wide: false,
             shrink: 1.0,
             row_scale: 1.0,
+            long_words: false,
             theirs: paper.column_width,
             panel: None,
             held_notes: Vec::new(),
@@ -485,16 +489,7 @@ impl<'a> Writer<'a> {
         let clean = |text: String| text.replace("-\\hspace{0pt}", "-");
         // Most of it goes into the arguments of commands.
         self.one_paragraph = true;
-        // An argument such as the one of `\\email` becomes an address again.
-        let front = (self.journal.front)(self);
-        let lines = front.split_inclusive('\n').map(|line| {
-            let address = ["\\email", "\\ead", "DOI{"];
-            match address.iter().any(|name| line.contains(name)) {
-                true => line.replace("\\allowbreak{}", ""),
-                false => line.to_string(),
-            }
-        });
-        let mut front = clean(lines.collect());
+        let mut front = clean((self.journal.front)(self));
         self.one_paragraph = false;
         self.title_block = clean(std::mem::take(&mut self.title_block));
         let ordered = order(&paper.body, self.journal);
@@ -507,7 +502,9 @@ impl<'a> Writer<'a> {
         let blocks = self.arrange(body);
         let front = old + &front + self.below_title(&blocks);
         self.roman = !matches!(self.journal.class, "IEEEtran" | "nature");
+        self.long_words = true;
         let body = self.blocks(&blocks);
+        self.long_words = false;
         self.roman = false;
         let has_bib = paper
             .body
@@ -801,7 +798,7 @@ impl Writer<'_> {
             drawn.push(self.drawn_words(run)?);
             Some(PLACE.to_string())
         });
-        let mut text = with_breaks(&self.escaped(&text));
+        let mut text = with_breaks(&self.escaped(&text), self.long_words);
         for run in drawn {
             text = text.replacen(PLACE, &run, 1);
         }
@@ -946,7 +943,7 @@ fn address(word: &str) -> Option<String> {
 /// Places where a very long word may end a line: after the strokes of
 /// `glass/ITO/perovskite/Au`, and inside the parts of `cluster‑randomised`.
 /// LaTeX does not divide `2-phenylcyclopropanecarboxylic` but at its hyphen.
-fn with_breaks(text: &str) -> String {
+fn with_breaks(text: &str, in_body: bool) -> String {
     const HYPHEN: char = '\u{2011}';
     if !text.contains(['/', '-', '·', '@', '.', '_', HYPHEN]) {
         return text.to_string();
@@ -982,7 +979,7 @@ fn with_breaks(text: &str) -> String {
                 });
                 out.push_str(part);
             }
-        } else if let Some(address) = address(word) {
+        } else if let Some(address) = address(word).filter(|_| in_body) {
             out.push_str(&address);
         } else if long && plain && word.contains('-') {
             let mut parts = word.split('-');
