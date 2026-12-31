@@ -1055,6 +1055,11 @@ fn a_gap_of_nothing_is_no_space() {
     );
     let whole = tex("elsevier", body);
     assert!(!whole.contains("} he ox"), "{whole}");
+    let unit = "#set heading(numbering: \"1\")\n= Oxen\n#let u(v, u) = [#v#h(0.16em)#u]\nIn #u[60%][] of cases, 5#h(1pt)kg and #u[7][m].";
+    has(
+        &tex("elsevier", unit),
+        &["In 60\\% of cases, 5\\,kg and 7\\,m."],
+    );
 }
 
 #[test]

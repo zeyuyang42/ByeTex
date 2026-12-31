@@ -653,9 +653,9 @@ pub fn element(
             _ => None,
         };
         if let Some(em) = small {
-            if em >= 0.1 {
+            if em >= 0.08 {
                 let text = ctx.sections > 0 || ctx.watch.in_text();
-                push_raw(out, if text { "\u{2009}" } else { " " });
+                push_raw(out, if text { THIN } else { " " });
             }
         } else if let (true, Spacing::Rel(rel)) = (ctx.spaced, elem.amount) {
             let size = styles.resolve(TextElem::size).to_pt();
@@ -853,10 +853,17 @@ fn push_text(ctx: &mut Ctx, out: &mut Inlines, text: String, styles: StyleChain)
     out.push(inline);
 }
 
+/// Part of a space.
+const THIN: &str = "\u{2009}";
+
 fn push_raw(out: &mut Inlines, text: &str) {
     if let Some(Inline::Text(last)) = out.last_mut() {
-        if text == " " && last.ends_with(' ') {
+        if [" ", THIN].contains(&text) && last.ends_with(' ') {
             return;
+        }
+        // Beside a space it is not seen.
+        if text == " " && last.ends_with(THIN) {
+            last.truncate(last.len() - THIN.len());
         }
         last.push_str(text);
     } else {
@@ -969,10 +976,10 @@ pub fn tidy(input: Inlines) -> Inlines {
         }
     }
     if let Some(Inline::Text(t)) = out.first_mut() {
-        *t = t.trim_start_matches([' ', '\n']).to_string();
+        *t = t.trim_start_matches([' ', '\n', '\u{2009}']).to_string();
     }
     if let Some(Inline::Text(t)) = out.last_mut() {
-        *t = t.trim_end_matches([' ', '\n']).to_string();
+        *t = t.trim_end_matches([' ', '\n', '\u{2009}']).to_string();
     }
     out.retain(|i| !matches!(i, Inline::Text(t) if t.is_empty()));
     out
