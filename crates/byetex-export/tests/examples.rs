@@ -279,13 +279,13 @@ fn a_caption_word_that_is_no_figure_or_table_stays() {
 fn accents_on_letters_that_are_pictures_stand_over_them() {
     let tex = run(
         "lncs",
-        "= Introduction\nThe words mɛ̃ and ɔ̃́ and ọ̃ and ɔ̣ here.",
+        "= Introduction\nThe words mɛ̃ and ẽ́ and ọ̃ and ɔ̣ here.",
     )
     .tex;
     has(
         &tex,
         &[
-            "m\\accentover{\\~}{ɛ} and \\accentover{\\'}{\\accentover{\\~}{ɔ}} and \\d{\\~{o}} and \\d{ɔ} here",
+            "{ɛ\u{303}} and \\accentover{\\'}{\\~{e}} and \\d{\\~{o}} and \\drawnword{",
             "\\DeclareRobustCommand{\\accentover}",
         ],
     );

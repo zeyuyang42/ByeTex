@@ -986,7 +986,21 @@ fn typing_rules_set_by_hand_stay_in_place() {
         )
     };
     for around in ["block(stroke: .5pt, inset: 10pt, width: 100%, ", "block("] {
-        has(&paper(around), &["\\includegraphics"]);
+        let out = paper(around);
+        has(
+            &out,
+            &[
+                "\\vdash x} \\; \\textsc{Var}$\\qquad\n",
+                "\\vdash e e'} \\; \\textsc{App}$ \\\\\n",
+                "\\vdash \\lambda x} \\; \\textsc{Abs}$",
+            ],
+        );
+        assert_eq!(
+            out.tex.contains("\\fbox{\\parbox"),
+            around.contains("stroke"),
+            "{}",
+            out.tex
+        );
     }
 }
 

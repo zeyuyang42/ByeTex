@@ -265,7 +265,7 @@ fn command<'t>(rest: &'t str, out: &mut Words) -> &'t str {
             }
             after
         }
-        "accentover" => argument(after).1,
+        "accentover" | "rtlword" | "drawnword" => argument(after).1,
         // Read aloud, not printed.
         "Description" => {
             let (spoken, after) = argument(after);

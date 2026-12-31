@@ -1186,32 +1186,81 @@ fn numbered_rows(table: &ir::Table) -> Option<ir::List> {
 
 /// Sentences with a name of their own beside them, like `(P1)` or `Q2.`
 fn marked_rows(table: &ir::Table) -> Option<Vec<Block>> {
-    if table.columns.len() != 2 {
+    if !(2..4).contains(&table.columns.len()) {
         return None;
     }
     let mut out = Vec::new();
     for row in &table.rows {
-        let [mark, body] = row.cells.as_slice() else {
-            return None;
-        };
-        let ([Block::Par(mark)], [Block::Par(first), rest @ ..]) =
-            (mark.body.as_slice(), body.body.as_slice())
-        else {
-            return None;
-        };
-        let text = super::front::text::plain(mark);
-        let text = text.trim();
-        let closed = text.starts_with('(') && text.ends_with(')') || text.ends_with(['.', ':']);
-        if !closed || text.chars().count() > 12 || figure::words_inline(first) < 4 {
-            return None;
-        }
-        let mut line = mark.clone();
-        line.push(Inline::Text(" ".into()));
-        line.extend(first.iter().cloned());
-        out.push(Block::Par(line));
-        out.extend(rest.iter().cloned());
+        let cells: Vec<&[Block]> = row.cells.iter().map(|c| c.body.as_slice()).collect();
+        out.extend(marked(&cells)?);
     }
     (!out.is_empty()).then_some(out)
+}
+
+/// A sentence, its name before or behind it, and perhaps a word at the margin,
+/// as one paragraph.
+pub fn marked(cells: &[&[Block]]) -> Option<Vec<Block>> {
+    // The name often stands at the right of its column.
+    fn line(body: &[Block]) -> Option<&Vec<Inline>> {
+        match body {
+            [Block::Par(p)] => Some(p),
+            [Block::Align(_, inner)] => line(inner),
+            _ => None,
+        }
+    }
+    let is_name = |body: &[Block]| {
+        let text = line(body).map(|p| super::front::text::plain(p));
+        let text = text.as_deref().unwrap_or_default().trim();
+        let closed = text.starts_with('(') && text.ends_with(')') || text.ends_with(['.', ':']);
+        closed && text.chars().count() <= 12
+    };
+    let bare = |p: &[Inline]| {
+        let mut p = p.to_vec();
+        let gap = |i: &Inline| match i {
+            Inline::Text(t) => t.trim().is_empty(),
+            Inline::NoBreakSpace => true,
+            _ => false,
+        };
+        while p.last().is_some_and(gap) {
+            p.pop();
+        }
+        p
+    };
+    let (mark, body, end) = match cells {
+        [mark, body] => (*mark, *body, None),
+        [mark, body, end] => (*mark, *body, Some(line(end)?)),
+        _ => return None,
+    };
+    let wide = Inline::Text("\u{2003}".into());
+    if end.is_none() && is_name(body) && !is_name(mark) {
+        let [Block::Par(text)] = mark else {
+            return None;
+        };
+        if figure::words_inline(text) < 4 {
+            return None;
+        }
+        let mut text = bare(text);
+        text.push(wide);
+        text.extend(line(body)?.iter().cloned());
+        return Some(vec![Block::Par(text)]);
+    }
+    let [Block::Par(first), rest @ ..] = body else {
+        return None;
+    };
+    let long_end = end.is_some_and(|e| figure::words_inline(e) > 3);
+    if !is_name(mark) || long_end || figure::words_inline(first) < 4 {
+        return None;
+    }
+    let mut text = bare(line(mark)?);
+    text.push(Inline::Text(" ".into()));
+    text.extend(first.iter().cloned());
+    let mut out = vec![Block::Par(text)];
+    out.extend(rest.iter().cloned());
+    if let (Some(end), Some(Block::Par(last))) = (end, out.last_mut()) {
+        last.push(wide);
+        last.extend(end.iter().cloned());
+    }
+    Some(out)
 }
 
 /// The words of a cell that may stand beside a text as its label.

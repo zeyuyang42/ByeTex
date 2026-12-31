@@ -521,7 +521,7 @@ impl Writer<'_> {
                 ));
             }
             Inline::Code(code) => {
-                let code = tex::code(code);
+                let code = self.code_text(code);
                 out.push_str(&format!("\\texttt{{{code}}}"));
             }
             Inline::Quoted(b) => {

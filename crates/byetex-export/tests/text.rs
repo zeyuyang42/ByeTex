@@ -1748,8 +1748,8 @@ fn signs_that_packages_or_verbatim_text_redefine() {
     has(
         &russian,
         &[
-            "\\DeclareTextSymbolDefault{\\ng}{T1}",
-            "\\DeclareTextSymbolDefault{\\dj}{T1}",
+            "\\DH\\dh\\TH\\th\\DJ\\dj\\NG\\ng",
+            "\\DeclareTextSymbolDefault\\expandafter{\\letter}{T1}",
         ],
     );
 }
@@ -2054,4 +2054,117 @@ fn a_greek_word_of_one_letter_is_no_formula() {
         "= Hills\nShe said “η Μαρία το διάβασε” and the angle η was small, η α.",
     );
     has(&shown, &["η Μαρία το", "angle $\\eta$ was"]);
+}
+
+#[test]
+fn marks_that_latex_lacks_are_drawn_with_their_letter() {
+    let export = run(
+        "ieee",
+        "= Sounds\nThe words ˈɛsn\u{329} and ˈɪə\u{32f}tə, t\u{361}s, *l\u{329}*, `m\u{329} = 1`, हिन्दी and e\u{301}.",
+    );
+    let tex = &export.tex;
+    has(
+        tex,
+        &[
+            "ɛs\\drawnword{",
+            "{n\u{329}}",
+            "{ə\u{32f}}",
+            "{t\u{361}s}",
+            "{हिन्दी}",
+        ],
+    );
+    has(
+        tex,
+        &["\\textbf{\\drawnword{", "\\texttt{\\drawnword{", "é"],
+    );
+    // No mark is silently nothing.
+    assert!(!tex.contains("}{}\n\\Declare"), "{tex}");
+    for code in ["0329", "032F", "0361"] {
+        assert!(
+            !tex.contains(&format!("\\DeclareUnicodeCharacter{{{code}}}")),
+            "{tex}"
+        );
+    }
+    assert!(!export.warnings.iter().any(|w| w.contains("missing")));
+}
+
+#[test]
+fn letters_of_t1_go_with_cyrillic_words() {
+    let tex = run("acm-sigconf", "= One\nĐorđe wrote «мысль» and Þór, ŋ.").tex;
+    has(&tex, &["\\DJ", "{\\letter}{T1}", "T2A"]);
+}
+
+#[test]
+fn a_name_beside_a_sentence_begins_it() {
+    let body = r#"= One
+#let premise(tag, body) = grid(columns: (4em, 1fr), align(right)[(#tag)#h(.7em)], body)
+#premise("P1")[There is no $i$ such that it holds.]
+#stack(dir: ltr, spacing: 1em, [(V1)], [The stacked premise says so.])
+#grid(columns: (4em, 1fr, auto), [(X1)], [The premise says so.], [Smith])
+#grid(columns: (1fr, 1fr), [Left column of text stands here.], [Right column of text stands here.])
+"#;
+    let tex = text("ieee", body);
+    has(
+        &tex,
+        &[
+            "(P1) There is no $i$ such",
+            "(V1) The stacked premise",
+            "(X1) The premise says so.\\quad{}Smith",
+            "Left column of text stands here.\n\nRight column",
+        ],
+    );
+    assert!(!tex.contains("flushright"), "{tex}");
+}
+
+#[test]
+fn letters_with_two_accents_may_begin_an_item() {
+    let tex = run("acm-sigconf", "= One\n- o\u{323}\u{300} na\n- b").tex;
+    has(&tex, &["nopatch=item"]);
+}
+
+#[test]
+fn cyrillic_references_load_their_letters_beside_chinese() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("paper.typ");
+    let bib =
+        "@article{a, author = {Иванов, Иван}, title = {Мысль}, journal = {测量}, year = {2001}}";
+    fs::write(dir.path().join("refs.bib"), bib).unwrap();
+    fs::write(&path, "= One\nSee @a.\n#bibliography(\"refs.bib\")").unwrap();
+    let options = Options {
+        journal: "elsevier-cas".into(),
+        ..Default::default()
+    };
+    let tex = export(&path, &options).unwrap().tex;
+    has(&tex, &["\\usepackage[T2A,T1]{fontenc}"]);
+}
+
+#[test]
+fn chinese_text_waits_for_the_heading_that_runs_into_it() {
+    let body = "= 引言\n测量很困难。\n== A Đ\n测量很困难。\n=== B ŋ\n测量很困难。";
+    let tex = text("nature", body);
+    let begins = "\\leavevmode \\begin{CJK}{UTF8}{gbsn}测量";
+    has(&tex, &[&format!("section*{{A Đ}}\n\n{begins}")]);
+    let tex = text("ieee", body);
+    has(&tex, &[&format!("section*{{B ŋ}}\n\n{begins}")]);
+    assert_eq!(tex.matches("\\leavevmode").count(), 1, "{tex}");
+}
+
+#[test]
+fn chinese_words_between_authors_keep_their_bytes_in_capitals() {
+    let body = "#set text(lang: \"zh\")\n#align(center)[#text(17pt)[*测量*]\n\nAnn Bee, Bo Cee\n\nUniversity of Northfield]\n\n= 引言\n文字。";
+    has(
+        &run("worlddev", body).tex,
+        &["Ann Bee", "\\NoCaseChange{和}"],
+    );
+}
+
+#[test]
+fn latin_letters_stay_latin_in_greek_papers_of_every_class() {
+    let body = "#set text(lang: \"el\")\n= Εισαγωγή\nThe words are Latin, οι λέξεις όχι.";
+    for journal in ["ieee", "worlddev", "itax"] {
+        has(
+            &run(journal, body).tex,
+            &["\\addto\\extrasgreek{\\latintext}"],
+        );
+    }
 }

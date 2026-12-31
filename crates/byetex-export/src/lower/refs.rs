@@ -78,6 +78,14 @@ pub fn reference(
             supplement = vec![Inline::Text(words)];
         }
     }
+    if let (Some(shown), RefTarget::Other) = (&shown, &kind) {
+        let last = shown.text.split_whitespace().last().unwrap_or_default();
+        let number = last.trim_matches(|c: char| !c.is_alphanumeric());
+        if number.contains(|c: char| c.is_ascii_digit()) {
+            ctx.shown_numbers
+                .insert(label_name(elem.target), number.to_string());
+        }
+    }
     if let Some(shown) = shown {
         match words_before_number(&shown.text) {
             // The paper's own rule prints other words, or none.

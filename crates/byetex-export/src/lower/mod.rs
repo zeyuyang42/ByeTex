@@ -124,6 +124,8 @@ pub struct Ctx<'a, 'e> {
     pub appendix: Option<std::collections::HashSet<Location>>,
     /// Labels that links and references point at; filled on first use.
     pub jumps: Option<std::collections::HashSet<String>>,
+    /// The numbers that the paper prints for labels on nothing of its own.
+    pub shown_numbers: std::collections::HashMap<String, String>,
     /// Formulas in the text, by their place in the source.
     pub formulas: crate::net::Translated,
     pub numbers: math::Printed,
@@ -252,6 +254,7 @@ pub fn document(
         float_numbers: HashMap::new(),
         appendix: None,
         jumps: None,
+        shown_numbers: Default::default(),
         formulas: Default::default(),
         numbers: Default::default(),
         signs: HashMap::new(),

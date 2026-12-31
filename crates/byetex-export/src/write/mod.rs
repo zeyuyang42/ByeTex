@@ -414,6 +414,41 @@ fn undated(bib: &str) -> String {
     }
 }
 
+/// A heading that runs into its paragraph is set when that starts. If a Chinese
+/// character starts it, the CJK package takes the heading for one, too.
+fn with_run_in_headings(text: &str, class: &str, family: &str) -> String {
+    let mut out = Vec::new();
+    let mut after = false;
+    for line in text.lines() {
+        let display = line.starts_with("\\subsection")
+            && !matches!(
+                class,
+                "nature" | "amsart" | "amsproc" | "aomart" | "ijmart" | "smfart"
+            );
+        let level = line.trim_start_matches("\\sub").trim_start_matches("sub");
+        let heading = line.starts_with("\\sub") || line.starts_with("\\paragraph");
+        if heading
+            && !display
+            && ["section", "\\paragraph", "paragraph"]
+                .iter()
+                .any(|h| level.starts_with(h))
+        {
+            after = true;
+        } else if after && !line.is_empty() && !line.starts_with("\\label") {
+            after = false;
+            if line.starts_with(|c| tex::in_cjk(family, c)) {
+                out.push(format!("\\leavevmode {line}"));
+                continue;
+            }
+        }
+        out.push(line.to_string());
+    }
+    let end = if text.ends_with('\n') { "\n" } else { "" };
+    out.join("\n") + end
+}
+
+const PLACE: char = '\u{e002}';
+
 impl<'a> Writer<'a> {
     fn new(paper: &'a Paper, journal: &'a Journal, known: Known) -> Self {
         Self {
@@ -522,6 +557,7 @@ impl<'a> Writer<'a> {
         }
         let mut text = without_double_parens(&format!("{front}{body}{tail}"));
         if let Some(family) = paper.cjk.filter(|_| self.need("CJKutf8")) {
+            text = with_run_in_headings(&text, self.journal.class, family);
             if self.journal.class == "achemso" {
                 // The class prints the title page before the text starts.
                 self.setup.push(format!(
@@ -790,15 +826,29 @@ impl Writer<'_> {
 
     /// Escapes plain text.
     pub fn text(&mut self, text: &str) -> String {
-        // Words from right to left are pictures; a sign holds their place.
-        const PLACE: char = '\u{e002}';
+        let (text, drawn) = self.without_drawn(text);
+        let text = with_breaks(&self.escaped(&text), self.long_words);
+        Self::with_drawn(text, drawn)
+    }
+
+    /// Escapes code for `\texttt`.
+    fn code_text(&self, text: &str) -> String {
+        let (text, drawn) = self.without_drawn(text);
+        Self::with_drawn(tex::code(&text), drawn)
+    }
+
+    /// Some words are pictures: a sign holds their place.
+    fn without_drawn(&self, text: &str) -> (String, Vec<String>) {
         let mut drawn = Vec::new();
         let main = crate::rtl::is_language(self.lang());
-        let text = crate::rtl::replace(text, main, |run| {
+        let text = crate::rtl::replace(text, main, false, |run| {
             drawn.push(self.drawn_words(run)?);
             Some(PLACE.to_string())
         });
-        let mut text = with_breaks(&self.escaped(&text), self.long_words);
+        (text, drawn)
+    }
+
+    fn with_drawn(mut text: String, drawn: Vec<String>) -> String {
         for run in drawn {
             text = text.replacen(PLACE, &run, 1);
         }
@@ -813,8 +863,13 @@ impl Writer<'_> {
             let at = glyphs.words.iter().position(|w| w == word)?;
             let page = glyphs.chars.len() + at + 1;
             // The words themselves are for whoever edits the paper.
+            let command = if word.contains(crate::rtl::is_rtl) {
+                "rtlword"
+            } else {
+                "drawnword"
+            };
             words.push(format!(
-                "\\rtlword{{{page}}}{{{}}}",
+                "\\{command}{{{page}}}{{{}}}",
                 word.replace(['%', '#', '&'], "")
             ));
         }
@@ -827,7 +882,7 @@ impl Writer<'_> {
     /// A bibliography file with words from right to left as in the text.
     fn bib_text(&self, text: &str) -> String {
         // A comma behind a name belongs to BibTeX.
-        crate::rtl::replace(text, false, |run| {
+        crate::rtl::replace(text, false, true, |run| {
             Some(format!("{{{}}}", self.drawn_words(run)?))
         })
     }
