@@ -776,7 +776,17 @@ pub fn block(
         }
         ctx.mark(out, BOX_CLOSE);
     } else if let Some(elem) = child.to_packed::<ColumnsElem>() {
-        out.extend(ctx.blocks(&elem.body, locator, styles)?);
+        let outer = (ctx.share, ctx.span);
+        let n = elem.count.get(styles).get() as f64;
+        let gutter = elem.gutter.resolve(styles);
+        let room = super::graphic::available(ctx, styles);
+        let gutter = gutter.rel.get() + gutter.abs.to_pt() / room;
+        let part = ((1.0 - (n - 1.0) * gutter) / n).clamp(0.1, 1.0);
+        ctx.share *= part;
+        ctx.span *= part;
+        let body = ctx.blocks(&elem.body, locator, styles);
+        (ctx.share, ctx.span) = outer;
+        out.extend(body?);
     } else if let Some(elem) = child.to_packed::<MoveElem>() {
         ctx.seen.places += 1;
         out.extend(ctx.blocks(&elem.body, locator, styles)?);
@@ -788,13 +798,13 @@ pub fn block(
         if mark {
             ctx.seen.places -= 1;
         }
-        let share = ctx.share;
+        let outer = (ctx.share, ctx.span);
         let across = elem.scope.get(styles) == PlacementScope::Parent;
         if across {
-            ctx.share *= styles.get(typst::layout::PageElem::columns).get() as f64;
+            ctx.across(styles);
         }
         let body = ctx.blocks(&elem.body, locator, styles);
-        ctx.share = share;
+        (ctx.share, ctx.span) = outer;
         let mut body = body?;
         if let [Block::Par(line)] = body.as_mut_slice() {
             let number = !elem.float.get(styles)
@@ -895,6 +905,20 @@ pub fn block(
             out.push(Block::Rule);
         } else {
             draw(ctx, child, styles, locator, out)?;
+        }
+    } else if let Some(blank) = super::blank::read(ctx, child, styles) {
+        let line = matches!(
+            blank,
+            ir::Inline::Blank {
+                width: None,
+                dots: false
+            }
+        );
+        // Above the text it sets the parts of the title page apart.
+        match (ctx.sections > 0 || ctx.watch.in_text(), line) {
+            (true, _) => out.push(Block::Par(vec![blank])),
+            (false, true) if !child.is::<RepeatElem>() => out.push(Block::Rule),
+            (false, _) => {}
         }
     } else if let Some(elem) = child.to_packed::<BoxElem>() {
         if let Some(body) = elem.body.get_ref(styles) {

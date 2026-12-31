@@ -659,6 +659,25 @@ impl Writer<'_> {
                 let graphic = self.graphic(graphic);
                 out.push_str(&graphic);
             }
+            Inline::Blank { width, dots } => {
+                // A cell or an argument may have no width to fill.
+                let tight = self.in_table || self.in_argument;
+                let width = match width {
+                    None if !tight => None,
+                    None => Some(self.line_width() * 0.3),
+                    Some(w) => Some(w.min(self.line_width() * 0.9)),
+                };
+                out.push_str(&match (width, dots) {
+                    (None, false) => "\\hrulefill".to_string(),
+                    (None, true) => "\\dotfill".to_string(),
+                    (Some(w), false) => format!("\\rule{{{w:.0}bp}}{{0.4pt}}"),
+                    (Some(w), true) => format!("\\makebox[{w:.0}bp]{{\\dotfill}}"),
+                });
+                // A command takes the letters after it.
+                if width.is_none() {
+                    out.push_str("{}");
+                }
+            }
         }
     }
 

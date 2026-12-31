@@ -697,6 +697,11 @@ impl Writer<'_> {
                 let one = std::mem::replace(&mut self.one_paragraph, true);
                 let name = self.inlines(name);
                 self.one_paragraph = one;
+                let name = name.trim_end_matches(['~', ' ']).to_string();
+                let name = match theorem.kind.as_str() {
+                    "proof" => name.strip_suffix(':').map_or(name.clone(), str::to_string),
+                    _ => name,
+                };
                 // The class ends its heading with a full stop.
                 let bare = name.strip_suffix('.').filter(|n| !n.ends_with('.'));
                 let name = bare.map(str::to_string).unwrap_or(name);

@@ -278,7 +278,7 @@ impl Writer<'_> {
     /// The smallest scale of the pictures in one column, against the author's
     /// page.
     fn scale(&self, figure: &Figure) -> Option<f64> {
-        let theirs = self.paper.column_width;
+        let theirs = self.their_room(figure);
         let scales = self.pictures(figure)?.into_iter().map(|(g, share)| {
             let was = match g.width.unwrap_or(Size::Relative(1.0)) {
                 Size::Points(pt) => pt,

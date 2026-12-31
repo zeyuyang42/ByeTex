@@ -118,6 +118,7 @@ pub fn handles(elem: &Content) -> bool {
         || elem.is::<LinebreakElem>()
         || elem.is::<SmartQuoteElem>()
         || elem.is::<BoxElem>()
+        || elem.is::<typst::layout::RepeatElem>()
         || elem.is::<HtmlElem>()
 }
 
@@ -424,6 +425,8 @@ pub fn element(
                 out.extend(ctx.inlines(body, locator, styles)?);
             }
         }
+    } else if let Some(blank) = super::blank::read(ctx, child, styles) {
+        out.push(blank);
     } else if let Some(c) = in_circle(child, styles) {
         out.push(Inline::Text(c.into()));
     } else if let Some(rule) = rule(ctx, child, styles, locator)? {

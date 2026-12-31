@@ -57,6 +57,7 @@ fn push_plain(body: &[Inline], out: &mut String, marks: bool) {
                 out.push_str(&lines.iter().map(|l| plain(l)).collect::<Vec<_>>().join(" "));
             }
             Inline::Held(b) => out.push_str(&b.iter().map(block_text).collect::<String>()),
+            Inline::Blank { .. } => {}
         }
     }
 }

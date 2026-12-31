@@ -810,3 +810,111 @@ fn drawings_side_by_side_shrink_together() {
         "{widths:?}\n{tex}"
     );
 }
+
+/// A paper in two columns, with a figure over both.
+#[test]
+fn pictures_over_both_columns_keep_their_share() {
+    let dot = "image(bytes(\"<svg xmlns='http://www.w3.org/2000/svg' width='90' height='30'><rect width='90' height='30'/></svg>\"), width: 82%)";
+    for figure in [
+        format!("#figure({dot}, placement: top, scope: \"parent\", caption: [The herd.])"),
+        format!("#place(top, scope: \"parent\", float: true, figure({dot}, caption: [The herd.]))"),
+    ] {
+        let source = format!("#set page(margin: 2cm, columns: 2)\n{HEAD}{figure}\n{SAID}");
+        for journal in ["ieee", "lncs", "elsevier"] {
+            let tex = bare(journal, &source);
+            let width = tex.split("[width=").nth(1).unwrap_or_default();
+            let share: f64 = match width.split_once("\\linewidth") {
+                Some((n, _)) => n.parse().unwrap_or(1.0),
+                None => 0.0,
+            };
+            assert!(share >= 0.76, "{share} {journal}\n{tex}");
+        }
+    }
+}
+
+#[test]
+fn lines_to_write_on_are_lines() {
+    for (blank, line) in [
+        (
+            "#box(width: 2cm, stroke: (bottom: 0.5pt))[]",
+            "\\rule{57bp}{0.4pt}",
+        ),
+        (
+            "#box(width: 1fr, stroke: (bottom: 0.5pt))[]",
+            "\\hrulefill{}",
+        ),
+        ("#box(width: 1fr, line(length: 100%))", "\\hrulefill{}"),
+        ("#box(width: 1fr, repeat[.])", "\\dotfill{}"),
+    ] {
+        let tex = tex(
+            "lncs",
+            &format!("How many oxen do you keep? {blank}\n\n{SAID}"),
+        );
+        has(&tex, &[&format!("How many oxen do you keep? {line}")]);
+        assert!(!tex.contains("\\includegraphics"), "{tex}");
+    }
+    let signed = "#grid(columns: (1fr, 1fr), [#line(length: 100%) Place and date], [#line(length: 100%) Signature])";
+    has(
+        &tex("lncs", signed),
+        &[
+            "\\hrulefill{} \\\\\nPlace and date",
+            "\\hrulefill{} \\\\\nSignature",
+        ],
+    );
+    // A box to tick is no line.
+    let tick = tex(
+        "lncs",
+        "#box(width: 8pt, height: 8pt, stroke: 0.5pt)[] yes, we do.",
+    );
+    assert!(!tick.contains("\\rule"), "{tick}");
+}
+
+#[test]
+fn a_wide_picture_has_its_line_for_itself() {
+    let drawing = "#box(width: 100%, height: 40pt)[#place(line(end: (100%, 100%)))#place(rect(width: 100%, height: 100%))]";
+    has(
+        &tex("lncs", &format!("{SAID}\n\n{drawing}\n\n{SAID}")),
+        &["\\noindent \\includegraphics[width=\\linewidth]"],
+    );
+    has(
+        &tex(
+            "lncs",
+            &format!("- The oxen stand like this: {drawing}\n- They go."),
+        ),
+        &["like this:\\newline\n\\includegraphics[width=\\linewidth]"],
+    );
+}
+
+#[test]
+fn long_addresses_may_end_a_line() {
+    has(
+        &tex(
+            "elsevier",
+            "Write to anna.featherstonehaugh\\@oxen.agriculture.example.org today.",
+        ),
+        &["anna.\\allowbreak{}featherstonehaugh@\\allowbreak{}oxen.\\allowbreak{}agri"],
+    );
+    let short = tex("elsevier", "Write to ada\\@oxen.example.org, see 3.14159.");
+    has(&short, &["ada@oxen.example.org", "3.14159"]);
+}
+
+#[test]
+fn the_name_of_a_proof_ends_without_a_stop() {
+    for head in ["_Démonstration._~", "_Démonstration_.", "_Démonstration:_"] {
+        let body = format!("#block[{head} {SAID} #h(1fr) $square$]");
+        let tex = tex("ieee", &body);
+        if let Some(rest) = tex.split("\\begin{proof}[").nth(1) {
+            assert!(rest.starts_with("Démonstration]"), "{tex}");
+        }
+    }
+}
+
+#[test]
+fn a_formula_breaks_at_the_points_of_its_author() {
+    let hom = "op(\"Hom\")(eta X times eta A, Y)";
+    let body = format!("$ F(X) &= {hom} times {hom} &<= {hom} times {hom} $");
+    has(
+        &tex("ieee", &body),
+        &["\\begin{split}\nF(X) &= ", " \\\\\n&\\leq "],
+    );
+}

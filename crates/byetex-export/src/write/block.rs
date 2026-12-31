@@ -256,7 +256,7 @@ impl Writer<'_> {
                 let parts = crate::lower::theorem::apart(body);
                 let body = parts.as_ref().unwrap_or(body);
                 let mark = self.end_mark(body);
-                let body = self.inlines(&body[..body.len() - usize::from(mark.is_some())]);
+                let body = self.with_pictures(&body[..body.len() - usize::from(mark.is_some())]);
                 out.push_str(body.trim());
                 out.push_str(&mark.unwrap_or_default());
                 out.push_str("\n\n");
@@ -294,6 +294,7 @@ impl Writer<'_> {
                 self.narrow(from, out);
             }
             Block::Quote { body, attribution } => {
+                let from = out.len();
                 let stanza = |b: &Block| matches!(b, Block::Par(p) if has_lines(p));
                 let body = match body.len() > 1 && body.iter().all(stanza) {
                     true => {
@@ -309,6 +310,7 @@ impl Writer<'_> {
                     out.push_str(&format!("\n\\hfill--- {who}\n"));
                 }
                 out.push_str("\\end{quote}\n\n");
+                self.narrow(from, out);
             }
             Block::Code {
                 text,
@@ -709,7 +711,7 @@ impl Writer<'_> {
         }
         self.define(
             "\\makeatletter % the width of the lines in a list\n\\newdimen\\listwidth\n\
-             \\appdef\\set@listindent@{\\listwidth\\linewidth\\advance\\listwidth-\\leftskip}\n\
+             \\appdef\\set@listindent@{\\listwidth\\linewidth\\advance\\listwidth-\\leftskip\\advance\\listwidth-\\rightskip}\n\
              \\appdef\\set@listindent@parshape{\\listwidth\\linewidth}\n\
              \\let\\set@listindent\\set@listindent@parshape\n\\makeatother",
         );
