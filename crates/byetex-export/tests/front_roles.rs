@@ -464,3 +464,14 @@ fn a_comma_or_an_and_is_no_part_of_a_name() {
     let p = below("Ingrid Solbakken for the Lorne Shore Collective\n\nLorne College");
     assert_eq!(p.front.authors[0].name, "Ingrid Solbakken");
 }
+
+#[test]
+fn the_title_in_two_parts_is_not_lost_on_the_next_page() {
+    let title = "THE SOCIAL LIFE OF STAIRS: Shared Space and Everyday Trust among Neighbors";
+    let p = whole(&format!(
+        "#align(center)[#text(16pt)[*THE SOCIAL LIFE OF STAIRS*]\n\n#text(16pt)[Shared Space and Everyday Trust among Neighbors]\n\nAnn Bee \\ Harbour University]\n#pagebreak()\n#align(center)[*{title}*]\n\n{TEXT}"
+    ));
+    assert_eq!(people(&p), ["Ann Bee @ Harbour University"]);
+    let paper = tex(&p, "acm-sigconf");
+    assert!(!paper.contains("On the paper's pages"), "{paper}");
+}

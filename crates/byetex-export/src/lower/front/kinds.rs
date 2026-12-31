@@ -227,7 +227,10 @@ fn no_address(items: &[Item], looks: &[Look], tags: &mut [Tag]) {
         let own = words(at);
         let again = |t: usize| t + 1 < at && own.len() > 1 && words(t) == own;
         let titled = |t: &usize| matches!(tags[*t], Tag::Title | Tag::Subtitle);
-        if (0..at).filter(titled).any(again) {
+        // and in one line what stands in two on the first
+        let whole: Vec<String> = (0..at).filter(titled).flat_map(words).collect();
+        let joined = own.len() > 3 && whole == own;
+        if joined || (0..at).filter(titled).any(again) {
             tags[at] = Tag::Label;
             continue;
         }
