@@ -433,8 +433,8 @@ impl Page<'_> {
                 .any(|&i| i > from && self.lines[i].persons.contains(p))
         };
         let mut sum = 0.0;
-        for i in 0..tags.len() {
-            if tags[i] != Tag::Place {
+        for (i, tag) in tags.iter().enumerate() {
+            if *tag != Tag::Place {
                 continue;
             }
             let above: Vec<&String> = named
