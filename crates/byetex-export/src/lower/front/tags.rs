@@ -2059,3 +2059,22 @@ pub fn read(
     out.reverse();
     out
 }
+
+/// How well the lines explain themselves in these roles, one after another.
+pub fn score(
+    items: &[Item],
+    looks: &[Look],
+    known: &Known,
+    sure: Option<&std::ops::Range<usize>>,
+    above: bool,
+    tags: &[Tag],
+) -> f64 {
+    let certain = |at: usize| sure.map(|r| r.contains(&at));
+    let own =
+        (0..tags.len()).map(|at| points(&items[at], &looks[at], tags[at], known, certain(at)));
+    let steps = (1..tags.len()).map(|at| {
+        let before = (&items[at - 1], &looks[at - 1], tags[at - 1]);
+        step(before, (&items[at], &looks[at], tags[at]), above)
+    });
+    own.sum::<f64>() + steps.sum::<f64>()
+}

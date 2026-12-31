@@ -206,7 +206,13 @@ fn elsarticle(w: &mut Writer) -> String {
         }
     }
     if front.authors.iter().any(|a| a.corresponding) {
-        let word = parts::corresponding(w);
+        let all: Vec<&crate::ir::Author> =
+            front.authors.iter().filter(|a| a.corresponding).collect();
+        // The class prints the address itself, with the name.
+        let word = match all.as_slice() {
+            [one] => parts::contact(w, one, false),
+            _ => parts::corresponding(w),
+        };
         out.push_str(&format!("\\cortext[cor1]{{{word}}}\n"));
     }
     if !notes.is_empty() {
@@ -327,7 +333,13 @@ fn cas(w: &mut Writer) -> String {
         out.push_str("\\let\\printorcid\\relax\n");
     }
     if front.authors.iter().any(|a| a.corresponding) {
-        let word = parts::corresponding(w);
+        let all: Vec<&crate::ir::Author> =
+            front.authors.iter().filter(|a| a.corresponding).collect();
+        // The class prints the address itself, with the name.
+        let word = match all.as_slice() {
+            [one] => parts::contact(w, one, false),
+            _ => parts::corresponding(w),
+        };
         out.push_str(&format!("\\cortext[1]{{{word}}}\n"));
     }
     out.push_str(&notes);

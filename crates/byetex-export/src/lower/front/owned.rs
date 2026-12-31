@@ -3,7 +3,7 @@
 
 use super::page::{Item, What};
 use super::text::{self, plain, squeeze, tokens, GAP};
-use super::{people, words};
+use super::{people, who, words};
 use crate::ir::{self, Block, Inline};
 
 pub struct Own {
@@ -119,6 +119,18 @@ pub fn take(items: &mut Vec<Item>, body: &mut [Block]) -> Vec<Own> {
                 })
         };
         let own = parts(line, &family);
+        // `… We thank Mina Orr.` behind the last of them
+        let more = own.last().is_some_and(|o| {
+            let small = |s: &str| {
+                let small = |w: &&str| w.starts_with(char::is_lowercase) && !w.contains('@');
+                s.split_whitespace().filter(small).count() > 1 && !words::is_place(s)
+            };
+            let talk = |s: &str| words::is_sentence(s) || words::says_thanks(s) || small(s);
+            o.about.split(". ").skip(1).any(talk)
+        });
+        if more {
+            continue;
+        }
         let says = |o: &Own| {
             words::is_place(&o.about) || o.about.contains('@') || words::says_corresponding(&o.role)
         };
@@ -231,7 +243,7 @@ pub fn give(front: &mut ir::Front, all: Vec<Own>) {
             }
             continue;
         };
-        let (mut mails, rest) = words::emails(&own.about);
+        let (mut mails, rest, _) = who::without_mails(&own.about);
         mails.truncate(1);
         let author = &mut front.authors[at];
         author.email = author.email.take().or(mails.pop());

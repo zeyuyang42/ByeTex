@@ -507,14 +507,58 @@ impl Layout {
                 joined && small(b) && (near(b) || b.x.end < print.x.start)
             })
         };
+        let outside =
+            |print: &Print| print.y < edge.clamp(60.0, 72.0) || print.y > self.height - edge * 0.97;
+        // The end of a line that says something else on every page: `Fig. 1.
+        // The arm` is no footer although each page has a `Fig.` there.
+        let own_end = |print: &Print| {
+            let mut end = print.x.end;
+            let level = self.prints.iter().filter(|p| {
+                p.page == print.page && (p.y - print.y).abs() < 0.5 && p.x.start > print.x.start
+            });
+            for p in level {
+                if p.x.start - end > print.size * 0.6 {
+                    break;
+                }
+                end = p.x.end;
+                if p.text.chars().filter(|c| c.is_alphabetic()).count() > 11 && !repeats(p) {
+                    return true;
+                }
+            }
+            false
+        };
+        // The last lines of a footnote that reaches into the margin.
+        let flows = |print: &Print| {
+            let mut last = print;
+            for _ in 0..12 {
+                let above = self.prints.iter().rfind(|p| {
+                    let gap = last.y - p.y;
+                    p.page == last.page
+                        && gap > 2.0
+                        && gap < last.size * 1.45
+                        && (p.size - last.size).abs() < 0.05
+                        && p.x.start < last.x.end + 80.0
+                        && p.x.end > last.x.start - 80.0
+                });
+                let Some(above) = above else { return false };
+                if !outside(above) {
+                    return true;
+                }
+                last = above;
+            }
+            false
+        };
         for (index, print) in self.prints.iter().enumerate() {
             if is_index(index) {
                 continue;
             }
-            let outside = print.y < edge.clamp(60.0, 72.0)
-                || print.y > self.height - edge * 0.97
-                || print.x.start < left - 10.0 && !goes_on(print);
-            if print.page > 0 || !outside && !repeats(print) {
+            if print.page > 0 {
+                continue;
+            }
+            let low = print.y > self.height * 0.5;
+            let beside = print.x.start < left - 10.0 && !goes_on(print);
+            let outside = beside || outside(print) && !(low && flows(print));
+            if !outside && (!repeats(print) || own_end(print)) {
                 continue;
             }
             let range =
@@ -565,6 +609,8 @@ impl Layout {
         joined
             .into_iter()
             .filter(|row| row.all > 0 && row.free * 3 > row.all)
+            // The middle of a sentence
+            .filter(|row| !row.text.trim_start().starts_with([';', ',', ')', '.']))
             .map(|row| super::text::squeeze(&row.text))
             .collect()
     }

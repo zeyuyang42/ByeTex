@@ -321,7 +321,7 @@ fn tell_missing(w: &mut Writer, tex: &mut String) {
 
 /// `(\eqref{a}, \eqref{b})` → `(\ref{a}, \ref{b})`, `(\eqref{a})` →
 /// `\eqref{a}`: the author's parentheses are the ones around the number.
-fn without_double_parens(text: &str) -> String {
+pub fn without_double_parens(text: &str) -> String {
     const OPEN: &str = "(\\eqref{";
     let mut out = String::with_capacity(text.len());
     let mut rest = text;

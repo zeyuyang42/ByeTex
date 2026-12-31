@@ -6,10 +6,13 @@ use std::ops::Range;
 use super::block;
 use super::data;
 use super::guard;
+use super::judge;
+use super::kinds;
 use super::layout::{Layout, Spot};
 use super::page::{self, contact, lead, line_mails, Item, What};
 use super::people::{self, People};
 use super::proof;
+use super::signs;
 use super::tags::{self, Tag};
 use super::text::{self, fold, plain, squeeze, tokens};
 use super::words::{self, Lead};
@@ -86,6 +89,7 @@ pub fn locate(items: &mut [Item], layout: &Layout, text: Option<&str>) {
 /// Puts a word and the text beside it on one line, and drops what the page
 /// says twice, such as the title over the text.
 pub fn tidy(items: &mut Vec<Item>) {
+    signs::between(items);
     broken_places(items);
     behind_codes(items);
     helped(items);
@@ -740,6 +744,9 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
             tags = tags::read(items, &looks, known, Some(at..at + 1), true);
         }
     }
+    if front.authors.is_empty() && !known.anonymous {
+        judge::read(items, &looks, known, sure.clone(), above, &mut tags);
+    }
     for (tag, look) in tags.iter_mut().zip(&looks) {
         if *tag != Tag::Place {
             continue;
@@ -922,6 +929,7 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
         }
     }
 
+    kinds::own_parts(items, &looks, &mut tags[..start]);
     one_title(items, &mut tags[..start]);
     small_print(items, &looks, &mut tags[..start]);
     remarks(items, &looks, &mut tags[..start]);
@@ -1464,7 +1472,7 @@ fn name_free(text: &str) -> bool {
     !text.contains('@') && !(words::is_name(text) && text.contains(' '))
 }
 
-fn fold_words(text: &str) -> String {
+pub fn fold_words(text: &str) -> String {
     super::layout::letters(text).into_iter().collect()
 }
 

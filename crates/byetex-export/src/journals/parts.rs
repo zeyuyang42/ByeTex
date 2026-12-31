@@ -683,6 +683,21 @@ pub fn corresponding(w: &mut Writer) -> String {
     w.text(own.or(ours).unwrap_or("E-mail"))
 }
 
+/// The same for a note: `Kontakt` of the paper needs the address behind it, or
+/// the name where the class prints the address; `Korrespondenz` tells enough.
+pub fn contact(w: &mut Writer, author: &Author, address: bool) -> String {
+    let word = corresponding(w);
+    let own = w.paper.front.wording.corresponding.as_deref();
+    let bare = own.is_some_and(|o| {
+        words::head(o) == Some(words::Head::Contact) && !words::says_corresponding(o)
+    });
+    match author.email.as_deref().filter(|_| bare) {
+        Some(mail) if address => format!("{word}{} {}", colon(w), email(mail)),
+        Some(_) => format!("{word}{} {}", colon(w), short_name(w, author)),
+        None => word,
+    }
+}
+
 /// What the authors who contributed equally are said to have done.
 fn equal(w: &mut Writer) -> Option<String> {
     let paper = w.paper;
@@ -770,7 +785,7 @@ pub fn remarks(w: &mut Writer, author: &Author, say: Say) -> Vec<String> {
     if author.corresponding && say.corresponding && !known {
         out.push(match mail {
             Some(mail) => format!("{word}{} {mail}.", colon(w)),
-            None => format!("{word}."),
+            None => format!("{}.", contact(w, author, true)),
         });
     } else if let Some(mail) = mail {
         out.push(format!("{}{mail}.", mail_word(w)));
@@ -1512,7 +1527,8 @@ fn untold(printed: &str, page: &[String]) -> Vec<String> {
             let last = line[from..at].rsplit(' ').next().unwrap_or_default();
             let next = line[at + 2..].chars().next();
             let opens = |c: char| c.is_uppercase() || c == '©';
-            if last.chars().count() > 3 && next.is_some_and(opens) {
+            let short = ["Prof", "Univ", "Inst", "Dept", "Assoc", "Asst", "Abt"].contains(&last);
+            if last.chars().count() > 3 && !short && next.is_some_and(opens) {
                 parts.push(from..at + 1);
                 from = at + 2;
             }

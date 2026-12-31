@@ -1548,10 +1548,28 @@ pub fn persons(body: &[Inline]) -> Vec<Person> {
             if words::says_corresponding(said) && said.ends_with(')') {
                 author.name = name.to_string();
                 author.corresponding = true;
+                continue;
+            }
+            // `Ann Bee (photographs)`: what she did, and not where.
+            if is_part_done(id) && said.len() > id.len() {
+                let part = vec![Inline::Text(id.to_string())];
+                author.name = name.to_string();
+                author.note.get_or_insert(part);
             }
         }
     }
     all
+}
+
+/// `text`, `photographs and maps`: words in small letters behind a name.
+pub fn is_part_done(said: &str) -> bool {
+    let small = |w: &str| w.chars().all(|c| c.is_lowercase() || c == '-');
+    let list: Vec<&str> = said.split_whitespace().collect();
+    (1..=4).contains(&list.len())
+        && list.iter().all(|w| small(w) && w.chars().count() > 1)
+        && list.iter().any(|w| w.chars().count() > 3)
+        && !words::is_place(said)
+        && !words::is_degree(said)
 }
 
 /// `Ann Bee (gemeinsam mit Cid Dee und Eva Fox)`: a list of names like any

@@ -31,6 +31,58 @@ pub fn check(front: &mut ir::Front, layout: &Layout) {
     roles(front, &carried, &said, &bare);
     mails(front, &carried, &said);
     places(front, &carried, &said);
+    strangers(front, &carried, &said);
+}
+
+/// `* Reader in Law, University of Tarn. ** Barrister, Quay Chambers.`: who
+/// has a note of his own does not work where the note of another one says.
+fn strangers(front: &mut ir::Front, carried: &[Vec<String>], said: &[Said]) {
+    let of = |i: usize| said.iter().filter(move |s| carried[i].contains(&s.mark));
+    for at in 0..front.affiliations.len() {
+        let place = letters(&people::describe(&front.affiliations[at]));
+        if place.len() < 5 {
+            continue;
+        }
+        let role = |s: &Said| words::says_corresponding(&s.text) || words::says_equal(&s.text);
+        let tells =
+            |s: &Said| !role(s) && letters(&s.text).windows(place.len()).any(|w| w == place);
+        let whose = |i: usize| of(i).any(tells);
+        if !(0..carried.len()).any(whose) {
+            continue;
+        }
+        for (i, author) in front.authors.iter_mut().enumerate() {
+            let other = of(i)
+                .next()
+                .is_some_and(|s| !words::says_corresponding(&s.text));
+            if other && !whose(i) && author.affiliations.len() == 1 {
+                author.affiliations.retain(|a| *a != at);
+            }
+        }
+    }
+    // `Barrister, Quay Chambers, Lorne. This article grew out of a seminar.`
+    for i in 0..carried.len() {
+        if !front.authors[i].affiliations.is_empty() {
+            continue;
+        }
+        let home = of(i).find_map(|s| {
+            let first = words::sentences(&s.text).first().copied()?;
+            let (post, rest) = first.split_once(", ")?;
+            let rest = rest.trim_end_matches(['.', ' ']);
+            let fits = words::is_post(post)
+                && !words::is_place(post)
+                && rest.starts_with(char::is_uppercase)
+                && text::count(rest) <= 10
+                && !rest.contains('@')
+                && !words::is_post(rest.split(", ").next().unwrap_or(rest))
+                && !words::is_sentence(rest);
+            fits.then(|| words::affiliation(rest))
+        });
+        if let Some(home) = home {
+            front.affiliations.push(home);
+            let id = front.affiliations.len() - 1;
+            front.authors[i].affiliations.push(id);
+        }
+    }
 }
 
 /// What an affiliation says: the place, and what is true of the author.

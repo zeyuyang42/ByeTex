@@ -202,3 +202,139 @@ fn raise(body: &mut Inlines, name: &str, marks: &str) -> bool {
     }
     false
 }
+
+/// Signs that stand between two names and belong to neither.
+fn is_divider(text: &str) -> bool {
+    const TEX: &[&str] = &[
+        "\\cdot",
+        "\\times",
+        "\\bullet",
+        "\\quad",
+        "\\qquad",
+        "\\mid",
+        "\\vert",
+        "\\parallel",
+        "\\diamond",
+        "\\bigstar",
+        "\\star",
+        "\\circ",
+        "\\sim",
+        "\\ast",
+        "\\blacksquare",
+        "\\square",
+        "\\blacklozenge",
+        "\\lozenge",
+        "\\bigcirc",
+        "\\;",
+        "\\,",
+        "\\:",
+        "\\ ",
+        "~",
+    ];
+    let text = text.trim();
+    let mut signs = text.chars();
+    TEX.contains(&text) || signs.next().is_some_and(is_sign) && signs.next().is_none()
+}
+
+fn is_sign(c: char) -> bool {
+    "·•∙⋅◦●○★☆⋆◆◇⋄♦■□▪▫✦✧❖※|∣‖¦／~∼～*∗×".contains(c)
+}
+
+/// `Ann Bee $dot.c$ Cid Dee`, `¹North College ★ ²Old Museum`: whatever the
+/// sign, it only sets one from the next.
+pub fn between(items: &mut [Item]) {
+    for item in items {
+        let What::Line(line) = &mut item.what else {
+            continue;
+        };
+        if line.heading.is_some() {
+            continue;
+        }
+        if let Some(body) = divided(&line.body) {
+            line.body = body;
+        }
+    }
+}
+
+fn divided(body: &Inlines) -> Option<Inlines> {
+    if let [Inline::Strong(b)] = body.as_slice() {
+        return divided(b).map(|b| vec![Inline::Strong(b)]);
+    }
+    if let [Inline::Emph(b)] = body.as_slice() {
+        return divided(b).map(|b| vec![Inline::Emph(b)]);
+    }
+    let mut parts: Vec<Inlines> = vec![Vec::new()];
+    let mut odd = false;
+    let blank = |i: Option<&Inline>, end: bool| match i {
+        Some(Inline::Text(t)) if end => t.ends_with(char::is_whitespace),
+        Some(Inline::Text(t)) => t.starts_with(char::is_whitespace),
+        Some(Inline::NoBreakSpace) => true,
+        _ => false,
+    };
+    for (at, inline) in body.iter().enumerate() {
+        match inline {
+            Inline::Math(t) if is_divider(t) => {
+                let before = at.checked_sub(1).and_then(|i| body.get(i));
+                if !blank(before, true) || !blank(body.get(at + 1), false) {
+                    return None;
+                }
+                odd = true;
+                parts.push(Vec::new());
+            }
+            Inline::Text(t) => {
+                let mut rest = t.as_str();
+                // The sign with a space on each side
+                while let Some((from, sign)) = rest.char_indices().find(|&(i, c)| {
+                    is_sign(c)
+                        && rest[..i].ends_with(char::is_whitespace)
+                        && rest[i + c.len_utf8()..].starts_with(char::is_whitespace)
+                }) {
+                    odd |= !matches!(sign, '·' | '•' | '|');
+                    let before = Inline::Text(rest[..from].to_string());
+                    parts.last_mut()?.push(before);
+                    parts.push(Vec::new());
+                    rest = &rest[from + sign.len_utf8()..];
+                }
+                parts.last_mut()?.push(Inline::Text(rest.to_string()));
+            }
+            other => parts.last_mut()?.push(other.clone()),
+        }
+    }
+    // `Ann Bee`, whatever the list of words says
+    let shaped = |part: &Inlines| {
+        let line = text::plain_no_marks(part);
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let small = |w: &&&str| !w.starts_with(char::is_uppercase);
+        (2..=5).contains(&words.len())
+            && words[0].starts_with(char::is_uppercase)
+            && words.iter().filter(small).count() < 2
+            && !line.contains(|c: char| c.is_ascii_digit() || c == ':')
+    };
+    let fits = |part: &Inlines| {
+        let marked = matches!(
+            part.iter()
+                .find(|i| !text::is_blank(std::slice::from_ref(*i))),
+            Some(Inline::Super(_))
+        );
+        let line = text::plain_no_marks(part);
+        let line = line.trim();
+        marked
+            || words::is_place(line)
+            || line.contains('@')
+            || line.contains(' ') && words::is_name(line)
+    };
+    if !odd || parts.len() < 2 || !parts.iter().any(fits) {
+        return None;
+    }
+    if !parts.iter().all(|p| fits(p) || shaped(p)) {
+        return None;
+    }
+    let mut out = Inlines::new();
+    for part in parts {
+        if !out.is_empty() {
+            out.push(Inline::Text(" · ".into()));
+        }
+        out.extend(text::trim(part, &[]));
+    }
+    Some(out)
+}
