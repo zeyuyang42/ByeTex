@@ -2619,3 +2619,40 @@ By @two and @z.
     assert!(tex.contains("\\begin{subequations}\\label{two}"), "{tex}");
     assert!(!tex.contains("\\counterwithout"), "{tex}");
 }
+
+#[test]
+fn lines_with_the_bare_count_keep_it_and_the_label_has_the_letter() {
+    let tex = tex(
+        "bare-count",
+        r#"#set math.equation(numbering: "(1)")
+#show math.equation.where(block: true): it => {
+  if not it.body.has("children") { return it }
+  let lines = ((),)
+  for c in it.body.children {
+    if c.func() == linebreak { lines.push(()) } else { lines.last().push(c) }
+  }
+  if lines.len() < 2 { return it }
+  let n = counter(math.equation).get().first()
+  grid(columns: (1fr, auto), row-gutter: .9em, ..lines.enumerate(start: 1).map(((i, l)) =>
+    (math.equation(block: false, math.display(l.join())), [(#n#numbering("a", i))])).flatten())
+}
+#set heading(numbering: "1")
+= One
+$ a = b $
+#counter(heading).update(0)
+#counter(math.equation).update(0)
+#set heading(numbering: "A", supplement: [Appendix])
+#set math.equation(numbering: (..n) => numbering("(A1)", counter(heading).get().first(), ..n))
+= Proof
+$ c = d $ <one>
+$ e = f \
+  g = h $ <two>
+From @two and @one."#,
+    );
+    let at = tex.find("\\begin{subequations}\\label{two}\n\\renewcommand{\\theequation}{\\arabic{parentequation}\\alph{equation}}");
+    assert!(at.is_some(), "{tex}");
+    assert!(
+        !tex.contains("\\tag") && !tex.contains("counterwithout"),
+        "{tex}"
+    );
+}
