@@ -139,7 +139,9 @@ fn short(name: &str, words: &[Word]) -> Option<String> {
             let (short, last) = (initials(k), surname(k));
             // `T. Quiroga Lens`, `Quiroga Lens, T.`, `Quiroga Lens, Tomás`
             let ahead: Vec<String> = short.iter().chain(&last).cloned().collect();
-            let mut found = !at(&ahead, edge).is_empty();
+            // `M. Elena Sotelo-Ruiz` in full is no short form.
+            let in_full = k < given.len() && given[..k].iter().all(|w| letters(w).len() == 1);
+            let mut found = !in_full && !at(&ahead, edge).is_empty();
             let mut full: Vec<String> = last.clone();
             full.extend(given[..k].iter().flat_map(|w| folded(w)));
             let comma = |i: &usize| words[i + last.len() - 1].comma;

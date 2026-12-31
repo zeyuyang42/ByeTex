@@ -768,7 +768,22 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
     if proof::first(items, &looks, &mut tags, known) {
         looks = tags::looks(items, known);
     }
+    if std::env::var("BYETEX_TAGS").is_ok() {
+        for (i, t) in items.iter().zip(&tags) {
+            eprintln!(
+                "cell{:?} par{} {:?} row{:?} | {}",
+                i.cell,
+                i.par,
+                t,
+                i.row,
+                i.text()
+            );
+        }
+    } //DBG
     proof::lines(items, &looks, &mut tags, known);
+    if std::env::var("BYETEX_TAGS").is_ok() {
+        eprintln!("cell-after {tags:?}");
+    } //DBG
     if front.authors.is_empty() && !known.anonymous && !tags.contains(&Tag::Names) {
         only_names(items, &looks, &mut tags);
     }
@@ -1937,14 +1952,24 @@ fn authors(
         left.extend(whole.used.iter().filter(missed).map(|&at| items[at].text()));
         // Somebody's line that became a part of an address
         let homes: Vec<String> = people.affiliations.iter().map(people::describe).collect();
+        let first = (0..tags.len()).find(|&i| tags[i] == Tag::Names);
+        let told = homes.iter().any(|h| words::is_place(h));
         let eaten = (0..tags.len()).filter(|&i| {
             let name = looks[i].text.trim();
             let housed = tags.get(i + 1) == Some(&Tag::Place) && items[i + 1].par == items[i].par;
+            let housed = housed && items[i].cell == items[i + 1].cell;
+            // Not everybody has a place: a line set like the first name, where
+            // other lines say that they are places and this one does not.
+            let alike = told
+                && first.is_some_and(|f| f < i && set_alike(&items[f], &items[i]))
+                && !words::is_place(name)
+                && !words::is_firm(name)
+                && !words::is_house(name);
             let named = tags[i] == Tag::Names && looks[i].names > 0.9 && name.contains(' ');
-            let named = named && housed && items[i].cell == items[i + 1].cell;
+            let named = named && (housed || alike);
             named && homes.iter().any(|h| h.split(", ").any(|p| p == name))
         });
-        let faults = block::faults(&people, &left, &hints) + 3.0 * eaten.count() as f64;
+        let faults = block::faults(&people, &left, &hints) + 6.0 * eaten.count() as f64;
         (faults, front, items, people)
     };
     let (lines, whole) = (read(None), read(Some(&block)));
@@ -1959,6 +1984,20 @@ fn authors(
     items.clone_from_slice(&items_);
     notes_on_places(front, items, tags);
     (people, doubt)
+}
+
+/// Whether two lines have the same size, weight and slant.
+fn set_alike(one: &Item, other: &Item) -> bool {
+    let (Some(a), Some(b)) = (one.line(), other.line()) else {
+        return false;
+    };
+    let style = |l: &page::Line| {
+        let slanted = matches!(l.body.as_slice(), [Inline::Emph(_)]);
+        (l.bold || text::is_bold(&l.body), slanted)
+    };
+    (a.size - b.size).abs() < 0.05
+        && style(a) == style(b)
+        && one.cell.is_some() == other.cell.is_some()
 }
 
 /// Makes two lines of one, the second from `from` on.

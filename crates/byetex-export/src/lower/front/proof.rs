@@ -513,8 +513,10 @@ pub fn lines(items: &[Item], looks: &[Look], tags: &mut [Tag], known: &Known) {
             && looks[at].count <= 3
             && names.iter().any(|&(i, p)| {
                 let text = looks[i].text.trim();
-                i == at + 1
-                    && p == Proof::Sure
+                // `Port Sarre` may stand between the two.
+                let near =
+                    i == at + 1 || i == at + 2 && looks[at + 1].count <= 3 && !unlike(at + 1, at);
+                near && p == Proof::Sure
                     && !unlike(i, at)
                     && !looks[i].byline
                     && looks[i].head.is_none()

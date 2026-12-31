@@ -6578,6 +6578,9 @@ const PLACES: &[&str] = &[
     "escuela",
     "escola",
     "hospital",
+    "infirmary",
+    "hospice",
+    "ospedale",
     "klinik",
     "clinic",
     "museum",
@@ -9299,6 +9302,16 @@ fn is_region(text: &str) -> bool {
         "West Virginia",
         "Wisconsin",
         "Wyoming",
+        "Michoacán",
+        "Jalisco",
+        "Nuevo León",
+        "Yucatán",
+        "Chiapas",
+        "Coahuila",
+        "Tamaulipas",
+        "Baja California",
+        "Quintana Roo",
+        "Estado de México",
     ];
     if NAMES.contains(&text) {
         return true;

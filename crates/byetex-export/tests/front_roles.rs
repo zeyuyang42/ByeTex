@@ -380,3 +380,41 @@ fn a_unit_in_an_italian_note_belongs_to_the_house_below() {
         ["Ann Bee @ Dipartimento di Biologia, Università di Tarn"]
     );
 }
+
+#[test]
+fn a_mexican_state_is_no_town_and_a_second_given_name_no_family() {
+    let p = below("M. Elena Sotelo-Ruiz\n\nInstituto de Remaches, Universidad de Tarn, Morelia, Michoacán, México\n\nAnn Bee\n\nCid Dee");
+    let home = &p.front.affiliations[0];
+    assert_eq!(home.city.as_deref(), Some("Morelia"));
+    assert_eq!(home.region.as_deref(), Some("Michoacán"));
+    let tex = tex(&p, "acm-sigconf");
+    assert!(tex.contains("{Sotelo-Ruiz et al.}"), "{tex}");
+}
+
+#[test]
+fn an_author_without_an_address_is_no_address() {
+    let college = "Lorne College, Lorne, Norway";
+    for (lines, all) in [
+        (
+            format!("Ingrid Solbakken\n\n{college}\n\nBaltasar Quiroga\n\nMaëlle Troadec"),
+            vec!["Ingrid Solbakken", "Baltasar Quiroga", "Maëlle Troadec"],
+        ),
+        (
+            format!("Ingrid Solbakken\n\n{college}\n\nBaltasar Quiroga\n\nTarn Marine Station, Tarn, Norway\n\nMaëlle Troadec"),
+            vec!["Ingrid Solbakken", "Baltasar Quiroga", "Maëlle Troadec"],
+        ),
+        (
+            format!("Ingrid Solbakken \\ {college}\n\nBaltasar Quiroga\n\nMaëlle Troadec"),
+            vec!["Ingrid Solbakken", "Baltasar Quiroga", "Maëlle Troadec"],
+        ),
+        (
+            format!("Ingrid Solbakken\n\n{college}\n\nBaltasar Quiroga\n\nRoyal Dunmarrow Infirmary"),
+            vec!["Ingrid Solbakken", "Baltasar Quiroga"],
+        ),
+    ] {
+        let p = below(&lines);
+        let names: Vec<&str> = p.front.authors.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, all, "{:?}", people(&p));
+        assert!(!p.front.affiliations.iter().any(|a| all.contains(&a.institution.as_str())));
+    }
+}

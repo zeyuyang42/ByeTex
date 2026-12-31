@@ -441,6 +441,10 @@ fn split_with(name: &str, mail: Option<&str>) -> (Vec<String>, String) {
     if at == given.len() && at > 1 && has(&given[at - 1]) && !has(&given[at - 2]) && !has(&family) {
         at -= 1;
     }
+    // `M. Elena Sotelo-Ruiz`: both her family names are in the last word.
+    if at == 1 && given.len() == 2 && short(&given[0]) && family.contains('-') {
+        at = 2;
+    }
     let mut second = given.split_off(at.min(given.len()));
     second.push(family);
     (given, second.join(" "))
