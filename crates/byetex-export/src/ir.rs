@@ -576,6 +576,8 @@ pub struct AlgorithmLine {
     pub depth: usize,
     /// Has a number, when the algorithm has them.
     pub numbered: bool,
+    /// That number, if it is known.
+    pub number: Option<u64>,
     pub body: Inlines,
     /// Set at the right margin, usually a comment.
     pub aside: Option<Inlines>,

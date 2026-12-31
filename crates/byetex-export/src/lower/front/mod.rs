@@ -3425,6 +3425,14 @@ fn lines_of_arguments(blocks: &mut [Block]) -> Vec<usize> {
         }
         _ => false,
     };
+    let is_conclusion = |b: &Block| match b {
+        Block::Par(p) => match p.first() {
+            Some(Inline::Text(t)) => t.trim_start().starts_with('∴'),
+            Some(Inline::Math(tex)) => tex.trim_start().starts_with("\\therefore"),
+            _ => false,
+        },
+        _ => false,
+    };
     let mut lines = Vec::new();
     let mut last: Option<usize> = None;
     let mut line = None;
@@ -3438,7 +3446,7 @@ fn lines_of_arguments(blocks: &mut [Block]) -> Vec<usize> {
         }
         let argument = is_argument(&blocks[at]);
         match (last, line) {
-            (_, Some(line)) if argument => lines.push(line),
+            (_, Some(line)) if argument || is_conclusion(&blocks[at]) => lines.push(line),
             (Some(first), None) if argument => {
                 if let Block::List(more) = &mut blocks[at] {
                     let more = std::mem::take(&mut more.items);

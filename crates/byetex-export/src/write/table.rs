@@ -363,11 +363,6 @@ impl Writer<'_> {
         if fit.size.is_some() || fit.tight || fit.single && !self.in_float {
             out = format!("{{{}}}\n", out.trim_end());
         }
-        if !self.in_table {
-            for (i, note) in std::mem::take(&mut self.table_notes).iter().enumerate() {
-                out.push_str(&format!("\\footnotetext[{}]{{{note}}}\n", i + 1));
-            }
-        }
         out
     }
 

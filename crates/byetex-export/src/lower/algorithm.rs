@@ -13,8 +13,17 @@ use crate::ir::{AlgorithmLine, Block, Inline, Inlines, Step};
 pub const INDENT: char = '\u{e000}';
 /// Space that pushes the rest to the right margin.
 pub const FILL: char = '\u{e001}';
-/// The line starts with a number of its own.
-pub const NUMBERED: char = '\u{e002}';
+/// The line starts with a number of its own, which stands between two of these.
+const NUMBERED: char = '\u{e002}';
+
+/// The mark for a line with this number.
+pub fn number(n: u64) -> Inline {
+    Inline::Text(format!("{NUMBERED}{n}{NUMBERED}"))
+}
+
+pub fn is_number(inline: &Inline) -> bool {
+    matches!(inline, Inline::Text(t) if t.starts_with(NUMBERED) && t.ends_with(NUMBERED))
+}
 
 pub fn indent(em: f64) -> String {
     let steps = (em * 10.0).round().clamp(0.0, 400.0) as usize;
@@ -49,30 +58,65 @@ pub fn shift(blocks: &mut [Block], em: f64) {
 
 struct Line {
     indent: f64,
-    numbered: bool,
+    number: Option<u64>,
     body: Inlines,
+}
+
+struct Count {
+    next: u64,
+    /// The items of inner lists are counted with the others.
+    through: bool,
+}
+
+/// What stands before the first line of an item.
+#[derive(Clone, Copy)]
+struct Item<'a> {
+    mark: &'a str,
+    /// Inside another item with a mark.
+    inner: bool,
 }
 
 /// The lines of an algorithm, and whether they are numbered. `None` when the
 /// body holds something that is not a line.
 pub fn read(blocks: &[Block]) -> Option<(Vec<AlgorithmLine>, bool)> {
     let mut lines = Vec::new();
-    let mut next = 1;
-    collect(blocks, 0.0, false, &mut next, &mut lines)?;
+    let mut items = Vec::new();
+    numbers_of(blocks, &mut items);
+    let through = items
+        .windows(2)
+        .all(|w| w[0].is_some() && w[1] == w[0].map(|n| n + 1));
+    let mut count = Count { next: 1, through };
+    collect(blocks, 0.0, None, &mut count, &mut lines)?;
+    if lines.iter().all(|l| l.number.is_none()) {
+        // The author may go on from an earlier one.
+        if let Some(first) = lines.iter().find_map(|l| typed_number(&l.body)) {
+            let mut again = Vec::new();
+            count.next = first;
+            collect(blocks, 0.0, None, &mut count, &mut again)?;
+            if again.iter().filter(|l| l.number.is_some()).count() > 1 {
+                lines = again;
+            }
+        }
+    }
     lines.retain(|l| !l.body.is_empty());
     if lines.len() < 2 {
         return None;
     }
-    let numbers = lines.iter().any(|l| l.numbered);
+    let numbers = lines.iter().any(|l| l.number.is_some());
 
     // Indents come in all sizes; what counts is their order.
     let mut steps: Vec<f64> = Vec::new();
     let mut sorted: Vec<f64> = lines
         .iter()
-        .filter(|l| l.numbered == numbers)
+        .filter(|l| l.number.is_some() == numbers)
         .map(|l| l.indent)
         .collect();
     sorted.sort_by(f64::total_cmp);
+    // Lines without a number have steps of their own only further in.
+    let mut others: Vec<f64> = lines.iter().map(|l| l.indent).collect();
+    others.sort_by(f64::total_cmp);
+    let last = sorted.last().copied().unwrap_or(0.0);
+    sorted.extend(others.into_iter().filter(|i| *i > last));
     for indent in sorted {
         if steps.last().is_none_or(|last| indent - last > 0.35) {
             steps.push(indent);
@@ -86,7 +130,8 @@ pub fn read(blocks: &[Block]) -> Option<(Vec<AlgorithmLine>, bool)> {
             AlgorithmLine {
                 step: Step::Plain,
                 depth: depth(line.indent),
-                numbered: line.numbered,
+                numbered: line.number.is_some(),
+                number: line.number,
                 body,
                 aside,
             }
@@ -98,26 +143,36 @@ pub fn read(blocks: &[Block]) -> Option<(Vec<AlgorithmLine>, bool)> {
 fn collect(
     blocks: &[Block],
     base: f64,
-    numbered: bool,
-    next: &mut u64,
+    mut item: Option<Item>,
+    count: &mut Count,
     out: &mut Vec<Line>,
 ) -> Option<()> {
+    let within = item.is_some();
     for block in blocks {
         match block {
             Block::Par(body) => {
                 for part in body.split(|i| matches!(i, Inline::Break)) {
-                    out.push(line(part, base, numbered, next));
+                    // The number belongs to the first line only.
+                    let empty = part.iter().all(
+                        |i| matches!(i, Inline::Text(t) if t.trim_matches([' ', INDENT]).is_empty()),
+                    );
+                    let item = if empty { None } else { item.take() };
+                    out.push(line(part, base, item, count));
                 }
             }
             Block::List(list) => {
                 for item in &list.items {
                     let from = out.len();
-                    let own = list.ordered || numbered;
-                    collect(&item.body, base, own, next, out)?;
+                    let mark = item.mark.as_deref().filter(|_| list.ordered || within);
+                    let own = Item {
+                        mark: mark.unwrap_or_default(),
+                        inner: within,
+                    };
+                    collect(&item.body, base, mark.map(|_| own), count, out)?;
                     // Only what comes first in an item is on its level.
                     let nested = item.body.iter().position(|b| matches!(b, Block::List(_)));
                     if let Some(n) = nested {
-                        let inner = count(&item.body[n..]);
+                        let inner = lines_in(&item.body[n..]);
                         let end = out.len();
                         for line in &mut out[from.max(end.saturating_sub(inner))..] {
                             line.indent += 1.5;
@@ -126,28 +181,25 @@ fn collect(
                 }
             }
             Block::Align(_, inner) | Block::Boxed(inner) => {
-                collect(inner, base, numbered, next, out)?
+                collect(inner, base, item.take(), count, out)?
             }
             Block::Equation(eq) => {
                 let tex: Vec<_> = eq.rows.iter().map(|r| r.tex.replace('&', "")).collect();
-                out.push(Line {
-                    indent: base + 1.0,
-                    numbered,
-                    body: vec![Inline::Math(format!(
-                        "\\displaystyle {}",
-                        tex.join(" \\quad ")
-                    ))],
-                });
+                let body = [Inline::Math(format!(
+                    "\\displaystyle {}",
+                    tex.join(" \\quad ")
+                ))];
+                out.push(line(&body, base + 1.0, item.take(), count));
             }
-            Block::Code { text, .. } => {
-                for line in text.lines() {
-                    let body = line.trim_start();
-                    let indent = (line.len() - body.len()) as f64 * 0.5;
-                    out.push(Line {
-                        indent: base + indent,
-                        numbered,
-                        body: vec![Inline::Code(body.to_string())],
-                    });
+            Block::Code { text, numbered, .. } => {
+                for (i, code) in text.lines().enumerate() {
+                    let body = code.trim_start();
+                    let indent = (code.len() - body.len()) as f64 * 0.5;
+                    let mut body = vec![Inline::Code(body.to_string())];
+                    if *numbered {
+                        body.insert(0, number(i as u64 + 1));
+                    }
+                    out.push(line(&body, base + indent, item.take(), count));
                 }
             }
             Block::Rule => {}
@@ -157,38 +209,92 @@ fn collect(
     Some(())
 }
 
+/// The numbers of all items in the order of the lines.
+fn numbers_of(blocks: &[Block], out: &mut Vec<Option<u64>>) {
+    for block in blocks {
+        match block {
+            Block::Align(_, inner) | Block::Boxed(inner) => numbers_of(inner, out),
+            Block::List(list) => {
+                for item in &list.items {
+                    if list.ordered {
+                        out.push(item.mark.as_deref().and_then(counted));
+                    }
+                    numbers_of(&item.body, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// How many lines a list makes.
-fn count(blocks: &[Block]) -> usize {
+fn lines_in(blocks: &[Block]) -> usize {
     let mut lines = Vec::new();
-    match collect(blocks, 0.0, false, &mut 1, &mut lines) {
+    let mut count = Count {
+        next: 1,
+        through: false,
+    };
+    match collect(blocks, 0.0, None, &mut count, &mut lines) {
         Some(()) => lines.len(),
         None => 0,
     }
 }
 
-fn line(part: &[Inline], base: f64, mut numbered: bool, next: &mut u64) -> Line {
+fn line(part: &[Inline], base: f64, item: Option<Item>, count: &mut Count) -> Line {
     let mut body = part.to_vec();
     let mut indent = base + take_indent(&mut body);
-    plain_number(&mut body, *next);
+    let mut number = None;
+    plain_number(&mut body, count.next);
     if let Some(Inline::Text(text)) = body.first_mut() {
-        if let Some(rest) = text.strip_prefix(NUMBERED) {
+        let set = text.strip_prefix(NUMBERED);
+        if let Some((digits, rest)) = set.and_then(|t| t.split_once(NUMBERED)) {
+            number = digits.parse().ok();
             *text = rest.to_string();
-            numbered = true;
-            *next += 1;
-        } else if let Some(rest) = after_number(text, *next) {
+        } else if let Some(rest) = after_number(text, count.next) {
             *text = rest;
-            numbered = true;
-            *next += 1;
+            number = Some(count.next);
         }
         indent += take_indent(&mut body);
     }
     // Marks further in are plain space.
     clean(&mut body);
+    let mut body = super::inline::tidy(body);
+    if let Some(item) = item.filter(|item| number.is_none() && !item.mark.trim().is_empty()) {
+        // The class counts 1, 2, 3; any other mark is text of the author.
+        match counted(item.mark).filter(|_| !item.inner || count.through) {
+            Some(n) => number = Some(n),
+            None => {
+                body.insert(0, Inline::Text(format!("{} ", item.mark.trim())));
+                body = super::inline::tidy(body);
+            }
+        }
+    }
+    if let Some(n) = number {
+        count.next = n + 1;
+    }
     Line {
         indent,
-        numbered,
-        body: super::inline::tidy(body),
+        number,
+        body,
     }
+}
+
+/// What `3.` or `(3)` counts.
+fn counted(mark: &str) -> Option<u64> {
+    let digits = mark.trim().trim_matches(['(', ')', '.', ':', '[', ']']);
+    let plain = !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit());
+    digits.parse().ok().filter(|_| plain)
+}
+
+/// The number at the start of a line that nobody else has numbered.
+fn typed_number(body: &[Inline]) -> Option<u64> {
+    let first = body.first()?;
+    if let Inline::Text(text) = first {
+        let digits = text.chars().take_while(char::is_ascii_digit).count();
+        let n = text[..digits].parse().ok().filter(|_| digits <= 3)?;
+        return after_number(text, n).map(|_| n);
+    }
+    line_number(std::slice::from_ref(first))
 }
 
 /// What `03`, `L3:` or a gray `3` counts, if that is all there is.
@@ -197,7 +303,7 @@ pub fn line_number(body: &[Inline]) -> Option<u64> {
         [Inline::Math(tex)] => tex.clone(),
         _ => super::front::text::plain(body),
     };
-    let text = text.replace([INDENT, NUMBERED], "");
+    let text = text.replace(INDENT, "").replace(NUMBERED, " ");
     let text = text.trim().trim_end_matches([':', '.', ')', '|']);
     let digits = text.trim_start_matches(|c: char| c.is_ascii_alphabetic() || c == '(');
     let short = text.len() - digits.len() <= 1 && (1..=3).contains(&digits.len());
@@ -216,7 +322,7 @@ fn plain_number(body: &mut Inlines, due: u64) {
         _ => false,
     };
     if apart && line_number(std::slice::from_ref(first)) == Some(due) {
-        body[0] = Inline::Text(NUMBERED.to_string());
+        body[0] = number(due);
     }
 }
 
@@ -260,7 +366,8 @@ pub fn clean(body: &mut Inlines) {
                         match c {
                             INDENT if out.ends_with(' ') => {}
                             INDENT => out.push(' '),
-                            NUMBERED => {}
+                            NUMBERED if out.is_empty() => {}
+                            NUMBERED => out.push(' '),
                             c => out.push(c),
                         }
                     }

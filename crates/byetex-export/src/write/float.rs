@@ -52,9 +52,26 @@ impl Writer<'_> {
             out.insert_str(start + at, &count);
         }
         (self.in_box, self.in_float) = outer;
+        let own = self.own_notes();
+        let end = out[start..]
+            .rfind("\\end{")
+            .map_or(out.len(), |at| start + at);
+        out.insert_str(end, &own);
         self.notes_below(start, out);
         let notes = self.release_notes();
         out.push_str(&notes);
+    }
+
+    /// The notes that REVTeX sets below the float they belong to.
+    fn own_notes(&mut self) -> String {
+        if self.in_float {
+            return String::new();
+        }
+        let notes = std::mem::take(&mut self.table_notes);
+        let notes = notes.iter().enumerate();
+        notes
+            .map(|(i, note)| format!("\\footnotetext[{}]{{{note}}}\n", i + 1))
+            .collect()
     }
 
     /// Notes to a float across the page, which goes to a later page than the
@@ -1029,6 +1046,7 @@ impl Writer<'_> {
     fn steps(&mut self, algorithm: &Algorithm) -> String {
         let mut out = String::new();
         let mut nest = 0usize;
+        let mut count = 0;
         for line in &algorithm.lines {
             let body = self.inlines(&line.body);
             let body = body.trim();
@@ -1039,12 +1057,19 @@ impl Writer<'_> {
                 0 => String::new(),
                 n => format!("\\hspace{{{}em}}", n as f64 * 1.5),
             };
+            let width = super::measure::inlines(&line.body) + depth as f64 * 1.5;
+            let long = width * 10.0 > self.line_width() * 0.9;
             let after = |command: &str| match body {
                 "" => command.to_string(),
                 body => format!("{command}{{}} {body}"),
             };
             let state = if bare { "\\Statex" } else { "\\State" };
             let text = match &line.step {
+                Step::Plain if bare && depth > 0 && long => {
+                    // Its other lines would begin at the margin.
+                    let inset = depth as f64 * 1.5;
+                    format!("{state} {{\\advance\\leftskip{inset}em\\relax {body}\\par}}")
+                }
                 Step::Plain => format!("{state} {shift}{body}"),
                 Step::Return => format!("{state} {shift}\\Return {body}"),
                 Step::Input(_) => format!("\\Require {body}"),
@@ -1061,16 +1086,28 @@ impl Writer<'_> {
                 Step::Until => format!("\\Until{{{body}}}"),
                 Step::Close { of, .. } => format!("\\{}", end_command(*of)),
             };
+            if algorithm.line_numbers && line.numbered {
+                // The text speaks of the numbers that the author has.
+                let number = line.number.unwrap_or(count + 1);
+                if number != count + 1 {
+                    let before = number as i64 - 1;
+                    out.push_str(&format!("\\setcounter{{ALG@line}}{{{before}}}\n"));
+                }
+                count = number;
+            }
             let ends = matches!(line.step, Step::Close { .. } | Step::Until);
             let inner = matches!(line.step, Step::Else | Step::ElseIf);
             nest = nest.saturating_sub(usize::from(ends));
             out.push_str(&"  ".repeat(nest.saturating_sub(usize::from(inner))));
             nest += usize::from(matches!(line.step, Step::Open(_) | Step::Routine(..)));
-            out.push_str(text.trim_end());
-            if let Some(aside) = &line.aside {
-                let aside = self.inlines(aside);
-                out.push_str(&format!(" \\Comment{{{}}}", aside.trim()));
-            }
+            let aside = line.aside.as_ref().map(|aside| self.inlines(aside));
+            let aside = aside.map(|a| format!(" \\Comment{{{}}}", a.trim()));
+            let aside = aside.unwrap_or_default();
+            // The comment belongs to the paragraph.
+            out.push_str(&match text.trim_end().strip_suffix("\\par}") {
+                Some(text) => format!("{text}{aside}\\par}}"),
+                None => format!("{}{aside}", text.trim_end()),
+            });
             out.push('\n');
         }
         out
@@ -1132,7 +1169,8 @@ impl Writer<'_> {
         out.push_str(&steps);
         self.in_float = outer;
         let line = if own { "\\smallskip\\hrule\n" } else { "" };
-        out.push_str(&format!("\\end{{algorithmic}}\n{line}{end}\n\n"));
+        let own = self.own_notes();
+        out.push_str(&format!("\\end{{algorithmic}}\n{line}{own}{end}\n\n"));
         let notes = self.release_notes();
         out.push_str(&notes);
     }

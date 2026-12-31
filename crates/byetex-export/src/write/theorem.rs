@@ -692,6 +692,12 @@ impl Writer<'_> {
         if ams {
             self.need("amsthm");
         }
+        // The heading is a box, which leaves little of a narrow line to the
+        // words after it.
+        let long = |name: &Vec<Inline>| super::measure::inlines(name) > 10.0;
+        if ams && self.journal.columns > 1 && theorem.name.as_ref().is_some_and(long) {
+            self.define("\\setlength{\\emergencystretch}{3em} % for lines with long words");
+        }
         let name = match &theorem.name {
             Some(name) => {
                 let one = std::mem::replace(&mut self.one_paragraph, true);
