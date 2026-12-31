@@ -206,7 +206,9 @@ fn elsarticle(w: &mut Writer) -> String {
         }
     }
     if front.authors.iter().any(|a| a.corresponding) {
-        let word = parts::corresponding(w);
+        let all: Vec<&crate::ir::Author> =
+            front.authors.iter().filter(|a| a.corresponding).collect();
+        let word = parts::contact(w, &all);
         out.push_str(&format!("\\cortext[cor1]{{{word}}}\n"));
     }
     if !notes.is_empty() {
@@ -327,7 +329,9 @@ fn cas(w: &mut Writer) -> String {
         out.push_str("\\let\\printorcid\\relax\n");
     }
     if front.authors.iter().any(|a| a.corresponding) {
-        let word = parts::corresponding(w);
+        let all: Vec<&crate::ir::Author> =
+            front.authors.iter().filter(|a| a.corresponding).collect();
+        let word = parts::contact(w, &all);
         out.push_str(&format!("\\cortext[1]{{{word}}}\n"));
     }
     out.push_str(&notes);

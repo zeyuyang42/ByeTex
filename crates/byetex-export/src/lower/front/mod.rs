@@ -515,7 +515,10 @@ pub fn resolve(
             front.authors[at].membership = Some(name[cut + 2..].to_string());
         }
     }
+    // `Kontakt: ann@x.org` was found with the address.
+    let own_word = front.wording.corresponding.take();
     front.wording = wording::read(&front, &printed);
+    front.wording.corresponding = front.wording.corresponding.take().or(own_word);
 
     for note in thanks {
         // Printed below the paper, it is already in the body.

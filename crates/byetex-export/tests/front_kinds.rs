@@ -219,6 +219,10 @@ fn a_contact_word_does_not_stay_without_its_address() {
             !tex.contains("{Kontakt.}") && tex.contains("bee@"),
             "{journal}: {tex}"
         );
+        // The paper's own word, and the address with it
+        let line = tex.lines().find(|l| l.contains("Kontakt"));
+        let line = line.unwrap_or_else(|| panic!("{journal}: {tex}"));
+        assert!(line.contains("bee@"), "{journal}: {line}");
     }
 }
 
