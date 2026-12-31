@@ -194,7 +194,10 @@ fn gap(before: &str, next: &str) -> &'static str {
     let closes = [")", "]", "\\text{)", "\\text{]"]
         .iter()
         .any(|b| next.starts_with(b));
-    match before.is_empty() || opens || closes {
+    // The author set it apart already.
+    let own = ["\\;", "\\,", "\\:", "\\quad", "\\qquad", "\\hspace{"];
+    let own = own.iter().any(|s| next.starts_with(s));
+    match before.is_empty() || opens || closes || own {
         true => "",
         false => " \\; ",
     }

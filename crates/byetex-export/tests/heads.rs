@@ -212,6 +212,14 @@ fn a_side_condition_stands_beside_its_rule() {
         &format!("#figure(grid(columns: 2, [{a} ($x in.not B$)], [{b}]), caption: [R.])"),
     );
     has(&tex, &["\\; \\text{(}x \\notin B\\text{)}$"]);
+    let tex = run(
+        "ieee",
+        &format!(
+            "#figure(grid(columns: 2, [{a}$thick \"(a)\"$], [{b}$thick \"(b)\"$]), caption: [R.])"
+        ),
+    );
+    has(&tex, &["\\text{(a)}$"]);
+    lacks(&tex, &["\\; \\;"]);
 }
 
 #[test]
