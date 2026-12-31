@@ -2031,9 +2031,8 @@ fn an_accent_on_a_letter_with_an_accent() {
         &tex,
         &[
             "\\accentover{\\'}{\\={o}}",
-            // Beside Greek, only this way.
-            "\\accentover{\\'}{\\\"{u}}",
-            "\\accentover{\\'}{\\^{e}}",
+            "\\'{\\\"{u}}",
+            "\\'{\\^{e}}",
             "\\DeclareRobustCommand{\\accentover}",
         ],
     );
@@ -2137,4 +2136,35 @@ fn cyrillic_references_load_their_letters_beside_chinese() {
     };
     let tex = export(&path, &options).unwrap().tex;
     has(&tex, &["\\usepackage[T2A,T1]{fontenc}"]);
+}
+
+#[test]
+fn chinese_text_waits_for_the_heading_that_runs_into_it() {
+    let body = "= 引言\n测量很困难。\n== A Đ\n测量很困难。\n=== B ŋ\n测量很困难。";
+    let tex = text("nature", body);
+    let begins = "\\leavevmode \\begin{CJK}{UTF8}{gbsn}测量";
+    has(&tex, &[&format!("section*{{A Đ}}\n\n{begins}")]);
+    let tex = text("ieee", body);
+    has(&tex, &[&format!("section*{{B ŋ}}\n\n{begins}")]);
+    assert_eq!(tex.matches("\\leavevmode").count(), 1, "{tex}");
+}
+
+#[test]
+fn chinese_words_between_authors_keep_their_bytes_in_capitals() {
+    let body = "#set text(lang: \"zh\")\n#align(center)[#text(17pt)[*测量*]\n\nAnn Bee, Bo Cee\n\nUniversity of Northfield]\n\n= 引言\n文字。";
+    has(
+        &run("worlddev", body).tex,
+        &["Ann Bee", "\\NoCaseChange{和}"],
+    );
+}
+
+#[test]
+fn latin_letters_stay_latin_in_greek_papers_of_every_class() {
+    let body = "#set text(lang: \"el\")\n= Εισαγωγή\nThe words are Latin, οι λέξεις όχι.";
+    for journal in ["ieee", "worlddev", "itax"] {
+        has(
+            &run(journal, body).tex,
+            &["\\addto\\extrasgreek{\\latintext}"],
+        );
+    }
 }

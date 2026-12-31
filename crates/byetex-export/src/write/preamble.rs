@@ -444,8 +444,8 @@ impl Writer<'_> {
                 .iter()
                 .any(|a| t.contains(a))
         };
-        let shifts = ["acmart", "philosophersimprint", "ltugboat"].contains(&self.journal.class);
-        if shifts && texts.iter().any(stacked) {
+        let shifts = ["acmart", "philosophersimprint"].contains(&self.journal.class);
+        if shifts && text.contains("\\item") && texts.iter().any(stacked) {
             self.setup.push(
                 "\\microtypesetup{nopatch=item} % else no item can begin with two accents on a letter"
                     .into(),
@@ -495,6 +495,18 @@ impl Writer<'_> {
                 "Some letters (for example Korean or Arabic) are set as small pictures, \
                  because pdfLaTeX has no font for them on every system.",
             );
+        }
+        if self.journal.class == "nature" {
+            // The class prints no pictures, and these are letters.
+            let mut any = false;
+            for line in self.setup.iter_mut().chain(&mut extras.lines) {
+                any |= line.contains("\\includegraphics[page=");
+                *line = line.replace("\\includegraphics[page=", "\\letterpicture[page=");
+            }
+            if any {
+                let keep = "\\let\\letterpicture\\includegraphics % the class leaves out all other pictures";
+                self.setup.insert(0, keep.into());
+            }
         }
         if !extras.lost.is_empty() {
             let lost: Vec<String> = extras.lost.iter().map(|c| format!("“{c}”")).collect();
@@ -996,6 +1008,9 @@ impl Writer<'_> {
                      \\AddToHook{{begindocument/end}}{{\\csname captions{main}\\endcsname{page}}}"
                 ),
             );
+            if main == "greek" {
+                self.setup.insert(1, GREEK_LATIN.into());
+            }
         }
         if !self.journal.babel || (main.is_none() && languages.is_empty()) || self.few_foreign {
             return;
@@ -1029,8 +1044,7 @@ impl Writer<'_> {
             ));
         }
         if script == Some(Script::Greek) {
-            self.setup
-                .push("\\addto\\extrasgreek{\\latintext} % Latin letters stay Latin".into());
+            self.setup.push(GREEK_LATIN.into());
         }
     }
 
@@ -1053,6 +1067,8 @@ impl Writer<'_> {
         packages
     }
 }
+
+const GREEK_LATIN: &str = "\\addto\\extrasgreek{\\latintext} % Latin letters stay Latin";
 
 /// Whether there is a word like `propensity-score`, which TeX would not divide
 /// but at its hyphen.

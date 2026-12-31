@@ -888,6 +888,10 @@ pub fn has_stacked_accents(tex: &str) -> bool {
 /// Our command for an accent on top of another one.
 const ACCENT_OVER: &str = "\\accentover";
 
+/// Letters that the T1 fonts have with their accent.
+const ACCENTED: &str = "ÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜÝàáâãäåçèéêëìíîïñòóôõöùúûüýÿĂăĄąĆćČčĎďĘęĚěĞğĹĺĽľ\
+    ŃńŇňŐőŔŕŘřŚśŞşŠšŢţŤťŮůŰűŸŹźŻżŽžİ";
+
 /// Puts combining marks on a letter; the ones below go outermost.
 fn accents(base: String, marks: &[char]) -> Option<String> {
     if base.starts_with('$') {
@@ -907,9 +911,8 @@ fn accents(base: String, marks: &[char]) -> Option<String> {
         .chain(marks.iter().filter(|m| below(m)))
     {
         let accent = lookup(ACCENTS, *mark)?;
-        // TeX puts an accent beside a letter that is no single one of the font,
-        // and not every font has those with one accent.
-        let single = letter == bare && !drawn;
+        // TeX puts an accent beside a letter that is no single one of the font.
+        let single = letter == bare && !drawn || letter.chars().all(|c| ACCENTED.contains(c));
         out = match single || below(mark) {
             true => format!("{accent}{{{out}}}"),
             false => format!("{ACCENT_OVER}{{{accent}}}{{{out}}}"),

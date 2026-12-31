@@ -218,6 +218,14 @@ fn ams(w: &mut Writer) -> String {
     out.push_str(&parts::abstract_env(w));
     out.push_str("\\maketitle\n\n");
     if w.journal.class == "ijmart" {
+        let first = w.paper.front.authors.first();
+        if first.is_some_and(|a| !a.name.starts_with(|c: char| c.is_ascii())) {
+            w.need("etoolbox");
+            w.define(
+                "\\makeatletter\\patchcmd{\\@setauthors}{\\if\\authors}{\\ifx\\authors}{}{}\\makeatother \
+                 % else no address is printed where the first name begins with an accent",
+            );
+        }
         out.push_str(&parts::keywords_line(w));
     }
     out.push_str(&rest);

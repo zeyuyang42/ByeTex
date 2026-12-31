@@ -409,6 +409,39 @@ fn undated(bib: &str) -> String {
     }
 }
 
+/// A heading that runs into its paragraph is set when that starts. If a Chinese
+/// character starts it, the CJK package takes the heading for one, too.
+fn with_run_in_headings(text: &str, class: &str, family: &str) -> String {
+    let mut out = Vec::new();
+    let mut after = false;
+    for line in text.lines() {
+        let display = line.starts_with("\\subsection")
+            && !matches!(
+                class,
+                "nature" | "amsart" | "amsproc" | "aomart" | "ijmart" | "smfart"
+            );
+        let level = line.trim_start_matches("\\sub").trim_start_matches("sub");
+        let heading = line.starts_with("\\sub") || line.starts_with("\\paragraph");
+        if heading
+            && !display
+            && ["section", "\\paragraph", "paragraph"]
+                .iter()
+                .any(|h| level.starts_with(h))
+        {
+            after = true;
+        } else if after && !line.is_empty() && !line.starts_with("\\label") {
+            after = false;
+            if line.starts_with(|c| tex::in_cjk(family, c)) {
+                out.push(format!("\\leavevmode {line}"));
+                continue;
+            }
+        }
+        out.push(line.to_string());
+    }
+    let end = if text.ends_with('\n') { "\n" } else { "" };
+    out.join("\n") + end
+}
+
 const PLACE: char = '\u{e002}';
 
 impl<'a> Writer<'a> {
@@ -515,6 +548,7 @@ impl<'a> Writer<'a> {
         }
         let mut text = without_double_parens(&format!("{front}{body}{tail}"));
         if let Some(family) = paper.cjk.filter(|_| self.need("CJKutf8")) {
+            text = with_run_in_headings(&text, self.journal.class, family);
             if self.journal.class == "achemso" {
                 // The class prints the title page before the text starts.
                 self.setup.push(format!(
