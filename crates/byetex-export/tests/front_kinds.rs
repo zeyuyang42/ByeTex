@@ -253,3 +253,91 @@ fn titles_in_a_list_of_addresses_are_told() {
         assert!(tex(&p, journal).contains("Prof. Dr. Ann Bee"), "{journal}");
     }
 }
+
+#[test]
+fn unlike_title_pages() {
+    let foot = |t: &str| format!("#place(bottom, float: true)[#text(8pt)[{t}]]\n");
+    let read = |lang: &str, head: &str, title: &str, lines: &str, foot: &str| {
+        let head = format!("#align(center)[{head}\n\n#text(17pt)[*{title}*]\n\n{lines}\n]");
+        whole(&format!(
+            "#set text(lang: \"{lang}\")\n{head}\n\n{foot}\n{TEXT}"
+        ))
+    };
+    let told = |p: &Paper, words: &str| {
+        for journal in JOURNALS {
+            let tex = tex(p, journal);
+            let line = tex.lines().find(|l| l.contains(words));
+            assert!(line.is_some(), "{journal}: {words}\n{tex}");
+        }
+    };
+    // A series above, its editor below
+    let editor = "Ann Bee\n\nHarbour University\n\nSeries editor: Dita Roubal";
+    let p = read(
+        "en",
+        "Tarn Occasional Papers in Hydrology · No. 6",
+        "Slow Snails",
+        editor,
+        "",
+    );
+    assert_eq!(people(&p), ["Ann Bee @ Harbour University"]);
+    told(&p, "Tarn Occasional Papers");
+    told(&p, "Dita Roubal");
+    let p = read(
+        "de",
+        "Schriften des Deichamts Lindach, Heft 9",
+        "Deichbruch",
+        "Hedda Lorenzen\n\nHochschule Lindach",
+        "",
+    );
+    assert_eq!(people(&p), ["Hedda Lorenzen @ Hochschule Lindach"]);
+    told(&p, "Heft 9");
+    // The title in a second language at the end
+    let p = read(
+        "nl",
+        "",
+        "Riet en huur",
+        "Fenna Oudekerk\n\nRijn Academie\n\nReeds and rent",
+        "",
+    );
+    assert_eq!(people(&p), ["Fenna Oudekerk @ Rijn Academie"]);
+    told(&p, "Reeds and rent");
+    // What somebody did is no address.
+    let done = "Ann Bee (text) and Cid Dee (photographs)\n\nHarbour University";
+    let p = read("en", "", "Rain on Tin", done, "");
+    assert_eq!(
+        people(&p),
+        [
+            "Ann Bee @ Harbour University",
+            "Cid Dee @ Harbour University"
+        ]
+    );
+    told(&p, "photographs");
+    let p = read(
+        "en",
+        "",
+        "Sluice Keys",
+        "The Eelmouth Sluice Collective\n\nFen College",
+        "",
+    );
+    assert_eq!(people(&p), ["The Eelmouth Sluice Collective @ Fen College"]);
+    // One sentence on two people, next to one on letters
+    let both = "A. Bee and C. Dee are both at Fen College, Eelmouth. Correspondence should be sent to A. Bee (bee\\@example.org).";
+    let p = read("en", "", "Low Tide", "Ann Bee and Cid Dee", &foot(both));
+    assert_eq!(
+        people(&p),
+        [
+            "Ann Bee @ Fen College, Eelmouth",
+            "Cid Dee @ Fen College, Eelmouth"
+        ]
+    );
+    let each = "Bee: School of Law, Harbour University (bee\\@example.org); Dee: Tax Office, Lorne (dee\\@example.org). The usual disclaimer applies.";
+    let p = read("en", "", "Loud Hinges", "Ann Bee and Cid Dee", &foot(each));
+    assert_eq!(
+        people(&p),
+        [
+            "Ann Bee @ School of Law, Harbour University",
+            "Cid Dee @ Tax Office, Lorne"
+        ]
+    );
+    told(&p, "The usual disclaimer applies");
+}

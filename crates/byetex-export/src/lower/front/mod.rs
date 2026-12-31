@@ -591,6 +591,7 @@ pub fn resolve(
         &goes_on,
     );
     front.page.extend(below);
+    who::from_page(&mut front);
     let printed = front_texts(&front);
     all.extend(printed.iter().map(|words| words.concat()));
     for line in layout.others(&all) {

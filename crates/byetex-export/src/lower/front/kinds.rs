@@ -300,7 +300,17 @@ pub fn is_other_title(items: &[Item], looks: &[Look], tags: &[Tag], at: usize) -
             && !is_somewhere(f)
             && !words::is_name(f)
     });
-    if parted {
+    // `Reeds and rent` ends in a word that is no name.
+    let last = text.split_whitespace().last().unwrap_or_default();
+    let common = last.chars().count() > 3 && last.chars().all(char::is_lowercase);
+    let joint = [" and ", " und ", " et ", " y ", " e ", " en ", " i "];
+    let phrase = common
+        && joint.iter().any(|w| text.contains(w))
+        && !text.contains([',', '@'])
+        && !is_somewhere(text)
+        && !words::is_role(text)
+        && !words::is_post(text);
+    if parted || phrase {
         return true;
     }
     let main: String = (0..tags.len())

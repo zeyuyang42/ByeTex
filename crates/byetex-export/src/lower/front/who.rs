@@ -456,3 +456,19 @@ pub fn read(front: &mut ir::Front) {
         }
     }
 }
+
+/// Whatever else became of a line of the page, it says where those work who
+/// have no address yet.
+pub fn from_page(front: &mut ir::Front) {
+    for line in front.page.clone() {
+        for part in sentences(front, &line) {
+            let Some(says) = reads(front, part) else {
+                continue;
+            };
+            let bare = |&i: &usize| front.authors[i].affiliations.is_empty();
+            if says.place.is_some() && says.who.iter().all(bare) {
+                give(front, says);
+            }
+        }
+    }
+}

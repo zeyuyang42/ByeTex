@@ -151,7 +151,24 @@ fn line(item: &Item, look: &Look) -> Line {
     let numbers = list.windows(2).any(|w| {
         matches!(
             w[0].as_str(),
-            "no" | "nr" | "wp" | "dp" | "vol" | "n" | "nº" | "№" | "paper"
+            "no" | "nr"
+                | "wp"
+                | "dp"
+                | "vol"
+                | "n"
+                | "nº"
+                | "№"
+                | "paper"
+                | "heft"
+                | "issue"
+                | "band"
+                | "bd"
+                | "tome"
+                | "nummer"
+                | "numero"
+                | "número"
+                | "zeszyt"
+                | "report"
         ) && w[1].starts_with(|c: char| c.is_ascii_digit())
     });
     // `Discussion Papers of the Tarn Centre, No. 31`
@@ -161,6 +178,11 @@ fn line(item: &Item, look: &Look) -> Line {
         "preprints",
         "reports",
         "hefte",
+        "schriften",
+        "mitteilungen",
+        "berichte",
+        "quarterly",
+        "bulletin",
         "schriftenreihe",
         "cahiers",
         "cuadernos",
@@ -376,6 +398,11 @@ impl Page<'_> {
         }
         if named.is_empty() && first.is_some() {
             sum += 3.0;
+            // `The Eelmouth Sluice Collective` over an address
+            let group = |i: usize| words::is_group(&self.looks[i].text);
+            if with(Tag::Subtitle).any(group) && with(Tag::Place).next().is_some() {
+                sum += 8.0;
+            }
         }
         if first.is_none() {
             sum += 20.0;

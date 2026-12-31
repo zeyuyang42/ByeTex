@@ -6558,6 +6558,12 @@ const PLACES: &[&str] = &[
     "college",
     "academy",
     "académie",
+    "academie",
+    "academia",
+    "acadèmia",
+    "acadêmia",
+    "accademi",
+    "akadēmij",
     "akademi",
     "laborat",
     "lab",
@@ -6905,6 +6911,13 @@ pub fn is_group(text: &str) -> bool {
         "collaborators",
         "konsortium",
         "gruppe",
+        "collective",
+        "kollektiv",
+        "collectif",
+        "colectivo",
+        "coletivo",
+        "collettivo",
+        "taskforce",
     ];
     let words = tokens(text);
     (2..=9).contains(&words.len())
