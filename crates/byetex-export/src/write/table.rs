@@ -25,6 +25,8 @@ pub(super) struct Fit {
     widths: Vec<f64>,
     /// In points, with the lines close together.
     height: f64,
+    /// The size of its letters.
+    points: f64,
     /// Set without the wide lines of a manuscript.
     single: bool,
 }
@@ -201,7 +203,41 @@ impl Writer<'_> {
         self.lengthen(fit, table, 8.0, &natural, room)
     }
 
+    /// Gives a column that wraps the room for its widest formula, which cannot
+    /// wrap, from the columns of words beside it.
+    fn hold(&self, wraps: &mut [Option<f64>], table: &Table, pt: f64, natural: &[f64], room: f64) {
+        let mut needs = vec![0.0f64; wraps.len()];
+        for cell in table.rows.iter().flat_map(|r| &r.cells) {
+            if cell.colspan == 1 && cell.x < needs.len() {
+                let stiff = super::math::stiffest(&cell.body);
+                needs[cell.x] = needs[cell.x].max((stiff + 0.5) * pt / room);
+            }
+        }
+        let short = |wraps: &[Option<f64>], x: usize| wraps[x].map_or(0.0, |w| needs[x] - w);
+        let lack: f64 = (0..wraps.len()).map(|x| short(wraps, x).max(0.0)).sum();
+        // Words need some room, too: at least a third of the line they have.
+        let spare = |wraps: &[Option<f64>], x: usize| match wraps[x] {
+            Some(w) => {
+                let words = (natural[x] * pt / room).min(w * 0.4).max(needs[x]);
+                (w - words).max(0.0)
+            }
+            None => 0.0,
+        };
+        let have: f64 = (0..wraps.len()).map(|x| spare(wraps, x)).sum();
+        if lack <= 0.0 || have <= 0.0 {
+            return;
+        }
+        let (take, give) = ((lack / have).min(1.0), (have / lack).min(1.0));
+        let old = wraps.to_vec();
+        for (x, wrap) in wraps.iter_mut().enumerate() {
+            let change = short(&old, x).max(0.0) * give - spare(&old, x) * take;
+            *wrap = wrap.map(|w| w + change);
+        }
+    }
+
     fn lengthen(&self, mut fit: Fit, table: &Table, pt: f64, natural: &[f64], room: f64) -> Fit {
+        fit.points = pt;
+        self.hold(&mut fit.wraps, table, pt, natural, room);
         fit.widths = natural.iter().map(|w| w * pt).collect();
         for (width, wrap) in fit.widths.iter_mut().zip(&fit.wraps) {
             *width = wrap.map_or(*width, |share| share * room);
@@ -479,7 +515,15 @@ impl Writer<'_> {
                         let align = cell.align.or(table.columns[x].align);
                         self.cell_lines(&text, align, false)
                     }
-                    _ => self.cell(cell, wraps),
+                    _ => {
+                        let width = fit.widths.get(x).filter(|_| wraps);
+                        let em = fit.points;
+                        let room = width.map(|w| w / em).filter(|_| em > 0.0);
+                        let narrow = std::mem::replace(&mut self.narrow, room);
+                        let body = self.cell(cell, wraps);
+                        self.narrow = narrow;
+                        body
+                    }
                 };
                 self.in_body = false;
                 self.on_fill = around;
@@ -499,7 +543,9 @@ impl Writer<'_> {
                 // Fractions would touch the lines of the table and those of the next
                 // row.
                 let tall = ["\\frac{", "\\dfrac", "\\displaystyle", "matrix}"];
-                if !wraps && tall.iter().any(|t| body.contains(t)) {
+                if (!wraps || super::math::in_one_piece(&cell.body))
+                    && tall.iter().any(|t| body.contains(t))
+                {
                     self.define(
                         "\\newcommand{\\roomy}[1]{\\raisebox{0pt}[\\dimexpr\\height+3pt][\\dimexpr\\depth+3pt]{#1}}",
                     );

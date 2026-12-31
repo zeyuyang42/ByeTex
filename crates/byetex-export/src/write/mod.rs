@@ -76,6 +76,10 @@ pub struct Writer<'a> {
     theirs: f64,
     /// Share of the line the current panel takes.
     panel: Option<f64>,
+    /// The same for formulas, which have to know their line in every box.
+    column: f64,
+    /// Width in em of a column so narrow that formulas may stick out of it.
+    narrow: Option<f64>,
     /// Footnotes waiting for the end of the float or table they stand in.
     held_notes: Vec<String>,
     /// Whether two pictures side by side go across the page.
@@ -479,6 +483,8 @@ impl<'a> Writer<'a> {
             long_words: false,
             theirs: paper.column_width,
             panel: None,
+            column: 1.0,
+            narrow: None,
             held_notes: Vec::new(),
             pairs_span: Default::default(),
             in_body: false,

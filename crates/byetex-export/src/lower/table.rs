@@ -1117,38 +1117,44 @@ fn is_mark(body: &[Block]) -> Option<String> {
     (fits || named && !core.is_empty() && part(core)).then_some(text)
 }
 
+/// Whether lines are drawn between its cells.
+pub fn has_lines(table: &ir::Table) -> bool {
+    table.rules.iter().any(|r| *r != ir::RowRule::None) || table.vrules.contains(&true)
+}
+
 /// A figure of inference rules: every cell has one. They stand side by side
 /// as far as the column has room.
-fn inference_rules(table: &ir::Table) -> Option<Inlines> {
+pub fn inference_rules(table: &ir::Table) -> Option<Inlines> {
+    use super::math::rules;
+    let lined = has_lines(table);
     let mut out = Inlines::new();
-    let mut count = 0;
     for row in &table.rows {
-        let before = count;
+        let mut line = Inlines::new();
         for cell in row.cells.iter().filter(|c| !c.body.is_empty()) {
-            let mut body = cell.body.as_slice();
-            while let [Block::Align(_, inner)] = body {
-                body = inner;
+            let cell = rules::lines_of(&cell.body)?;
+            // The rule by itself: a name may stand above it or beside it.
+            let one = rules::gather(&cell, false);
+            // Between lines names and rules are columns of a table.
+            if lined && one.is_none() {
+                return None;
             }
-            for block in body {
-                let Block::Par(p) = block else { return None };
-                let fraction = super::math::rules::from_fraction(p);
-                let p = fraction.as_ref().unwrap_or(p);
-                if !super::math::rules::are_rules(p) {
-                    return None;
-                }
-                let rules = p.iter().filter(|i| matches!(i, Inline::Math(_)));
-                for rule in rules {
-                    if count > before {
-                        out.push(Inline::Text(" ".into()));
-                    } else if count > 0 {
-                        out.push(Inline::Break);
-                    }
-                    out.push(rule.clone());
-                    count += 1;
-                }
+            if !line.is_empty() {
+                line.push(Inline::Text(" ".into()));
             }
+            line.extend(one.unwrap_or(cell).into_iter().map(|i| match i {
+                Inline::Break => Inline::Text(" ".into()),
+                other => other,
+            }));
         }
+        if line.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(Inline::Break);
+        }
+        out.extend(rules::gather(&line, false)?);
     }
+    let count = out.iter().filter(|i| matches!(i, Inline::Math(_))).count();
     (count > 1).then_some(out)
 }
 

@@ -222,6 +222,22 @@ pub fn blocks(
                             if let (Some(elem), Some(Block::Theorem(t))) =
                                 (elem.to_packed::<FigureElem>(), out.last_mut())
                             {
+                                let label = t.label.clone();
+                                if let Some(label) =
+                                    label.filter(|l| t.body.is_empty() && ctx.empty.contains_key(l))
+                                {
+                                    let shown = &pairs[i + 1..end];
+                                    let blank =
+                                        ctx.lenient(|ctx| figure::shows_nothing(ctx, elem, shown));
+                                    if blank == Some(true) {
+                                        out.pop();
+                                        out.push(Block::Par(vec![ir::Inline::Anchor(label)]));
+                                        ctx.tags_once(from, &pairs[i + 1..=end]);
+                                        i = end + 1;
+                                        continue;
+                                    }
+                                    ctx.empty.remove(&label);
+                                }
                                 let nameless = t.name.as_ref().is_none_or(Vec::is_empty);
                                 // The rule may print `2.1` where the figure counts 1.
                                 let short = t.number.as_ref().is_some_and(|n| !n.contains('.'));
@@ -231,7 +247,9 @@ pub fn blocks(
                                         ctx.lenient(|ctx| figure::shown_head(ctx, elem, shown));
                                     let (name, number, italic) = head.unwrap_or_default();
                                     t.italic |= italic;
-                                    if nameless {
+                                    // One piece has one place: in the text, it is no name.
+                                    let twice = |n: &Vec<_>| theorem::begins_with_name(&t.body, n);
+                                    if nameless && !name.as_ref().is_some_and(twice) {
                                         t.name = name;
                                     }
                                     let own = t.number.clone().unwrap_or_default();
@@ -581,7 +599,15 @@ pub fn block(
             Some(table) if super::table::is_gallery(&table) => {
                 out.push(Block::Grid(super::table::side_by_side(table)));
             }
-            table => out.extend(table.map(Block::Table)),
+            Some(table) => match super::table::inference_rules(&table)
+                .filter(|_| !super::table::has_lines(&table))
+            {
+                Some(rules) => {
+                    out.push(Block::Align(ir::Align::Center, vec![Block::Par(rules)]));
+                }
+                None => out.push(Block::Table(table)),
+            },
+            None => {}
         }
     } else if let Some(elem) = child.to_packed::<GridElem>() {
         whole_or(ctx, child, styles, locator, out, |ctx, locator, out| {
@@ -946,8 +972,21 @@ pub fn block(
                 Ok(())
             })?;
         }
+    } else if let Some(elem) = child.to_packed::<HideElem>() {
+        // What is hidden may carry the label of a statement typed by hand.
+        let known = ctx.empty.len();
+        let inner = figure::aside(ctx, |ctx| ctx.blocks(&elem.body, locator, styles))?;
+        if ctx.empty.len() > known {
+            let anchor = |b: &Block| match b {
+                Block::Par(p) => match p.as_slice() {
+                    [ir::Inline::Anchor(name)] => ctx.empty.contains_key(name),
+                    _ => false,
+                },
+                _ => false,
+            };
+            out.extend(inner.into_iter().filter(anchor));
+        }
     } else if child.is::<OutlineElem>()
-        || child.is::<HideElem>()
         || child.is::<SpaceElem>()
         || child.is::<ParbreakElem>()
         || child.is::<ColbreakElem>()
@@ -1147,7 +1186,7 @@ fn container(ctx: &Ctx, inner: Vec<Block>, framed: bool, out: &mut Vec<Block>) {
         out.extend(inner);
         return;
     }
-    let inner = match theorem::several(inner) {
+    let inner = match theorem::several(theorem::with_labels(inner)) {
         Ok(statements) => {
             out.extend(statements);
             return;

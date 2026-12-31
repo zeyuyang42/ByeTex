@@ -397,7 +397,7 @@ impl Writer<'_> {
 
     /// Inference rules side by side, as many as the line has room for.
     pub(super) fn rules(&mut self, body: &[Inline]) -> String {
-        let room = self.line_width() / 10.0;
+        let room = self.line_width() * self.column / 10.0;
         let mut lines: Vec<Vec<String>> = vec![Vec::new()];
         for inline in body {
             match inline {
@@ -426,10 +426,19 @@ impl Writer<'_> {
         let lines: Vec<String> = lines.iter().map(|l| l.join("\\qquad\n")).collect();
         // Rules are too tall for the usual distance of lines, and a line that
         // cannot hold one more must be allowed to end early.
+        let after = match self.in_box || self.in_float || self.in_table {
+            true => "",
+            false => "\\addvspace{\\medskipamount}\n",
+        };
         format!(
-            "{{\\parindent=0pt \\rightskip=0pt plus 1fil\n\\lineskiplimit=8pt \\lineskip=8pt\n{}\\par}}\n",
+            "{{\\parindent=0pt \\rightskip=0pt plus 1fil\n\\lineskiplimit=8pt \\lineskip=8pt\n{}\\par}}\n{after}",
             lines.join(" \\\\\n")
         )
+    }
+
+    /// Several rules with their names that the author set as a line of text.
+    pub(super) fn gathered(&self, body: &[Inline]) -> Option<Vec<Inline>> {
+        crate::lower::math::rules::gather(body, true)
     }
 
     /// A rule written as a fraction in the line that is too wide for the line.
@@ -455,7 +464,8 @@ impl Writer<'_> {
             out.push_str(&format!("${tex}${number}\n"));
             return;
         }
-        let page = self.page();
+        let mut page = self.page();
+        page.line *= self.column;
         // Drawings do not get smaller with the letters.
         let drawing = format!("\\hbox{{{MATH_PART}");
         let drawn = eq.rows.iter().any(|r| r.tex.contains(&drawing));
@@ -890,6 +900,160 @@ pub fn rule_width(tex: &str) -> f64 {
     before + rule_width(above).max(rule_width(below)) + rule_width(after)
 }
 
+/// The widest piece of a formula in the text that no line can break, in em.
+pub fn stiff(tex: &str) -> f64 {
+    let text = tex.trim();
+    let large = text.starts_with("\\displaystyle");
+    let mut widest: f64 = 0.0;
+    let (mut depth, mut from) = (0i32, 0);
+    let mut chars = text.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            '\\' => {
+                let rest = &text[i + 1..];
+                let len = rest.find(|c: char| !c.is_ascii_alphabetic());
+                let len = len
+                    .unwrap_or(rest.len())
+                    .max(rest.chars().next().map_or(0, char::len_utf8));
+                let name = &rest[..len];
+                while chars.peek().is_some_and(|(j, _)| *j < i + 1 + len) {
+                    chars.next();
+                }
+                match name {
+                    "left" | "begin" => depth += 1,
+                    "right" | "end" => depth -= 1,
+                    _ if depth == 0 && BREAKS.contains(&name) => {
+                        widest = widest.max(natural(&text[from..i], large));
+                        from = i;
+                    }
+                    _ => {}
+                }
+            }
+            '=' | '+' | '-' | '<' | '>' if depth == 0 => {
+                widest = widest.max(natural(&text[from..i], large));
+                from = i;
+            }
+            _ => {}
+        }
+    }
+    widest.max(natural(&text[from..], large))
+}
+
+/// Whether a formula may be wider than its column. Where it could not break in
+/// any case, a doubt is enough: what fits stays as it is.
+pub fn sticks_out(tex: &str, room: f64) -> bool {
+    let stiff = stiff(tex);
+    let whole = natural(tex, tex.trim_start().starts_with("\\displaystyle"));
+    stiff > room || stiff > room * 0.65 && stiff > whole * 0.9
+}
+
+/// Whether a text is one formula that stays on one line.
+pub fn in_one_piece(body: &[Block]) -> bool {
+    match body {
+        [Block::Align(_, inner)] => in_one_piece(inner),
+        [Block::Par(p)] => {
+            matches!(p.as_slice(), [Inline::Math(tex)] if stiff(tex) > 0.9 * natural(tex, true))
+        }
+        _ => false,
+    }
+}
+
+/// Relations and operators behind which a line of text may end.
+const BREAKS: &[&str] = &[
+    "leq",
+    "geq",
+    "le",
+    "ge",
+    "to",
+    "in",
+    "approx",
+    "equiv",
+    "sim",
+    "simeq",
+    "neq",
+    "mid",
+    "times",
+    "cdot",
+    "pm",
+    "cup",
+    "cap",
+    "vdash",
+    "models",
+    "subset",
+    "subseteq",
+    "Rightarrow",
+    "implies",
+    "rightarrow",
+    "longrightarrow",
+    "mapsto",
+    "allowbreak",
+    "wedge",
+    "vee",
+    "land",
+    "lor",
+    "iff",
+];
+
+/// The width of a formula in which the parts of a fraction stand on each
+/// other. Fractions in a line are set in small letters.
+fn natural(tex: &str, large: bool) -> f64 {
+    let Some(at) = tex.find("frac{") else {
+        return super::measure::math(tex);
+    };
+    let (before, rest) = (&tex[..at], &tex[at + "frac{".len()..]);
+    let scale = if large || before.ends_with("\\d") {
+        1.0
+    } else {
+        0.7
+    };
+    let parts = closing(rest).and_then(|end| {
+        let below = rest[end + 1..].strip_prefix('{')?;
+        let last = closing(below)?;
+        Some((&rest[..end], &below[..last], &below[last + 1..]))
+    });
+    let Some((above, below, after)) = parts else {
+        return super::measure::math(tex);
+    };
+    let before = before.trim_end_matches(['d', 't', '\\']);
+    super::measure::math(before)
+        + natural(above, false).max(natural(below, false)) * scale
+        + natural(after, large)
+}
+
+/// The widest piece in a text that no line can break, in em.
+pub fn stiffest(body: &[Block]) -> f64 {
+    let one = |block: &Block| match block {
+        Block::Par(p) => p.iter().map(stiff_inline).fold(0.0, f64::max),
+        Block::Align(_, inner) | Block::Boxed(inner) => stiffest(inner),
+        _ => 0.0,
+    };
+    body.iter().map(one).fold(0.0, f64::max)
+}
+
+fn stiff_inline(inline: &Inline) -> f64 {
+    match inline {
+        Inline::Math(tex) => stiff(tex),
+        Inline::Strong(b) | Inline::Emph(b) | Inline::Colored(_, b) => {
+            b.iter().map(stiff_inline).fold(0.0, f64::max)
+        }
+        _ => 0.0,
+    }
+}
+
+/// The length of a command that sets two premises apart.
+fn wide_space(tex: &str) -> Option<usize> {
+    for space in ["\\quad", "\\qquad"] {
+        if tex.starts_with(space) {
+            return Some(space.len());
+        }
+    }
+    let (width, _) = tex.strip_prefix("\\hspace{")?.split_once('}')?;
+    let em: f64 = width.strip_suffix("em")?.parse().ok()?;
+    (em >= 1.0).then_some("\\hspace{}".len() + width.len())
+}
+
 /// The premises of a rule that is too wide for the line on several lines.
 fn premises_below(tex: &str, room: f64) -> Option<String> {
     let whole = rule_width(tex);
@@ -909,9 +1073,11 @@ fn premises_below(tex: &str, room: f64) -> Option<String> {
         match c {
             '{' if !above[..i].ends_with('\\') => depth += 1,
             '}' if !above[..i].ends_with('\\') => depth -= 1,
-            '\\' if depth == 0 && above[i..].starts_with("\\quad") => {
-                premises.push(above[from..i].trim());
-                from = i + "\\quad".len();
+            '\\' if depth == 0 && i >= from => {
+                if let Some(len) = wide_space(&above[i..]) {
+                    premises.push(above[from..i].trim());
+                    from = i + len;
+                }
             }
             _ => {}
         }

@@ -126,6 +126,8 @@ pub struct Ctx<'a, 'e> {
     pub jumps: Option<std::collections::HashSet<String>>,
     /// The numbers that the paper prints for labels on nothing of its own.
     pub shown_numbers: std::collections::HashMap<String, String>,
+    /// Labels on figures with nothing in them, and the word before the number.
+    pub empty: std::collections::HashMap<String, String>,
     /// Formulas in the text, by their place in the source.
     pub formulas: crate::net::Translated,
     pub numbers: math::Printed,
@@ -255,6 +257,7 @@ pub fn document(
         appendix: None,
         jumps: None,
         shown_numbers: Default::default(),
+        empty: Default::default(),
         formulas: Default::default(),
         numbers: Default::default(),
         signs: HashMap::new(),
@@ -311,6 +314,7 @@ pub fn document(
     };
     floats::finish(&mut paper, &ctx.float_numbers);
     theorem::finish(&mut paper);
+    theorem::place_empty(&mut paper, &ctx.empty, &ctx.shown_numbers);
     steps::notes(&mut paper);
     Ok((paper, ctx.nodes, ctx.strays))
 }
