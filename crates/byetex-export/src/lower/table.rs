@@ -708,6 +708,11 @@ pub fn grid(
         });
         return Ok(());
     }
+    if let Some(lines) = lines_of(&table).filter(|_| !ctx.watch.before_headings()) {
+        ctx.seen.text += 1;
+        out.extend(lines);
+        return Ok(());
+    }
     // A row of names over a row of addresses is read column by column.
     let columns = super::front::page::columns_of_people(&table).filter(|_| title);
     if let Some(columns) = columns {
@@ -728,6 +733,42 @@ pub fn grid(
     }
     ctx.mark(out, super::front::CELLS_END);
     Ok(())
+}
+
+/// Rows of a few words each, with text at most at their end: what stands side
+/// by side is one line for the reader.
+fn lines_of(table: &ir::Table) -> Option<Vec<Block>> {
+    let mut lines = Vec::new();
+    let mut beside = false;
+    for row in &table.rows {
+        let cells: Vec<_> = row.cells.iter().filter(|c| !c.body.is_empty()).collect();
+        let Some((last, before)) = cells.split_last() else {
+            continue;
+        };
+        let mut line = Vec::new();
+        for cell in before {
+            let label = label_of(cell)?;
+            // Columns of text go one after the other.
+            if ends_sentence(label) && figure::words_inline(label) > 2 {
+                return None;
+            }
+            line.extend(label.iter().cloned());
+            line.push(Inline::Text("\u{2003}".into()));
+        }
+        let [Block::Par(text)] = last.body.as_slice() else {
+            return None;
+        };
+        if text
+            .iter()
+            .any(|i| matches!(i, Inline::Break | Inline::Graphic(_)))
+        {
+            return None;
+        }
+        line.extend(text.iter().cloned());
+        beside |= !before.is_empty();
+        lines.push(Block::Par(line));
+    }
+    beside.then_some(lines)
 }
 
 /// A row with nothing but a line in it is a rule between its neighbours.
@@ -1047,6 +1088,7 @@ pub fn pseudocode_rows(table: ir::Table, out: &mut Vec<Block>) {
         let gap = if y < heads { ' ' } else { algorithm::FILL };
         let mut line: Vec<Inline> = Vec::new();
         let mut more = Vec::new();
+        let mut marked = false;
         for (i, cell) in row.cells.into_iter().enumerate() {
             let number = !cell.body.is_empty() && is_number(&cell);
             let mut body = cell.body;
@@ -1057,18 +1099,33 @@ pub fn pseudocode_rows(table: ir::Table, out: &mut Vec<Block>) {
                 continue;
             }
             if number {
-                line.insert(0, Inline::Text(algorithm::NUMBERED.to_string()));
-                continue;
+                let known = match bare(&body) {
+                    [Block::Par(text)] => algorithm::line_number(text).filter(|_| {
+                        // `L3` is line 3, but `S3` has the name S3.
+                        let text = super::front::text::plain(text);
+                        !text.starts_with(|c: char| c.is_alphabetic() && !"Ll".contains(c))
+                    }),
+                    _ => None,
+                };
+                if let Some(n) = known {
+                    line.insert(0, algorithm::number(n));
+                    continue;
+                }
+                if let [Block::Par(text)] = bare(&body) {
+                    let mut mark = text.clone();
+                    mark.push(Inline::Text(" ".into()));
+                    line.splice(0..0, mark);
+                    marked = line.len() == text.len() + 1;
+                    continue;
+                }
             }
             if stepped && start.first() == Some(&cell.x) {
                 let columns = (cell.x - left) as f64 * 1.5;
                 algorithm::shift(&mut body, if alone { set_in[cell.x] } else { columns });
             }
             if let Some(Block::Par(first)) = body.first_mut() {
-                if line
-                    .iter()
-                    .any(|i| !matches!(i, Inline::Text(t) if t == "\u{e002}"))
-                {
+                let marked = std::mem::take(&mut marked);
+                if !marked && line.iter().any(|i| !algorithm::is_number(i)) {
                     line.push(Inline::Text(gap.to_string()));
                 }
                 line.append(first);
@@ -1296,6 +1353,7 @@ fn pairs_of(table: &ir::Table) -> Option<Pairs> {
     if !whole || table.vrules.iter().any(|v| *v) || cells.any(|c| c.body.iter().any(is_thing)) {
         return None;
     }
+    let signs = columns == 3 && is_sign_column(table);
     let mut lists: Vec<Pairs> = vec![Vec::new(); columns / step];
     let (mut full, mut label_words, mut text_words) = (0, 0, 0);
     for row in &table.rows {
@@ -1304,7 +1362,15 @@ fn pairs_of(table: &ir::Table) -> Option<Pairs> {
             let Some(first) = cell(0) else { continue };
             let label = label_of(first)?.to_vec();
             let mut body = cell(1).map(|c| c.body.clone()).unwrap_or_default();
-            if let Some(unit) = cell(2).filter(|c| step == 3 && !c.body.is_empty()) {
+            if let (Some(text), true) = (cell(2), signs) {
+                let mut sign = label_of(cell(1)?)?.to_vec();
+                sign.push(Inline::Text(" ".into()));
+                body = text.body.clone();
+                match body.first_mut() {
+                    Some(Block::Par(p)) => drop(p.splice(0..0, sign)),
+                    _ => body.insert(0, Block::Par(sign)),
+                }
+            } else if let Some(unit) = cell(2).filter(|c| step == 3 && !c.body.is_empty()) {
                 let unit = label_of(unit)?;
                 match body.last_mut() {
                     Some(Block::Par(p)) => {
@@ -1330,6 +1396,33 @@ fn pairs_of(table: &ir::Table) -> Option<Pairs> {
         lists.concat()
     };
     (full >= 2 && full * 2 >= pairs.len() && text_words > label_words).then_some(pairs)
+}
+
+/// Whether the middle column says no more than `=` or `:`.
+fn is_sign_column(table: &ir::Table) -> bool {
+    let mut signs = table.rows.iter().map(|r| {
+        let cell = r.cells.iter().find(|c| c.x == 1)?;
+        let sign = match label_of(cell)? {
+            [Inline::Math(tex)] => tex.clone(),
+            sign => super::front::text::plain(sign),
+        };
+        let sign = sign.trim().to_string();
+        let known = [
+            "=",
+            ":",
+            "–",
+            "—",
+            "-",
+            "→",
+            "\\to",
+            "\\rightarrow",
+            "\\equiv",
+            "≡",
+        ];
+        known.contains(&sign.as_str()).then_some(sign)
+    });
+    let first = signs.next().flatten();
+    first.is_some() && signs.all(|s| s == first)
 }
 
 type Pairs = Vec<(Inlines, Vec<Block>)>;

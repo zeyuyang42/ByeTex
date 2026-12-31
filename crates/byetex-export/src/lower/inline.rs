@@ -644,7 +644,20 @@ pub fn element(
             Spacing::Fr(_) => true,
             Spacing::Rel(rel) => rel.resolve(styles).abs.to_pt() >= 9.0,
         };
-        if let (true, Spacing::Rel(rel)) = (ctx.spaced, elem.amount) {
+        // The author moves letters closer, or hardly apart: no space to read.
+        let small = match elem.amount {
+            Spacing::Rel(rel) if rel.rel.is_zero() => {
+                let size = styles.resolve(TextElem::size).to_pt();
+                Some(rel.abs.resolve(styles).to_pt() / size.max(1.0)).filter(|em| *em < 0.2)
+            }
+            _ => None,
+        };
+        if let Some(em) = small {
+            if em >= 0.1 {
+                let text = ctx.sections > 0 || ctx.watch.in_text();
+                push_raw(out, if text { "\u{2009}" } else { " " });
+            }
+        } else if let (true, Spacing::Rel(rel)) = (ctx.spaced, elem.amount) {
             let size = styles.resolve(TextElem::size).to_pt();
             let em = rel.abs.resolve(styles).to_pt() / size.max(1.0);
             let quads = (em.max(0.0) + 0.2).min(6.0) as usize;
@@ -652,7 +665,7 @@ pub fn element(
             (1..quads).for_each(|_| push_raw(out, "\u{2003}"));
         } else if ctx.watch.open && wide {
             push_raw(out, &super::front::text::GAP.to_string());
-        } else if !elem.amount.is_zero() {
+        } else {
             push_raw(out, " ");
         }
     } else if child.is::<InlineElem>() {

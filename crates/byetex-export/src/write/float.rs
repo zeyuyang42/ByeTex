@@ -52,9 +52,26 @@ impl Writer<'_> {
             out.insert_str(start + at, &count);
         }
         (self.in_box, self.in_float) = outer;
+        let own = self.own_notes();
+        let end = out[start..]
+            .rfind("\\end{")
+            .map_or(out.len(), |at| start + at);
+        out.insert_str(end, &own);
         self.notes_below(start, out);
         let notes = self.release_notes();
         out.push_str(&notes);
+    }
+
+    /// The notes that REVTeX sets below the float they belong to.
+    fn own_notes(&mut self) -> String {
+        if self.in_float {
+            return String::new();
+        }
+        let notes = std::mem::take(&mut self.table_notes);
+        let notes = notes.iter().enumerate();
+        notes
+            .map(|(i, note)| format!("\\footnotetext[{}]{{{note}}}\n", i + 1))
+            .collect()
     }
 
     /// Notes to a float across the page, which goes to a later page than the
@@ -999,6 +1016,7 @@ impl Writer<'_> {
     fn steps(&mut self, algorithm: &Algorithm) -> String {
         let mut out = String::new();
         let mut nest = 0usize;
+        let mut count = 0;
         for line in &algorithm.lines {
             let body = self.inlines(&line.body);
             let body = body.trim();
@@ -1031,6 +1049,15 @@ impl Writer<'_> {
                 Step::Until => format!("\\Until{{{body}}}"),
                 Step::Close { of, .. } => format!("\\{}", end_command(*of)),
             };
+            if algorithm.line_numbers && line.numbered {
+                // The text speaks of the numbers that the author has.
+                let number = line.number.unwrap_or(count + 1);
+                if number != count + 1 {
+                    let before = number as i64 - 1;
+                    out.push_str(&format!("\\setcounter{{ALG@line}}{{{before}}}\n"));
+                }
+                count = number;
+            }
             let ends = matches!(line.step, Step::Close { .. } | Step::Until);
             let inner = matches!(line.step, Step::Else | Step::ElseIf);
             nest = nest.saturating_sub(usize::from(ends));
@@ -1102,7 +1129,8 @@ impl Writer<'_> {
         out.push_str(&steps);
         self.in_float = outer;
         let line = if own { "\\smallskip\\hrule\n" } else { "" };
-        out.push_str(&format!("\\end{{algorithmic}}\n{line}{end}\n\n"));
+        let own = self.own_notes();
+        out.push_str(&format!("\\end{{algorithmic}}\n{line}{own}{end}\n\n"));
         let notes = self.release_notes();
         out.push_str(&notes);
     }

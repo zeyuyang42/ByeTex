@@ -13,7 +13,8 @@ use typst::layout::{RepeatElem, RotateElem, ScaleElem, SkewElem};
 use typst::math::EquationElem;
 use typst::model::{
     Attribution, BibliographyElem, DividerElem, EnumElem, FigureElem, HeadingElem, ListElem,
-    OutlineElem, ParElem, ParbreakElem, QuoteElem, Refable, TableElem, TermsElem, TitleElem,
+    ListMarker, OutlineElem, ParElem, ParbreakElem, QuoteElem, Refable, TableElem, TermsElem,
+    TitleElem,
 };
 use typst::routines::Pair;
 use typst::text::{RawElem, SpaceElem};
@@ -623,10 +624,19 @@ pub fn block(
         out.push(Block::Quote { body, attribution });
     } else if let Some(elem) = child.to_packed::<ListElem>() {
         let mut items = Vec::new();
+        // In pseudocode the author may have set it to nothing.
+        let sign = match elem.marker.get_ref(styles) {
+            _ if !ctx.pseudocode => None,
+            ListMarker::Content(signs) => {
+                let depth = styles.get(ListElem::depth).0 % signs.len().max(1);
+                signs.get(depth).map(|s| s.plain_text().to_string())
+            }
+            ListMarker::Func(_) => Some("•".into()),
+        };
         for item in &elem.children {
             items.push(ir::ListItem {
                 number: None,
-                mark: None,
+                mark: sign.clone(),
                 label: item.label().map(label_name),
                 body: ctx.blocks(&item.body, locator, styles)?,
             });

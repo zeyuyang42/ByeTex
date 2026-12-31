@@ -10,22 +10,10 @@ use crate::ir::{Algorithm, AlgorithmLine, Block, Inline, Inlines, Loop, Step};
 
 /// Reads the steps of all algorithms in a paper.
 pub fn settle(parts: &mut [&mut Vec<Block>]) {
-    let mut found = false;
-    for blocks in parts.iter_mut() {
-        algorithms(blocks, &mut |_| found = true);
-    }
-    if !found {
-        return;
-    }
-    // Where the text speaks of line 4, line 4 has to stay that.
-    let mut cited = false;
-    for blocks in parts.iter_mut() {
-        visit(blocks, &mut |body| cited |= cites_line(&plain(body)));
-    }
     for blocks in parts.iter_mut() {
         algorithms(blocks, &mut |algorithm| {
             let lines = std::mem::take(&mut algorithm.lines);
-            algorithm.lines = read(lines, cited && algorithm.line_numbers);
+            algorithm.lines = read(lines, algorithm.line_numbers);
         });
     }
 }
@@ -76,11 +64,6 @@ pub fn notes(paper: &mut crate::ir::Paper) {
     paper.counts_notes = counts;
 }
 
-/// "line 4", "Lines 3–5".
-fn cites_line(text: &str) -> bool {
-    cites(text, &["line", "lines", "zeile", "zeilen"])
-}
-
 fn cites(text: &str, words: &[&str]) -> bool {
     let text = text.to_lowercase();
     words.iter().any(|word| {
@@ -94,14 +77,16 @@ fn cites(text: &str, words: &[&str]) -> bool {
     })
 }
 
-fn read(lines: Vec<AlgorithmLine>, fixed: bool) -> Vec<AlgorithmLine> {
-    let mut lines: Vec<_> = lines.into_iter().map(comment).collect();
-    if !fixed {
-        lines = join_comments(lines);
-    }
-    in_and_out(&mut lines, fixed);
+fn read(lines: Vec<AlgorithmLine>, numbers: bool) -> Vec<AlgorithmLine> {
+    let mut lines = join_comments(lines.into_iter().map(comment).collect());
+    in_and_out(&mut lines);
     let seen: Vec<Seen> = lines.iter().map(see).collect();
-    match nest(&lines, &seen) {
+    // The commands of a block count their lines.
+    let uncounted = |(line, seen): (&AlgorithmLine, &Seen)| {
+        numbers && !line.numbered && !matches!(seen, Seen::Plain | Seen::Return(_))
+    };
+    let fits = !lines.iter().zip(&seen).any(uncounted);
+    match fits.then(|| nest(&lines, &seen)).flatten() {
         Some(nested) => nested,
         None => {
             for (line, seen) in lines.iter_mut().zip(seen) {
@@ -119,7 +104,12 @@ fn join_comments(lines: Vec<AlgorithmLine>) -> Vec<AlgorithmLine> {
     let mut out: Vec<AlgorithmLine> = Vec::with_capacity(lines.len());
     for line in lines {
         match out.last_mut() {
-            Some(last) if line.body.is_empty() && line.aside.is_some() && last.aside.is_none() => {
+            Some(last)
+                if line.body.is_empty()
+                    && !line.numbered
+                    && line.aside.is_some()
+                    && last.aside.is_none() =>
+            {
                 last.aside = line.aside;
             }
             _ => out.push(line),
@@ -234,7 +224,9 @@ fn bare_comment(mut body: Inlines) -> Inlines {
 }
 
 /// Reads the lines before the first step that say what goes in and out.
-fn in_and_out(lines: &mut [AlgorithmLine], fixed: bool) {
+///
+/// The class prints them without a number: one that has a number stays.
+fn in_and_out(lines: &mut [AlgorithmLine]) {
     let mut words: (Option<String>, Option<String>) = (None, None);
     for line in lines {
         let Some((lead, bold)) = lead(&line.body) else {
@@ -262,7 +254,7 @@ fn in_and_out(lines: &mut [AlgorithmLine], fixed: bool) {
         };
         let colon = after.starts_with(':');
         let same = slot.as_ref().is_none_or(|w| w.eq_ignore_ascii_case(&word));
-        if !(bold || colon) || !same || fixed && line.numbered {
+        if !(bold || colon) || !same || line.numbered {
             break;
         }
         let mut first = word.chars();
@@ -607,7 +599,6 @@ fn nest(lines: &[AlgorithmLine], seen: &[Seen]) -> Option<Vec<AlgorithmLine>> {
     let mut outer: Option<usize> = None;
     let close = |of: Loop, shown: bool| AlgorithmLine {
         step: Step::Close { of, shown },
-        numbered: shown,
         ..AlgorithmLine::default()
     };
     for (i, (line, seen)) in lines.iter().zip(seen).enumerate() {
@@ -646,6 +637,8 @@ fn nest(lines: &[AlgorithmLine], seen: &[Seen]) -> Option<Vec<AlgorithmLine>> {
             }
             out.push(AlgorithmLine {
                 aside: line.aside.clone(),
+                numbered: line.numbered,
+                number: line.number,
                 ..close(top.of, true)
             });
             continue;

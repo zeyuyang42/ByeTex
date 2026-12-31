@@ -284,7 +284,7 @@ fn algorithm_from_a_nested_list() {
     );
     has(
         &out,
-        &["[1]\n\\For{each item}\n  \\State add it\n\\EndFor\n\\State \\Return\n"],
+        &["[1]\n\\For{each item}\n  \\Statex \\hspace{1.5em}1. add it\n\\EndFor\n\\State \\Return\n"],
     );
 }
 
@@ -620,9 +620,9 @@ fn pseudocode(lines: &str) -> String {
 #[test]
 fn keywords_become_commands() {
     let out = run(&pseudocode(
-        "+ *input* $v$\n+ *procedure* #smallcaps[Cast]\\($v$, $k$)\n  + *for* $k = 1$ *to* 3 *do* #h(1fr) $triangle.r$ thrice\n\
-         \u{20}   + *if* $v > k$ *then*\n      + $v <- v - k$ #h(1fr) $triangle.r$ shrink\n\
-         \u{20}   + *else if* $v = k$ *then*\n      + stop\n    + *else*\n      + go on\n  + *return* $v$",
+        "- *input* $v$\n- *procedure* #smallcaps[Cast]\\($v$, $k$)\n  - *for* $k = 1$ *to* 3 *do* #h(1fr) $triangle.r$ thrice\n\
+         \u{20}   - *if* $v > k$ *then*\n      - $v <- v - k$ #h(1fr) $triangle.r$ shrink\n\
+         \u{20}   - *else if* $v = k$ *then*\n      - stop\n    - *else*\n      - go on\n  - *return* $v$",
     ));
     has(
         &out,
@@ -662,7 +662,7 @@ fn jmlr_gives_up_the_commands_of_algorithm2e() {
 fn keywords_that_do_not_fit_stay_text() {
     // One `end` for two loops, and a step on one line.
     let out = run(&pseudocode(
-        "+ *for* $k$ *do*\n  + *while* $a$ *do*\n    + go\n+ *end*\n+ *if* $a$ *then* stop",
+        "- *for* $k$ *do*\n  - *while* $a$ *do*\n    - go\n- *end*\n- *if* $a$ *then* stop",
     ));
     has(
         &out,
@@ -680,14 +680,12 @@ fn keywords_that_do_not_fit_stay_text() {
 
 #[test]
 fn cited_line_numbers_stay() {
-    let lines = "+ *input* $v$\n+ *repeat*\n  + go\n+ *until* $v = 0$";
-    let out = run(&pseudocode(lines));
+    let lines = "+ *input* $v$\n+ *repeat*\n  - go\n+ *until* $v = 0$";
+    let out = run(&(pseudocode(lines) + "\nSee line 3."));
     has(
         &out,
-        &["\\Require $v$\n\\Repeat\n  \\State go\n\\Until{$v = 0$}\n"],
+        &["\\State \\textbf{input} $v$\n\\Repeat\n  \\Statex \\hspace{1.5em}• go\n\\Until{$v = 0$}\n"],
     );
-    let out = run(&(pseudocode(lines) + "\nSee line 3."));
-    has(&out, &["\\State \\textbf{input} $v$\n\\Repeat"]);
 }
 
 #[test]
