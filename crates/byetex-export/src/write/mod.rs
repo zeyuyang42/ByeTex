@@ -69,6 +69,11 @@ pub struct Writer<'a> {
     shrink: f64,
     /// The same for the pictures next to each other in a row of panels.
     row_scale: f64,
+    /// On the title page an address stands as it is in an argument, and is
+    /// compared with the old page.
+    long_words: bool,
+    /// The width that the author's page has for the pictures here.
+    theirs: f64,
     /// Share of the line the current panel takes.
     panel: Option<f64>,
     /// Footnotes waiting for the end of the float or table they stand in.
@@ -436,6 +441,8 @@ impl<'a> Writer<'a> {
             wide: false,
             shrink: 1.0,
             row_scale: 1.0,
+            long_words: false,
+            theirs: paper.column_width,
             panel: None,
             held_notes: Vec::new(),
             pairs_span: Default::default(),
@@ -495,7 +502,9 @@ impl<'a> Writer<'a> {
         let blocks = self.arrange(body);
         let front = old + &front + self.below_title(&blocks);
         self.roman = !matches!(self.journal.class, "IEEEtran" | "nature");
+        self.long_words = true;
         let body = self.blocks(&blocks);
+        self.long_words = false;
         self.roman = false;
         let has_bib = paper
             .body
@@ -789,7 +798,7 @@ impl Writer<'_> {
             drawn.push(self.drawn_words(run)?);
             Some(PLACE.to_string())
         });
-        let mut text = with_breaks(&self.escaped(&text));
+        let mut text = with_breaks(&self.escaped(&text), self.long_words);
         for run in drawn {
             text = text.replacen(PLACE, &run, 1);
         }
@@ -900,12 +909,43 @@ impl Writer<'_> {
     }
 }
 
+/// An e-mail address, a path or a number of a register that is longer than half
+/// a narrow line, with places to break after its signs.
+fn address(word: &str) -> Option<String> {
+    const SIGNS: &str = "@/._:-=?&";
+    let bare = word.trim_end();
+    let long = bare.chars().count() >= 26;
+    // Words joined by hyphens are none, however long.
+    let inner = bare.trim_end_matches(['.', ',', ';', ':', ')']);
+    let joints = inner.matches(['.', '/']).count();
+    let compound = !inner.contains(['@', '_']) && joints < 2;
+    let odd = bare.contains(['{', '}', '$', '~']) || bare.replace("\\_", "").contains('\\');
+    if !long || odd || compound || bare.matches(|c| SIGNS.contains(c)).count() < 2 {
+        return None;
+    }
+    let mut out = String::with_capacity(word.len() + 40);
+    let chars: Vec<char> = word.chars().collect();
+    let mut last = 0;
+    for (i, c) in chars.iter().enumerate() {
+        out.push(*c);
+        let left = bare.chars().count().saturating_sub(i + 1);
+        let next = chars.get(i + 1).is_some_and(|c| c.is_alphanumeric());
+        let number = i > 0 && chars[i - 1].is_ascii_digit() && *c == '.';
+        let number = number && chars.get(i + 1).is_some_and(char::is_ascii_digit);
+        if SIGNS.contains(*c) && next && !number && i + 1 - last > 2 && left > 2 {
+            out.push_str("\\allowbreak{}");
+            last = i + 1;
+        }
+    }
+    (last > 0).then_some(out)
+}
+
 /// Places where a very long word may end a line: after the strokes of
 /// `glass/ITO/perovskite/Au`, and inside the parts of `cluster‑randomised`.
 /// LaTeX does not divide `2-phenylcyclopropanecarboxylic` but at its hyphen.
-fn with_breaks(text: &str) -> String {
+fn with_breaks(text: &str, in_body: bool) -> String {
     const HYPHEN: char = '\u{2011}';
-    if !text.contains(['/', '-', '·', HYPHEN]) {
+    if !text.contains(['/', '-', '·', '@', '.', '_', HYPHEN]) {
         return text.to_string();
     }
     let mut out = String::with_capacity(text.len());
@@ -939,6 +979,8 @@ fn with_breaks(text: &str) -> String {
                 });
                 out.push_str(part);
             }
+        } else if let Some(address) = address(word).filter(|_| in_body) {
+            out.push_str(&address);
         } else if long && plain && word.contains('-') {
             let mut parts = word.split('-');
             out.push_str(parts.next().unwrap_or_default());

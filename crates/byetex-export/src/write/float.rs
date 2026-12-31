@@ -142,6 +142,8 @@ impl Writer<'_> {
         }
 
         let line = std::mem::replace(&mut self.wide, wide);
+        let theirs = self.their_room(figure);
+        let theirs = std::mem::replace(&mut self.theirs, theirs);
         let mut body = self.letters(figure);
         let (mut panels, mut columns) = (figure.panels.clone(), figure.panel_columns);
         if !wide && !figure.sided && self.squeezed(figure) {
@@ -206,6 +208,7 @@ impl Writer<'_> {
             body.push_str(&part);
         }
         self.wide = line;
+        self.theirs = theirs;
         self.shrink = 1.0;
         self.in_float = false;
 
@@ -277,7 +280,9 @@ impl Writer<'_> {
                 Placement::Here => "htbp",
                 Placement::Top => "tp",
                 Placement::Bottom if wide => "tp",
-                Placement::Bottom => "bp",
+                // A foot holds no more than a third of a page otherwise, a page of
+                // floats no less than half of one: the ones between wait for the end.
+                Placement::Bottom => "!bp",
                 Placement::Auto => "tbp",
             };
             // These classes print the placement; nature's figures do not float.
@@ -487,6 +492,14 @@ impl Writer<'_> {
             })
     }
 
+    /// The width that the author's page had for a figure.
+    pub(super) fn their_room(&self, figure: &Figure) -> f64 {
+        match figure.room > 0.0 {
+            true => figure.room,
+            false => self.paper.column_width,
+        }
+    }
+
     fn room(&self) -> f64 {
         if self.wide {
             self.text_width()
@@ -498,7 +511,7 @@ impl Writer<'_> {
     /// The share of the line that a picture takes, in a panel or alone.
     fn part(&self, graphic: &Graphic, panel: Option<f64>) -> f64 {
         let share = panel.unwrap_or(1.0);
-        let (line, theirs) = (self.room(), self.paper.column_width);
+        let (line, theirs) = (self.room(), self.theirs);
         match graphic.width {
             None => share,
             Some(Size::Points(pt)) => (pt * self.row_scale / line).min(share),
@@ -506,6 +519,79 @@ impl Writer<'_> {
             Some(Size::Relative(f)) if panel.is_some() || theirs <= 0.0 => f.min(1.0) * share,
             // The same size on paper, as far as the column allows.
             Some(Size::Relative(f)) => (f * theirs / line).clamp(f.min(1.0) * 0.8, 1.0),
+        }
+    }
+
+    /// A paragraph with pictures in it. TeX would rather let a wide one run
+    /// into the margin than end the line before it early.
+    pub(super) fn with_pictures(&mut self, body: &[Inline]) -> String {
+        let any = body.iter().any(|i| matches!(i, Inline::Graphic(_)));
+        if !any || self.in_table || self.in_argument {
+            return self.inlines(body);
+        }
+        let share = |g: &Graphic| match g.width {
+            Some(Size::Points(pt)) => pt / self.line_width(),
+            Some(Size::Relative(f)) => f,
+            None => 1.0,
+        };
+        let shares = body.iter().filter_map(|i| match i {
+            Inline::Graphic(g) => Some(share(g)),
+            _ => None,
+        });
+        let all: f64 = shares.sum();
+        let only = body.iter().all(|i| match i {
+            Inline::Graphic(_) | Inline::NoBreakSpace | Inline::Anchor(_) => true,
+            Inline::Text(t) => t.trim().is_empty(),
+            _ => false,
+        });
+        if only {
+            let several = body.len() > 1 && all <= 1.0;
+            let outer = self.panel;
+            if several {
+                self.panel = Some((0.97 / all).min(1.0));
+            }
+            let line = self.inlines(body);
+            self.panel = outer;
+            return format!("\\noindent {}", line.trim_start());
+        }
+        let mut out = String::new();
+        let mut from = 0;
+        for (i, inline) in body.iter().enumerate() {
+            let Inline::Graphic(graphic) = inline else {
+                continue;
+            };
+            if self.part(graphic, self.panel) < 0.45 {
+                continue;
+            }
+            self.apart(&body[from..i], &mut out);
+            if out.is_empty() {
+                out.push_str("\\noindent ");
+            } else if !out.ends_with("\\\\\n") {
+                out.push_str("\\newline\n");
+            }
+            out.push_str(&self.graphic(graphic));
+            from = i + 1;
+        }
+        self.apart(&body[from..], &mut out);
+        out
+    }
+
+    /// Text before or after a picture that has a line of its own.
+    fn apart(&mut self, text: &[Inline], out: &mut String) {
+        let after = !out.is_empty();
+        let text = self.inlines(text);
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        if after && !text.starts_with("\\\\") {
+            // `, and` goes on right behind it.
+            let sign = text.starts_with([',', '.', ';', ':', ')']);
+            out.push_str(if sign { "" } else { "\\newline\n" });
+        }
+        out.push_str(text);
+        if text.ends_with("\\\\") {
+            out.push('\n');
         }
     }
 

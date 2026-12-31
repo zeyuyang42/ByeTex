@@ -210,6 +210,8 @@ impl Writer<'_> {
             Some(Some(_)) if cell.colspan == 1 && cell.rowspan == 1 => {
                 measure::lines(&cell.body, fit.widths[cell.x] / pt)
             }
+            // A note under the table that has the whole width.
+            _ if cell.colspan > 1 => measure::lines(&cell.body, room / pt),
             _ => 1.0,
         };
         let rows = table.rows.iter();

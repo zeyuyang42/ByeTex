@@ -1159,7 +1159,7 @@ fn a_formula_in_a_figure_has_no_number_when_a_rule_says_so() {
 fn a_figure_too_tall_for_the_top_of_a_page_gets_one_of_its_own() {
     // With `[t]` alone it would wait for the end of the paper, and so would
     // all figures behind it.
-    for (place, out) in [("top", "[tp]"), ("bottom", "[bp]"), ("auto", "[tbp]")] {
+    for (place, out) in [("top", "[tp]"), ("bottom", "[!bp]"), ("auto", "[tbp]")] {
         let paper = format!("= One\n#figure(image(\"a.png\"), caption: [A.], placement: {place})");
         has(&run(&paper), &[&format!("\\begin{{figure}}{out}")]);
     }

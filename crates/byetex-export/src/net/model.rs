@@ -346,7 +346,7 @@ impl Walk<'_> {
                     }
                 }
                 // Gone by now.
-                Inline::Held(_) => {}
+                Inline::Held(_) | Inline::Blank { .. } => {}
                 Inline::FootnoteRef(_) | Inline::Anchor(_) => {}
             }
         }

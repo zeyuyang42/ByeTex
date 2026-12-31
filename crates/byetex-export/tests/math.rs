@@ -1684,7 +1684,7 @@ fn rows_of_rules_in_a_framed_figure_stay_rows_in_the_middle() {
         ),
     );
     assert!(
-        tex.contains("\\centering\n{\\lineskiplimit=8pt \\lineskip=8pt\n$\\dfrac{A}{B} \\; \\mathsf{a}$\\qquad\n"),
+        tex.contains("\\centering\n{\\parindent=0pt \\rightskip=0pt plus 1fil\n\\lineskiplimit=8pt \\lineskip=8pt\n$\\dfrac{A}{B} \\; \\mathsf{a}$\\qquad\n"),
         "{tex}"
     );
     assert!(tex.contains("\\mathsf{b}$ \\\\\n$\\dfrac{E}{F}"), "{tex}");

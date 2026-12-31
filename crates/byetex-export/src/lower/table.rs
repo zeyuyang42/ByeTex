@@ -620,6 +620,11 @@ pub fn grid(
     };
     let seen = ctx.seen;
     let mut table = cells(ctx, &grid, styles, locator)?;
+    if ctx.figures == 0 && !ctx.watch.before_headings() {
+        for cell in table.rows.iter_mut().flat_map(|r| &mut r.cells) {
+            super::blank::sign_here(&mut cell.body);
+        }
+    }
     if is_board(&grid, &table, styles) {
         ctx.seen.frames += 2;
         ctx.seen.places += 1;

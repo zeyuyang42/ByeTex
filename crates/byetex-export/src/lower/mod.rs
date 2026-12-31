@@ -12,6 +12,7 @@
 
 pub mod algorithm;
 pub mod bib;
+mod blank;
 pub mod block;
 pub mod equations;
 pub mod figure;
@@ -106,6 +107,9 @@ pub struct Ctx<'a, 'e> {
     pub sections: usize,
     /// Share of the text column that is available here.
     pub share: f64,
+    /// The columns that this place spans, or the part of the page's column
+    /// that columns inside of it leave.
+    pub span: f64,
     /// See [`ir::Paper::math_parts`].
     pub math_parts: Vec<ir::Inlines>,
     /// Notes for reading the title page.
@@ -238,6 +242,7 @@ pub fn document(
         in_cell: false,
         sections: 0,
         share: 1.0,
+        span: 1.0,
         place: None,
         uncounted: false,
         math_parts: Vec::new(),
@@ -308,6 +313,17 @@ pub fn document(
 }
 
 impl Ctx<'_, '_> {
+    /// What comes now has all columns of the page.
+    fn across(&mut self, styles: StyleChain) {
+        let n = styles.get(typst::layout::PageElem::columns).get() as f64;
+        // With the gutters, as `column_width` counts them.
+        let all = n / (1.0 - 0.04 * (n - 1.0)).max(0.5);
+        if self.span < all {
+            self.share *= all / self.span;
+            self.span = all;
+        }
+    }
+
     /// Realizes a body and passes the flat list to `f`, along with whether a
     /// flow turned out to be a single run of text without paragraphs.
     pub fn realize<R>(

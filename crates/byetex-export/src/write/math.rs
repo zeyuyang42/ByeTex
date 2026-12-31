@@ -424,9 +424,10 @@ impl Writer<'_> {
             }
         }
         let lines: Vec<String> = lines.iter().map(|l| l.join("\\qquad\n")).collect();
-        // Rules are too tall for the usual distance of lines.
+        // Rules are too tall for the usual distance of lines, and a line that
+        // cannot hold one more must be allowed to end early.
         format!(
-            "{{\\lineskiplimit=8pt \\lineskip=8pt\n{}\\par}}\n",
+            "{{\\parindent=0pt \\rightskip=0pt plus 1fil\n\\lineskiplimit=8pt \\lineskip=8pt\n{}\\par}}\n",
             lines.join(" \\\\\n")
         )
     }

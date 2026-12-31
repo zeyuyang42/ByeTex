@@ -373,10 +373,10 @@ impl Writer<'_> {
         if self.stiff || self.has_long_maths(text) {
             // One such line is enough.
             self.preamble.retain(|d| !d.contains("\\emergencystretch"));
-            self.setup.push(
-                "\\setlength{\\emergencystretch}{6em} % keeps long formulas in the text out of the margin"
-                    .into(),
-            );
+            let stretch = self.widest_rule(text).clamp(6.0, 16.0);
+            self.setup.push(format!(
+                "\\setlength{{\\emergencystretch}}{{{stretch:.0}em}} % keeps long formulas in the text out of the margin"
+            ));
         } else if (has_long_compound(text) || text.contains("\\allowbreak{}"))
             && !self
                 .preamble
@@ -560,6 +560,19 @@ impl Writer<'_> {
                 .any(|tex| super::measure::math(tex) > most);
             long
         })
+    }
+
+    /// The width of the widest fraction in the text, which no line can divide.
+    fn widest_rule(&self, text: &str) -> f64 {
+        // One that starts a line stands among rules, whose lines may end early.
+        let inside = text
+            .split("\n")
+            .flat_map(|line| line.split(" $\\dfrac{").skip(1));
+        let rules = inside.filter_map(|r| {
+            let tex = r.split_once('$')?.0;
+            Some(super::math::rule_width(&format!("\\dfrac{{{tex}")))
+        });
+        rules.fold(0.0, f64::max)
     }
 
     /// Whether the class's fixed words are in the paper's language.
@@ -1018,6 +1031,10 @@ impl Writer<'_> {
 /// Whether there is a word like `propensity-score`, which TeX would not divide
 /// but at its hyphen.
 fn has_long_compound(text: &str) -> bool {
+    let long = |word: &str| word.chars().count() > 28;
+    if text.split(|c: char| !c.is_alphabetic()).any(long) {
+        return true;
+    }
     text.split(|c: char| !(c.is_alphabetic() || c == '-'))
         .any(|word| {
             let parts: Vec<usize> = word.split('-').map(|p| p.chars().count()).collect();

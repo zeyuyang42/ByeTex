@@ -94,6 +94,7 @@ struct State {
     place: Option<typst::layout::Alignment>,
     flags: [bool; 8],
     share: f64,
+    span: f64,
     shown: super::block::Shown,
 }
 
@@ -114,6 +115,7 @@ impl State {
                 ctx.numbers.again,
             ],
             share: ctx.share,
+            span: ctx.span,
             shown: ctx.shown.clone(),
         }
     }
@@ -133,6 +135,7 @@ impl State {
             ctx.numbers.again,
         ] = self.flags;
         ctx.share = self.share;
+        ctx.span = self.span;
         ctx.shown = self.shown;
     }
 }
