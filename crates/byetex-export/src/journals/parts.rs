@@ -683,18 +683,18 @@ pub fn corresponding(w: &mut Writer) -> String {
     w.text(own.or(ours).unwrap_or("E-mail"))
 }
 
-/// The same for a note: `Kontakt` of the paper needs the address behind it,
-/// `Korrespondenz` tells enough.
-pub fn contact(w: &mut Writer, authors: &[&Author]) -> String {
+/// The same for a note: `Kontakt` of the paper needs the address behind it, or
+/// the name where the class prints the address; `Korrespondenz` tells enough.
+pub fn contact(w: &mut Writer, author: &Author, address: bool) -> String {
     let word = corresponding(w);
     let own = w.paper.front.wording.corresponding.as_deref();
     let bare = own.is_some_and(|o| {
         words::head(o) == Some(words::Head::Contact) && !words::says_corresponding(o)
     });
-    let mails: Vec<&str> = authors.iter().filter_map(|a| a.email.as_deref()).collect();
-    match mails.as_slice() {
-        [mail] if bare => format!("{word}{} {}", colon(w), email(mail)),
-        _ => word,
+    match author.email.as_deref().filter(|_| bare) {
+        Some(mail) if address => format!("{word}{} {}", colon(w), email(mail)),
+        Some(_) => format!("{word}{} {}", colon(w), short_name(w, author)),
+        None => word,
     }
 }
 
@@ -785,7 +785,7 @@ pub fn remarks(w: &mut Writer, author: &Author, say: Say) -> Vec<String> {
     if author.corresponding && say.corresponding && !known {
         out.push(match mail {
             Some(mail) => format!("{word}{} {mail}.", colon(w)),
-            None => format!("{}.", contact(w, &[author])),
+            None => format!("{}.", contact(w, author, true)),
         });
     } else if let Some(mail) = mail {
         out.push(format!("{}{mail}.", mail_word(w)));

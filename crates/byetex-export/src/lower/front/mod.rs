@@ -595,6 +595,7 @@ pub fn resolve(
     );
     front.page.extend(below);
     who::from_page(&mut front);
+    statements(&mut front);
     let printed = front_texts(&front);
     all.extend(printed.iter().map(|words| words.concat()));
     for line in layout.others(&all) {
@@ -1298,6 +1299,48 @@ fn fall_back(front: &mut ir::Front, info: &DocumentInfo, known: &Known) {
             .flat_map(|k| data::keyword_line(vec![Inline::Text(k.to_string())]))
             .collect();
     }
+}
+
+/// `Correspondence … to Ann Bee (ann@x.org). The authors declare no conflicts of
+/// interest. The study was funded by …`: whoever is written to has a field, and
+/// what else the line says is still to be read on the page.
+fn statements(front: &mut ir::Front) {
+    let mut found: Vec<String> = Vec::new();
+    // What is only told is not printed.
+    let mut asides = std::mem::take(&mut front.asides);
+    let mut printed = front_texts(front);
+    for line in &front.page {
+        let asks = |s: &str| words::says_corresponding(s) || s.contains('@');
+        let all = words::sentences(line);
+        let Some(last) = all.iter().rposition(|s| asks(s)) else {
+            continue;
+        };
+        let says = |s: &&str| {
+            let list = tokens(s);
+            let small = s.split_whitespace();
+            let small = small.filter(|w| w.starts_with(char::is_lowercase)).count();
+            let new = coverage(&list, &printed) * 2 < list.len();
+            list.len() > 4 && small > 2 && new && words::history(s).is_none()
+        };
+        let more: Vec<&str> = all[last + 1..].iter().map(|s| s.trim()).collect();
+        let more: Vec<&str> = more.into_iter().filter(says).collect();
+        if more.is_empty() {
+            continue;
+        }
+        for aside in &mut asides {
+            for sentence in &more {
+                *aside = squeeze(&aside.replace(sentence, "").replace(" . ", " "));
+            }
+        }
+        let more = more.iter().map(|s| s.trim_end_matches('.'));
+        let text = more.collect::<Vec<_>>().join(". ") + ".";
+        printed.push(tokens(&text));
+        found.push(text);
+    }
+    asides.retain(|a| !tokens(a).is_empty());
+    front.asides = asides;
+    let notes = found.into_iter().map(|t| vec![Inline::Text(t)]);
+    front.thanks.extend(notes);
 }
 
 /// What stands in the name or in a field of its own needs no note.

@@ -222,7 +222,8 @@ fn a_contact_word_does_not_stay_without_its_address() {
         // The paper's own word, and the address with it
         let line = tex.lines().find(|l| l.contains("Kontakt"));
         let line = line.unwrap_or_else(|| panic!("{journal}: {tex}"));
-        assert!(line.contains("bee@"), "{journal}: {line}");
+        let whose = line.contains("bee@") || line.contains("Bee}");
+        assert!(whose, "{journal}: {line}");
     }
 }
 
@@ -355,4 +356,25 @@ fn a_sentence_behind_the_dates_is_kept() {
     let printed = |w: &str| tex.lines().any(|l| !l.starts_with('%') && l.contains(w));
     assert!(printed("associate editor who looked"), "{tex}");
     assert!(printed("2 September 2023"), "{tex}");
+}
+
+#[test]
+fn what_follows_the_address_is_printed() {
+    let forms = [
+        ("en", "Author Note", "Correspondence concerning this article should be addressed to Ann Bee, North College. Email: bee\\@example.org. The authors declare no conflicts of interest. The study was funded by the Snail Trust (grant 12).", "The study was funded by"),
+        ("es", "Nota de los autores", "La correspondencia relativa a este artículo debe dirigirse a Ann Bee, North College. Correo electrónico: bee\\@example.org. Los autores declaran no tener conflictos de interés.", "Los autores declaran no tener"),
+        ("de", "", "Korrespondenz an: Ann Bee, bee\\@example.org. Die Studie wurde vom Schneckenfonds gefördert.", "Die Studie wurde vom"),
+    ];
+    for (lang, label, line, said) in forms {
+        let p = whole(&format!("#set text(lang: \"{lang}\")\n#align(center)[#text(17pt)[*Slow Snails*]\n\nAnn Bee and Cid Dee\n\nNorth College\n\n*{label}*]\n\n{line}\n\n{TEXT}"));
+        assert_eq!(
+            people(&p),
+            ["Ann Bee @ North College", "Cid Dee @ North College"]
+        );
+        for journal in JOURNALS {
+            let tex = tex(&p, journal);
+            let printed = |l: &str| !l.starts_with('%') && l.contains(said);
+            assert!(tex.lines().any(printed), "{journal}: {tex}");
+        }
+    }
 }
