@@ -7868,6 +7868,21 @@ pub fn mentions(names: &str, person: &str) -> bool {
 
 /// `8`, `ул. Лесная`, `Am Weg 3`: a part of an address that is no town.
 fn is_no_town(part: &str) -> bool {
+    // `Universitetsparken 5`, `Hochschulring 12a`: whatever the street is
+    // called after
+    const ENDS: &[&str] = &[
+        "parken", "platz", "ring", "straße", "strasse", "gatan", "gata", "gade", "vej", "veien",
+        "vegen", "vägen", "weg", "allee", "laan", "plein", "plads", "plass", "damm", "ufer",
+        "katu", "straat",
+    ];
+    if let Some((street, number)) = part.trim().split_once(' ') {
+        let digits = number.trim_end_matches(|c: char| c.is_ascii_lowercase());
+        let counted = (1..=4).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit());
+        let street = street.to_lowercase();
+        if counted && number.len() < digits.len() + 2 && ENDS.iter().any(|e| street.ends_with(e)) {
+            return true;
+        }
+    }
     const WORDS: &[&str] = &[
         "ул",
         "улица",

@@ -346,3 +346,13 @@ fn a_second_house_below_a_note_with_one_is_kept() {
         ["Ann Bee @ Museum of Nets | Harbour University"]
     );
 }
+
+#[test]
+fn a_street_named_after_a_university_is_a_street() {
+    let p = below("Ann Bee\n\nDepartment of Rivets, University of Tarn, Universitetsparken 5, 2100 Lorne, Denmark");
+    let home = &p.front.affiliations[0];
+    assert_eq!(home.institution, "University of Tarn");
+    assert_eq!(home.department.as_deref(), Some("Department of Rivets"));
+    assert_eq!(home.address.as_deref(), Some("Universitetsparken 5"));
+    assert_eq!(home.city.as_deref(), Some("2100 Lorne"));
+}

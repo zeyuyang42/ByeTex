@@ -406,6 +406,10 @@ pub fn one_place_each(front: &mut ir::Front) {
         if end < parts.len() && end > 0 && is_word(parts[end - 1]) {
             let len: usize = parts[..end - 1].iter().map(|p| p.len()).sum();
             keep(&mut note, text[..len].trim_end().len());
+            // The class has a word of its own for them.
+            for line in &mut front.page {
+                *line = line.replace(parts[end - 1].trim(), "");
+            }
         }
         kept.push(note);
     }
