@@ -582,6 +582,34 @@ fn formula(tex: &str) -> Equation {
     }
 }
 
+/// Formulas on one line that still know how wide they are and where the line
+/// may end.
+fn side_by_side(rows: &[EquationRow]) -> EquationRow {
+    let mut one = EquationRow::default();
+    for row in rows {
+        if !one.tex.is_empty() {
+            one.tex.push(' ');
+            one.breaks.push(crate::ir::Break {
+                at: one.tex.len(),
+                width: one.width,
+                kind: crate::ir::BreakKind::Clause,
+            });
+            one.tex.push_str("\\qquad ");
+            one.width += 2000;
+        }
+        let (at, before) = (one.tex.len(), one.width);
+        one.breaks
+            .extend(row.breaks.iter().map(|b| crate::ir::Break {
+                at: b.at + at,
+                width: b.width + before,
+                kind: b.kind,
+            }));
+        one.tex.push_str(&row.tex);
+        one.width += row.width;
+    }
+    one
+}
+
 /// A table without lines whose rows are formulas with a number, or a row of
 /// formulas.
 pub fn rows_of(table: &ir::Table) -> Option<Equation> {
@@ -628,8 +656,10 @@ pub fn rows_of(table: &ir::Table) -> Option<Equation> {
     };
     let mut numbers = Vec::new();
     let mut displays = true;
+    let mut last = Vec::new();
     for row in &table.rows {
         let mut tex = Vec::new();
+        let mut measured: Vec<EquationRow> = Vec::new();
         let mut number = None;
         for cell in row.cells.iter().filter(|c| !c.body.is_empty()) {
             let [block] = cell.body.as_slice() else {
@@ -647,7 +677,9 @@ pub fn rows_of(table: &ir::Table) -> Option<Equation> {
             };
             match block {
                 Block::Equation(eq) if !eq.numbered && eq.rows.len() == 1 => {
-                    tex.push(eq.rows.first()?.tex.clone());
+                    let row = eq.rows.first()?;
+                    tex.push(row.tex.clone());
+                    measured.push(row.clone());
                 }
                 Block::Par(body) => match body.as_slice() {
                     [Inline::Math(one)] => {
@@ -672,6 +704,7 @@ pub fn rows_of(table: &ir::Table) -> Option<Equation> {
             ..Default::default()
         });
         numbers.extend(number);
+        last = measured;
     }
     if let [one] = whole.rows.as_mut_slice() {
         if numbers.is_empty() {
@@ -680,7 +713,7 @@ pub fn rows_of(table: &ir::Table) -> Option<Equation> {
                 return None;
             }
             whole.numbered = false;
-            one.tex = one.tex.replace(" &", " \\qquad ");
+            *one = side_by_side(&last);
         }
         one.tex = one.tex.replace(" &", " ");
         whole.number = one.number.take();

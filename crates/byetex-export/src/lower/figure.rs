@@ -221,6 +221,27 @@ fn is_picture(
     Ok(crate::write::has_graphic(&body) && words(&body) <= 20)
 }
 
+/// Whether a figure with nothing in it stays empty on the page, too: a show
+/// rule may print its head, for a text that comes after.
+pub fn shows_nothing(
+    ctx: &mut Ctx,
+    elem: &Packed<FigureElem>,
+    shown: &[Pair],
+) -> SourceResult<bool> {
+    let Some(at) = elem.location() else {
+        return Ok(true);
+    };
+    let own = |c: &Content| c.is::<TagElem>() || c.is::<FigureElem>();
+    if shown.iter().all(|(c, _)| own(c)) {
+        return Ok(true);
+    }
+    let link = typst::introspection::LocatorLink::measure(at, elem.span());
+    let blocks = aside(ctx, |ctx| {
+        super::block::blocks(ctx, shown, &mut Locator::link(&link).split())
+    })?;
+    Ok(blocks.iter().all(is_blank))
+}
+
 /// The name and number that a show rule prints in the heading of a theorem, and
 /// whether it sets the statement in italics.
 /// `shown` is what the rule made of the figure.
@@ -305,6 +326,25 @@ pub fn figure(
         let entry = ["bib", "ref", "cit"].iter().any(|w| word.starts_with(w));
         if !entry && is_text(ctx, elem, styles, locator)?.is_some_and(|n| n > 0) {
             role = Role::Theorem(theorem::slug(word));
+        }
+    }
+    // Nothing but a place for a label, beside a statement typed by hand.
+    let own_kind = match &role {
+        Role::Theorem(kind) => kind != "proof",
+        Role::Float(kind) => matches!(kind, ir::FigureKind::Other(_)),
+        Role::Algorithm => false,
+    };
+    if own_kind && caption.is_none() && elem.body.plain_text().trim().is_empty() {
+        let body = aside(ctx, |ctx| ctx.blocks(&elem.body, locator, styles))?;
+        if body.iter().all(is_blank) {
+            if let (Some(label), Some(number)) = (&label, printed_number(ctx, elem, styles)) {
+                ctx.shown_numbers.insert(label.clone(), number);
+                ctx.empty.insert(label.clone(), printed.clone());
+            }
+            role = Role::Theorem(match role {
+                Role::Theorem(kind) => kind,
+                _ => theorem::slug(&printed),
+            });
         }
     }
     // "Example 2" under a picture is its caption.
