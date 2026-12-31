@@ -11,6 +11,8 @@ pub mod call;
 mod data;
 mod guard;
 mod heading;
+mod judge;
+mod kinds;
 pub mod layout;
 mod owned;
 pub mod page;
@@ -24,6 +26,7 @@ mod signs;
 mod tags;
 pub mod text;
 mod venue;
+mod who;
 mod wording;
 pub mod words;
 
@@ -357,6 +360,7 @@ pub fn resolve(
     let raw: Vec<Vec<Inlines>> = items.iter().map(with_notes).collect();
     let reading = reader::read(&mut front, &mut items, &known, linked);
     let start = reading.start;
+    date_as_printed(&mut front, &items, &reading.tags);
     if front.authors.is_empty() && !known.anonymous {
         // `Ann Bee, North College` where nobody looks for names
         let mut lines: Vec<Item> = Vec::new();
@@ -494,6 +498,8 @@ pub fn resolve(
         }
     }
     settle(&mut front);
+    who::read(&mut front);
+    bare_contacts(&mut front);
     guard::check(&mut front, layout);
     guard::homes(&mut front);
     proof::check(&mut front, &given, layout);
@@ -702,6 +708,12 @@ pub fn resolve(
     guard::once(&mut front);
     guard::school_once(&mut front, captured.pages.layout());
     front.running = running;
+    for line in front.unplaced.iter_mut().chain(&mut front.thanks) {
+        half_bracket(line);
+    }
+    if let Some(last) = front.keywords.last_mut() {
+        half_bracket(last);
+    }
     short::read(&mut front.authors, &captured.pages.layout().print);
     Ok((front, body))
 }
@@ -1570,6 +1582,64 @@ fn more_mails(front: &mut ir::Front, lines: &[Vec<Inlines>]) {
             !more.iter().any(|m| line.contains(m.as_str()))
                 || coverage(&words, &printed) < words.len()
         });
+    }
+}
+
+/// A template that is given the first of September may print `September 2023`:
+/// the page's own words are the date, not the value behind them.
+fn date_as_printed(front: &mut ir::Front, items: &[Item], tags: &[Tag]) {
+    let given = plain(&front.date);
+    let Some(year) = words::date(&given) else {
+        return;
+    };
+    let line = |(item, tag): (&Item, &Tag)| {
+        let body = &item.line().filter(|_| *tag == Tag::Date)?.body;
+        let text = squeeze(&plain(body));
+        let same = words::date(&text) == Some(year) && words::history(&text).is_none();
+        (same && tokens(&text).len() <= tokens(&given).len()).then(|| body.clone())
+    };
+    let all: Vec<Inlines> = items.iter().zip(tags).filter_map(line).collect();
+    let said = |l: &Inlines| tokens(&plain(l)) == tokens(&given);
+    if let ([one], false) = (all.as_slice(), all.iter().any(said)) {
+        front.date = text::one_line(one.clone());
+    }
+}
+
+/// `(JEL J23, J31)` read from its first word on: the bracket that is left closes
+/// nothing.
+fn half_bracket(line: &mut Inlines) {
+    let text = plain(line);
+    let text = text.trim_end();
+    let count = |c: char| text.matches(c).count();
+    if text.ends_with(')') && count(')') == count('(') + 1 {
+        let bare = text.len() - 1;
+        let more = text[..bare].ends_with(')');
+        if !more {
+            text::trim_end(line, &[')']);
+        }
+    }
+}
+
+/// `Kontakt: ann@x.org`, whose address is the author's e-mail by now: the word
+/// alone says who is written to.
+fn bare_contacts(front: &mut ir::Front) {
+    let word = |note: &Inlines| {
+        let text = plain(note);
+        let text = text.trim_matches(|c: char| !c.is_alphanumeric());
+        let contact = matches!(words::head(text), Some(words::Head::Contact));
+        (contact && tokens(text).len() <= 3).then(|| text.to_string())
+    };
+    for author in &mut front.authors {
+        let found = author.note.as_ref().and_then(word);
+        let Some(word) = found.filter(|_| author.email.is_some()) else {
+            continue;
+        };
+        author.note = None;
+        author.corresponding = true;
+        front.wording.corresponding.get_or_insert(word);
+    }
+    if front.authors.iter().any(|a| a.email.is_some()) {
+        front.thanks.retain(|n| word(n).is_none());
     }
 }
 
@@ -2467,7 +2537,7 @@ fn address_list(front: &mut ir::Front, body: &mut Vec<Block>, from: usize) -> bo
     };
     let mut end = at + 1;
     let mut found: Vec<(usize, String)> = Vec::new();
-    let mut said = Vec::new();
+    let mut said = vec![squeeze(&all_text(&body[at]))];
     for block in &body[at + 1..] {
         let Block::Par(p) = block else { break };
         if !p.is_empty() {
@@ -2490,7 +2560,7 @@ fn address_list(front: &mut ir::Front, body: &mut Vec<Block>, from: usize) -> bo
                     place = rest.trim_start();
                 }
                 found.push((whose, place.to_string()));
-                said.push(bare.to_string());
+                said.push(line.clone());
             }
         }
         end += 1;
@@ -2717,10 +2787,12 @@ fn signature(
     let Some((mut items, mut first)) = found else {
         return;
     };
+    let mut label = None;
     // `About the authors` says nothing without them.
     let over = body[..first].iter().rposition(|b| !is_end(b));
     if let Some(at) = over.filter(|&at| words::is_address_list(&all_text(&body[at]))) {
         first = at;
+        label = Some(squeeze(&all_text(&body[at])));
     } else if let Some(at) = over {
         // `City Archive, box 7.` is all that `Archival Sources` has to say.
         let of_people = items.iter().any(|i| {
@@ -2741,6 +2813,12 @@ fn signature(
         Some(false) => return,
         None => reader::people_at_end(front, &mut items, known),
     }
+    // `Prof. Dr. Ann Bee, North College`: what no field takes is told.
+    if items.iter().all(|i| i.used) {
+        front.page.extend(label);
+    }
+    let read = items.iter().filter(|i| i.used);
+    front.page.extend(read.map(|i| squeeze(&i.text())));
     rest.extend(items.into_iter().filter(|i| !i.used));
     let rest = restore(&rest);
     let mut left = Vec::new();
@@ -2929,6 +3007,7 @@ fn extra(front: &mut ir::Front, out: &mut Vec<Block>, run: &[Item], printed: &[V
     };
     let (mut head, rest) = match page::lead(line) {
         Some((_, rest)) => (page::lead_word(line, &rest), rest),
+        None if line.heading.is_some() => (squeeze(&plain(&line.body)), Vec::new()),
         None => (String::new(), line.body.clone()),
     };
     let mut blocks = Vec::new();

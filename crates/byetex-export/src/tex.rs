@@ -718,6 +718,8 @@ pub fn caseless(text: &str, raw: bool, parts: &mut Vec<String>) -> String {
         "ref" | "cite" => raw.then_some(1),
         _ => name.to_lowercase().starts_with("cite").then_some(1),
     };
+    // `Proof of (\eqref{eq:one})` has its parentheses only once.
+    let text = &crate::write::without_double_parens(text);
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
     while let Some(c) = text[at..].chars().next() {

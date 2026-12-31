@@ -1087,6 +1087,22 @@ pub fn read(items: &[Item], looks: &[Look], tags: &[Tag], known: &Known) -> Opti
     if lines.iter().any(|&at| words::says_with(&items[at].text())) {
         return None;
     }
+    // `Ann Bee* & Cid Dee**` over `* Reader …`, `** Barrister …`: the marks say
+    // who is who, wherever the lines stand.
+    let carried: Vec<String> = (lines.iter().filter(|&&at| tags[at] == Tag::Names))
+        .filter_map(|&at| items[at].line())
+        .flat_map(|l| people::persons(&l.body))
+        .flat_map(|p| p.marks)
+        .collect();
+    let mut led: Vec<&String> = (0..looks.len())
+        .filter_map(|at| looks[at].mark.as_ref())
+        .filter(|m| people::marks_of(m).iter().any(|m| carried.contains(m)))
+        .collect();
+    led.sort_unstable();
+    led.dedup();
+    if led.len() > 1 && led.iter().all(|m| people::is_symbol(m)) {
+        return None;
+    }
     // `Ann Bee, Fellow, IEEE, Cid Dee`: a rank, but no place.
     let ranked = |&at: &usize| {
         let text = items[at].text();

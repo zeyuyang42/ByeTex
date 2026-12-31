@@ -69,6 +69,7 @@ pub fn read(front: &mut Front) -> Vec<String> {
         front.lines.push(squeeze(&plain(&front.date)));
         front.date.clear();
     }
+    meeting(front, &mut event);
     if event != Event::default() {
         front.event = Some(event);
     }
@@ -84,6 +85,95 @@ const MEETS: &[&str] = &[
     "meeting",
     "colloquium",
 ];
+
+/// `XIV Congreso Hispano-Andino de Energías Renovables` alone on a line, and
+/// `Ayacucho, octubre de 2024` as the date: where and when it is. Both lines
+/// stay as they are.
+fn meeting(front: &Front, event: &mut Event) {
+    const WORDS: &[&str] = &[
+        "conferen",
+        "konferen",
+        "conférence",
+        "congres",
+        "kongres",
+        "congrès",
+        "workshop",
+        "symposi",
+        "simposi",
+        "tagung",
+        "fachtagung",
+        "jahrestagung",
+        "colloqu",
+        "coloqu",
+        "colóqu",
+        "kolloqu",
+        "jornadas",
+        "journées",
+        "giornate",
+        "convegno",
+        "encuentro",
+        "encontro",
+        "zjazd",
+        "sjezd",
+        "конференц",
+        "конгресс",
+        "симпозиум",
+        "съезд",
+    ];
+    const NOT: &[&str] = &[
+        "submitted",
+        "review",
+        "presented",
+        "accepted",
+        "prepared",
+        "paper",
+        "under",
+        "library",
+        "center",
+        "centre",
+        "report",
+        "proceedings",
+        "prepublication",
+    ];
+    if !event.name.is_empty() || !event.short.is_empty() {
+        return;
+    }
+    let names = |line: &str| {
+        let list = super::text::tokens(line);
+        let meets = |w: &String| {
+            WORDS.iter().any(|m| w.starts_with(m)) || w.ends_with("tagung") || w == "congress"
+        };
+        let starts = line.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit());
+        (3..=14).contains(&list.len())
+            && starts
+            && list.iter().any(meets)
+            && !list.iter().any(|w| NOT.contains(&w.as_str()))
+            && !line.contains(['@', ':', ';', '(', '/', '©', '.'])
+            && !words::is_sentence(line)
+            && line.matches(", ").count() == 0
+    };
+    let found: Vec<&String> = front.asides.iter().filter(|l| names(l.trim())).collect();
+    let [name] = found.as_slice() else {
+        return;
+    };
+    let date = squeeze(&plain(&front.date));
+    let split = date.split_once(", ").filter(|(place, day)| {
+        let town = |c: char| c.is_alphabetic() || " -’'".contains(c);
+        place.starts_with(char::is_uppercase)
+            && place.chars().all(town)
+            && words::date(place).is_none()
+            && words::date(day).is_some()
+            && !words::is_date_without_year(&format!("{place} 1"))
+    });
+    event.name = name.trim().to_string();
+    let Some((place, day)) = split else { return };
+    if event.place.is_empty() && event.date.is_empty() {
+        (event.place, event.date) = (place.to_string(), day.to_string());
+        if let (Some(year), true) = (words::date(day), event.year.is_empty()) {
+            event.year = year.to_string();
+        }
+    }
+}
 
 /// Reads the DOI and the conference in the middle of a line, such as
 /// `Accepted at the 9th Example Conference (EX 2024), Oslo, 14 August 2024`.

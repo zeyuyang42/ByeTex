@@ -10,7 +10,7 @@ use super::page::Item;
 use super::reader::Known;
 use super::tags::{self, Look, Tag};
 use super::text::{self, plain, tokens};
-use super::{guard, people, words};
+use super::{guard, kinds, people, words};
 use crate::ir;
 use typst::model::DocumentInfo;
 
@@ -253,7 +253,7 @@ fn surely(items: &[Item], looks: &[Look], tags: &mut [Tag], known: &Known, at: u
         tags[at] = Tag::Names;
     } else if at > 0
         && matches!(tags[at], Tag::Subtitle | Tag::Label)
-        && !text.contains(':')
+        && !text.contains([':', '·', '|'])
         && (tags[at - 1] == Tag::Names || credit(&looks[at - 1].text).is_some())
         && is_house_line(text)
         && !words::is_kind_of_text(text)
@@ -263,12 +263,25 @@ fn surely(items: &[Item], looks: &[Look], tags: &mut [Tag], known: &Known, at: u
     }
 }
 
+/// No line ends with one of these unless the next goes on with it.
+pub fn is_small_word(word: &str) -> bool {
+    const SMALL: &[&str] = &[
+        "the", "of", "and", "in", "on", "for", "to", "with", "from", "by", "at", "or", "a", "an",
+        "der", "die", "das", "des", "den", "dem", "und", "von", "im", "zur", "zum", "für", "mit",
+        "le", "la", "les", "de", "du", "et", "en", "dans", "pour", "el", "los", "las", "del", "y",
+        "para", "por", "e", "do", "da", "dos", "das", "em", "o", "os", "il", "di", "della", "nel",
+        "het", "een", "van", "w", "z", "na", "i", "och", "og", "av", "af",
+    ];
+    SMALL.contains(&word)
+}
+
 /// Settles the lines that can be nothing else, and finds who made the paper
 /// where no line of names was seen. Returns whether a line was changed.
 pub fn first(items: &mut [Item], looks: &[Look], tags: &mut [Tag], known: &Known) -> bool {
     for at in 0..tags.len() {
         surely(items, looks, tags, known, at);
     }
+    kinds::read(items, looks, tags);
     for_whom(items, looks, tags);
     below_a_row(items, looks, tags);
     who_leads(items, looks, tags, known)
@@ -482,7 +495,18 @@ pub fn lines(items: &[Item], looks: &[Look], tags: &mut [Tag], known: &Known) {
                 let mut others = names.iter().filter(|(i, _)| *i != at);
                 others.any(|(i, _)| tokens(&looks[*i].text).contains(&last.to_lowercase()))
             };
-            !all.is_empty() && all.iter().all(below)
+            // `Ann Bee and Cid Dee`, of whom only she is told more below
+            let whole = |p: &people::Person| {
+                let name = tokens(&p.author.name);
+                let mut others = names.iter().filter(|(i, _)| *i != at);
+                name.len() > 1
+                    && others.any(|(i, _)| {
+                        tokens(&looks[*i].text)
+                            .windows(name.len())
+                            .any(|w| w == name)
+                    })
+            };
+            !all.is_empty() && (all.iter().all(below) || all.len() > 1 && all.iter().any(whole))
         });
         // `Henrike Vollbrecht` over `Samuel Bee`, both set alike
         let twin = proof == Proof::Shape
@@ -497,7 +521,12 @@ pub fn lines(items: &[Item], looks: &[Look], tags: &mut [Tag], known: &Known) {
                     && !text.contains([',', ':'])
                     && words::without_title(text) == text
             });
-        if better && !again && !twin || proof == Proof::Against {
+        // `Ann Bee` over `North College, Quay Street 3`, as good as the others
+        let own = proof == Proof::Shape
+            && at > title
+            && looks[at].count <= 4
+            && next(at).is_some_and(|n| tags[n] == Tag::Place && looks[n].place);
+        if better && !again && !twin && !own || proof == Proof::Against {
             wrong.push(at);
         }
     }
@@ -667,7 +696,7 @@ fn are_things(text: &str, others: bool) -> bool {
 
 /// `Interviewed and edited by Ann Bee`, `Rapport udarbejdet af Ann Bee og Cid
 /// Dee`: where the names begin.
-fn credit(text: &str) -> Option<usize> {
+pub fn credit(text: &str) -> Option<usize> {
     const BY: &[&str] = &[
         " by ", " af ", " av ", " von ", " par ", " por ", " door ", " przez ", " da ",
     ];
@@ -697,6 +726,24 @@ fn credit(text: &str) -> Option<usize> {
         "dirigé",
         "dirigido",
         "dirigida",
+        "drawings",
+        "drawn",
+        "photographs",
+        "photographed",
+        "photos",
+        "illustrations",
+        "pictures",
+        "maps",
+        "figures",
+        "music",
+        "zeichnungen",
+        "bilder",
+        "abbildungen",
+        "fotos",
+        "photographies",
+        "dessins",
+        "dibujos",
+        "fotografías",
     ];
     let (at, by) = BY.iter().filter_map(|w| Some((text.find(w)?, w))).min()?;
     let (before, after) = (&text[..at], text[at + by.len()..].trim());
@@ -717,14 +764,46 @@ fn credit(text: &str) -> Option<usize> {
     } else {
         &people[..]
     };
-    let long = tokens(before)
-        .first()
-        .is_some_and(|w| w == "report" || w == "prepared");
+    let reports = [
+        "report",
+        "prepared",
+        "rapport",
+        "bericht",
+        "informe",
+        "relatório",
+        "relazione",
+        "raport",
+        "gutachten",
+        "advies",
+        "erstellt",
+    ];
+    let long = list.first().is_some_and(|w| reports.contains(&w.as_str()));
+    // `Report prepared for the Dean and Chapter by …`
+    const MADE: &[&str] = &[
+        "prepared",
+        "written",
+        "compiled",
+        "opgesteld",
+        "geschreven",
+        "erstellt",
+        "verfasst",
+        "rédigé",
+        "établi",
+        "préparé",
+        "elaborado",
+        "redactado",
+        "preparado",
+        "redatto",
+        "udarbejdet",
+        "utarbeidet",
+        "sporządzony",
+    ];
+    let done = done || long && list.iter().any(|w| MADE.contains(&w.as_str()));
     let named = |p: &people::Person| {
         let name = p.author.name.split(", ").next().unwrap_or_default();
         name.contains(' ') && words::is_name(name) && !words::is_place(name) && !has_link(name)
     };
-    let fits = list.len() <= if long { 10 } else { 5 }
+    let fits = list.len() <= if long { 14 } else { 5 }
         && done
         && !list.iter().any(|w| NOT.contains(&w.as_str()))
         && !people.is_empty()
@@ -760,10 +839,26 @@ fn who_leads(items: &mut [Item], looks: &[Look], tags: &mut [Tag], known: &Known
         "projectleider",
         "koordynator",
     ];
-    if known.anonymous || !known.authors.is_empty() || tags.contains(&Tag::Names) {
+    if known.anonymous || !known.authors.is_empty() {
+        return false;
+    }
+    // `Kenniscentrum Water, Oostwijk` below `Rapport …, opgesteld door Ann Bee`
+    let weak = |i: usize| {
+        if looks[i].byline || looks[i].text.trim_start().to_lowercase().starts_with("by ") {
+            return false;
+        }
+        let name = looks[i].text.split(", ").next().unwrap_or_default();
+        !words::is_given(name) && name_proof(&items[i], &looks[i], known) < Proof::Shape
+            || !words::is_given(name) && kinds::is_somewhere(name)
+    };
+    let named: Vec<usize> = (0..tags.len()).filter(|&i| tags[i] == Tag::Names).collect();
+    if !named.iter().all(|&i| weak(i)) {
         return false;
     }
     for at in 0..tags.len() {
+        if !named.is_empty() && credit(&looks[at].text).is_none() {
+            continue;
+        }
         let text = looks[at].text.as_str();
         let label = text.split_once(':').is_some_and(|(word, rest)| {
             let name = rest.split(',').next().unwrap_or_default().trim();
@@ -790,6 +885,9 @@ fn who_leads(items: &mut [Item], looks: &[Look], tags: &mut [Tag], known: &Known
             line.body.insert(0, ir::Inline::Text("By: ".into()));
         }
         tags[at] = Tag::Names;
+        for i in named {
+            tags[i] = Tag::Place;
+        }
         return true;
     }
     false
@@ -1045,7 +1143,7 @@ fn strip_parts(front: &mut ir::Front, at: usize, who: &[usize]) {
     }
 }
 
-fn remove(front: &mut ir::Front, gone: &[bool]) {
+pub fn remove(front: &mut ir::Front, gone: &[bool]) {
     if !gone.contains(&true) {
         return;
     }

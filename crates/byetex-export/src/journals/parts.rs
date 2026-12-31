@@ -1486,7 +1486,8 @@ fn untold(printed: &str, page: &[String]) -> Vec<String> {
             let last = line[from..at].rsplit(' ').next().unwrap_or_default();
             let next = line[at + 2..].chars().next();
             let opens = |c: char| c.is_uppercase() || c == '©';
-            if last.chars().count() > 3 && next.is_some_and(opens) {
+            let short = ["Prof", "Univ", "Inst", "Dept", "Assoc", "Asst", "Abt"].contains(&last);
+            if last.chars().count() > 3 && !short && next.is_some_and(opens) {
                 parts.push(from..at + 1);
                 from = at + 2;
             }

@@ -1676,6 +1676,17 @@ pub fn history(line: &str) -> Option<(String, Vec<HistoryDate>)> {
             .or(date.strip_suffix(", in"))
             .or(date.strip_suffix(" in"))
             .unwrap_or(date);
+        // `Revised 14 January 2020. The associate editor was E. Marchetti.`
+        let year = |w: &str| w.len() == 4 && w.bytes().all(|b| b.is_ascii_digit());
+        let date = match date.split_once(". ") {
+            Some((day, rest))
+                if day.split([' ', '-', '/', '.']).any(year)
+                    && !rest.contains(|c: char| c.is_ascii_digit()) =>
+            {
+                day
+            }
+            _ => date,
+        };
         step.date = date.trim_matches(marks).to_string();
     }
     // `Received 12 March; accepted 8 August`
@@ -3773,6 +3784,16 @@ pub fn is_membership(text: &str) -> bool {
         "associate",
         "ieee",
     ];
+    // `Member, LOS`, whatever the society is called
+    let text = match text.rsplit_once(", ") {
+        Some((grade, society))
+            if (2..=6).contains(&society.trim().chars().count())
+                && society.trim().chars().all(char::is_uppercase) =>
+        {
+            grade
+        }
+        _ => text,
+    };
     let words = tokens(text);
     words.iter().any(|w| w == "member" || w == "fellow")
         && words.iter().all(|w| GRADES.contains(&w.as_str()))
@@ -4115,6 +4136,28 @@ fn without_degree(name: &str) -> &str {
     rest
 }
 
+/// `Chair of Energy Finance` is a unit; `Chair of the Board` is somebody.
+fn is_chair_unit(text: &str) -> bool {
+    let words = tokens(text);
+    let first = |n: usize, list: &[&str]| words.get(n).is_some_and(|w| list.contains(&w.as_str()));
+    let people = [
+        "the",
+        "a",
+        "department",
+        "board",
+        "committee",
+        "commission",
+        "council",
+        "panel",
+        "session",
+        "society",
+        "association",
+    ];
+    first(0, &["chair"])
+        && first(1, &["of", "for"])
+        && !words.iter().any(|w| people.contains(&w.as_str()))
+}
+
 /// Whether a line names a post rather than a person: `Associate Professor of
 /// Acoustics`, `Postdoctoral Fellow`.
 pub fn is_post(text: &str) -> bool {
@@ -4279,6 +4322,9 @@ pub fn is_post(text: &str) -> bool {
         }
     }
     if is_independent(text) && !text.contains(' ') {
+        return false;
+    }
+    if is_chair_unit(text) {
         return false;
     }
     let post = |w: Option<&String>| w.is_some_and(|w| POSTS.contains(&w.as_str()));
@@ -5712,6 +5758,9 @@ pub fn is_plain_talk(text: &str) -> bool {
 /// what somebody is, by the word that all the others belong to. `Office of the
 /// Dean` is a place.
 pub fn is_role(text: &str) -> bool {
+    if is_chair_unit(text) {
+        return false;
+    }
     /// The last word before `of` or `in`
     const LAST: &[&str] = &[
         "assistant",
@@ -6295,6 +6344,24 @@ fn is_kind(words: &[&str]) -> bool {
     ];
     let kind = |w: &str| {
         let w = w.trim_end_matches(['.', ',', ':']).to_lowercase();
+        // `Concepción Núñez`
+        const WOMEN: &[&str] = &[
+            "concepción",
+            "asunción",
+            "encarnación",
+            "purificación",
+            "visitación",
+            "anunciación",
+            "presentación",
+            "conceição",
+            "assunção",
+            "encarnação",
+            "purificação",
+            "anunciação",
+        ];
+        if WOMEN.contains(&w.as_str()) {
+            return false;
+        }
         KINDS.contains(&w.as_str()) || w.chars().count() > 6 && ENDS.iter().any(|e| w.ends_with(e))
     };
     let [first, .., last] = words else {
@@ -8442,6 +8509,9 @@ fn is_enrolment(text: &str) -> bool {
 /// Whether a line begins with somebody's post: `PhD student`, `Head of Data`.
 /// `Ann Partner` and `Studio Lead` may be anything.
 fn is_own_post(text: &str) -> bool {
+    if is_chair_unit(text) {
+        return false;
+    }
     const FIRST: &[&str] = &[
         "professor",
         "professorin",
