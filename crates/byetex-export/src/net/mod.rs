@@ -1054,6 +1054,10 @@ pub fn missing(paper: &Paper, tex: &str) -> Vec<Lost> {
             other.push(line, 0, false);
         }
     }
+    // The title once more, over the text on a later page
+    let part = crate::lower::front::text::plain;
+    let titles = [&paper.front.title, &paper.front.subtitle].map(|t| part(t));
+    other.push(&titles.join(" "), 0, false);
     other.push(&tex.text, 0, false);
     other.push(&tex.aside, 0, false);
     // Numbers, statements' names and what is drawn: no words of the author's in

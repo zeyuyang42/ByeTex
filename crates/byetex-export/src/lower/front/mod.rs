@@ -314,6 +314,10 @@ pub fn resolve(
         template: by_template,
         closed: end < body.len(),
         usual: usual.or(usual_size(&runs)).unwrap_or(10.0),
+        foreign: {
+            let language = layout.print.language(info.locale.unwrap_or_default());
+            !language.rfc_3066().starts_with("en")
+        },
     };
     for block in &mut body[..end] {
         text::visit_block(block, &mut |line| {
@@ -455,6 +459,12 @@ pub fn resolve(
             && !below_text(&mut front, &mut body, from, &reading.marks)
         {
             signature(&mut front, &mut body, from, &known, layout, &runs);
+            if front.affiliations.is_empty() {
+                // The template may sign below the text and its references.
+                after.insert(0, Block::Par(Vec::new()));
+                signature(&mut front, &mut after, 0, &known, layout, &runs);
+                after.remove(0);
+            }
         }
     }
     if front.affiliations.is_empty() && !above.is_empty() {
@@ -500,7 +510,7 @@ pub fn resolve(
     settle(&mut front);
     who::read(&mut front);
     bare_contacts(&mut front);
-    guard::check(&mut front, layout);
+    guard::check(&mut front, layout, &reading.marks);
     guard::homes(&mut front);
     proof::check(&mut front, &given, layout);
     hidden_fields(&mut front);
@@ -709,6 +719,7 @@ pub fn resolve(
             front.asides.push(line);
         }
     }
+    guard::one_place_each(&mut front);
     guard::loose_mails(&mut front);
     guard::once(&mut front);
     guard::school_once(&mut front, captured.pages.layout());

@@ -4,9 +4,9 @@
 use std::cell::Cell;
 
 use super::page::{self, Item, What};
-use super::people;
 use super::text::{self, plain, squeeze};
 use super::words;
+use super::{kinds, people};
 use crate::ir::{Inline, Inlines};
 
 /// What stands between somebody's name and the rest of the line.
@@ -32,7 +32,8 @@ pub fn split(items: &mut Vec<Item>, usual: f64) {
         while at < items.len() {
             let first = at;
             let mut rows: Vec<Row> = Vec::new();
-            while let Some(row) = items.get(at).and_then(|i| row(i, by, usual)) {
+            let line = |i: &&Item| !kinds::is_legend(&i.text());
+            while let Some(row) = items.get(at).filter(line).and_then(|i| row(i, by, usual)) {
                 if at > first && !alike(&items[first], &items[at]) {
                     break;
                 }

@@ -1406,6 +1406,9 @@ fn person_row(line: &Inlines, sure: bool) -> Option<Vec<Inlines>> {
     const MARKS: &[char] = &['·', '|', '•'];
     const DASHES: &[char] = &['–', '—'];
     let all = plain(line);
+    if super::kinds::is_legend(&all) {
+        return None;
+    }
     let spaced = all.matches(" – ").count() + all.matches(" — ").count();
     let marks = match all.contains(MARKS) {
         true => MARKS,
@@ -2050,8 +2053,12 @@ pub fn translations(front: &mut ir::Front, items: &mut [Item], reading: &Reading
             }
         }
     }
+    // Without a text in that language there is no place for its title.
     if let Some(title) = other {
-        front.subtitle = title.clone();
+        let line = squeeze(&plain(title));
+        if !front.asides.contains(&line) {
+            front.asides.push(line);
+        }
     }
 }
 

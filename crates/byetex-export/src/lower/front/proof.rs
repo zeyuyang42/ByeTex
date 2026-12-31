@@ -513,8 +513,10 @@ pub fn lines(items: &[Item], looks: &[Look], tags: &mut [Tag], known: &Known) {
             && looks[at].count <= 3
             && names.iter().any(|&(i, p)| {
                 let text = looks[i].text.trim();
-                i == at + 1
-                    && p == Proof::Sure
+                // `Port Sarre` may stand between the two.
+                let near =
+                    i == at + 1 || i == at + 2 && looks[at + 1].count <= 3 && !unlike(at + 1, at);
+                near && p == Proof::Sure
                     && !unlike(i, at)
                     && !looks[i].byline
                     && looks[i].head.is_none()
@@ -931,6 +933,7 @@ fn is_no_place(line: &str, front: &ir::Front, layout: &Layout) -> bool {
         some && own.len() > 7 && t.windows(own.len()).any(|w| w == own)
     };
     count(')') > count('(')
+        || kinds::is_legend(line)
         || line.ends_with(['?', '!'])
         || !worded && !sure
         || small && !sure && line.contains(' ')
@@ -1080,6 +1083,17 @@ fn strip_parts(front: &mut ir::Front, at: usize, who: &[usize]) {
     let mut told: Vec<String> = Vec::new();
     // `B.A., North College`: where he studied.
     let mut school = false;
+    // `Etxeberria Structural Consultants`: no post has the name of a person.
+    let family: Vec<String> = front
+        .authors
+        .iter()
+        .filter_map(|a| tokens(a.name.split([',', '(']).next()?).pop())
+        .filter(|n| n.chars().count() > 2)
+        .collect();
+    let firm = |p: &str| {
+        let list = tokens(p);
+        list.len() > 1 && list.iter().any(|w| family.contains(w)) && !words::is_led(p)
+    };
     for (n, part) in parts.iter().enumerate() {
         // `Petrolândia, PE, Brasil` is no engineer's.
         let state = part.chars().count() == 2 && part.chars().all(char::is_uppercase);
@@ -1090,7 +1104,7 @@ fn strip_parts(front: &mut ir::Front, at: usize, who: &[usize]) {
         let degree = words::is_degree(part) && n > 0 && !state;
         let what = match words::beside_place(part) {
             _ if school || abroad => Some(words::Beside::Person),
-            _ if state => None,
+            _ if state || firm(part) => None,
             what => what,
         };
         school = degree;
