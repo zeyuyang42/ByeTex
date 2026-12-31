@@ -709,7 +709,6 @@ pub fn grid(
         return Ok(());
     }
     if let Some(lines) = lines_of(&table).filter(|_| !ctx.watch.before_headings()) {
-        ctx.seen.text += 1;
         out.extend(lines);
         return Ok(());
     }
