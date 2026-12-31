@@ -941,15 +941,34 @@ impl State {
     }
 }
 
-fn units(pieces: &[Piece], heads: &[bool]) -> Block {
+fn units(pieces: &[Piece], heads: &[bool], items: &[Item]) -> Block {
     let mut block = Block::default();
     let mut before = false;
     let mut waiting: Vec<String> = Vec::new();
     let mut state = State::default();
+    // The cells of the people of the last unit
+    let mut cells: Vec<(usize, Option<usize>)> = Vec::new();
     for (piece, &head) in pieces.iter().zip(heads) {
         block.used.push(piece.item);
+        let cell = items[piece.item].cell;
+        // `Ann Bee | Cid Dee \\ North College`: she has no place in her cell.
+        let own = |c: &(usize, Option<usize>)| c.1 == cell;
+        if let Some(from) = cells
+            .iter()
+            .position(own)
+            .filter(|&n| !head && cell.is_some() && n > 0)
+        {
+            let who = block.units.last_mut().map(|u| u.who.split_off(from));
+            block.units.push(Unit {
+                at: cells[from].0,
+                who: who.unwrap_or_default(),
+                ..Default::default()
+            });
+            cells.drain(..from);
+        }
         if head {
             if !before {
+                cells.clear();
                 block.units.push(Unit {
                     at: piece.item,
                     ..Default::default()
@@ -958,6 +977,7 @@ fn units(pieces: &[Piece], heads: &[bool]) -> Block {
             }
             if let Some(unit) = block.units.last_mut() {
                 unit.who.extend(piece.who.iter().cloned());
+                cells.extend(piece.who.iter().map(|_| (piece.item, cell)));
                 unit.mails.append(&mut waiting);
             }
             before = true;
@@ -1142,7 +1162,7 @@ pub fn read(items: &[Item], looks: &[Look], tags: &[Tag], known: &Known) -> Opti
         }
     }
     let (cost, pieces, heads, how) = out?;
-    let mut block = units(&pieces, &heads);
+    let mut block = units(&pieces, &heads, items);
     block.doubt = in_doubt(&pieces, items, how, &heads);
     // `Report of the Harbour Committee` alone names nobody.
     let told = |u: &Unit| !u.places.is_empty() || !u.mails.is_empty();

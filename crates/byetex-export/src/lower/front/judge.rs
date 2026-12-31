@@ -490,9 +490,6 @@ pub fn read(
         !page.lines[i].fixed && !told(i) && (ROLES.contains(&t[i]) || t[i] == Tag::Note)
     };
     let mut now = page.score(tags);
-    if std::env::var("BYETEX_TAGS").is_ok() {
-        eprintln!("cell-judge {now} {:?}", &tags[..end]);
-    } //DBG
     for _ in 0..12 {
         // One line, or all of a paragraph that have the same role, or two
         // neighbours that change places
@@ -530,13 +527,6 @@ pub fn read(
             }
         }
         let Some((score, new)) = best else { break };
-        if std::env::var("BYETEX_TAGS").is_ok() {
-            eprintln!(
-                "cell-judge {score} faults {} {:?}",
-                page.faults(&new),
-                &new[..end]
-            );
-        } //DBG
         now = score;
         tags.copy_from_slice(&new);
     }

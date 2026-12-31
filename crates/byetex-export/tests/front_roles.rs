@@ -418,3 +418,45 @@ fn an_author_without_an_address_is_no_address() {
         assert!(!p.front.affiliations.iter().any(|a| all.contains(&a.institution.as_str())));
     }
 }
+
+#[test]
+fn what_a_headed_line_names_is_no_address() {
+    for line in [
+        "Discussant: Cid Dee, Tarn Marine Station",
+        "Data and code: Tarn University Archive, box 12",
+        "Winner of the Tarn University Essay Prize",
+    ] {
+        let p = below(&format!("Ann Bee\n\nHarbour University\n\n{line}"));
+        assert_eq!(people(&p), ["Ann Bee @ Harbour University"], "{line}");
+        for journal in JOURNALS {
+            let tex = tex(&p, journal);
+            assert_eq!(tex.matches(line).count(), 1, "{journal}: {tex}");
+        }
+    }
+}
+
+#[test]
+fn an_empty_cell_has_no_place() {
+    let cells = "#grid(columns: 3, gutter: 2em, [*Ingrid Solbakken* \\ Lorne College], [*Baltasar Quiroga*], [*Maëlle Troadec* \\ Tarn Marine Station])";
+    let p = below(cells);
+    assert_eq!(
+        people(&p),
+        [
+            "Ingrid Solbakken @ Lorne College",
+            "Baltasar Quiroga @ ",
+            "Maëlle Troadec @ Tarn Marine Station"
+        ]
+    );
+}
+
+#[test]
+fn a_comma_or_an_and_is_no_part_of_a_name() {
+    let p = below("Ingrid Solbakken (Lorne College), Baltasar Quiroga, and Maëlle Troadec (Tarn Marine Station)");
+    assert_eq!(p.front.authors[1].name, "Baltasar Quiroga");
+    let p = below(
+        "Ingrid Solbakken \\ Lorne College \\ and \\ Baltasar Quiroga \\ Tarn Marine Station",
+    );
+    assert_eq!(people(&p)[0], "Ingrid Solbakken @ Lorne College");
+    let p = below("Ingrid Solbakken for the Lorne Shore Collective\n\nLorne College");
+    assert_eq!(p.front.authors[0].name, "Ingrid Solbakken");
+}

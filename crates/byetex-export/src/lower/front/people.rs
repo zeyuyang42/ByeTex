@@ -681,7 +681,8 @@ pub fn bracketed(line: &str) -> Option<Vec<(String, String)>> {
         let name = name.trim_start_matches([',', ';', '&', ' ', '|', '·', '•', '/']);
         let name = name.strip_prefix("and ").unwrap_or(name).trim();
         // `Ann Bee, Cid Dee (North College)`
-        let all = name.replace(" and ", ", ").replace(" & ", ", ");
+        let all = name.replace(", and ", ", ").replace(" and ", ", ");
+        let all = all.replace(" & ", ", ");
         let all: Vec<&str> = all.split(", ").filter(|n| !n.is_empty()).collect();
         let full = |n: &&str| words::is_name(n) && n.contains(' ');
         // `Ann Bee (ann@x.org)`: a person as others write her.

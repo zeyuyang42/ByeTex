@@ -95,6 +95,7 @@ pub fn tidy(items: &mut Vec<Item>) {
     broken_places(items);
     behind_codes(items);
     helped(items);
+    signing(items);
     letterheads(items);
     with_years(items);
     roles_below(items);
@@ -768,22 +769,7 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
     if proof::first(items, &looks, &mut tags, known) {
         looks = tags::looks(items, known);
     }
-    if std::env::var("BYETEX_TAGS").is_ok() {
-        for (i, t) in items.iter().zip(&tags) {
-            eprintln!(
-                "cell{:?} par{} {:?} row{:?} | {}",
-                i.cell,
-                i.par,
-                t,
-                i.row,
-                i.text()
-            );
-        }
-    } //DBG
     proof::lines(items, &looks, &mut tags, known);
-    if std::env::var("BYETEX_TAGS").is_ok() {
-        eprintln!("cell-after {tags:?}");
-    } //DBG
     if front.authors.is_empty() && !known.anonymous && !tags.contains(&Tag::Names) {
         only_names(items, &looks, &mut tags);
     }
@@ -1954,22 +1940,37 @@ fn authors(
         let homes: Vec<String> = people.affiliations.iter().map(people::describe).collect();
         let first = (0..tags.len()).find(|&i| tags[i] == Tag::Names);
         let told = homes.iter().any(|h| words::is_place(h));
-        let eaten = (0..tags.len()).filter(|&i| {
+        let eaten = |i: usize| -> f64 {
             let name = looks[i].text.trim();
             let housed = tags.get(i + 1) == Some(&Tag::Place) && items[i + 1].par == items[i].par;
             let housed = housed && items[i].cell == items[i + 1].cell;
             // Not everybody has a place: a line set like the first name, where
             // other lines say that they are places and this one does not.
+            // Nor does anybody stand on the page twice.
+            let again = looks.iter().filter(|l| l.text.trim() == name).count() > 1;
+            // `Ann Bee`, `Harbour Forum`, `Quay Street 2, Lorne`: the street
+            // goes on with something.
+            let street = i > 0
+                && tags[i - 1] == Tag::Names
+                && tags.get(i + 1) == Some(&Tag::Place)
+                && !words::is_house(&looks[i + 1].text);
             let alike = told
+                && !again
+                && !street
                 && first.is_some_and(|f| f < i && set_alike(&items[f], &items[i]))
                 && !words::is_place(name)
                 && !words::is_firm(name)
                 && !words::is_house(name);
             let named = tags[i] == Tag::Names && looks[i].names > 0.9 && name.contains(' ');
-            let named = named && (housed || alike);
-            named && homes.iter().any(|h| h.split(", ").any(|p| p == name))
-        });
-        let faults = block::faults(&people, &left, &hints) + 6.0 * eaten.count() as f64;
+            let named = named && homes.iter().any(|h| h.split(", ").any(|p| p == name));
+            match (alike, housed) {
+                (true, _) if named => 6.0,
+                (_, true) if named => 3.0,
+                _ => 0.0,
+            }
+        };
+        let faults =
+            block::faults(&people, &left, &hints) + (0..tags.len()).map(eaten).sum::<f64>();
         (faults, front, items, people)
     };
     let (lines, whole) = (read(None), read(Some(&block)));
@@ -2022,6 +2023,36 @@ fn part_item(items: &mut Vec<Item>, at: usize, from: usize) {
         }
     }
     items.insert(at + 1, below);
+}
+
+/// `Ann Bee for the Lorne Shore Collective`: a person, and whom she signs for.
+fn signing(items: &mut Vec<Item>) {
+    for at in 0..items.len().min(12) {
+        let line = items[at].line().map(|l| plain(&l.body)).unwrap_or_default();
+        let by = [
+            " for the ",
+            ", for the ",
+            " on behalf of ",
+            ", on behalf of ",
+        ];
+        let Some(cut) = by.iter().filter_map(|w| line.find(w)).min() else {
+            continue;
+        };
+        let (names, group) = (&line[..cut], line[cut..].trim_start_matches([',', ' ']));
+        let last = names.rsplit([',', '&']).next().unwrap_or_default();
+        let last = last.rsplit(" and ").next().unwrap_or_default().trim();
+        if words::is_name(last)
+            && last.contains(' ')
+            && !words::is_place(last)
+            && signs_too(group).is_some()
+        {
+            part_item(items, at, line.len() - group.len());
+            if let What::Line(line) = &mut items[at].what {
+                text::trim_end(&mut line.body, &[',', ' ']);
+            }
+            return;
+        }
+    }
 }
 
 /// `Written by Ann Bee with the help of Cid Dee`: she wrote it.

@@ -7516,6 +7516,12 @@ pub fn affiliation(text: &str) -> Affiliation {
     let mut text = text.trim_matches(|c: char| {
         c.is_whitespace() || matches!(c, ',' | ';' | '·' | '|' | '—' | '–')
     });
+    // `North College and`, with the next person on the next line
+    for word in [" and", " und", " et", " y"] {
+        if let Some(before) = text.strip_suffix(word) {
+            text = before.trim_end_matches([',', ' ']);
+        }
+    }
     // `… Georgia. E-mail address:` without the address it held.
     if let Some((before, word)) = text
         .trim_end_matches(|c: char| matches!(c, ':' | '.') || c.is_whitespace())
@@ -8125,6 +8131,10 @@ pub fn is_firm(text: &str) -> bool {
             .first()
             .is_some_and(|w| POSTS.contains(&w.as_str()))
     {
+        return true;
+    }
+    // `Saffron AI`, but not `Li Ai`
+    if house.ends_with(" AI") && house.contains(char::is_lowercase) {
         return true;
     }
     if let Some(before) = house.strip_suffix(" Associates") {

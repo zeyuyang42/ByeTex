@@ -138,6 +138,45 @@ pub fn read(items: &mut [Item], looks: &[Look], tags: &mut [Tag]) {
     listed_again(items, looks, tags);
 }
 
+/// `Discussant: Cid Dee, Old Museum`, `Data and code: Harbour Archive`,
+/// `Winner of the Tarn University Essay Prize`: the first words say that this
+/// is something else.
+fn is_headed(text: &str) -> bool {
+    const PRIZE: &[&str] = &[
+        "winner",
+        "winning",
+        "awarded",
+        "finalist",
+        "shortlisted",
+        "recipient",
+        "laureate",
+        "lauréat",
+        "lauréate",
+        "ganador",
+        "ganadora",
+        "vincitore",
+        "vincitrice",
+        "preisträger",
+        "preisträgerin",
+        "ausgezeichnet",
+        "premiado",
+        "premiada",
+    ];
+    if let Some((head, said)) = text.split_once(": ") {
+        let all = tokens(head);
+        let short = head.chars().filter(|c| c.is_alphabetic()).count() < 4;
+        return !short
+            && all.len() <= 4
+            && !said.trim().is_empty()
+            && !words::is_place(head)
+            && !words::is_firm(head)
+            && !(head.contains(' ') && words::is_name(head))
+            && !head.contains(|c: char| c.is_ascii_digit());
+    }
+    let first = tokens(text).into_iter().next().unwrap_or_default();
+    PRIZE.contains(&first.as_str())
+}
+
 /// Lines with the name of a house in them that say something else than where
 /// somebody works.
 fn no_address(items: &[Item], looks: &[Look], tags: &mut [Tag]) {
@@ -158,6 +197,14 @@ fn no_address(items: &[Item], looks: &[Look], tags: &mut [Tag]) {
             continue;
         }
         if tags[at] == Tag::Subtitle || looks[at].mark.is_some() || looks[at].mail {
+            continue;
+        }
+        // `Bee: North College`
+        let head = tokens(text.split(": ").next().unwrap_or_default());
+        let person = (0..tags.len())
+            .any(|i| i != at && tags[i] == Tag::Names && head.iter().any(|h| words(i).contains(h)));
+        if tags[at] == Tag::Place && looks[at].head.is_none() && !person && is_headed(text) {
+            tags[at] = Tag::Label;
             continue;
         }
         // The title once more, over the text on the next page
