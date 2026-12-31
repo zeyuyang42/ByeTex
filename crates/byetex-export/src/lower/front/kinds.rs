@@ -208,7 +208,12 @@ fn no_address(items: &[Item], looks: &[Look], tags: &mut [Tag]) {
             continue;
         }
         let text = looks[at].text.trim();
-        if is_legend(text) || is_source(text) && (named(tags, at) || tags[at] == Tag::Subtitle) {
+        // The text uses the short forms, so the reader needs them.
+        if is_legend(text) {
+            tags[at] = Tag::Note;
+            continue;
+        }
+        if is_source(text) && (named(tags, at) || tags[at] == Tag::Subtitle) {
             tags[at] = Tag::Label;
             continue;
         }
