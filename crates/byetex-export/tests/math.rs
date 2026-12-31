@@ -2541,3 +2541,81 @@ fn struck_out_signs_keep_their_room() {
         assert!(tex.contains(&format!("${printed}$")), "{source}: {tex}");
     }
 }
+
+/// The text after `mark` up to the next empty line.
+fn passage<'a>(tex: &'a str, mark: &str) -> &'a str {
+    let rest = tex
+        .split_once(mark)
+        .unwrap_or_else(|| panic!("no {mark}\n{tex}"));
+    rest.1.trim_start().split("\n\n").next().unwrap()
+}
+
+#[test]
+fn names_stay_with_rules_that_bring_their_line() {
+    let tex = tex(
+        "named-rules",
+        r#"= One
+#let above(n, p, c) = box(stack(dir: ttb, spacing: 6pt, smallcaps(n), $display(#p / #c)$))
+#let beside(n, p, c) = box(grid(columns: 2, column-gutter: 5pt, align: horizon, $display(#p / #c)$, smallcaps(n)))
+R1 begins. #above("Var", $Gamma(x) = tau$, $Gamma tack x : tau$) #above("App", $Gamma tack f : A$, $Gamma tack f e : B$)
+
+R2 begins. #align(center)[#beside("Sub", $Gamma tack e : A quad A <: B$, $Gamma tack e : B$)#h(2em)#beside("Nil", $Gamma tack n : N$, $Gamma tack [] : L$)]
+
+R3 begins. The share #above("Mean", $a$, $b$) is a number.
+"#,
+    );
+    // Each name comes right before its own line.
+    let row = passage(&tex, "R1 begins.");
+    let var = row.find("\\textsc{Var}").unwrap();
+    let app = row.find("\\textsc{App}").unwrap();
+    let first = row.find("\\vdash x").unwrap();
+    assert!(var < first && first < app, "{row}");
+    assert!(row.matches("\\begin{array}").count() >= 2, "{row}");
+    let row = passage(&tex, "R2 begins.\n\n");
+    let sub = row.find("\\textsc{Sub}").unwrap_or_else(|| panic!("{tex}"));
+    let nil = row.find("\\textsc{Nil}").unwrap();
+    assert!(row.find("< :").unwrap() < sub && sub < nil, "{row}");
+    assert!(row.matches("\\dfrac").count() == 2, "{row}");
+}
+
+#[test]
+fn coloured_words_keep_the_space_around_them() {
+    let tex = tex(
+        "coloured",
+        r#"#let kw(x) = math.op(text(fill: blue, x))
+QQ $kw("eat") rho$ QQ and QQ $x kw("in") y$ QQ
+"#,
+    );
+    assert!(tex.contains("{\\operatorname{eat}} \\, \\rho$"), "{tex}");
+    assert!(tex.contains("$x \\, \\textcolor"), "{tex}");
+    assert!(tex.contains("{\\operatorname{in}} \\, y$"), "{tex}");
+}
+
+#[test]
+fn lines_numbered_by_hand_keep_the_letter_of_their_appendix() {
+    let tex = tex(
+        "appendix-lines",
+        r#"#set math.equation(numbering: "(1)")
+#set heading(numbering: "1")
+#show math.equation.where(block: true): it => {
+  if it.body.has("children") and it.body.children.any(c => c.func() == linebreak) {
+    let n = counter(math.equation).get().first()
+    grid(columns: (1fr, auto), row-gutter: 1em,
+      $a = b$, [(#n;a)], $c = d$, [(#n;b)])
+  } else { it }
+}
+= One
+$ x = y $
+#counter(heading).update(0)
+#counter(math.equation).update(0)
+#set heading(numbering: "A", supplement: [Appendix])
+#set math.equation(numbering: n => numbering("(A1)", counter(heading).get().first(), n))
+= More
+$ z = y $ <z>
+$ a &= b \ c &= d $ <two>
+By @two and @z.
+"#,
+    );
+    assert!(tex.contains("\\begin{subequations}\\label{two}"), "{tex}");
+    assert!(!tex.contains("\\counterwithout"), "{tex}");
+}

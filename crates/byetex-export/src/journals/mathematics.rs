@@ -300,6 +300,15 @@ fn jmlr(w: &mut Writer) -> String {
                 .as_deref()
                 .map_or(String::new(), |m| format!(" \\Email{{{}}}", w.text(m)));
             let name = parts::whole_initials(&w.name(&author.name));
+            // The class makes initials of all words but the last.
+            let mut depth = 0i32;
+            let words = name.chars().any(|c| {
+                depth += i32::from(c == '{') - i32::from(c == '}');
+                depth == 0 && c == ' '
+            });
+            if !words {
+                w.define("\\makeatletter\\AddToHook{cmd/Name/before}{\\def\\@initials{}}\\makeatother % for names of one word");
+            }
             lines.push(format!("\\Name{{{name}{note}}}{mail}"));
         }
         for &i in &group[0].affiliations {

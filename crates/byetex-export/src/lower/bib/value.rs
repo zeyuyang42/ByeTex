@@ -338,7 +338,10 @@ fn letter(text: &str) -> Option<String> {
         format!("\\{name}")
     };
     let mut any = false;
-    for mark in parts {
+    // TeX puts an accent beside a letter that has something below already.
+    let (below, above): (Vec<char>, Vec<char>) =
+        parts.partition(|m| canonical_combining_class(*m) < 230);
+    for mark in above.into_iter().chain(below) {
         let (_, accent) = ACCENTS.iter().find(|(m, _)| *m == mark)?;
         tex = if any {
             format!("\\{accent}{{{tex}}}")

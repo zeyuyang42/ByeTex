@@ -502,7 +502,7 @@ pub fn count_foreign(text: &str) -> usize {
 }
 
 /// Where the bracket closes that is open at the start.
-fn closing(text: &str) -> usize {
+pub fn closing(text: &str) -> usize {
     let (mut depth, mut escaped) = (0, false);
     for (i, c) in text.char_indices() {
         match c {
@@ -712,7 +712,7 @@ pub fn caseless(text: &str, raw: bool, parts: &mut Vec<String>) -> String {
     // works and places in the web would be others in capitals.
     let arguments = |name: &str| match name {
         "includegraphics" | "rtltext" | "textcircled" => Some(1),
-        "rtlword" | "adjustbox" | "href" | "hyperref" => Some(2),
+        "rtlword" | "drawnword" | "adjustbox" | "href" | "hyperref" => Some(2),
         "url" => Some(1),
         "eqref" | "pageref" | "nameref" | "autoref" | "cref" | "Cref" => Some(1),
         "ref" | "cite" => raw.then_some(1),
@@ -888,10 +888,6 @@ pub fn has_stacked_accents(tex: &str) -> bool {
 /// Our command for an accent on top of another one.
 const ACCENT_OVER: &str = "\\accentover";
 
-/// Letters that the T1 fonts have with their accent.
-const ACCENTED: &str = "ÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜÝàáâãäåçèéêëìíîïñòóôõöùúûüýÿĂăĄąĆćČčĎďĘęĚěĞğĹĺĽľ\
-    ŃńŇňŐőŔŕŘřŚśŞşŠšŢţŤťŮůŰűŸŹźŻżŽžİ";
-
 /// Puts combining marks on a letter; the ones below go outermost.
 fn accents(base: String, marks: &[char]) -> Option<String> {
     if base.starts_with('$') {
@@ -911,8 +907,9 @@ fn accents(base: String, marks: &[char]) -> Option<String> {
         .chain(marks.iter().filter(|m| below(m)))
     {
         let accent = lookup(ACCENTS, *mark)?;
-        // TeX puts an accent beside a letter that is no single one of the font.
-        let single = letter == bare && !drawn || letter.chars().all(|c| ACCENTED.contains(c));
+        // TeX puts an accent beside a letter that is no single one of the font,
+        // and not every font has those with one accent.
+        let single = letter == bare && !drawn;
         out = match single || below(mark) {
             true => format!("{accent}{{{out}}}"),
             false => format!("{ACCENT_OVER}{{{accent}}}{{{out}}}"),
@@ -921,6 +918,26 @@ fn accents(base: String, marks: &[char]) -> Option<String> {
         letter = letter.nfc().collect();
     }
     Some(out)
+}
+
+/// Whether a letter and the marks behind it can only be printed as a picture
+/// of the two. `raw` is for text that LaTeX gets as it is.
+pub fn needs_drawing(base: char, marks: &[char], raw: bool) -> bool {
+    let mut parts = Vec::new();
+    decompose_canonical(base, |p| parts.push(p));
+    parts.extend(marks);
+    let known = marks.iter().all(|m| lookup(ACCENTS, *m).is_some());
+    if raw {
+        let whole = parts.iter().copied().nfc().count() == 1;
+        return !whole && !(known && base.is_ascii());
+    }
+    if marks.iter().all(|m| is_invisible(*m)) {
+        return false;
+    }
+    // Strokes and circles are for maths, as are marks on Greek letters.
+    let maths = |m: &char| matches!(m, '\u{337}' | '\u{338}' | '\u{20d0}'..='\u{20f0}');
+    let maths = marks.iter().all(maths) || is_greek(base);
+    needs_picture(base) || !known && !(maths && marked(&parts).is_some())
 }
 
 /// The same with maths accents, for Greek letters and rarer marks.
@@ -1207,7 +1224,12 @@ pub fn code(text: &str) -> String {
                 out.push_str("{}");
                 out.push(c);
             }
-            _ => out.push_str(&escape(&c.to_string())),
+            c if is_combining_mark(c) && before.is_some() => {}
+            _ => {
+                let marks = chars[i + 1..].iter().take_while(|m| is_combining_mark(**m));
+                let letter: String = std::iter::once(&c).chain(marks).collect();
+                out.push_str(&escape(&letter));
+            }
         }
     }
     out
@@ -1476,17 +1498,8 @@ pub fn composed(debug: &str) -> String {
     composed_chars(&out).into_iter().collect()
 }
 
-/// Letters that LaTeX knows in the encoding T1 alone.
-const LATE_LATIN: &[(char, &str)] = &[
-    ('ŋ', "ng"),
-    ('Ŋ', "NG"),
-    ('đ', "dj"),
-    ('Đ', "DJ"),
-    ('ð', "dh"),
-    ('Ð', "DH"),
-    ('þ', "th"),
-    ('Þ', "TH"),
-];
+/// What LaTeX knows in the encoding T1 alone, beside the letters with a tail.
+const ONLY_T1: &str = "ŋŊđĐðÐþÞ‚„‹›";
 
 /// What the preamble must hold for the characters in the finished files.
 #[derive(Debug, Default)]
@@ -1562,22 +1575,24 @@ pub fn extras(
             ));
         }
     }
-    if main.is_some() {
-        // Latin letters that the paper's own encoding cannot name.
-        for (letter, name) in LATE_LATIN {
-            if texts.iter().any(|t| t.contains(*letter)) {
-                extras
-                    .lines
-                    .push(format!("\\DeclareTextSymbolDefault{{\\{name}}}{{T1}}"));
-            }
-        }
+    let foreign = main.is_some() || !extras.encodings.is_empty();
+    let foreign = foreign || texts.iter().any(|t| t.contains(FOREIGN));
+    let only = |c: char| ONLY_T1.contains(c) || "ąęįųǫĄĘĮŲǪ".contains(c);
+    if foreign && texts.iter().any(|t| t.contains(only)) {
+        extras.lines.push(
+            "\\makeatletter % letters and quotation marks that only T1 has, for Greek and Cyrillic words\n\
+             \\@tfor\\letter:=\\DH\\dh\\TH\\th\\DJ\\dj\\NG\\ng\\quotesinglbase\\quotedblbase\\guilsinglleft\\guilsinglright\
+             \\do{\\expandafter\\DeclareTextSymbolDefault\\expandafter{\\letter}{T1}}\n\
+             \\DeclareTextAccentDefault{\\k}{T1}\\makeatother"
+                .into(),
+        );
     }
     // The PostScript fonts have a black box in the place of this letter.
-    for (letter, name) in &LATE_LATIN[..2] {
-        if texts.iter().any(|t| t.contains(*letter)) {
+    for (letter, name) in [('ŋ', "ng"), ('Ŋ', "NG")] {
+        if texts.iter().any(|t| t.contains(letter)) {
             extras.lines.push(format!(
                 "\\DeclareUnicodeCharacter{{{:04X}}}{{{{\\fontencoding{{T1}}\\fontfamily{{lmr}}\\selectfont\\{name}}}}}",
-                *letter as u32
+                letter as u32
             ));
         }
     }
@@ -1627,7 +1642,14 @@ pub fn extras(
             }
             String::new()
         };
-        let line = format!("\\DeclareUnicodeCharacter{{{:04X}}}{{{what}}}", c as u32);
+        let missing = match extras.lost.last() == Some(&c) {
+            true => " % missing in print: no font has it",
+            false => "",
+        };
+        let line = format!(
+            "\\DeclareUnicodeCharacter{{{:04X}}}{{{what}}}{missing}",
+            c as u32
+        );
         // The package for Greek letters brings signs of its own that late.
         let late = extras.packages.contains(&"alphabeta") && ('\u{370}'..='\u{3ff}').contains(&c);
         lines.push(match late {

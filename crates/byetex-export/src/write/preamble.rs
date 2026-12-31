@@ -399,6 +399,7 @@ impl Writer<'_> {
             .collect();
         texts.extend(bibs.iter().map(String::as_str));
         let has_words = texts.iter().any(|t| t.contains("\\rtlword{"));
+        let has_drawn = texts.iter().any(|t| t.contains("\\drawnword{"));
         let texts: Vec<String> = texts
             .iter()
             .map(|t| crate::tex::without_twins(&crate::rtl::without_words(t)))
@@ -410,7 +411,14 @@ impl Writer<'_> {
             .and_then(|g| self.paper.assets.get(g.asset))
             .map_or("", |a| a.path.as_str());
         let script = self.script();
-        let extras = crate::tex::extras(&texts, script, self.paper.cjk, chars, path, self.shouts());
+        let mut extras =
+            crate::tex::extras(&texts, script, self.paper.cjk, chars, path, self.shouts());
+        // Nothing is missing that only stands in comments.
+        let printed = |c: char| {
+            let lines = texts.iter().flat_map(|t| t.lines());
+            lines.filter(|l| !l.starts_with('%')).any(|l| l.contains(c))
+        };
+        extras.lost.retain(|c| printed(*c));
         self.languages_and_encodings(&extras.encodings);
         // Formulas for single letters, in text and in definitions.
         self.load_for(&text.replace('\n', " "));
@@ -430,6 +438,30 @@ impl Writer<'_> {
         }
         for package in &extras.packages {
             self.need(package);
+        }
+        let stacked = |t: &&str| {
+            ["\\d{\\", "\\b{\\", "\\c{\\", "\\k{\\"]
+                .iter()
+                .any(|a| t.contains(a))
+        };
+        let shifts = ["acmart", "philosophersimprint", "ltugboat"].contains(&self.journal.class);
+        if shifts && texts.iter().any(stacked) {
+            self.setup.push(
+                "\\microtypesetup{nopatch=item} % else no item can begin with two accents on a letter"
+                    .into(),
+            );
+        }
+        if has_drawn {
+            self.used_assets.extend(glyphs.map(|g| g.asset));
+            self.need("graphicx");
+            self.setup.push(format!(
+                "% Words and letters with marks that no font of pdfLaTeX has, drawn one per page\n\
+                 % of a PDF. For XeLaTeX, let \\drawnword print its second argument.\n\
+                 \\DeclareRobustCommand{{\\drawnword}}[2]{{\\leavevmode\\raisebox{{-0.25em}}\
+                 {{\\includegraphics[page=#1,height=1.25em]{{{path}}}}}}}\n\
+                 \\makeatletter\\AtBeginDocument{{\\ifdefined\\pdfstringdefDisableCommands\\pdfstringdefDisableCommands\
+                 {{\\let\\drawnword\\@secondoftwo}}\\fi}}\\makeatother % for bookmarks"
+            ));
         }
         if has_words {
             self.used_assets.extend(glyphs.map(|g| g.asset));
@@ -839,6 +871,10 @@ impl Writer<'_> {
             "aastex631" => "andname",
             _ => "",
         };
+        let and = crate::journals::parts::and_kept(self);
+        if and.starts_with('\\') {
+            self.need("textcase");
+        }
         if and != "and" && !command.is_empty() {
             lines.push(format!(
                 "\\makeatletter\\AddToHook{{begindocument/end}}{{\\def\\{command}{{{and}}}}}\\makeatother"
@@ -935,7 +971,7 @@ impl Writer<'_> {
         let at = encodings.len() - usize::from(script == Some(Script::Cyrillic));
         encodings.insert(at, "T1");
         self.need_with("fontenc", &encodings.join(","));
-        if self.few_foreign && self.can("fontenc") {
+        if encodings.len() > 1 && self.can("fontenc") {
             // Also where the class loads it: it takes more encodings later.
             self.packages.insert("fontenc".into(), encodings.join(","));
         }
@@ -981,7 +1017,10 @@ impl Writer<'_> {
             self.setup
                 .push("\\makeatletter\\def\\@roman#1{\\romannumeral#1}\\makeatother % else babel makes them Greek".into());
         }
-        if let Some(main @ ("greek" | "ukrainian")) = main {
+        if let Some(
+            main @ ("greek" | "ukrainian" | "bulgarian" | "macedonian" | "serbianc" | "mongolian"),
+        ) = main
+        {
             // The language's own letters would number lists, appendices and
             // the class's addresses, where the author has a, b, c.
             self.setup.push(format!(

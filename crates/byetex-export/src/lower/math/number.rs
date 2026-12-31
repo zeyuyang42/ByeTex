@@ -218,6 +218,7 @@ pub fn lower(
         }
         return Ok(eq);
     }
+    let numbers: Vec<String> = numbers.into_iter().map(|n| whole(n, &eq)).collect();
     let marked = eq.rows.iter().filter(|r| !r.numbered).count();
     if numbers.len() == eq.rows.len() && eq.rows.len() > 1 {
         eq.per_row = true;
@@ -241,6 +242,26 @@ pub fn lower(
         }
     }
     Ok(eq)
+}
+
+/// A rule that numbers lines by hand may print the bare counter, `(3a)`, where
+/// all references say `(A3)`: the paper would have a second equation 3.
+fn whole(number: String, eq: &ir::Equation) -> String {
+    let own = eq.number.as_deref().unwrap_or_default();
+    let own = own.trim_matches(|c| "()[]".contains(c));
+    let digits = own.trim_start_matches(|c: char| !c.is_ascii_digit());
+    let lead = &own[..own.len() - digits.len()];
+    let bare = number.trim_start_matches(['(', '[']);
+    let line = bare.strip_prefix(digits).and_then(|r| r.chars().next());
+    let fits = eq.label.is_some()
+        && !digits.is_empty()
+        && digits.chars().all(|c| c.is_ascii_digit())
+        && lead.starts_with(|c: char| c.is_ascii_uppercase())
+        && line.is_some_and(|c| c.is_ascii_lowercase());
+    match fits {
+        true => number.replacen(digits, own, 1),
+        false => number,
+    }
 }
 
 /// Whether the rule left the formula as one in the text, without a number.

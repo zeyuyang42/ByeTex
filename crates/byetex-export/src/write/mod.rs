@@ -409,6 +409,8 @@ fn undated(bib: &str) -> String {
     }
 }
 
+const PLACE: char = '\u{e002}';
+
 impl<'a> Writer<'a> {
     fn new(paper: &'a Paper, journal: &'a Journal, known: Known) -> Self {
         Self {
@@ -781,15 +783,29 @@ impl Writer<'_> {
 
     /// Escapes plain text.
     pub fn text(&mut self, text: &str) -> String {
-        // Words from right to left are pictures; a sign holds their place.
-        const PLACE: char = '\u{e002}';
+        let (text, drawn) = self.without_drawn(text);
+        let text = with_breaks(&self.escaped(&text));
+        Self::with_drawn(text, drawn)
+    }
+
+    /// Escapes code for `\texttt`.
+    fn code_text(&self, text: &str) -> String {
+        let (text, drawn) = self.without_drawn(text);
+        Self::with_drawn(tex::code(&text), drawn)
+    }
+
+    /// Some words are pictures: a sign holds their place.
+    fn without_drawn(&self, text: &str) -> (String, Vec<String>) {
         let mut drawn = Vec::new();
         let main = crate::rtl::is_language(self.lang());
-        let text = crate::rtl::replace(text, main, |run| {
+        let text = crate::rtl::replace(text, main, false, |run| {
             drawn.push(self.drawn_words(run)?);
             Some(PLACE.to_string())
         });
-        let mut text = with_breaks(&self.escaped(&text));
+        (text, drawn)
+    }
+
+    fn with_drawn(mut text: String, drawn: Vec<String>) -> String {
         for run in drawn {
             text = text.replacen(PLACE, &run, 1);
         }
@@ -804,8 +820,13 @@ impl Writer<'_> {
             let at = glyphs.words.iter().position(|w| w == word)?;
             let page = glyphs.chars.len() + at + 1;
             // The words themselves are for whoever edits the paper.
+            let command = if word.contains(crate::rtl::is_rtl) {
+                "rtlword"
+            } else {
+                "drawnword"
+            };
             words.push(format!(
-                "\\rtlword{{{page}}}{{{}}}",
+                "\\{command}{{{page}}}{{{}}}",
                 word.replace(['%', '#', '&'], "")
             ));
         }
@@ -818,7 +839,7 @@ impl Writer<'_> {
     /// A bibliography file with words from right to left as in the text.
     fn bib_text(&self, text: &str) -> String {
         // A comma behind a name belongs to BibTeX.
-        crate::rtl::replace(text, false, |run| {
+        crate::rtl::replace(text, false, true, |run| {
             Some(format!("{{{}}}", self.drawn_words(run)?))
         })
     }

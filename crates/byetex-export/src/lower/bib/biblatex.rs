@@ -103,6 +103,8 @@ fn inherit(entry: &mut Entry, all: &HashMap<String, Entry>, depth: usize) {
 /// What only a reference manager wants to know.
 const PRIVATE: &[&str] = &[
     "file",
+    // Physics styles hand it to babel, and it is nowhere printed in Typst.
+    "language",
     "langid",
     "langidopts",
     "options",

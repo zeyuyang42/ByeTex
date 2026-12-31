@@ -9,7 +9,7 @@ use typst::layout::{
     AlignElem, Axis, BlockBody, BlockElem, BoxElem, GridElem, HElem, HideElem, MoveElem, PadElem,
     PlaceElem, ScaleElem, Sides, StackChild, StackElem, VElem,
 };
-use typst::math::EquationElem;
+use typst::math::{EquationElem, FracElem};
 use typst::model::{ParElem, ParbreakElem, TableElem};
 use typst::routines::Pair;
 use typst::text::{SpaceElem, TextElem};
@@ -57,6 +57,8 @@ pub fn read(
     }
     figure::attempt(ctx, |ctx| {
         let part = part(ctx, child, styles, locator)?;
+        // A fraction alone needs no help.
+        let part = part.filter(|p| !matches!(alone(p.clone()), Part::Leaf(_)));
         let rule = part.and_then(compile).filter(|l| l.fraction && l.maths);
         // Not a heading over a line and a sentence.
         let rule = rule.filter(|l| l.words <= 3 * l.formulas);
@@ -68,7 +70,8 @@ pub fn read(
 pub fn are_rules(body: &[Inline]) -> bool {
     let is_rule = |tex: &str| {
         tex.starts_with("\\dfrac{")
-            || tex.starts_with("\\begin{array}{@{}l@{}} ") && tex.contains("\\dfrac{")
+            || tex.starts_with("\\textsc{") && tex.contains("} \\; \\dfrac{")
+            || tex.starts_with("\\begin{array}{@{}") && tex.contains("\\dfrac{")
     };
     body.iter().any(|i| matches!(i, Inline::Math(_)))
         && body.iter().all(|i| match i {
@@ -134,6 +137,15 @@ fn has_line(content: &Content, styles: StyleChain, depth: usize) -> bool {
     let next = |c: &Content| has_line(c, styles, depth + 1);
     if content.is::<LineElem>() {
         true
+    } else if let Some(elem) = content.to_packed::<EquationElem>() {
+        // The author's fraction has the line already.
+        let fraction = elem
+            .body
+            .traverse(&mut |c: Content| match c.is::<FracElem>() {
+                true => std::ops::ControlFlow::Break(()),
+                false => std::ops::ControlFlow::Continue(()),
+            });
+        fraction.is_break()
     } else if let Some(elem) = content.to_packed::<StackElem>() {
         let blocks = elem.children.iter().filter_map(|c| match c {
             StackChild::Block(body) => Some(body),
@@ -393,18 +405,134 @@ fn equation(
     let from = ctx.nodes.len();
     let tex = super::inline(ctx, elem, locator, styles)?;
     ctx.tags_once(from, &pairs[at..=end]);
-    let part = match tex.trim() {
+    // One with a number of its own is a formula like any other.
+    let numbered = elem.block.get(styles) && elem.numbering.get_ref(styles).is_some();
+    let ready = ready(&tex).filter(|_| !numbered);
+    let fraction = ready.is_some();
+    let part = match ready.as_deref().unwrap_or(&tex).trim() {
         "" => Part::Nothing,
         tex => Part::Leaf(Leaf {
             tex: tex.replace(" \\allowbreak", ""),
             maths: true,
-            fraction: false,
+            fraction,
             words: 0,
             formulas: 1,
             size: styles.resolve(TextElem::size).to_pt(),
         }),
     };
     Ok(Some((part, end)))
+}
+
+/// A fraction that is a rule: it has a statement below the line, where a
+/// quotient has a quantity, or several premises above it.
+fn ready(tex: &str) -> Option<String> {
+    let tex = tex.trim().trim_end_matches(['.', ',']).trim_end();
+    let rest = tex
+        .strip_prefix("\\frac{")
+        .or_else(|| tex.strip_prefix("\\dfrac{"))?;
+    let (above, rest) = rest.split_at(crate::tex::closing(rest));
+    let below = rest.strip_prefix("}{")?;
+    let (below, end) = below.split_at(crate::tex::closing(below));
+    let several = outside(above, &["\\quad", "\\qquad"]);
+    let rule = end == "}" && (several || outside(below, STATEMENT));
+    rule.then(|| format!("\\dfrac{{{above}}}{{{below}}}"))
+}
+
+/// Signs of a statement, which nothing can be divided by.
+const STATEMENT: &[&str] = &[
+    "=",
+    ":",
+    "<",
+    ">",
+    "\\vdash",
+    "\\nvdash",
+    "\\vDash",
+    "\\Vdash",
+    "\\models",
+    "\\Rightarrow",
+    "\\Longrightarrow",
+    "\\to",
+    "\\longrightarrow",
+    "\\rightarrow",
+    "\\Downarrow",
+    "\\Uparrow",
+    "\\downarrow",
+    "\\rightsquigarrow",
+    "\\leadsto",
+    "\\hookrightarrow",
+    "\\twoheadrightarrow",
+    "\\mapsto",
+    "\\xrightarrow",
+    "\\Leftrightarrow",
+    "\\leftrightarrow",
+    "\\equiv",
+    "\\approx",
+    "\\sim",
+    "\\simeq",
+    "\\cong",
+    "\\neq",
+    "\\leq",
+    "\\geq",
+    "\\preceq",
+    "\\sqsubseteq",
+    "\\subseteq",
+    "\\in",
+    "\\wedge",
+    "\\vee",
+    "\\neg",
+    "\\lnot",
+    "\\forall",
+    "\\exists",
+    "\\multimap",
+    "\\supset",
+    "\\square",
+    "\\Box",
+    "\\Diamond",
+    "\\bot",
+    "\\dashv",
+    "\\coloneqq",
+];
+
+/// Whether one of the signs stands in a formula outside all brackets.
+fn outside(tex: &str, signs: &[&str]) -> bool {
+    // For each open brace whether what is in it stands on the line.
+    let mut open: Vec<bool> = Vec::new();
+    let mut round = 0i32;
+    let mut rest = tex;
+    let mut last = ' ';
+    while let Some(c) = rest.chars().next() {
+        let len = match c {
+            '\\' => {
+                let name = rest[1..].find(|c: char| !c.is_ascii_alphabetic());
+                name.unwrap_or(rest.len() - 1).max(1) + 1
+            }
+            _ => c.len_utf8(),
+        };
+        let len = len.min(rest.len());
+        let token = rest.get(..len).unwrap_or(rest);
+        match token {
+            // `{\displaystyle …}` only sets the size.
+            "{" => open.push(matches!(last, ' ' | '{')),
+            "}" => {
+                open.pop();
+            }
+            "(" | "[" | "\\langle" | "\\{" => round += 1,
+            ")" | "]" | "\\rangle" | "\\}" => round -= 1,
+            _ if round <= 0 && open.iter().all(|o| *o) && signs.contains(&token) => return true,
+            _ => {}
+        }
+        // The space behind a command belongs to it.
+        last = match c {
+            '\\' => 'x',
+            ' ' if last == 'x' => 'x',
+            _ => c,
+        };
+        if token == "\\displaystyle" {
+            last = ' ';
+        }
+        rest = rest.get(len..).unwrap_or_default();
+    }
+    false
 }
 
 /// Reads a line of text and formulas, with boxes among them.
@@ -650,8 +778,21 @@ fn column(parts: Vec<Part>) -> Option<Leaf> {
     // The name above the premises.
     let above = match first.as_slice() {
         [name, _, ..] if !name.maths && !names.is_empty() => Some(first.remove(0)),
+        [name, rule] if rule.fraction && !name.maths => Some(first.remove(0)),
         _ => None,
     };
+    if let ([rule, name], true) = (first.as_slice(), names.is_empty()) {
+        if rule.fraction && !name.maths {
+            let tex = format!(
+                "\\begin{{array}}{{@{{}}c@{{}}}} {} \\\\ {} \\end{{array}}",
+                rule.tex, name.tex
+            );
+            return Some(Leaf {
+                tex,
+                ..rule.clone()
+            });
+        }
+    }
     let mut out = under(first);
     for (group, name) in groups.zip(names) {
         // Below the line of a protocol or an algorithm come its steps.

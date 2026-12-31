@@ -270,6 +270,20 @@ pub struct Head {
 /// has to be set off from the text by its style.
 pub fn take_head(blocks: &mut Vec<Block>, known: Option<&str>) -> Option<Head> {
     let first = first_par(blocks)?;
+    // Labels in front of the heading say nothing.
+    let labels = |i: &&Inline| matches!(i, Inline::Anchor(n) if !n.starts_with("byetex-"));
+    let labels = first.iter().take_while(labels).count();
+    if labels > 0 && labels < first.len() {
+        let mut labels: Vec<Inline> = first.drain(..labels).collect();
+        let head = take_head(blocks, known).filter(|_| !blocks.is_empty());
+        match (first_par(blocks), &head) {
+            (Some(first), _) => {
+                first.splice(..0, labels);
+            }
+            (None, _) => blocks.insert(0, Block::Par(std::mem::take(&mut labels))),
+        }
+        return head;
+    }
     let chars = plain(first, false);
     let sign = |c: char| {
         c.is_whitespace()
@@ -678,6 +692,61 @@ fn statement(head: Head, mut body: Vec<Block>) -> Theorem {
         italic,
         body,
     }
+}
+
+/// Takes the labels that a paragraph, or the text of a statement, begins with.
+fn leading_labels(block: &mut Block) -> Vec<String> {
+    let first = match block {
+        Block::Par(p) => p,
+        Block::Theorem(t) => match t.body.first_mut() {
+            Some(Block::Par(p)) => p,
+            _ => return Vec::new(),
+        },
+        _ => return Vec::new(),
+    };
+    let label = |i: &Inline| match i {
+        Inline::Anchor(name) if !name.starts_with("byetex-") => Some(name.clone()),
+        _ => None,
+    };
+    let labels: Vec<String> = first.iter().map_while(label).collect();
+    first.drain(..labels.len());
+    labels
+}
+
+/// Statements made by hand carry their label on something unseen beside them,
+/// which may have got into the next paragraph: each goes to the statement
+/// whose number the references print.
+pub fn take_labels(blocks: &mut Vec<Block>, numbers: &std::collections::HashMap<String, String>) {
+    for at in 0..blocks.len() {
+        let mut rest = Vec::new();
+        for label in leading_labels(&mut blocks[at]) {
+            let number = numbers.get(&label);
+            let places = [Some(at), at.checked_sub(1), Some(at + 1)];
+            let own = places.into_iter().flatten().find(|i| {
+                matches!(blocks.get(*i), Some(Block::Theorem(t))
+                    if t.number.is_some() && t.number.as_ref() == number)
+            });
+            match own.map(|i| &mut blocks[i]) {
+                Some(Block::Theorem(t)) if t.label.is_none() => t.label = Some(label),
+                Some(Block::Theorem(t)) => {
+                    let label = Inline::Anchor(label);
+                    match t.body.last_mut() {
+                        Some(Block::Par(p)) => p.push(label),
+                        _ => t.body.push(Block::Par(vec![label])),
+                    }
+                }
+                _ => rest.push(Inline::Anchor(label)),
+            }
+        }
+        let first = match &mut blocks[at] {
+            Block::Theorem(t) => t.body.first_mut(),
+            block => Some(block),
+        };
+        if let Some(Block::Par(p)) = first {
+            p.splice(..0, rest);
+        }
+    }
+    blocks.retain(|b| !matches!(b, Block::Par(p) if p.is_empty()));
 }
 
 /// Finds theorems and proofs written straight into the text, without a block

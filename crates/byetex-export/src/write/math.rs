@@ -1706,14 +1706,17 @@ fn dotted(eq: &Equation) -> Option<usize> {
     count.parse().ok()
 }
 
-/// The digits and the letter of `(3b)`.
+/// The number and the letter of `(3b)` or `(A3b)`.
 fn sub_number(number: &str) -> Option<(&str, char)> {
     let bare = number.trim_matches(|c| "()[]".contains(c));
     let letter = bare.chars().last().filter(char::is_ascii_lowercase)?;
     let digits = bare.strip_suffix(letter)?;
     let digits = digits.trim_end_matches(['.', '-']);
-    let ok = digits.chars().any(|c| c.is_ascii_digit())
-        && digits.chars().all(|c| c.is_ascii_digit() || c == '.');
+    // `A` of an appendix.
+    let count = digits.strip_prefix(|c: char| c.is_ascii_uppercase());
+    let count = count.unwrap_or(digits);
+    let ok = count.chars().any(|c| c.is_ascii_digit())
+        && count.chars().all(|c| c.is_ascii_digit() || c == '.');
     ok.then_some((digits, letter))
 }
 

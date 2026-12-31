@@ -306,3 +306,41 @@ fn words_that_a_rule_adds_to_a_title_are_kept() {
         assert!(out.tex.contains(title), "{rule}\n{}", out.tex);
     }
 }
+
+#[test]
+fn an_appendix_of_a_chapter_has_letters() {
+    for (sections, appendix, word) in [
+        (
+            "\"4.\" + numbering(\"1.1\", ..n.pos())",
+            "\"4.\" + numbering(\"A.1\", ..n.pos())",
+            "Appendix",
+        ),
+        (
+            "\"3-\" + numbering(\"1.1\", ..n.pos())",
+            "\"3-\" + numbering(\"A.1\", ..n.pos())",
+            "Appendix",
+        ),
+        (
+            "\"II.\" + numbering(\"1.1\", ..n.pos())",
+            "\"II.\" + numbering(\"A.1\", ..n.pos())",
+            "Appendix",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p.typ");
+        let source = format!(
+            "#set heading(numbering: (..n) => {sections})\nSee @ap.\n= First\nText.\n= Second\nText.\n\
+             #counter(heading).update(0)\n#set heading(numbering: (..n) => {appendix}, supplement: [{word}])\n\
+             = Tables <ap>\nText.\n= Proofs\nText.\n"
+        );
+        std::fs::write(&path, source).unwrap();
+        let tex = byetex_export::export(&path, &byetex_export::Options::default())
+            .unwrap()
+            .tex;
+        assert!(
+            tex.contains("\\appendix\n") || tex.contains("\\appendices\n"),
+            "{tex}"
+        );
+        assert!(tex.contains("See Appendix~\\ref{ap}"), "{tex}");
+    }
+}

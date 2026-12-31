@@ -105,7 +105,7 @@ impl Writer<'_> {
                 let line = line.replace('\t', "    ");
                 let code = line.trim_start();
                 let indent = "~".repeat(line.len() - code.len());
-                let code = crate::tex::code(code);
+                let code = self.code_text(code);
                 format!("\\texttt{{{indent}{code}}}")
             })
             .collect();

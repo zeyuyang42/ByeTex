@@ -578,6 +578,8 @@ pub fn finish(mut raw: Vec<Raw>, env: Env) -> Group {
 
     let mut depth = 0usize;
     let mut i = 0;
+    // What TeX takes the last piece for, in display and text style.
+    let mut before: Option<(MathClass, MathClass)> = None;
     while i < tokens.len() {
         // A stretch of pieces with the same size and colour.
         let key = match &tokens[i].raw {
@@ -608,6 +610,9 @@ pub fn finish(mut raw: Vec<Raw>, env: Env) -> Group {
             }
         }
         let mut tex = part.tex;
+        // Braces make an ordinary symbol of what they hold, whose spaces to
+        // both sides are gone.
+        let mut boxed = key.0 != env.size && !(whole && key.1 == env.color) || key.1 != env.color;
         if key.0 != env.size {
             let sized = match &tokens[i].raw {
                 Raw::Item(item) if j == i + 1 => match (&item.sized, key.0) {
@@ -640,15 +645,39 @@ pub fn finish(mut raw: Vec<Raw>, env: Env) -> Group {
             tex = coloured(&tex, key.1);
             // `\textcolor` makes an ordinary symbol of whatever it holds.
             if let (Raw::Item(item), true) = (&tokens[i].raw, j == i + 1) {
-                match item.class {
-                    MathClass::Relation => tex = format!("\\mathrel{{{tex}}}"),
-                    MathClass::Binary => tex = format!("\\mathbin{{{tex}}}"),
-                    _ => {}
+                let command = match item.class {
+                    MathClass::Relation => "\\mathrel",
+                    MathClass::Binary => "\\mathbin",
+                    _ => "",
+                };
+                if !command.is_empty() {
+                    tex = format!("{command}{{{tex}}}");
+                    boxed = false;
                 }
             }
             part.breaks.clear();
             part.soft.clear();
         }
+        let taken = |class| if boxed { MathClass::Normal } else { class };
+        let first = tokens[i].raw.item().map(|i| (i.class, taken(i.class)));
+        let small = key.0 <= MathSize::Script;
+        if let (Some((left, l)), Some((right, r)), false) = (before, first, small) {
+            let lost = gap(left, right) - gap(l, r);
+            let room = match lost {
+                0.26.. => "\\;",
+                0.2.. => "\\:",
+                0.1.. => "\\,",
+                _ => "",
+            };
+            if !room.is_empty() {
+                glue(&mut out.tex, room, true);
+                out.extent.width += lost;
+            }
+        }
+        before = tokens[j - 1]
+            .raw
+            .item()
+            .map(|i| (i.rclass, taken(i.rclass)));
         let space = tokens[i].space || matches!(tokens[i].raw, Raw::Skip { .. });
         glue(&mut out.tex, &tex, space);
         let at = out.tex.len() - tex.len();
