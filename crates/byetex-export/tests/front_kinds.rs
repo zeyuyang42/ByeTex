@@ -341,3 +341,14 @@ fn unlike_title_pages() {
     );
     told(&p, "The usual disclaimer applies");
 }
+
+#[test]
+fn a_sentence_behind_the_dates_is_kept() {
+    let line = "Manuscript received 2 September 2023; accepted 20 February 2024. The associate editor who looked after this article was E. Marchetti.";
+    let foot = format!("#place(bottom, float: true)[#text(8pt)[{line}]]");
+    let p = below(&format!("Ann Bee\n\nNorth College\n\n{foot}"));
+    let tex = tex(&p, "ieee");
+    let printed = |w: &str| tex.lines().any(|l| !l.starts_with('%') && l.contains(w));
+    assert!(printed("associate editor who looked"), "{tex}");
+    assert!(printed("2 September 2023"), "{tex}");
+}

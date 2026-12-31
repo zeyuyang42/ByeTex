@@ -3315,8 +3315,20 @@ fn old_text(front: &mut ir::Front, line: &Inlines) -> bool {
                 front.history.push(step);
             }
         }
-        if !front.lines.contains(&line) {
-            front.lines.push(line);
+        // `… accepted 20 February 2024. The associate editor was E. Marchetti.`
+        let more: Vec<&str> = words::sentences(&line)
+            .into_iter()
+            .skip(1)
+            .filter(|s| words::is_sentence(s) && words::history(s).is_none())
+            .collect();
+        let mut dates = line.as_str();
+        if let Some(at) = more.first().and_then(|m| line.find(m)) {
+            dates = line[..at].trim_end();
+            let rest = line[at..].to_string();
+            front.thanks.push(vec![Inline::Text(rest)]);
+        }
+        if !front.lines.iter().any(|l| l == dates) {
+            front.lines.push(dates.to_string());
         }
         return true;
     }
