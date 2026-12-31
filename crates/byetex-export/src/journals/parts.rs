@@ -1380,7 +1380,9 @@ pub fn old_text(w: &mut Writer, printed: &str) -> String {
         !own.is_some_and(shown)
     });
     // `\acmDOI{10.0000/1}` prints the whole address.
-    let bare = printed.replace("\\allowbreak ", "");
+    let bare = printed
+        .replace("\\allowbreak ", "")
+        .replace("\\allowbreak{}", "");
     let number = |l: &str| {
         let rest = l
             .strip_prefix("https://doi.org/")

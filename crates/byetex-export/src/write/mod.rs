@@ -485,7 +485,16 @@ impl<'a> Writer<'a> {
         let clean = |text: String| text.replace("-\\hspace{0pt}", "-");
         // Most of it goes into the arguments of commands.
         self.one_paragraph = true;
-        let mut front = clean((self.journal.front)(self));
+        // An argument such as the one of `\\email` becomes an address again.
+        let front = (self.journal.front)(self);
+        let lines = front.split_inclusive('\n').map(|line| {
+            let address = ["\\email", "\\ead", "DOI{"];
+            match address.iter().any(|name| line.contains(name)) {
+                true => line.replace("\\allowbreak{}", ""),
+                false => line.to_string(),
+            }
+        });
+        let mut front = clean(lines.collect());
         self.one_paragraph = false;
         self.title_block = clean(std::mem::take(&mut self.title_block));
         let ordered = order(&paper.body, self.journal);
@@ -909,8 +918,12 @@ fn address(word: &str) -> Option<String> {
     const SIGNS: &str = "@/._:-=?&";
     let bare = word.trim_end();
     let long = bare.chars().count() >= 26;
+    // Words joined by hyphens are none, however long.
+    let inner = bare.trim_end_matches(['.', ',', ';', ':', ')']);
+    let joints = inner.matches(['.', '/']).count();
+    let compound = !inner.contains(['@', '_']) && joints < 2;
     let odd = bare.contains(['{', '}', '$', '~']) || bare.replace("\\_", "").contains('\\');
-    if !long || odd || bare.matches(|c| SIGNS.contains(c)).count() < 2 {
+    if !long || odd || compound || bare.matches(|c| SIGNS.contains(c)).count() < 2 {
         return None;
     }
     let mut out = String::with_capacity(word.len() + 40);

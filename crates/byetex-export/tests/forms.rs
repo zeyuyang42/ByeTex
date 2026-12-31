@@ -861,6 +861,16 @@ fn lines_to_write_on_are_lines() {
             "\\hrulefill{} \\\\\nSignature",
         ],
     );
+    has(
+        &tex("lncs", "Name: #underline[#h(3cm)] and hill."),
+        &["Name: \\rule{85bp}{0.4pt} and hill."],
+    );
+    let lines = "Why oxen?\n\n#line(length: 100%)\n#line(length: 100%)\n\nThank you.";
+    let lines = tex("lncs", lines);
+    assert_eq!(lines.matches("\\hrulefill").count(), 2, "{lines}");
+    // One line sets two passages apart, as the class does by itself.
+    let apart = tex("lncs", &format!("{SAID}\n\n#line(length: 100%)\n{SAID}"));
+    assert!(!apart.contains("\\hrulefill"), "{apart}");
     // A box to tick is no line.
     let tick = tex(
         "lncs",
@@ -893,6 +903,11 @@ fn long_addresses_may_end_a_line() {
             "Write to anna.featherstonehaugh\\@oxen.agriculture.example.org today.",
         ),
         &["anna.\\allowbreak{}featherstonehaugh@\\allowbreak{}oxen.\\allowbreak{}agri"],
+    );
+    let source = "#align(center)[#text(17pt)[*On Oxen*]\n\nAda Smith \\ Hill College \\ anna.featherstonehaugh\\@oxen.agriculture.example.org]\n\n= Hills\nWe count.";
+    has(
+        &bare("acm-sigconf", source),
+        &["\\email{anna.featherstonehaugh@oxen.agriculture.example.org}"],
     );
     let short = tex("elsevier", "Write to ada\\@oxen.example.org, see 3.14159.");
     has(&short, &["ada@oxen.example.org", "3.14159"]);

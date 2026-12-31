@@ -67,6 +67,17 @@ blank("h-blank-sign", "#grid(columns: (1fr, 1fr), gutter: 1cm, [#line(length: 10
 blank("h-blank-repeat", "Name: #box(width: 4cm, repeat[\\_]) \\\nVillage: #box(width: 1fr, repeat(gap: 2pt)[.])", 2)
 
 
+# Other ways to leave room for an answer, written after the first ones held.
+blank("h-more-typed", "Name: \\_\\_\\_\\_\\_\\_\\_\\_\\_\\_ and that is all.", 0, )
+blank("h-more-under", "Name: #underline[#h(3cm)] and village.", 1)
+blank("h-more-line", "Name: #box(line(length: 3cm)) and village.", 1)
+blank("h-more-thin", "Name: #box(width: 1fr, line(length: 100%, stroke: 0.4pt + gray)) \\\nVillage: #box(width: 1fr, line(length: 100%, stroke: (dash: \"dotted\")))", 2)
+blank("h-more-lines", "What do you like about bees?\n\n#line(length: 100%)\n#line(length: 100%)\n#line(length: 100%)\n\nThank you.", 3)
+blank("h-more-item", "+ What do you like about bees?\n  #v(6mm)\n  #line(length: 100%)\n+ How many have you?\n  #v(6mm)\n  #line(length: 100%)", 2)
+blank("h-more-right", "#align(right)[#line(length: 5cm) Signature of the keeper]", 1)
+blank("h-more-table", '#table(columns: (auto, 1fr), stroke: none, [Name], [#box(width: 100%, stroke: (bottom: 0.4pt))[~]], [Village], [#box(width: 100%, stroke: (bottom: 0.4pt))[~]])', 2)
+
+
 # ---- nothing runs into the margin
 def fits(name, body, want=(), head=ONE):
     case(name, f"{head}\n= Gate\n{B}\n\n{body}\n\n{B}", want)

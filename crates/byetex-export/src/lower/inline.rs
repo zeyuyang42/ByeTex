@@ -546,7 +546,10 @@ pub fn element(
     } else if let Some(elem) = child.to_packed::<SuperElem>() {
         marked(ctx, &elem.body, styles, locator, out, Inline::Super)?;
     } else if let Some(elem) = child.to_packed::<UnderlineElem>() {
-        marked(ctx, &elem.body, styles, locator, out, Inline::Underline)?;
+        match super::blank::under(ctx, &elem.body, styles) {
+            Some(blank) => out.push(blank),
+            None => marked(ctx, &elem.body, styles, locator, out, Inline::Underline)?,
+        }
     } else if let Some(elem) = child.to_packed::<OverlineElem>() {
         marked(ctx, &elem.body, styles, locator, out, Inline::Overline)?;
     } else if let Some(elem) = child.to_packed::<StrikeElem>() {

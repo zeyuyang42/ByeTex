@@ -6,7 +6,7 @@ use typst::text::{SpaceElem, TextElem};
 use typst::visualize::{LineElem, Paint, Stroke};
 
 use super::Ctx;
-use crate::ir::Inline;
+use crate::ir::{Block, Inline};
 
 /// Shorter ones are signs in a legend or in a drawing.
 const SHORTEST: f64 = 24.0;
@@ -63,6 +63,75 @@ pub fn read(ctx: &Ctx, child: &Content, styles: StyleChain) -> Option<Inline> {
     let width = width.filter(|w| *w < room * 0.98);
     Some(Inline::Blank { width, dots })
 }
+
+/// Reads `underline(h(3cm))`.
+pub fn under(ctx: &Ctx, body: &Content, styles: StyleChain) -> Option<Inline> {
+    if !is_empty(body) {
+        return None;
+    }
+    let width = skip(body, super::graphic::available(ctx, styles), styles);
+    let width = match width {
+        Some(w) if w < SHORTEST => return None,
+        other => other,
+    };
+    Some(Inline::Blank { width, dots: false })
+}
+
+/// Width of the gaps in it. `None` when one fills the line.
+fn skip(body: &Content, room: f64, styles: StyleChain) -> Option<f64> {
+    if let Some(all) = body.to_packed::<SequenceElem>() {
+        return all.children.iter().map(|c| skip(c, room, styles)).sum();
+    }
+    match body.to_packed::<HElem>().map(|h| h.amount) {
+        Some(typst::layout::Spacing::Fr(_)) => None,
+        Some(typst::layout::Spacing::Rel(w)) => {
+            Some(w.rel.get() * room + w.abs.resolve(styles).to_pt())
+        }
+        None => Some(3.0 * body.plain_text().chars().count() as f64),
+    }
+}
+
+/// Makes lines to write on of the ones that answer a question.
+pub fn answers(blocks: &mut [Block]) {
+    let mut from = 0;
+    while from < blocks.len() {
+        let to = blocks[from..]
+            .iter()
+            .position(|b| !matches!(b, Block::Rule))
+            .map_or(blocks.len(), |n| from + n);
+        let asked = from > 0
+            && matches!(&blocks[from - 1], Block::Par(p)
+                if super::inline::words(p).trim_end().ends_with(['?', ':']));
+        if to - from > 2 || to - from == 2 && asked {
+            for block in &mut blocks[from..to] {
+                *block = Block::Par(vec![LINE]);
+            }
+        }
+        from = to.max(from + 1);
+    }
+}
+
+/// A line with a few words below it that say who or what is to stand on it.
+pub fn sign_here(body: &mut Vec<Block>) {
+    let [Block::Rule, Block::Par(words)] = body.as_slice() else {
+        return;
+    };
+    let few = super::figure::words_inline(words) <= 8;
+    let sentence = super::inline::words(words)
+        .trim_end()
+        .ends_with(['.', ':', '?']);
+    if !few || sentence {
+        return;
+    }
+    let mut line = vec![LINE, Inline::Break];
+    line.extend(words.iter().cloned());
+    *body = vec![Block::Par(line)];
+}
+
+const LINE: Inline = Inline::Blank {
+    width: None,
+    dots: false,
+};
 
 /// Whether a thin black or grey line is dotted. `None` for others.
 fn plain(line: &Stroke, styles: StyleChain) -> Option<bool> {

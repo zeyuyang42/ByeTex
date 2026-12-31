@@ -622,7 +622,7 @@ pub fn grid(
     let mut table = cells(ctx, &grid, styles, locator)?;
     if ctx.figures == 0 && !ctx.watch.before_headings() {
         for cell in table.rows.iter_mut().flat_map(|r| &mut r.cells) {
-            sign_here(&mut cell.body);
+            super::blank::sign_here(&mut cell.body);
         }
     }
     if is_board(&grid, &table, styles) {
@@ -728,27 +728,6 @@ pub fn grid(
     }
     ctx.mark(out, super::front::CELLS_END);
     Ok(())
-}
-
-/// A line with a few words below it that say who or what is to stand on it.
-fn sign_here(body: &mut Vec<Block>) {
-    let [Block::Rule, Block::Par(words)] = body.as_slice() else {
-        return;
-    };
-    let few = super::figure::words_inline(words) <= 8;
-    let sentence = super::inline::words(words)
-        .trim_end()
-        .ends_with(['.', ':', '?']);
-    if !few || sentence {
-        return;
-    }
-    let blank = ir::Inline::Blank {
-        width: None,
-        dots: false,
-    };
-    let mut line = vec![blank, ir::Inline::Break];
-    line.extend(words.iter().cloned());
-    *body = vec![Block::Par(line)];
 }
 
 /// A row with nothing but a line in it is a rule between its neighbours.

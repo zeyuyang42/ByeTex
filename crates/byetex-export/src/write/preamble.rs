@@ -564,7 +564,11 @@ impl Writer<'_> {
 
     /// The width of the widest fraction in the text, which no line can divide.
     fn widest_rule(&self, text: &str) -> f64 {
-        let rules = text.split("$\\dfrac{").skip(1).filter_map(|r| {
+        // One that starts a line stands among rules, whose lines may end early.
+        let inside = text
+            .split("\n")
+            .flat_map(|line| line.split(" $\\dfrac{").skip(1));
+        let rules = inside.filter_map(|r| {
             let tex = r.split_once('$')?.0;
             Some(super::math::rule_width(&format!("\\dfrac{{{tex}")))
         });
