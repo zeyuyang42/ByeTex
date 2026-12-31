@@ -1099,3 +1099,24 @@ fn a_long_name_of_a_proof_leaves_room_for_the_words_after_it() {
     );
     assert!(!proof("Démonstration").contains("\\emergencystretch"));
 }
+
+#[test]
+fn a_long_step_further_in_stays_there() {
+    let body = format!("+ Read the ox.\n+ Feed it:\n  - {SAID}\n  - with oats.\n+ Go home.");
+    has(
+        &steps("ieee", &body),
+        &[
+            "\\Statex {\\advance\\leftskip1.5em\\relax • ",
+            "\\Statex \\hspace{1.5em}• with oats.",
+        ],
+    );
+}
+
+#[test]
+fn numbered_code_in_an_algorithm_keeps_its_numbers() {
+    let body = "#show raw.line: l => box(width: 100%)[#l.number#h(1em)#l.body]\n```\nox = read()\nhay = feed(ox)\nhome()\n```";
+    has(
+        &steps("ieee", body),
+        &["[1]\n\\State \\texttt{ox", "\n\\State \\texttt{home"],
+    );
+}

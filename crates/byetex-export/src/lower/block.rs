@@ -1515,6 +1515,10 @@ fn stack(
         out.extend(blocks);
         return Ok(());
     }
+    if let Some(line) = super::table::line_of(&parts).filter(|_| ctx.figures == 0) {
+        out.push(Block::Par(line));
+        return Ok(());
+    }
     let mut widths = vec![1.0 / n as f64; n];
     // A share of the width is one of the whole line here, not of a cell.
     let shares: Vec<_> = cells

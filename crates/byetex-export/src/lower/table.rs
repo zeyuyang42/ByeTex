@@ -741,34 +741,34 @@ fn lines_of(table: &ir::Table) -> Option<Vec<Block>> {
     let mut lines = Vec::new();
     let mut beside = false;
     for row in &table.rows {
-        let cells: Vec<_> = row.cells.iter().filter(|c| !c.body.is_empty()).collect();
-        let Some((last, before)) = cells.split_last() else {
-            continue;
-        };
-        let mut line = Vec::new();
-        for cell in before {
-            let label = label_of(cell)?;
-            // Columns of text go one after the other.
-            if ends_sentence(label) && figure::words_inline(label) > 2 {
-                return None;
-            }
-            line.extend(label.iter().cloned());
-            line.push(Inline::Text("\u{2003}".into()));
+        let cells = row.cells.iter().map(|c| c.body.as_slice());
+        let cells: Vec<_> = cells.filter(|c| !c.is_empty()).collect();
+        if !cells.is_empty() {
+            beside |= cells.len() > 1;
+            lines.push(Block::Par(line_of(&cells)?));
         }
-        let [Block::Par(text)] = last.body.as_slice() else {
-            return None;
-        };
-        if text
-            .iter()
-            .any(|i| matches!(i, Inline::Break | Inline::Graphic(_)))
-        {
-            return None;
-        }
-        line.extend(text.iter().cloned());
-        beside |= !before.is_empty();
-        lines.push(Block::Par(line));
     }
     beside.then_some(lines)
+}
+
+/// The words of `cells` in one line, if they fit on one.
+pub fn line_of(cells: &[&[Block]]) -> Option<Inlines> {
+    let ([Block::Par(text)], before) = cells.split_last()? else {
+        return None;
+    };
+    let mut line = Vec::new();
+    for cell in before {
+        let label = label_in(cell)?;
+        // Columns of text go one after the other.
+        if ends_sentence(label) && figure::words_inline(label) > 2 {
+            return None;
+        }
+        line.extend(label.iter().cloned());
+        line.push(Inline::Text("\u{2003}".into()));
+    }
+    let whole = |i: &Inline| matches!(i, Inline::Break | Inline::Graphic(_));
+    line.extend(text.iter().cloned());
+    (!text.iter().any(whole)).then_some(line)
 }
 
 /// A row with nothing but a line in it is a rule between its neighbours.
@@ -1322,7 +1322,11 @@ pub fn marked(cells: &[&[Block]]) -> Option<Vec<Block>> {
 
 /// The words of a cell that may stand beside a text as its label.
 fn label_of(cell: &ir::Cell) -> Option<&[Inline]> {
-    match cell.body.as_slice() {
+    label_in(&cell.body)
+}
+
+fn label_in(body: &[Block]) -> Option<&[Inline]> {
+    match body {
         [] => Some(&[]),
         [Block::Par(p)] => {
             let short = figure::words_inline(p) <= 6

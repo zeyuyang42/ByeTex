@@ -188,6 +188,34 @@ note("h-note-algorithm", '#figure(kind: "algorithm", supplement: [Algorithm], ca
 note("h-note-twice", f"#figure({T.format('140')}, caption: [Bees in the barn.#footnote[Counted by hand.]])\n\n#figure({T.format('150')}, caption: [Cows in the shed.#footnote[Seen from afar.]])", [("in the barn.", "Counted by hand"), ("in the shed.", "Seen from afar")])
 
 
+# ---- a second round, written after the first was solved
+steps("h-more-resumed", "*Phase one*\n+ Alder read.\n+ Birch solved.\n*Phase two*\n#set enum(start: 3)\n+ Cedar if none.\n+ Damson if three.", dict(Alder="1", Birch="2", Cedar="3", Damson="4"))
+steps("h-more-again", "*Phase one*\n+ Alder read.\n+ Birch solved.\n\n*Phase two*\n+ Cedar if none.\n+ Damson if three.", dict(Alder="1", Birch="2", Cedar="1", Damson="2"))
+steps("h-more-item", "#enum(enum.item(2)[Alder read.], enum.item(4)[Birch solved.], enum.item(7)[Cedar if none.])", dict(Alder="2", Birch="4", Cedar="7"))
+steps("h-more-prime", '#enum(numbering: n => if n == 3 [2#sym.prime.] else [#n.], [Alder read.], [Birch solved.], [Cedar if none.])', dict(Alder="1", Birch="2", Cedar="2′"))
+steps("h-more-step", "*Step 1.* Alder read. \\\n*Step 2.* Birch solved. \\\n*Step 3.* Cedar if none.", dict(Alder="Step1", Birch="Step2", Cedar="Step3"))
+steps("h-more-loose", "+ Alder read.\n\n+ Birch solved.\n  + Cedar if none.\n\n  + Damson if three.\n\n+ Elder sent.", dict(Alder="1", Birch="2", Cedar="1", Damson="2", Elder="3"))
+steps("h-more-if", '#set enum(numbering: "1.a.")\n+ Alder read.\n+ *if* Birch solved *then*\n  + Cedar if none.\n  + Damson if three.\n+ *else*\n  + Elder sent.\n+ Fir drawn.', dict(Alder="1", Birch="2if", Cedar="a", Damson="b", Elder="a", Fir="4"))
+steps("h-more-blank", "1: Alder read. \\\n2: \\\n3: Birch solved. \\\n4: Cedar if none.", dict(Alder="1", Birch="3", Cedar="4"))
+steps("h-more-code", '#set raw(theme: none)\n#show raw.line: l => box(width: 100%)[#text(gray)[#l.number]#h(1em)#l.body]\n```\nAlder = read()\nBirch = solve()\nCedar = none()\n```', dict(Alder="1", Birch="2", Cedar="3"))
+steps("h-more-spanish", '#block(stroke: 0.5pt, inset: 6pt, width: 100%)[\n*Algoritmo 1.* Un día\n#set enum(numbering: "1.a)")\n+ Alder read.\n+ Birch solved.\n  + Cedar if none.\n  + Damson if three.\n+ Elder sent.\n]\nEl paso 3 es el último.', dict(Alder="1", Birch="2", Cedar="a", Damson="b", Elder="3"), False)
+grid("h-more-stack", "The way:\n#stack(dir: ltr, spacing: 1em, [the hive], $->$, [the barn])\nIt is short.", ["the hive → the barn"])
+grid("h-more-item", "- The rule is\n  #grid(columns: (auto, 1fr), column-gutter: 1em, [(R)], [no bee leaves at night])\n- and it is old.", [r"\(R\) no bee leaves"])
+grid("h-more-dash", "#grid(columns: (auto, auto, 1fr), column-gutter: 6pt, row-gutter: 6pt, [CPU], [–], [the central processing unit of the machine in the barn], [RAM], [–], [the memory], [SSD], [–], [the disk that never turns but keeps all we know of bees])", ["CPU – the central", "RAM – the memory", "SSD – the disk"])
+grid("h-more-reading", "#grid(columns: (auto, 1fr), gutter: 8pt, [*Q.*], [Do bees sleep?], [*A.*], [They do, at night, and long.])", [r"Q\. Do bees", r"A\. They do"])
+grid("h-more-map", "The map is\n#align(center, grid(columns: 4, column-gutter: 1em, $f$, [:], $A -> B$, [for all hives]))\nand no other.", ["f : A → ?B for all hives"])
+grid("h-more-box", "#block(stroke: 1pt, inset: 6pt)[#grid(columns: (auto, 1fr), gutter: 1em, [*Note*], [Bees see blue best.])]", ["Note:? Bees see"])
+grid("h-more-cite", "#grid(columns: (auto, 1fr), gutter: 1em, [*Claim*], [Bees see blue best.#footnote[Counted by hand.]])", ["Claim:? Bees see blue best"])
+space("h-more-tracking", "The #text(tracking: 0.2em)[barn] is red, the #text(tracking: -0.05em)[hive] too, and a#h(0pt)way.", ["b ?a ?r ?n is red", "hive too", "away"])
+space("h-more-note", "Bees fly#h(-0.1em)#footnote[At day.]#h(0.1em), and rest#h(-1pt)#super[x].", ["fly ?1 ?, and", "rest ?x"])
+space("h-more-percent", "The left#h(10%)the right, the up#h(-5%)per.", ["left the right"])
+space("h-more-caption", "#figure(rect(width: 3cm, height: 1cm), caption: [T#h(-0.15em)he hive and 5#h(0.15em)kg of w#h(-0.02em)ax.])", ["(?i)The hive and 5 ?kg of wax"])
+space("h-more-list", "- T#h(-0.1em)he hive\n- T#h(-0.1em)he barn\n+ A#h(-0.05em)V#h(-0.05em)A", ["The hive", "The barn", "AVA"])
+note("h-more-star", f"#set footnote(numbering: \"*\")\n#figure({T.format('140')}, caption: [Bees in the barn.#footnote[Counted by hand.]])", [("in the barn.", "Counted by hand")])
+note("h-more-letter", f"#figure({T.format('140#footnote(numbering: \"a\")[Counted by hand.]')}, caption: [Bees in the barn.])\n\nThe lane is long.#footnote[As we know.]", [("140", "Counted by hand"), ("lane is long.", "As we know")])
+note("h-more-two-cells", f"#figure(table(columns: 2, [Hive], [Bees], [North], [140#footnote[Counted by hand.]], [South], [120#footnote[Seen from afar.]]), caption: [Bees in the barn.])", [("140", "Counted by hand"), ("120", "Seen from afar")])
+
+
 def main():
     out, binary, typst = sys.argv[1:4]
     only = sys.argv[4] if len(sys.argv) > 4 else ""

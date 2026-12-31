@@ -48,7 +48,7 @@ ALG = ["*Algorithm 1* Passing a lock \\\n1: open the gate \\\n2: *while* water i
        "*Algorithm 1.* _Passing a lock_ \\\nopen the gate \\\n*while* water is low *do* \\\n#h(2em)wait \\\n*end while* \\\n*return* the horse"]
 for i, a in enumerate(ALG):
     for k, box in enumerate(['#block(stroke: (y: 0.6pt), inset: (y: 5pt), width: 100%)[@@]', '#block(fill: luma(245), inset: 8pt, radius: 2pt)[\n@@\n]', '#rect(width: 100%)[@@]']):
-        case(f"z-alg-{i}{k}", f'= Work\n{E} Algorithm 1 says how.\n\n{box.replace('@@', a)}\n\n{E}', [r"caption\{[^\n]*Passing a lock", r"\\While\{water is low\}\s*\\State wait"], [r"textbf\{Algorithm"], ("ieee", "lncs"), head=EN)
+        case(f"z-alg-{i}{k}", f'= Work\n{E} Algorithm 1 says how.\n\n{box.replace('@@', a)}\n\n{E}', [r"caption\{[^\n]*Passing a lock", r"\\While\{water is low\}\s*(\\State|\\Statex \\hspace\{1.5em\}1\.) wait"], [r"textbf\{Algorithm"], ("ieee", "lncs"), head=EN)
 case("z-alg-other", f'= Work\n{E}\n\n#block(stroke: 0.5pt, inset: 6pt)[*Algorithms 1 and 2* were written by lock keepers. They \\ are old.]\n\n{E}', [r"Algorithms 1 and 2"], [r"begin\{algorithm"], head=EN)
 case("z-alg-title", f'= Work\n{E}\n#figure(kind: "algorithm", supplement: [Algorithm], caption: [Passing.], table(columns: (auto, 1fr), stroke: none, table.hline(), table.cell(colspan: 2)[*Lock keeper*], table.hline(stroke: .5pt), ..([open], [*while* low *do*], [#h(1em)wait], [*return*]).enumerate(start: 1).map(((i, x)) => ([#i:], x)).flatten(), table.hline()))', [r"Lock keeper", r"\\While\{low\}\s*\\State wait"], [r"begin\{tabular"], ("ieee", "acm-sigconf"), head=EN)
 

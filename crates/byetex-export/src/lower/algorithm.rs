@@ -191,11 +191,14 @@ fn collect(
                 ))];
                 out.push(line(&body, base + 1.0, item.take(), count));
             }
-            Block::Code { text, .. } => {
-                for code in text.lines() {
+            Block::Code { text, numbered, .. } => {
+                for (i, code) in text.lines().enumerate() {
                     let body = code.trim_start();
                     let indent = (code.len() - body.len()) as f64 * 0.5;
-                    let body = [Inline::Code(body.to_string())];
+                    let mut body = vec![Inline::Code(body.to_string())];
+                    if *numbered {
+                        body.insert(0, number(i as u64 + 1));
+                    }
                     out.push(line(&body, base + indent, item.take(), count));
                 }
             }
