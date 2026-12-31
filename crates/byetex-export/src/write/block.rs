@@ -476,7 +476,8 @@ impl Writer<'_> {
             } else if text(&run[0]) {
                 out.push_str(&format!(
                     "\\begin{{{env}}}\n{}\n\\end{{{env}}}\n\n",
-                    inner.trim()
+                    // Nothing is indented here.
+                    inner.trim().trim_start_matches("\\noindent ")
                 ));
             } else {
                 out.push_str(&inner);
