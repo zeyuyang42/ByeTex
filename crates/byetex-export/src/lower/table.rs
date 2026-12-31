@@ -708,6 +708,10 @@ pub fn grid(
         });
         return Ok(());
     }
+    if let Some(lines) = lines_of(&table).filter(|_| !ctx.watch.before_headings()) {
+        out.extend(lines);
+        return Ok(());
+    }
     // A row of names over a row of addresses is read column by column.
     let columns = super::front::page::columns_of_people(&table).filter(|_| title);
     if let Some(columns) = columns {
@@ -728,6 +732,42 @@ pub fn grid(
     }
     ctx.mark(out, super::front::CELLS_END);
     Ok(())
+}
+
+/// Rows of a few words each, with text at most at their end: what stands side
+/// by side is one line for the reader.
+fn lines_of(table: &ir::Table) -> Option<Vec<Block>> {
+    let mut lines = Vec::new();
+    let mut beside = false;
+    for row in &table.rows {
+        let cells = row.cells.iter().map(|c| c.body.as_slice());
+        let cells: Vec<_> = cells.filter(|c| !c.is_empty()).collect();
+        if !cells.is_empty() {
+            beside |= cells.len() > 1;
+            lines.push(Block::Par(line_of(&cells)?));
+        }
+    }
+    beside.then_some(lines)
+}
+
+/// The words of `cells` in one line, if they fit on one.
+pub fn line_of(cells: &[&[Block]]) -> Option<Inlines> {
+    let ([Block::Par(text)], before) = cells.split_last()? else {
+        return None;
+    };
+    let mut line = Vec::new();
+    for cell in before {
+        let label = label_in(cell)?;
+        // Columns of text go one after the other.
+        if ends_sentence(label) && figure::words_inline(label) > 2 {
+            return None;
+        }
+        line.extend(label.iter().cloned());
+        line.push(Inline::Text("\u{2003}".into()));
+    }
+    let whole = |i: &Inline| matches!(i, Inline::Break | Inline::Graphic(_));
+    line.extend(text.iter().cloned());
+    (!text.iter().any(whole)).then_some(line)
 }
 
 /// A row with nothing but a line in it is a rule between its neighbours.
@@ -1047,6 +1087,7 @@ pub fn pseudocode_rows(table: ir::Table, out: &mut Vec<Block>) {
         let gap = if y < heads { ' ' } else { algorithm::FILL };
         let mut line: Vec<Inline> = Vec::new();
         let mut more = Vec::new();
+        let mut marked = false;
         for (i, cell) in row.cells.into_iter().enumerate() {
             let number = !cell.body.is_empty() && is_number(&cell);
             let mut body = cell.body;
@@ -1057,18 +1098,33 @@ pub fn pseudocode_rows(table: ir::Table, out: &mut Vec<Block>) {
                 continue;
             }
             if number {
-                line.insert(0, Inline::Text(algorithm::NUMBERED.to_string()));
-                continue;
+                let known = match bare(&body) {
+                    [Block::Par(text)] => algorithm::line_number(text).filter(|_| {
+                        // `L3` is line 3, but `S3` has the name S3.
+                        let text = super::front::text::plain(text);
+                        !text.starts_with(|c: char| c.is_alphabetic() && !"Ll".contains(c))
+                    }),
+                    _ => None,
+                };
+                if let Some(n) = known {
+                    line.insert(0, algorithm::number(n));
+                    continue;
+                }
+                if let [Block::Par(text)] = bare(&body) {
+                    let mut mark = text.clone();
+                    mark.push(Inline::Text(" ".into()));
+                    line.splice(0..0, mark);
+                    marked = line.len() == text.len() + 1;
+                    continue;
+                }
             }
             if stepped && start.first() == Some(&cell.x) {
                 let columns = (cell.x - left) as f64 * 1.5;
                 algorithm::shift(&mut body, if alone { set_in[cell.x] } else { columns });
             }
             if let Some(Block::Par(first)) = body.first_mut() {
-                if line
-                    .iter()
-                    .any(|i| !matches!(i, Inline::Text(t) if t == "\u{e002}"))
-                {
+                let marked = std::mem::take(&mut marked);
+                if !marked && line.iter().any(|i| !algorithm::is_number(i)) {
                     line.push(Inline::Text(gap.to_string()));
                 }
                 line.append(first);
@@ -1117,38 +1173,44 @@ fn is_mark(body: &[Block]) -> Option<String> {
     (fits || named && !core.is_empty() && part(core)).then_some(text)
 }
 
+/// Whether lines are drawn between its cells.
+pub fn has_lines(table: &ir::Table) -> bool {
+    table.rules.iter().any(|r| *r != ir::RowRule::None) || table.vrules.contains(&true)
+}
+
 /// A figure of inference rules: every cell has one. They stand side by side
 /// as far as the column has room.
-fn inference_rules(table: &ir::Table) -> Option<Inlines> {
+pub fn inference_rules(table: &ir::Table) -> Option<Inlines> {
+    use super::math::rules;
+    let lined = has_lines(table);
     let mut out = Inlines::new();
-    let mut count = 0;
     for row in &table.rows {
-        let before = count;
+        let mut line = Inlines::new();
         for cell in row.cells.iter().filter(|c| !c.body.is_empty()) {
-            let mut body = cell.body.as_slice();
-            while let [Block::Align(_, inner)] = body {
-                body = inner;
+            let cell = rules::lines_of(&cell.body)?;
+            // The rule by itself: a name may stand above it or beside it.
+            let one = rules::gather(&cell, false);
+            // Between lines names and rules are columns of a table.
+            if lined && one.is_none() {
+                return None;
             }
-            for block in body {
-                let Block::Par(p) = block else { return None };
-                let fraction = super::math::rules::from_fraction(p);
-                let p = fraction.as_ref().unwrap_or(p);
-                if !super::math::rules::are_rules(p) {
-                    return None;
-                }
-                let rules = p.iter().filter(|i| matches!(i, Inline::Math(_)));
-                for rule in rules {
-                    if count > before {
-                        out.push(Inline::Text(" ".into()));
-                    } else if count > 0 {
-                        out.push(Inline::Break);
-                    }
-                    out.push(rule.clone());
-                    count += 1;
-                }
+            if !line.is_empty() {
+                line.push(Inline::Text(" ".into()));
             }
+            line.extend(one.unwrap_or(cell).into_iter().map(|i| match i {
+                Inline::Break => Inline::Text(" ".into()),
+                other => other,
+            }));
         }
+        if line.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(Inline::Break);
+        }
+        out.extend(rules::gather(&line, false)?);
     }
+    let count = out.iter().filter(|i| matches!(i, Inline::Math(_))).count();
     (count > 1).then_some(out)
 }
 
@@ -1265,7 +1327,11 @@ pub fn marked(cells: &[&[Block]]) -> Option<Vec<Block>> {
 
 /// The words of a cell that may stand beside a text as its label.
 fn label_of(cell: &ir::Cell) -> Option<&[Inline]> {
-    match cell.body.as_slice() {
+    label_in(&cell.body)
+}
+
+fn label_in(body: &[Block]) -> Option<&[Inline]> {
+    match body {
         [] => Some(&[]),
         [Block::Par(p)] => {
             let short = figure::words_inline(p) <= 6
@@ -1296,6 +1362,7 @@ fn pairs_of(table: &ir::Table) -> Option<Pairs> {
     if !whole || table.vrules.iter().any(|v| *v) || cells.any(|c| c.body.iter().any(is_thing)) {
         return None;
     }
+    let signs = columns == 3 && is_sign_column(table);
     let mut lists: Vec<Pairs> = vec![Vec::new(); columns / step];
     let (mut full, mut label_words, mut text_words) = (0, 0, 0);
     for row in &table.rows {
@@ -1304,7 +1371,15 @@ fn pairs_of(table: &ir::Table) -> Option<Pairs> {
             let Some(first) = cell(0) else { continue };
             let label = label_of(first)?.to_vec();
             let mut body = cell(1).map(|c| c.body.clone()).unwrap_or_default();
-            if let Some(unit) = cell(2).filter(|c| step == 3 && !c.body.is_empty()) {
+            if let (Some(text), true) = (cell(2), signs) {
+                let mut sign = label_of(cell(1)?)?.to_vec();
+                sign.push(Inline::Text(" ".into()));
+                body = text.body.clone();
+                match body.first_mut() {
+                    Some(Block::Par(p)) => drop(p.splice(0..0, sign)),
+                    _ => body.insert(0, Block::Par(sign)),
+                }
+            } else if let Some(unit) = cell(2).filter(|c| step == 3 && !c.body.is_empty()) {
                 let unit = label_of(unit)?;
                 match body.last_mut() {
                     Some(Block::Par(p)) => {
@@ -1330,6 +1405,33 @@ fn pairs_of(table: &ir::Table) -> Option<Pairs> {
         lists.concat()
     };
     (full >= 2 && full * 2 >= pairs.len() && text_words > label_words).then_some(pairs)
+}
+
+/// Whether the middle column says no more than `=` or `:`.
+fn is_sign_column(table: &ir::Table) -> bool {
+    let mut signs = table.rows.iter().map(|r| {
+        let cell = r.cells.iter().find(|c| c.x == 1)?;
+        let sign = match label_of(cell)? {
+            [Inline::Math(tex)] => tex.clone(),
+            sign => super::front::text::plain(sign),
+        };
+        let sign = sign.trim().to_string();
+        let known = [
+            "=",
+            ":",
+            "–",
+            "—",
+            "-",
+            "→",
+            "\\to",
+            "\\rightarrow",
+            "\\equiv",
+            "≡",
+        ];
+        known.contains(&sign.as_str()).then_some(sign)
+    });
+    let first = signs.next().flatten();
+    first.is_some() && signs.all(|s| s == first)
 }
 
 type Pairs = Vec<(Inlines, Vec<Block>)>;

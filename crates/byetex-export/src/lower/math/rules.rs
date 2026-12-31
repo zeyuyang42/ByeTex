@@ -69,8 +69,9 @@ pub fn read(
 /// Whether a paragraph has nothing but inference rules.
 pub fn are_rules(body: &[Inline]) -> bool {
     let is_rule = |tex: &str| {
+        let named = ["\\textsc{", "\\text{", "\\textbf{", "\\textit{"];
         tex.starts_with("\\dfrac{")
-            || tex.starts_with("\\textsc{") && tex.contains("} \\; \\dfrac{")
+            || named.iter().any(|n| tex.starts_with(n)) && tex.contains("} \\; \\dfrac{")
             || tex.starts_with("\\begin{array}{@{}") && tex.contains("\\dfrac{")
     };
     body.iter().any(|i| matches!(i, Inline::Math(_)))
@@ -80,6 +81,186 @@ pub fn are_rules(body: &[Inline]) -> bool {
             Inline::Break | Inline::NoBreakSpace => true,
             _ => false,
         })
+}
+
+/// A piece of a line of rules.
+enum Piece {
+    Rule(String),
+    /// A name or a side condition, as maths.
+    Name(String),
+}
+
+/// Rules with their names beside or above them, as a paragraph of nothing but
+/// rules. `None` when it says anything else. In the running text (`strict`)
+/// only what looks like a name is one, and one rule is no list of rules.
+pub fn gather(body: &[Inline], strict: bool) -> Option<Vec<Inline>> {
+    let mut lines: Vec<Vec<Piece>> = vec![Vec::new()];
+    for inline in body {
+        let piece = match inline {
+            Inline::Break => {
+                lines.push(Vec::new());
+                continue;
+            }
+            Inline::NoBreakSpace => continue,
+            Inline::Math(tex) if are_rules(std::slice::from_ref(inline)) => {
+                Piece::Rule(tex.clone())
+            }
+            Inline::Math(tex) => match from_fraction(std::slice::from_ref(inline)) {
+                Some(rule) => match rule.into_iter().next() {
+                    Some(Inline::Math(tex)) => Piece::Rule(tex),
+                    _ => return None,
+                },
+                None if strict => return None,
+                None => Piece::Name(tex.clone()),
+            },
+            other => {
+                let words = crate::lower::front::text::plain(std::slice::from_ref(other));
+                if words.trim_matches(is_gap).is_empty() {
+                    continue;
+                }
+                Piece::Name(name_in_maths(other, strict)?)
+            }
+        };
+        lines.last_mut()?.push(piece);
+    }
+    let mut out: Vec<Inline> = Vec::new();
+    let mut count = 0;
+    let mut above: Option<String> = None;
+    for line in lines.into_iter().filter(|l| !l.is_empty()) {
+        let rules = line.iter().filter(|p| matches!(p, Piece::Rule(_))).count();
+        if rules == 0 {
+            let name = joined(line);
+            // A name on a line of its own belongs to the one rule below it.
+            if above.replace(name).is_some() {
+                return None;
+            }
+            continue;
+        }
+        let mut row = with_names(line)?;
+        if let Some(name) = above.take() {
+            let [rule] = row.as_mut_slice() else {
+                return None;
+            };
+            *rule = format!(
+                "\\begin{{array}}{{@{{}}c@{{}}}}\n{name} \\\\[2pt]\n{rule}\n\\end{{array}}"
+            );
+        }
+        if count > 0 {
+            out.push(Inline::Break);
+        }
+        count += rules;
+        for (i, rule) in row.into_iter().enumerate() {
+            if i > 0 {
+                out.push(Inline::Text(" ".into()));
+            }
+            out.push(Inline::Math(rule));
+        }
+    }
+    (above.is_none() && count > usize::from(strict)).then_some(out)
+}
+
+fn is_gap(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '\u{200b}' | '\u{2060}' | '\u{feff}')
+}
+
+/// Names stand all behind their rules or all before them; the first piece of
+/// the line tells which.
+fn with_names(line: Vec<Piece>) -> Option<Vec<String>> {
+    let first = matches!(line.first(), Some(Piece::Name(_)));
+    let mut row: Vec<String> = Vec::new();
+    let mut before = String::new();
+    for piece in line {
+        match piece {
+            Piece::Rule(rule) => row.push(std::mem::take(&mut before) + &rule),
+            Piece::Name(name) if first => {
+                let gap = gap(before.trim_end_matches(" \\; "), &name);
+                before.truncate(before.trim_end_matches(" \\; ").len());
+                before.push_str(&format!("{gap}{name} \\; "));
+            }
+            Piece::Name(name) => {
+                let rule = row.last_mut()?;
+                let gap = gap(rule, &name);
+                rule.push_str(&format!("{gap}{name}"));
+            }
+        }
+    }
+    // A name left over behind the last rule: the order is not what it seemed.
+    before.is_empty().then_some(row)
+}
+
+/// Nothing stands between a bracket and what is in it.
+fn gap(before: &str, next: &str) -> &'static str {
+    let opens = before.ends_with(['(', '[']) || before.ends_with("(}") || before.ends_with("[}");
+    let closes = [")", "]", "\\text{)", "\\text{]"]
+        .iter()
+        .any(|b| next.starts_with(b));
+    // The author set it apart already.
+    let own = ["\\;", "\\,", "\\:", "\\quad", "\\qquad", "\\hspace{"];
+    let own = own.iter().any(|s| next.starts_with(s));
+    match before.is_empty() || opens || closes || own {
+        true => "",
+        false => " \\; ",
+    }
+}
+
+fn joined(line: Vec<Piece>) -> String {
+    let words = line.into_iter().map(|p| match p {
+        Piece::Name(tex) | Piece::Rule(tex) => tex,
+    });
+    words.collect::<Vec<_>>().join(" \\; ")
+}
+
+/// The name of a rule in maths.
+fn name_in_maths(inline: &Inline, strict: bool) -> Option<String> {
+    let whole = crate::lower::front::text::plain(std::slice::from_ref(inline));
+    let whole = whole.trim_matches(is_gap);
+    let bracketed = whole.starts_with(['(', '[', '⟨']) && whole.ends_with([')', ']', '⟩']);
+    let short = whole.chars().count() <= 24 && whole.split_whitespace().count() <= 3;
+    let set_off = matches!(
+        inline,
+        Inline::SmallCaps(_) | Inline::Strong(_) | Inline::Code(_)
+    );
+    let coded = !whole.contains(' ') && whole.contains(|c: char| c.is_uppercase() || c == '-');
+    if !short && (strict || !bracketed && !set_off) || strict && !bracketed && !set_off && !coded {
+        return None;
+    }
+    if whole.ends_with([',', ';', '.']) {
+        return None;
+    }
+    set_name(inline)
+}
+
+fn set_name(inline: &Inline) -> Option<String> {
+    let inner = |command: &str, body: &[Inline]| -> Option<String> {
+        let parts: Option<Vec<String>> = body
+            .iter()
+            .map(|i| match i {
+                Inline::Text(t) => plain_words(t),
+                Inline::Math(tex) => Some(format!("${tex}$")),
+                Inline::NoBreakSpace => Some(" ".into()),
+                _ => None,
+            })
+            .collect();
+        Some(format!("\\{command}{{{}}}", parts?.concat().trim()))
+    };
+    match inline {
+        Inline::Text(_) => inner("text", std::slice::from_ref(inline)),
+        Inline::SmallCaps(b) => inner("textsc", b),
+        Inline::Strong(b) => inner("textbf", b),
+        Inline::Emph(b) => inner("textit", b),
+        _ => None,
+    }
+}
+
+/// Words that are the same in LaTeX.
+fn plain_words(text: &str) -> Option<String> {
+    let text = text.replace(is_mark_of_width, "");
+    let plain = |c: char| c.is_alphanumeric() || c.is_whitespace() || " (),.:-/'+*=[]".contains(c);
+    text.chars().all(plain).then_some(text)
+}
+
+fn is_mark_of_width(c: char) -> bool {
+    is_gap(c) && !c.is_whitespace()
 }
 
 /// A rule that the author wrote as a fraction with judgements, and its name
@@ -116,17 +297,34 @@ pub fn from_fraction(body: &[Inline]) -> Option<Vec<Inline>> {
 pub fn in_a_row(parts: &[impl AsRef<[Block]>]) -> Option<Vec<Inline>> {
     let mut row = Vec::new();
     for part in parts {
-        match part.as_ref() {
-            [Block::Par(body)] if are_rules(body) => {
-                if !row.is_empty() {
-                    row.push(Inline::Text(" ".into()));
-                }
-                row.extend(body.iter().cloned());
+        if !row.is_empty() {
+            row.push(Inline::Text(" ".into()));
+        }
+        row.extend(lines_of(part.as_ref())?);
+    }
+    (parts.len() > 1).then(|| gather(&row, false)).flatten()
+}
+
+/// The lines of a cell that may be a rule and its name.
+pub fn lines_of(body: &[Block]) -> Option<Vec<Inline>> {
+    let mut out = Vec::new();
+    for block in body {
+        if !out.is_empty() {
+            out.push(Inline::Break);
+        }
+        match block {
+            Block::Par(body) => out.extend(body.iter().cloned()),
+            Block::Align(_, inner) | Block::Boxed(inner) => out.extend(lines_of(inner)?),
+            Block::Equation(eq) if !eq.numbered && eq.label.is_none() => {
+                let [row] = eq.rows.as_slice() else {
+                    return None;
+                };
+                out.push(Inline::Math(row.tex.trim().to_string()));
             }
             _ => return None,
         }
     }
-    (parts.len() > 1).then_some(row)
+    Some(out)
 }
 
 /// Whether a line stands somewhere in it, so that a closer look pays.

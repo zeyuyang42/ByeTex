@@ -550,7 +550,15 @@ impl Writer<'_> {
                 out.push_str(&format!("\\texorpdfstring{{${math}$}}{{{plain}}}"));
             }
             Inline::Math(math) => {
-                let math = &self.inline_math(math);
+                let wide = self
+                    .narrow
+                    .is_some_and(|room| super::math::sticks_out(math, room));
+                let mut math = self.inline_math(math);
+                if wide && math.starts_with('$') {
+                    self.need("adjustbox");
+                    math = format!("\\adjustbox{{max width=\\linewidth}}{{{math}}}");
+                }
+                let math = &math;
                 if !math.is_empty() {
                     // `$$` would open a display.
                     if math.starts_with('$') && out.ends_with('$') && !out.ends_with("\\$") {
@@ -600,6 +608,15 @@ impl Writer<'_> {
                 } else {
                     tex::one_paragraph(&body)
                 };
+                // REVTeX marks the notes of a float with letters of its own.
+                if self.in_float && self.journal.class == "revtex4-2" {
+                    let label = label.as_ref().map(|l| self.label(l));
+                    let label = label.map(|l| format!("\\label{{{l}}}")).unwrap_or_default();
+                    self.table_notes.push(format!("{}{label}", body.trim()));
+                    let n = self.table_notes.len();
+                    out.push_str(&format!("{protect}\\footnotemark[{n}]"));
+                    return;
+                }
                 if let Some(n) = number.filter(|_| self.paper.counts_notes) {
                     // The class may count those of the title page as well.
                     if self.next_note != Some(n) && n > 0 && !self.in_argument {
@@ -612,13 +629,6 @@ impl Writer<'_> {
                     let label = label.as_ref().map(|l| self.label(l));
                     let label = label.map(|l| format!("\\label{{{l}}}")).unwrap_or_default();
                     let note = format!("{}{label}", body.trim());
-                    // REVTeX marks them with letters of the table's own.
-                    if self.in_float && self.in_table && self.journal.class == "revtex4-2" {
-                        self.table_notes.push(note);
-                        let n = self.table_notes.len();
-                        out.push_str(&format!("{protect}\\footnotemark[{n}]"));
-                        return;
-                    }
                     self.held_notes.push(note);
                     out.push_str(&format!("{protect}\\footnotemark{{}}"));
                     return;
@@ -966,7 +976,9 @@ impl Writer<'_> {
         let context = format!("{before}{out}");
         let start = at_start(&context);
         let supplement = self.nested(&r.supplement, before, out);
-        let typed = typed_word(&context, &supplement);
+        let bracket = next.starts_with(')') && !r.page;
+        let typed = typed_word(&context, &supplement)
+            || bracket && r.target == RefTarget::Equation && typed_before_bracket(&context);
 
         let words = self.journal.words;
         let own_series = matches!(self.zones.place(&r.label), super::zones::Zone::Own(_));
@@ -1366,6 +1378,68 @@ fn typed_word(context: &str, supplement: &str) -> bool {
                 .strip_prefix(same.as_str())
                 .is_some_and(|end| matches!(end, "" | "s" | "n" | "en" | "es")))
 }
+
+/// The same for equations in `Eqs. (@a) and (@b)`: the word stands before the
+/// bracket, or before the first of several. `the theorem (Theorem 3)` is what
+/// the page says.
+fn typed_before_bracket(context: &str) -> bool {
+    let Some(mut before) = context.strip_suffix('(') else {
+        return false;
+    };
+    loop {
+        let word = last_word(before.trim_end_matches([' ', '~', '\n']));
+        let word = word.trim_end_matches('.');
+        if EQUATION_WORDS.contains(&word.rsplit(['\'', '’']).next().unwrap_or(word)) {
+            return !at_start(before) || before.ends_with('~');
+        }
+        let list = before.trim_end_matches([' ', '~', '\n']);
+        let list = [
+            "and", "or", "to", "und", "bis", "et", "ou", "y", "e", "--", ",",
+        ]
+        .iter()
+        .find_map(|and| list.strip_suffix(and));
+        let Some(list) = list else { return false };
+        let list = list.trim_end_matches([' ', '~', '\n', ',']);
+        let one = list
+            .strip_suffix('}')
+            .and_then(|l| Some(&l[..l.rfind("\\eqref{")?]).filter(|b| !l[b.len()..].contains('}')));
+        match one {
+            Some(rest) => before = rest,
+            None => return false,
+        }
+    }
+}
+
+/// Words for an equation, in the languages papers use.
+const EQUATION_WORDS: &[&str] = &[
+    "eq",
+    "eqs",
+    "eqn",
+    "eqns",
+    "equation",
+    "equations",
+    "gl",
+    "gln",
+    "gleichung",
+    "gleichungen",
+    "éq",
+    "éqs",
+    "équation",
+    "équations",
+    "ec",
+    "ecs",
+    "ecuación",
+    "ecuaciones",
+    "equazione",
+    "equazioni",
+    "equação",
+    "equações",
+    "formula",
+    "formulas",
+    "formulae",
+    "formel",
+    "formeln",
+];
 
 /// Whether a citation is a part of speech here, as in `shown by [3]`.
 fn in_sentence(context: &str) -> bool {

@@ -329,11 +329,27 @@ pub fn take_head(blocks: &mut Vec<Block>, known: Option<&str>) -> Option<Head> {
     let Some(word) = word else {
         // The heading came from a show rule; only the name may be left.
         known?;
-        let (name, end) = bracketed(&chars, at)?;
-        let end = skip(&chars, end, is_separator);
-        if !styled {
+        let Some((name, end)) = bracketed(&chars, at) else {
+            // Only the full stop, unless it is `...` or `.5`.
+            let end = skip(&chars, at, is_separator);
+            let dots = chars[at..end].iter().filter(|(c, _)| *c == '.').count();
+            let spaced = chars.get(end).is_none_or(|(c, _)| c.is_whitespace());
+            if end == at || dots > 1 || !spaced {
+                return None;
+            }
+            *first = rest_of(first, skip(&chars, end, char::is_whitespace));
+            drop_empty(blocks);
+            return Some(Head::default());
+        };
+        let stop = skip(&chars, end, is_separator);
+        let mark: String = chars[name.0..name.1].iter().map(|(c, _)| *c).collect();
+        // "(a) Under …" is a list, "(X, d) is …" the text.
+        let next = skip(&chars, stop, char::is_whitespace);
+        let set_off = stop > end || chars.get(next).is_some_and(|(_, styled)| *styled);
+        if !styled && (!set_off || is_first_mark(&mark)) {
             return None;
         }
+        let end = stop;
         let name = plain_name(slice(first, name.0, name.1));
         *first = rest_of(first, end);
         drop_empty(blocks);
@@ -363,6 +379,25 @@ pub fn take_head(blocks: &mut Vec<Block>, known: Option<&str>) -> Option<Head> {
     finish_head(blocks, &chars, word, number, at, known)
 }
 
+/// What the first item of a list may have in its brackets.
+fn is_first_mark(mark: &str) -> bool {
+    ["a", "A", "i", "I", "1"].contains(&mark.trim())
+}
+
+/// Whether the text of a statement begins with these words in brackets.
+pub fn begins_with_name(body: &[Block], name: &[Inline]) -> bool {
+    let mut body: Vec<Block> = body.iter().take(1).cloned().collect();
+    let Some(first) = first_par(&mut body) else {
+        return false;
+    };
+    let chars = plain(first, false);
+    let Some((range, _)) = bracketed(&chars, skip(&chars, 0, char::is_whitespace)) else {
+        return false;
+    };
+    let same = |c: &[(char, bool)]| c.iter().map(|(c, _)| *c).collect::<String>();
+    same(&chars[range.0..range.1]) == same(&plain(name, false))
+}
+
 /// What follows the number: a name in brackets and the full stop.
 fn finish_head(
     blocks: &mut Vec<Block>,
@@ -387,7 +422,7 @@ fn finish_head(
     if let Some((range, end)) = bracketed(chars, start) {
         // "Theorem 2. (a) Under … (b) If …" begins a list.
         let mark: String = chars[range.0..range.1].iter().map(|(c, _)| *c).collect();
-        let is_mark = ["a", "A", "i", "I", "1"].contains(&mark.trim());
+        let is_mark = is_first_mark(&mark);
         // "Definition. (We write …)" is text, not a name.
         let next = skip(chars, end, char::is_whitespace);
         let of = |i: usize| chars.get(i).copied().unwrap_or((' ', false));
@@ -478,6 +513,67 @@ pub fn finish(paper: &mut crate::ir::Paper) {
             if t.label.is_some() || number.is_none() {
                 t.number = number.cloned();
             }
+        }
+    });
+}
+
+/// A label by itself goes to the front of the paragraph below it.
+pub fn with_labels(blocks: Vec<Block>) -> Vec<Block> {
+    let mut out: Vec<Block> = Vec::with_capacity(blocks.len());
+    for mut block in blocks {
+        let label = |i: &Inline| matches!(i, Inline::Anchor(n) if !n.starts_with("byetex-"));
+        let alone =
+            matches!(out.last(), Some(Block::Par(p)) if !p.is_empty() && p.iter().all(label));
+        if let (Block::Par(p), true) = (&mut block, alone) {
+            if let Some(Block::Par(labels)) = out.pop() {
+                p.splice(..0, labels);
+            }
+        }
+        out.push(block);
+    }
+    out
+}
+
+/// The label of an empty figure that no statement took: `\ref` has nothing to
+/// count there, so the words of the page stand in the reference.
+pub fn place_empty(
+    paper: &mut crate::ir::Paper,
+    empty: &std::collections::HashMap<String, String>,
+    numbers: &std::collections::HashMap<String, String>,
+) {
+    if empty.is_empty() {
+        return;
+    }
+    let mut taken = std::collections::HashSet::new();
+    each(&mut paper.body, &mut |t| {
+        taken.extend(t.label.clone());
+        let inside = t.body.iter().flat_map(|b| match b {
+            Block::Par(p) => p.as_slice(),
+            _ => &[],
+        });
+        taken.extend(inside.filter_map(|i| match i {
+            Inline::Anchor(name) => Some(name.clone()),
+            _ => None,
+        }));
+    });
+    super::front::text::visit(&mut paper.body, &mut |line| {
+        for inline in line.iter_mut() {
+            let Inline::Ref(r) = inline else { continue };
+            let (Some(_), Some(number)) = (empty.get(&r.label), numbers.get(&r.label)) else {
+                continue;
+            };
+            if taken.contains(&r.label) || r.page {
+                continue;
+            }
+            let mut body = std::mem::take(&mut r.supplement);
+            if !body.is_empty() {
+                body.push(Inline::Text(" ".into()));
+            }
+            body.push(Inline::Text(number.clone()));
+            *inline = Inline::Jump {
+                label: r.label.clone(),
+                body,
+            };
         }
     });
 }

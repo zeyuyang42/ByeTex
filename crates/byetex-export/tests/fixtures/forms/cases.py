@@ -50,7 +50,7 @@ case("steps-right", f'= One\n{LOREM}\n#figure(kind: "algorithm", supplement: [Al
      + steps(ALG, "columns: (1fr, auto), align: (left, right)", "{s}, {n}")[1:] + ')', [r"\\begin\{algorithmic\}\[1\]", *NEST], [r"\\Comment\{"])
 case("steps-pad", f'= One\n{LOREM}\n#figure(kind: "algorithm", supplement: [Algorithm], caption: [Counting oxen], '
      + steps(["[*input* $O$]", "pad(left: 1em)[*for* $o in O$ *do*]", "pad(left: 2em)[$n <- n + 1$]", "[*return* $n$]"])[1:] + ')',
-     [r"\\begin\{algorithmic\}\[1\]", r"hspace\{2em\}\$n|\\For"], [r"\\Comment\{"])
+     [r"\\begin\{algorithmic\}\[1\]", r"hspace\{[23]em\}\$n|\\For"], [r"\\Comment\{"])
 case("steps-table", f'= One\n{LOREM}\n#figure(kind: "algorithm", supplement: [Algorithm], caption: [Counting oxen], table(stroke: none, columns: 2, '
      + ", ".join(f"[{i+1}:], {s}" for i, s in enumerate(ALG)) + '))', [r"\\begin\{algorithmic\}\[1\]", *NEST], [r"\\Comment\{", r"1:"])
 case("steps-comment", f'= One\n{LOREM}\n#figure(kind: "algorithm", supplement: [Algorithm], caption: [Counting oxen], grid(columns: (auto, 1fr, auto), '

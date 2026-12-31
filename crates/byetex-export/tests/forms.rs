@@ -246,7 +246,12 @@ fn an_algorithm_typed_in_a_block_keeps_its_steps() {
         "*Algorithm 1: count* \\ $n <- 0$ \\ *while* oxen *do* \\ #h(1em) $n <- n + 1$ \\ *end while* \\ *return* $n$",
     ] {
         let shown = tex("ieee", &format!("{head}{steps}]\n\nAfter Algorithm 1."));
-        has(&shown, &["\\caption{", "\\While{oxen}\n  \\State $n", "\\Return"]);
+        // A list in a list counts from one again.
+        let inner = match steps.contains("\n  + ") {
+            true => "\\While{oxen}\n  \\Statex \\hspace{1.5em}1. $n",
+            false => "\\While{oxen}\n  \\State $n",
+        };
+        has(&shown, &["\\caption{", inner, "\\Return"]);
         assert!(!shown.contains("textbf{Algorithm"), "{shown}");
     }
     // The class would print another number.
@@ -945,4 +950,178 @@ fn rules_with_a_condition_stand_as_far_apart_as_others() {
     );
     let tex = tex("elsevier", &body);
     assert!(tex.matches("\\lineskiplimit=8pt").count() >= 2, "{tex}");
+}
+
+/// An algorithm with this body.
+fn steps(journal: &str, body: &str) -> String {
+    tex(
+        journal,
+        &format!(
+            "#figure(kind: \"algorithm\", supplement: [Algorithm], caption: [A day.], align(left)[\n{body}\n])"
+        ),
+    )
+}
+
+#[test]
+fn steps_keep_the_numbers_of_the_author() {
+    let sub = "+ Read the ox.\n+ Feed it:\n  - with hay,\n  - with oats.\n+ Go home.";
+    let tex = steps("ieee", sub);
+    has(
+        &tex,
+        &[
+            "\\State Read the ox.\n\\State Feed it:\n\\Statex \\hspace{1.5em}• with hay,",
+            "\\State Go home.",
+        ],
+    );
+    let letters = format!(
+        "#set enum(numbering: \"1.a.\")\n{}",
+        sub.replace("  -", "  +")
+    );
+    has(
+        &steps("ieee", &letters),
+        &["\\Statex \\hspace{1.5em}a. with hay,", "\\State Go home."],
+    );
+    let later = "#set enum(start: 5)\n+ Read the ox.\n+ Feed it.\n+ Go home.";
+    has(
+        &steps("ieee", later),
+        &["\\setcounter{ALG@line}{4}\n\\State Read the ox.\n\\State Feed it."],
+    );
+    let roman = "#set enum(numbering: \"(i)\")\n+ Read the ox.\n+ Feed it.\n+ Go home.";
+    has(
+        &steps("ieee", roman),
+        &[
+            "\\begin{algorithmic}\n",
+            "\\State (i) Read the ox.",
+            "\\State (iii) Go home.",
+        ],
+    );
+}
+
+#[test]
+fn a_step_has_one_number_however_long_it_is() {
+    let body =
+        "+ Read the ox.\n\n  It knows you.\n+ Feed it. \\\n  Wait.\n+ Pay $ a = b $\n+ Go home.";
+    has(
+        &steps("ieee", body),
+        &[
+            "\\State Read the ox.\n\\Statex It knows you.\n\\State Feed it.\n\\Statex Wait.\n\\State Pay\n\\Statex ",
+            "\\State Go home.",
+        ],
+    );
+}
+
+#[test]
+fn what_goes_in_keeps_its_number() {
+    let body = "+ *Input:* an ox.\n+ *Output:* a fed ox.\n+ Feed it.\n+ Go home.";
+    let tex = steps("ieee", body);
+    assert!(!tex.contains("\\Require"), "{tex}");
+    has(&tex, &["\\State \\textbf{Input:} an ox."]);
+}
+
+#[test]
+fn a_row_of_short_cells_is_a_line() {
+    let body = format!(
+        "{SAID}\n\n#line(length: 60%)\n#grid(columns: (2em, 1fr), [∴], [The ox stays in.])\n\n{SAID}"
+    );
+    let argument = tex("elsevier", &body);
+    has(
+        &argument,
+        &["\\hrulefill", "$\\therefore$\\quad{}The ox stays in."],
+    );
+    let body = format!("{SAID}\n\n#grid(columns: 3, gutter: 1em, [barley], $arrow$, [beer])");
+    has(
+        &tex("elsevier", &body),
+        &["barley\\quad{}$\\to$\\quad{}beer"],
+    );
+}
+
+#[test]
+fn a_sign_between_a_word_and_its_meaning_is_no_word() {
+    let long = "the weight of the oldest ox of the barn on the first day of the year";
+    let body = format!(
+        "{SAID}\n\n#grid(columns: (auto, auto, 1fr), gutter: 6pt, $a$, [=], [{long}], $b$, [=], [age], $c$, [=], [{long}], $d$, [=], [{long}])"
+    );
+    let tex = tex("elsevier", &body);
+    assert!(!tex.contains("\n=\n"), "{tex}");
+    has(&tex, &["$b$ & = & age"]);
+}
+
+#[test]
+fn a_gap_of_nothing_is_no_space() {
+    let body = "#text(20pt)[T]#h(-0.15em)he ox is H#h(-1pt)I#h(0.03em)V and 12#h(0.15em)kg heavy, honey #h(-1pt)comb, a#h(1em)b.";
+    has(
+        &tex("elsevier", body),
+        &["he ox is HIV and 12~kg heavy, honey comb, a b."],
+    );
+    let whole = tex("elsevier", body);
+    assert!(!whole.contains("} he ox"), "{whole}");
+    let unit = "#set heading(numbering: \"1\")\n= Oxen\n#let u(v, u) = [#v#h(0.16em)#u]\nIn #u[60%][] of cases, 5#h(1pt)kg and #u[7][m].";
+    has(
+        &tex("elsevier", unit),
+        &["In 60\\% of cases, 5\\,kg and 7\\,m."],
+    );
+}
+
+#[test]
+fn a_note_in_a_caption_has_the_mark_of_its_text() {
+    let table = "#figure(table(columns: 2, [Ox], [Hay], [Bo], [12#footnote[In spring.]]), caption: [What oxen eat.#footnote[Counted by hand.]])";
+    let revtex = tex("prl", table);
+    has(
+        &revtex,
+        &[
+            "eat.\\protect\\footnotemark[1]",
+            "12\\footnotemark[2]",
+            "\\footnotetext[1]{Counted by hand.}",
+            "\\footnotetext[2]{In spring.}",
+        ],
+    );
+    let picture = "#figure(rect(width: 3cm)[An ox], caption: [The ox.#footnote[Drawn by hand.]])";
+    let revtex = tex("prl", picture);
+    let at = revtex
+        .find("\\footnotetext[1]{Drawn by hand.}")
+        .expect(&revtex);
+    assert!(at < revtex.find("\\end{figure}").unwrap(), "{revtex}");
+}
+
+#[test]
+fn numbers_that_run_through_inner_lists_are_the_numbers_of_the_class() {
+    let body = "#let c = counter(\"l\")\n#set enum(numbering: (..n) => { c.step(); context c.display(\"1:\") })\n+ *for* each ox *do*\n  + feed it\n  + wash it\n+ *end for*\n+ Go home.";
+    has(
+        &steps("ieee", body),
+        &["\\For{each ox}\n  \\State feed it\n  \\State wash it\n\\EndFor\n\\State Go home."],
+    );
+}
+
+#[test]
+fn a_long_name_of_a_proof_leaves_room_for_the_words_after_it() {
+    let proof = |name: &str| {
+        let body = format!("_{name}._ {SAID} #h(1fr) $square$");
+        tex("acm-sigconf", &body)
+    };
+    has(
+        &proof("Démonstration du théorème 1"),
+        &["\\begin{proof}[", "\\emergencystretch"],
+    );
+    assert!(!proof("Démonstration").contains("\\emergencystretch"));
+}
+
+#[test]
+fn a_long_step_further_in_stays_there() {
+    let body = format!("+ Read the ox.\n+ Feed it:\n  - {SAID}\n  - with oats.\n+ Go home.");
+    has(
+        &steps("ieee", &body),
+        &[
+            "\\Statex {\\advance\\leftskip1.5em\\relax • ",
+            "\\Statex \\hspace{1.5em}• with oats.",
+        ],
+    );
+}
+
+#[test]
+fn numbered_code_in_an_algorithm_keeps_its_numbers() {
+    let body = "#show raw.line: l => box(width: 100%)[#l.number#h(1em)#l.body]\n```\nox = read()\nhay = feed(ox)\nhome()\n```";
+    has(
+        &steps("ieee", body),
+        &["[1]\n\\State \\texttt{ox", "\n\\State \\texttt{home"],
+    );
 }

@@ -223,6 +223,12 @@ impl Writer<'_> {
                 out.push_str(&rules);
                 out.push('\n');
             }
+            Block::Par(body) if !self.in_table && self.gathered(body).is_some() => {
+                let rules = self.gathered(body).unwrap_or_default();
+                let rules = self.rules(&rules);
+                out.push_str(&rules);
+                out.push('\n');
+            }
             Block::Par(body)
                 if (self.in_box || self.in_float) && !self.in_table && is_noted_rule(body) =>
             {

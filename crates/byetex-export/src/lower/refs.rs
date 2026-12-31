@@ -40,6 +40,11 @@ pub fn reference(
         Smart::Custom(None) => Some(Vec::new()),
         _ => None,
     };
+    // One word for each kind of thing: `ref.supplement` as a function.
+    let by_kind = match elem.supplement.get_ref(styles) {
+        Smart::Custom(Some(word @ Supplement::Func(_))) => Some(word),
+        _ => None,
+    };
     let Some(target) = found.first() else {
         // Not a place in the paper, so it is a bibliography key.
         if BibliographyElem::has(ctx.engine, elem.target, elem.span()) {
@@ -69,7 +74,13 @@ pub fn reference(
     let is_custom = custom.is_some();
     let mut supplement = match custom {
         Some(custom) => custom,
-        None => default_supplement(ctx, target, styles, locator)?,
+        None => match by_kind {
+            Some(word) => {
+                let word = word.resolve(ctx.engine, styles, [target.clone()])?;
+                ctx.inlines(&word, locator, styles)?
+            }
+            None => default_supplement(ctx, target, styles, locator)?,
+        },
     };
     if let Some(words) = words_of_number(ctx, target) {
         let said = super::front::text::plain(&supplement);
