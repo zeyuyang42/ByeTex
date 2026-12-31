@@ -173,8 +173,24 @@ fn is_headed(text: &str) -> bool {
             && !(head.contains(' ') && words::is_name(head))
             && !head.contains(|c: char| c.is_ascii_digit());
     }
-    let first = tokens(text).into_iter().next().unwrap_or_default();
-    PRIZE.contains(&first.as_str())
+    // `Being the Sixth Harbour College Lecture`, `Version for the Old Museum`
+    const FIRST: &[&str] = &["version", "being", "draft", "revised", "slides", "handout"];
+    const LAST: &[&str] = &[
+        "lecture",
+        "lectures",
+        "prize",
+        "award",
+        "awards",
+        "medal",
+        "conference",
+        "symposium",
+        "colloquium",
+        "anniversary",
+        "festschrift",
+    ];
+    let all = tokens(text);
+    let is = |w: Option<&String>, list: &[&str]| w.is_some_and(|w| list.contains(&w.as_str()));
+    is(all.first(), PRIZE) || all.len() > 2 && (is(all.first(), FIRST) || is(all.last(), LAST))
 }
 
 /// Lines with the name of a house in them that say something else than where

@@ -679,7 +679,10 @@ pub fn bracketed(line: &str) -> Option<Vec<(String, String)>> {
         let (name, more) = rest.split_once(" (")?;
         let (place, more) = more.split_once(')')?;
         let name = name.trim_start_matches([',', ';', '&', ' ', '|', '·', '•', '/']);
-        let name = name.strip_prefix("and ").unwrap_or(name).trim();
+        let joint = AND
+            .iter()
+            .find_map(|w| name.strip_prefix(w)?.strip_prefix(' '));
+        let name = joint.unwrap_or(name).trim();
         // `Ann Bee, Cid Dee (North College)`
         let all = name.replace(", and ", ", ").replace(" and ", ", ");
         let all = all.replace(" & ", ", ");
