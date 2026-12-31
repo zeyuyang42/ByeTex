@@ -223,6 +223,16 @@ impl Writer<'_> {
                 out.push_str(&rules);
                 out.push('\n');
             }
+            Block::Par(body)
+                if (self.in_box || self.in_float) && !self.in_table && is_noted_rule(body) =>
+            {
+                // As far from the others as rules are among themselves.
+                let rule = self.inlines(body);
+                out.push_str(&format!(
+                    "{{\\parindent=0pt \\lineskiplimit=8pt \\lineskip=8pt\n{}\\par}}\n\n",
+                    rule.trim()
+                ));
+            }
             Block::Par(body) if self.wide_rule(body).is_some() => {
                 let rule = self.wide_rule(body).unwrap_or_default();
                 let rule = self.rules(&rule);
@@ -937,4 +947,12 @@ fn goes_on(body: &[Inline]) -> bool {
         Some(Inline::Emph(b) | Inline::Strong(b)) => goes_on(b),
         _ => false,
     }
+}
+
+/// An inference rule with a few words beside it, such as `($y$ fresh)`.
+fn is_noted_rule(body: &[Inline]) -> bool {
+    let rule = |i: &Inline| matches!(i, Inline::Math(tex) if tex.starts_with("\\dfrac{"));
+    body.first().is_some_and(rule)
+        && crate::lower::figure::words_inline(&body[1..]) <= 6
+        && !body.iter().any(|i| matches!(i, Inline::Break))
 }

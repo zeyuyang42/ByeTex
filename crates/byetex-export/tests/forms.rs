@@ -933,3 +933,16 @@ fn a_formula_breaks_at_the_points_of_its_author() {
         &["\\begin{split}\nF(X) &= ", " \\\\\n&\\leq "],
     );
 }
+
+#[test]
+fn rules_with_a_condition_stand_as_far_apart_as_others() {
+    let rule = |note: &str| format!("$display((a tack b)/(c tack d)) \"Ox\"$ {note}");
+    let body = format!(
+        "#figure(block(stroke: 1pt, inset: 8pt, width: 100%)[{}\n\n{}\n\n{}], caption: [The rules.])",
+        rule(""),
+        rule("#h(0.4em) ($y$ is a fresh ox)"),
+        rule("#h(0.4em) ($y$ is an old ox)")
+    );
+    let tex = tex("elsevier", &body);
+    assert!(tex.matches("\\lineskiplimit=8pt").count() >= 2, "{tex}");
+}
