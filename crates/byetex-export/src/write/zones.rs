@@ -108,6 +108,7 @@ pub(super) fn float_of(algorithm: &Algorithm) -> Figure {
         panel_columns: 0,
         sided: false,
         letters: crate::ir::Letters::Lower,
+        room: 0.0,
     }
 }
 

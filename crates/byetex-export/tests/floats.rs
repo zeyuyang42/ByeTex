@@ -986,7 +986,21 @@ fn typing_rules_set_by_hand_stay_in_place() {
         )
     };
     for around in ["block(stroke: .5pt, inset: 10pt, width: 100%, ", "block("] {
-        has(&paper(around), &["\\includegraphics"]);
+        let out = paper(around);
+        has(
+            &out,
+            &[
+                "\\vdash x} \\; \\textsc{Var}$\\qquad\n",
+                "\\vdash e e'} \\; \\textsc{App}$ \\\\\n",
+                "\\vdash \\lambda x} \\; \\textsc{Abs}$",
+            ],
+        );
+        assert_eq!(
+            out.tex.contains("\\fbox{\\parbox"),
+            around.contains("stroke"),
+            "{}",
+            out.tex
+        );
     }
 }
 
@@ -1159,7 +1173,7 @@ fn a_formula_in_a_figure_has_no_number_when_a_rule_says_so() {
 fn a_figure_too_tall_for_the_top_of_a_page_gets_one_of_its_own() {
     // With `[t]` alone it would wait for the end of the paper, and so would
     // all figures behind it.
-    for (place, out) in [("top", "[tp]"), ("bottom", "[bp]"), ("auto", "[tbp]")] {
+    for (place, out) in [("top", "[tp]"), ("bottom", "[!bp]"), ("auto", "[tbp]")] {
         let paper = format!("= One\n#figure(image(\"a.png\"), caption: [A.], placement: {place})");
         has(&run(&paper), &[&format!("\\begin{{figure}}{out}")]);
     }

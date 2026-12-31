@@ -218,6 +218,14 @@ fn ams(w: &mut Writer) -> String {
     out.push_str(&parts::abstract_env(w));
     out.push_str("\\maketitle\n\n");
     if w.journal.class == "ijmart" {
+        let first = w.paper.front.authors.first();
+        if first.is_some_and(|a| !a.name.starts_with(|c: char| c.is_ascii())) {
+            w.need("etoolbox");
+            w.define(
+                "\\makeatletter\\patchcmd{\\@setauthors}{\\if\\authors}{\\ifx\\authors}{}{}\\makeatother \
+                 % else no address is printed where the first name begins with an accent",
+            );
+        }
         out.push_str(&parts::keywords_line(w));
     }
     out.push_str(&rest);
@@ -300,6 +308,15 @@ fn jmlr(w: &mut Writer) -> String {
                 .as_deref()
                 .map_or(String::new(), |m| format!(" \\Email{{{}}}", w.text(m)));
             let name = parts::whole_initials(&w.name(&author.name));
+            // The class makes initials of all words but the last.
+            let mut depth = 0i32;
+            let words = name.chars().any(|c| {
+                depth += i32::from(c == '{') - i32::from(c == '}');
+                depth == 0 && c == ' '
+            });
+            if !words {
+                w.define("\\makeatletter\\AddToHook{cmd/Name/before}{\\def\\@initials{}}\\makeatother % for names of one word");
+            }
             lines.push(format!("\\Name{{{name}{note}}}{mail}"));
         }
         for &i in &group[0].affiliations {

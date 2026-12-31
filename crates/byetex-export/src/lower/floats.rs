@@ -622,6 +622,7 @@ fn float(caption: &Inlines, mut thing: Block) -> Block {
         panel_columns: 0,
         sided: false,
         letters: ir::Letters::Lower,
+        room: 0.0,
     })
 }
 

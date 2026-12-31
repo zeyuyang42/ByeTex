@@ -373,10 +373,10 @@ impl Writer<'_> {
         if self.stiff || self.has_long_maths(text) {
             // One such line is enough.
             self.preamble.retain(|d| !d.contains("\\emergencystretch"));
-            self.setup.push(
-                "\\setlength{\\emergencystretch}{6em} % keeps long formulas in the text out of the margin"
-                    .into(),
-            );
+            let stretch = self.widest_rule(text).clamp(6.0, 16.0);
+            self.setup.push(format!(
+                "\\setlength{{\\emergencystretch}}{{{stretch:.0}em}} % keeps long formulas in the text out of the margin"
+            ));
         } else if (has_long_compound(text) || text.contains("\\allowbreak{}"))
             && !self
                 .preamble
@@ -399,6 +399,7 @@ impl Writer<'_> {
             .collect();
         texts.extend(bibs.iter().map(String::as_str));
         let has_words = texts.iter().any(|t| t.contains("\\rtlword{"));
+        let has_drawn = texts.iter().any(|t| t.contains("\\drawnword{"));
         let texts: Vec<String> = texts
             .iter()
             .map(|t| crate::tex::without_twins(&crate::rtl::without_words(t)))
@@ -410,7 +411,14 @@ impl Writer<'_> {
             .and_then(|g| self.paper.assets.get(g.asset))
             .map_or("", |a| a.path.as_str());
         let script = self.script();
-        let extras = crate::tex::extras(&texts, script, self.paper.cjk, chars, path, self.shouts());
+        let mut extras =
+            crate::tex::extras(&texts, script, self.paper.cjk, chars, path, self.shouts());
+        // Nothing is missing that only stands in comments.
+        let printed = |c: char| {
+            let lines = texts.iter().flat_map(|t| t.lines());
+            lines.filter(|l| !l.starts_with('%')).any(|l| l.contains(c))
+        };
+        extras.lost.retain(|c| printed(*c));
         self.languages_and_encodings(&extras.encodings);
         // Formulas for single letters, in text and in definitions.
         self.load_for(&text.replace('\n', " "));
@@ -430,6 +438,30 @@ impl Writer<'_> {
         }
         for package in &extras.packages {
             self.need(package);
+        }
+        let stacked = |t: &&str| {
+            ["\\d{\\", "\\b{\\", "\\c{\\", "\\k{\\"]
+                .iter()
+                .any(|a| t.contains(a))
+        };
+        let shifts = ["acmart", "philosophersimprint"].contains(&self.journal.class);
+        if shifts && text.contains("\\item") && texts.iter().any(stacked) {
+            self.setup.push(
+                "\\microtypesetup{nopatch=item} % else no item can begin with two accents on a letter"
+                    .into(),
+            );
+        }
+        if has_drawn {
+            self.used_assets.extend(glyphs.map(|g| g.asset));
+            self.need("graphicx");
+            self.setup.push(format!(
+                "% Words and letters with marks that no font of pdfLaTeX has, drawn one per page\n\
+                 % of a PDF. For XeLaTeX, let \\drawnword print its second argument.\n\
+                 \\DeclareRobustCommand{{\\drawnword}}[2]{{\\leavevmode\\raisebox{{-0.25em}}\
+                 {{\\includegraphics[page=#1,height=1.25em]{{{path}}}}}}}\n\
+                 \\makeatletter\\AtBeginDocument{{\\ifdefined\\pdfstringdefDisableCommands\\pdfstringdefDisableCommands\
+                 {{\\let\\drawnword\\@secondoftwo}}\\fi}}\\makeatother % for bookmarks"
+            ));
         }
         if has_words {
             self.used_assets.extend(glyphs.map(|g| g.asset));
@@ -463,6 +495,18 @@ impl Writer<'_> {
                 "Some letters (for example Korean or Arabic) are set as small pictures, \
                  because pdfLaTeX has no font for them on every system.",
             );
+        }
+        if self.journal.class == "nature" {
+            // The class prints no pictures, and these are letters.
+            let mut any = false;
+            for line in self.setup.iter_mut().chain(&mut extras.lines) {
+                any |= line.contains("\\includegraphics[page=");
+                *line = line.replace("\\includegraphics[page=", "\\letterpicture[page=");
+            }
+            if any {
+                let keep = "\\let\\letterpicture\\includegraphics % the class leaves out all other pictures";
+                self.setup.insert(0, keep.into());
+            }
         }
         if !extras.lost.is_empty() {
             let lost: Vec<String> = extras.lost.iter().map(|c| format!("“{c}”")).collect();
@@ -560,6 +604,19 @@ impl Writer<'_> {
                 .any(|tex| super::measure::math(tex) > most);
             long
         })
+    }
+
+    /// The width of the widest fraction in the text, which no line can divide.
+    fn widest_rule(&self, text: &str) -> f64 {
+        // One that starts a line stands among rules, whose lines may end early.
+        let inside = text
+            .split("\n")
+            .flat_map(|line| line.split(" $\\dfrac{").skip(1));
+        let rules = inside.filter_map(|r| {
+            let tex = r.split_once('$')?.0;
+            Some(super::math::rule_width(&format!("\\dfrac{{{tex}")))
+        });
+        rules.fold(0.0, f64::max)
     }
 
     /// Whether the class's fixed words are in the paper's language.
@@ -839,6 +896,10 @@ impl Writer<'_> {
             "aastex631" => "andname",
             _ => "",
         };
+        let and = crate::journals::parts::and_kept(self);
+        if and.starts_with('\\') {
+            self.need("textcase");
+        }
         if and != "and" && !command.is_empty() {
             lines.push(format!(
                 "\\makeatletter\\AddToHook{{begindocument/end}}{{\\def\\{command}{{{and}}}}}\\makeatother"
@@ -935,7 +996,7 @@ impl Writer<'_> {
         let at = encodings.len() - usize::from(script == Some(Script::Cyrillic));
         encodings.insert(at, "T1");
         self.need_with("fontenc", &encodings.join(","));
-        if self.few_foreign && self.can("fontenc") {
+        if encodings.len() > 1 && self.can("fontenc") {
             // Also where the class loads it: it takes more encodings later.
             self.packages.insert("fontenc".into(), encodings.join(","));
         }
@@ -960,6 +1021,9 @@ impl Writer<'_> {
                      \\AddToHook{{begindocument/end}}{{\\csname captions{main}\\endcsname{page}}}"
                 ),
             );
+            if main == "greek" {
+                self.setup.insert(1, GREEK_LATIN.into());
+            }
         }
         if !self.journal.babel || (main.is_none() && languages.is_empty()) || self.few_foreign {
             return;
@@ -981,7 +1045,10 @@ impl Writer<'_> {
             self.setup
                 .push("\\makeatletter\\def\\@roman#1{\\romannumeral#1}\\makeatother % else babel makes them Greek".into());
         }
-        if let Some(main @ ("greek" | "ukrainian")) = main {
+        if let Some(
+            main @ ("greek" | "ukrainian" | "bulgarian" | "macedonian" | "serbianc" | "mongolian"),
+        ) = main
+        {
             // The language's own letters would number lists, appendices and
             // the class's addresses, where the author has a, b, c.
             self.setup.push(format!(
@@ -990,8 +1057,7 @@ impl Writer<'_> {
             ));
         }
         if script == Some(Script::Greek) {
-            self.setup
-                .push("\\addto\\extrasgreek{\\latintext} % Latin letters stay Latin".into());
+            self.setup.push(GREEK_LATIN.into());
         }
     }
 
@@ -1015,9 +1081,15 @@ impl Writer<'_> {
     }
 }
 
+const GREEK_LATIN: &str = "\\addto\\extrasgreek{\\latintext} % Latin letters stay Latin";
+
 /// Whether there is a word like `propensity-score`, which TeX would not divide
 /// but at its hyphen.
 fn has_long_compound(text: &str) -> bool {
+    let long = |word: &str| word.chars().count() > 28;
+    if text.split(|c: char| !c.is_alphabetic()).any(long) {
+        return true;
+    }
     text.split(|c: char| !(c.is_alphabetic() || c == '-'))
         .any(|word| {
             let parts: Vec<usize> = word.split('-').map(|p| p.chars().count()).collect();

@@ -14,6 +14,7 @@ use typst::introspection::SplitLocator;
 use typst::loading::DataSource;
 use typst::model::BibliographyElem;
 use typst::World;
+use unicode_normalization::char::is_combining_mark;
 
 use super::front::text;
 use super::Ctx;
@@ -124,10 +125,14 @@ fn initials(names: &str) -> String {
     let mut out = String::with_capacity(names.len());
     let mut before = ' ';
     let mut depth = 0i32;
-    for c in names.chars() {
+    let mut rest = names.chars().peekable();
+    while let Some(c) = rest.next() {
         depth += i32::from(c == '{') - i32::from(c == '}');
-        // Words from right to left become groups of their own later.
-        let first = c.is_alphabetic() && !before.is_alphanumeric() && !crate::rtl::is_rtl(c);
+        // Words and letters that are drawn become groups of their own later.
+        let marked = rest.peek().is_some_and(|c| is_combining_mark(*c));
+        let drawn = crate::rtl::is_rtl(c) || crate::rtl::is_shaped(c) || marked;
+        let inside = before.is_alphanumeric() || is_combining_mark(before);
+        let first = c.is_alphabetic() && !inside && !drawn;
         if depth == 0 && !c.is_ascii() && first {
             out.push_str(&format!("{{\\relax {c}}}"));
         } else if depth == 0 && matches!(c, '[' | ']') {
@@ -351,7 +356,7 @@ fn ascii(text: &str, keep: &str) -> String {
             'æ' => out.push_str("ae"),
             'œ' => out.push_str("oe"),
             c if c.is_ascii_alphanumeric() || keep.contains(c) => out.push(c),
-            c if unicode_normalization::char::is_combining_mark(c) => {}
+            c if is_combining_mark(c) => {}
             _ if out.ends_with('-') => {}
             _ => out.push('-'),
         }

@@ -1684,7 +1684,7 @@ fn rows_of_rules_in_a_framed_figure_stay_rows_in_the_middle() {
         ),
     );
     assert!(
-        tex.contains("\\centering\n{\\lineskiplimit=8pt \\lineskip=8pt\n$\\dfrac{A}{B} \\; \\mathsf{a}$\\qquad\n"),
+        tex.contains("\\centering\n{\\parindent=0pt \\rightskip=0pt plus 1fil\n\\lineskiplimit=8pt \\lineskip=8pt\n$\\dfrac{A}{B} \\; \\mathsf{a}$\\qquad\n"),
         "{tex}"
     );
     assert!(tex.contains("\\mathsf{b}$ \\\\\n$\\dfrac{E}{F}"), "{tex}");
@@ -2540,4 +2540,119 @@ fn struck_out_signs_keep_their_room() {
         let tex = body("struck", &format!("QQ ${source}$ QQ"));
         assert!(tex.contains(&format!("${printed}$")), "{source}: {tex}");
     }
+}
+
+/// The text after `mark` up to the next empty line.
+fn passage<'a>(tex: &'a str, mark: &str) -> &'a str {
+    let rest = tex
+        .split_once(mark)
+        .unwrap_or_else(|| panic!("no {mark}\n{tex}"));
+    rest.1.trim_start().split("\n\n").next().unwrap()
+}
+
+#[test]
+fn names_stay_with_rules_that_bring_their_line() {
+    let tex = tex(
+        "named-rules",
+        r#"= One
+#let above(n, p, c) = box(stack(dir: ttb, spacing: 6pt, smallcaps(n), $display(#p / #c)$))
+#let beside(n, p, c) = box(grid(columns: 2, column-gutter: 5pt, align: horizon, $display(#p / #c)$, smallcaps(n)))
+R1 begins. #above("Var", $Gamma(x) = tau$, $Gamma tack x : tau$) #above("App", $Gamma tack f : A$, $Gamma tack f e : B$)
+
+R2 begins. #align(center)[#beside("Sub", $Gamma tack e : A quad A <: B$, $Gamma tack e : B$)#h(2em)#beside("Nil", $Gamma tack n : N$, $Gamma tack [] : L$)]
+
+R3 begins. The share #above("Mean", $a$, $b$) is a number.
+"#,
+    );
+    // Each name comes right before its own line.
+    let row = passage(&tex, "R1 begins.");
+    let var = row.find("\\textsc{Var}").unwrap();
+    let app = row.find("\\textsc{App}").unwrap();
+    let first = row.find("\\vdash x").unwrap();
+    assert!(var < first && first < app, "{row}");
+    assert!(row.matches("\\begin{array}").count() >= 2, "{row}");
+    let row = passage(&tex, "R2 begins.\n\n");
+    let sub = row.find("\\textsc{Sub}").unwrap_or_else(|| panic!("{tex}"));
+    let nil = row.find("\\textsc{Nil}").unwrap();
+    assert!(row.find("< :").unwrap() < sub && sub < nil, "{row}");
+    assert!(row.matches("\\dfrac").count() == 2, "{row}");
+}
+
+#[test]
+fn coloured_words_keep_the_space_around_them() {
+    let tex = tex(
+        "coloured",
+        r#"#let kw(x) = math.op(text(fill: blue, x))
+QQ $kw("eat") rho$ QQ and QQ $x kw("in") y$ QQ
+"#,
+    );
+    assert!(tex.contains("{\\operatorname{eat}} \\, \\rho$"), "{tex}");
+    assert!(tex.contains("$x \\, \\textcolor"), "{tex}");
+    assert!(tex.contains("{\\operatorname{in}} \\, y$"), "{tex}");
+}
+
+#[test]
+fn lines_numbered_by_hand_keep_the_letter_of_their_appendix() {
+    let tex = tex(
+        "appendix-lines",
+        r#"#set math.equation(numbering: "(1)")
+#set heading(numbering: "1")
+#show math.equation.where(block: true): it => {
+  if it.body.has("children") and it.body.children.any(c => c.func() == linebreak) {
+    let n = counter(math.equation).get().first()
+    grid(columns: (1fr, auto), row-gutter: 1em,
+      $a = b$, [(#n;a)], $c = d$, [(#n;b)])
+  } else { it }
+}
+= One
+$ x = y $
+#counter(heading).update(0)
+#counter(math.equation).update(0)
+#set heading(numbering: "A", supplement: [Appendix])
+#set math.equation(numbering: n => numbering("(A1)", counter(heading).get().first(), n))
+= More
+$ z = y $ <z>
+$ a &= b \ c &= d $ <two>
+By @two and @z.
+"#,
+    );
+    assert!(tex.contains("\\begin{subequations}\\label{two}"), "{tex}");
+    assert!(!tex.contains("\\counterwithout"), "{tex}");
+}
+
+#[test]
+fn lines_with_the_bare_count_keep_it_and_the_label_has_the_letter() {
+    let tex = tex(
+        "bare-count",
+        r#"#set math.equation(numbering: "(1)")
+#show math.equation.where(block: true): it => {
+  if not it.body.has("children") { return it }
+  let lines = ((),)
+  for c in it.body.children {
+    if c.func() == linebreak { lines.push(()) } else { lines.last().push(c) }
+  }
+  if lines.len() < 2 { return it }
+  let n = counter(math.equation).get().first()
+  grid(columns: (1fr, auto), row-gutter: .9em, ..lines.enumerate(start: 1).map(((i, l)) =>
+    (math.equation(block: false, math.display(l.join())), [(#n#numbering("a", i))])).flatten())
+}
+#set heading(numbering: "1")
+= One
+$ a = b $
+#counter(heading).update(0)
+#counter(math.equation).update(0)
+#set heading(numbering: "A", supplement: [Appendix])
+#set math.equation(numbering: (..n) => numbering("(A1)", counter(heading).get().first(), ..n))
+= Proof
+$ c = d $ <one>
+$ e = f \
+  g = h $ <two>
+From @two and @one."#,
+    );
+    let at = tex.find("\\begin{subequations}\\label{two}\n\\renewcommand{\\theequation}{\\arabic{parentequation}\\alph{equation}}");
+    assert!(at.is_some(), "{tex}");
+    assert!(
+        !tex.contains("\\tag") && !tex.contains("counterwithout"),
+        "{tex}"
+    );
 }

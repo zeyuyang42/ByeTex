@@ -365,6 +365,7 @@ pub fn figure(
                 panel_columns: 0,
                 sided: false,
                 letters: ir::Letters::Lower,
+                room: 0.0,
             }));
         }
         Role::Float(kind) => {
@@ -379,11 +380,18 @@ pub fn figure(
             if uncounted {
                 content = content.set(EquationElem::numbering, None);
             }
+            let wide = elem.scope.get(styles) == PlacementScope::Parent;
+            let outer = (ctx.share, ctx.span);
+            if wide {
+                ctx.across(styles);
+            }
+            let room = super::graphic::column_width(styles) * ctx.span;
             let body = if image {
                 body_or_drawing(ctx, &content, styles, locator)
             } else {
                 ctx.blocks(&content, locator, styles)
             };
+            (ctx.share, ctx.span) = outer;
             ctx.figures -= 1;
             let mut body = body?;
 
@@ -437,12 +445,13 @@ pub fn figure(
                 label,
                 numbered,
                 number: printed_number(ctx, elem, styles).filter(|_| numbered),
-                wide: elem.scope.get(styles) == PlacementScope::Parent,
+                wide,
                 placement,
                 panels,
                 panel_columns,
                 sided: false,
                 letters,
+                room,
             }));
         }
     }

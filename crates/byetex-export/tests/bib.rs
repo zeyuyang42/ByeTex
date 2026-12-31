@@ -524,3 +524,36 @@ fn no_style_lowers_names_and_formulas_in_titles() {
         "{out}"
     );
 }
+
+#[test]
+fn languages_stay_out_of_the_file() {
+    // Physics styles would hand it to babel, which stops at `French`.
+    let text = bib("@article{a, author = {A. Un}, title = {Une idée}, language = {French}, journal = {J}, year = {2001}}");
+    assert!(!text.contains("language"), "{text}");
+    assert!(text.contains("id{\\'e}e"), "{text}");
+}
+
+#[test]
+fn letters_with_marks_are_drawn_in_references() {
+    let dir = dir(&[
+        ("p.typ", "= One\nSee @a.\n#bibliography(\"r.bib\")"),
+        ("r.bib", "@article{a, author = {Ṣó\u{323}lá, Ọ\u{300}ṣun and शर्मा, राम}, title = {On n\u{329}}, journal = {J}, year = {2001}}"),
+    ]);
+    let out = export(&dir.path().join("p.typ"), &Options::default()).unwrap();
+    let text = String::from_utf8(
+        out.assets
+            .iter()
+            .find(|a| a.path.ends_with(".bib"))
+            .unwrap()
+            .data
+            .clone(),
+    )
+    .unwrap();
+    // The accent stands on the letter, not on the letter with its dot.
+    assert!(text.contains("{\\d{\\'o}}l"), "{text}");
+    assert!(
+        text.contains("{\\drawnword{") && text.contains("{शर्मा}}"),
+        "{text}"
+    );
+    assert!(text.contains("{n\u{329}}}"), "{text}");
+}

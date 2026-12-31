@@ -3345,6 +3345,7 @@ fn old_text(front: &mut ir::Front, line: &Inlines) -> bool {
 
 /// Drops lines drawn between paragraphs: they are part of the old layout.
 fn without_rules(blocks: &mut Vec<Block>) {
+    crate::lower::blank::answers(blocks);
     // Except the one between the premises of an argument and its conclusion.
     let kept = lines_of_arguments(blocks);
     let mut at = 0;
@@ -3353,6 +3354,7 @@ fn without_rules(blocks: &mut Vec<Block>) {
         match block {
             Block::Rule => kept.contains(&(at - 1)),
             Block::Align(_, inner) => {
+                crate::lower::blank::sign_here(inner);
                 without_rules(inner);
                 !inner.is_empty()
             }

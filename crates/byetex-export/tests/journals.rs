@@ -569,3 +569,42 @@ fn tufte_running_head_keeps_chinese_whole() {
     let tex = exported("tufte", &[("p.typ", paper)]);
     assert!(tex.contains("[{Beetles in \\NoCaseChange{里山}"), "{tex}");
 }
+
+#[test]
+fn letters_that_are_pictures_survive_a_class_without_pictures() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("p.typ");
+    std::fs::write(&path, "= One\nThe letter ə and n\u{329} here.").unwrap();
+    let run = |journal: &str| {
+        let options = byetex_export::Options {
+            journal: journal.into(),
+            ..Default::default()
+        };
+        byetex_export::export(&path, &options).unwrap().tex
+    };
+    let tex = run("nature");
+    assert!(
+        tex.contains("\\let\\letterpicture\\includegraphics"),
+        "{tex}"
+    );
+    assert_eq!(tex.matches("{\\letterpicture[page=").count(), 2, "{tex}");
+    assert!(!tex.contains("\\includegraphics["), "{tex}");
+    assert!(!run("ieee").contains("letterpicture"));
+}
+
+#[test]
+fn addresses_are_printed_where_the_first_author_has_an_accent() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("p.typ");
+    let paper = |name: &str| {
+        let source = format!("#align(center)[#text(17pt)[*On rings*]\n\n{name}\n\nUniversity of Northfield]\n\n= One\nText.");
+        std::fs::write(&path, source).unwrap();
+        let options = byetex_export::Options {
+            journal: "israel".into(),
+            ..Default::default()
+        };
+        byetex_export::export(&path, &options).unwrap().tex
+    };
+    assert!(paper("Émile Bee").contains("\\patchcmd{\\@setauthors}{\\if\\authors}"));
+    assert!(!paper("Emil Bee").contains("patchcmd"));
+}

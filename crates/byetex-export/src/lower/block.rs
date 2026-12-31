@@ -53,6 +53,9 @@ pub fn split_document(
     }
     parts.body = theorem::in_flow(std::mem::take(&mut parts.body));
     parts.after = theorem::in_flow(std::mem::take(&mut parts.after));
+    for blocks in [&mut parts.body, &mut parts.after] {
+        theorem::take_labels(blocks, &ctx.shown_numbers);
+    }
     super::steps::settle(&mut [&mut parts.body, &mut parts.after]);
     Ok(parts)
 }
@@ -270,8 +273,10 @@ pub fn blocks(
                         None => ctx.open.push(elem.clone()),
                     }
                 } else if let Some(label) = elem.label() {
-                    // A paragraph that a link leads to.
-                    let prose = elem.is::<ParElem>() || elem.is::<BlockElem>();
+                    // A paragraph that a link leads to, or something unseen
+                    // beside it that carries the label.
+                    let prose =
+                        elem.is::<ParElem>() || elem.is::<BlockElem>() || elem.is::<MetadataElem>();
                     let text = ctx.figures == 0 && !ctx.watch.before_headings();
                     if prose && text && super::refs::is_jump_target(ctx, label) {
                         out.push(Block::Par(vec![ir::Inline::Anchor(label_name(label))]));
@@ -507,7 +512,7 @@ pub fn block(
                 lettered = false;
             }
         }
-        if level == 1 && numbered && !ctx.in_appendix && ctx.series.is_none() {
+        if level == 1 && numbered && !ctx.in_appendix && (ctx.series.is_none() || lettered) {
             if !lettered {
                 ctx.sections += 1;
             } else if ctx.sections > 0
@@ -516,6 +521,7 @@ pub fn block(
             {
                 // Letters from the first heading on are just a numbering.
                 ctx.in_appendix = true;
+                ctx.series = None;
                 // Some papers count on and only print letters.
                 ctx.before_appendix = count.first().map_or(0, |n| n.saturating_sub(1));
                 out.push(Block::AppendixStart);
@@ -776,7 +782,17 @@ pub fn block(
         }
         ctx.mark(out, BOX_CLOSE);
     } else if let Some(elem) = child.to_packed::<ColumnsElem>() {
-        out.extend(ctx.blocks(&elem.body, locator, styles)?);
+        let outer = (ctx.share, ctx.span);
+        let n = elem.count.get(styles).get() as f64;
+        let gutter = elem.gutter.resolve(styles);
+        let room = super::graphic::available(ctx, styles);
+        let gutter = gutter.rel.get() + gutter.abs.to_pt() / room;
+        let part = ((1.0 - (n - 1.0) * gutter) / n).clamp(0.1, 1.0);
+        ctx.share *= part;
+        ctx.span *= part;
+        let body = ctx.blocks(&elem.body, locator, styles);
+        (ctx.share, ctx.span) = outer;
+        out.extend(body?);
     } else if let Some(elem) = child.to_packed::<MoveElem>() {
         ctx.seen.places += 1;
         out.extend(ctx.blocks(&elem.body, locator, styles)?);
@@ -788,13 +804,13 @@ pub fn block(
         if mark {
             ctx.seen.places -= 1;
         }
-        let share = ctx.share;
+        let outer = (ctx.share, ctx.span);
         let across = elem.scope.get(styles) == PlacementScope::Parent;
         if across {
-            ctx.share *= styles.get(typst::layout::PageElem::columns).get() as f64;
+            ctx.across(styles);
         }
         let body = ctx.blocks(&elem.body, locator, styles);
-        ctx.share = share;
+        (ctx.share, ctx.span) = outer;
         let mut body = body?;
         if let [Block::Par(line)] = body.as_mut_slice() {
             let number = !elem.float.get(styles)
@@ -895,6 +911,20 @@ pub fn block(
             out.push(Block::Rule);
         } else {
             draw(ctx, child, styles, locator, out)?;
+        }
+    } else if let Some(blank) = super::blank::read(ctx, child, styles) {
+        let line = matches!(
+            blank,
+            ir::Inline::Blank {
+                width: None,
+                dots: false
+            }
+        );
+        // Above the text it sets the parts of the title page apart.
+        match (ctx.sections > 0 || ctx.watch.in_text(), line) {
+            (true, _) => out.push(Block::Par(vec![blank])),
+            (false, true) if !child.is::<RepeatElem>() => out.push(Block::Rule),
+            (false, _) => {}
         }
     } else if let Some(elem) = child.to_packed::<BoxElem>() {
         if let Some(body) = elem.body.get_ref(styles) {
@@ -1439,8 +1469,11 @@ fn stack(
         for body in bodies {
             parts.push(ctx.blocks(body, locator, styles)?);
         }
+        let cells: Vec<&[Block]> = parts.iter().map(Vec::as_slice).collect();
+        let marked = super::table::marked(&cells).filter(|_| across && inside);
         match super::math::rules::in_a_row(&parts).filter(|_| across) {
             Some(row) => out.push(Block::Par(row)),
+            None if marked.is_some() => out.extend(marked.into_iter().flatten()),
             None => out.extend(parts.into_iter().flatten()),
         }
         return Ok(());
@@ -1466,6 +1499,10 @@ fn stack(
     let parts: Vec<_> = cells.iter().map(|c| c.body.as_slice()).collect();
     if let Some(row) = super::math::rules::in_a_row(&parts) {
         out.push(Block::Par(row));
+        return Ok(());
+    }
+    if let Some(blocks) = super::table::marked(&parts).filter(|_| ctx.figures == 0) {
+        out.extend(blocks);
         return Ok(());
     }
     let mut widths = vec![1.0 / n as f64; n];
@@ -1779,7 +1816,9 @@ pub fn is_lettered(
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .rev();
-    words.next() == Some("A") && words.all(|w| w.chars().all(char::is_alphabetic))
+    // `4.A` in the fourth chapter of a book, whose sections are 4.1 and 4.2.
+    let digits = |w: &str| w.chars().all(|c| c.is_ascii_digit());
+    words.next() == Some("A") && words.all(|w| w.chars().all(char::is_alphabetic) || digits(w))
 }
 
 /// `S1` after section 5: the block that starts another way of counting.

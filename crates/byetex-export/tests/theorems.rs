@@ -976,3 +976,35 @@ fn an_end_mark_behind_a_formula_is_the_only_one() {
     );
     assert!(!shown.contains("$. $\\dashv$"), "{shown}");
 }
+
+#[test]
+fn statements_made_by_hand_take_the_label_beside_them() {
+    let source = r#"#let thm = counter("t")
+#show ref: it => { let e = it.element; if e != none and e.func() in (metadata, block, strong) { link(it.target)[Item #thm.at(it.target).first()] } else { it } }
+#let before(k, lab, b) = [#thm.step()#metadata(k)#lab*#k #context thm.display().* #emph(b)]
+#let behind(k, lab, b) = [#thm.step()#block[*#k #context thm.display().* #emph(b)]#lab]
+#let within(k, lab, b) = [#thm.step()#strong[#k #context thm.display().]#lab #emph(b)]
+= One
+#before("Lemma", <a>)[Every group is a group.]
+
+#behind("Corollary", <b>)[Every field is a field.]
+
+#within("Proposition", <c>)[Every set is a set.]
+
+By @a, @b, @c. A word #metadata(1)<w> in text, see #link(<w>)[there].
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("p.typ");
+    std::fs::write(&path, source).unwrap();
+    let tex = byetex_export::export(&path, &byetex_export::Options::default())
+        .unwrap()
+        .tex;
+    for label in [
+        "\\begin{lemma}\\label{a}",
+        "\\begin{corollary}\\label{b}",
+        "\\begin{proposition}\\label{c}",
+        "A word \\phantomsection\\label{w}in text",
+    ] {
+        assert!(tex.contains(label), "missing {label}\n{tex}");
+    }
+}

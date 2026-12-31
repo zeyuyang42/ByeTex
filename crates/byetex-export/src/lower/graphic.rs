@@ -419,7 +419,7 @@ pub fn glyphs(
     let mut words = crate::rtl::words_in_debug(&text, main);
     for bib in &ctx.bib {
         text.push_str(&bib.text);
-        crate::rtl::collect(&bib.text, false, &mut words);
+        crate::rtl::collect(&bib.text, false, true, &mut words);
     }
     let mut chars: std::collections::BTreeSet<char> = crate::tex::composed(&text)
         .chars()
@@ -436,7 +436,10 @@ pub fn glyphs(
     let mut pages = ecow::EcoVec::new();
     let letters = chars.iter().map(|c| (c.to_string(), false));
     for (text, is_word) in letters.chain(words.into_iter().map(|w| (w, true))) {
-        let dir = if is_word { Dir::RTL } else { Dir::LTR };
+        let dir = match text.contains(crate::rtl::is_rtl) {
+            true => Dir::RTL,
+            false => Dir::LTR,
+        };
         let content = TextElem::packed(text.clone())
             .set(TextElem::dir, TextDir(Smart::Custom(dir)))
             .set(TextElem::size, TextSize(Abs::pt(10.0).into()))
@@ -471,7 +474,11 @@ pub fn glyphs(
                 ),
             )?;
             if has_glyphs(&frame) && frame.width().to_pt() >= 0.1 {
-                drawn = Some(fitted(frame));
+                let frame = fitted(frame);
+                drawn = Some(match text.contains(crate::rtl::is_shaped) {
+                    true => frame,
+                    false => widened(frame),
+                });
                 break;
             }
         }
@@ -517,6 +524,33 @@ fn fitted(frame: Frame) -> Frame {
     let mut inner = frame;
     inner.transform(Transform::scale(Ratio::new(share), Ratio::new(share)));
     out.push_frame(Point::with_y(line * (1.0 - share)), inner);
+    out
+}
+
+/// Gives room to marks that stand out at the sides of the page.
+fn widened(frame: Frame) -> Frame {
+    fn sides(frame: &Frame, at: Abs, left: &mut Abs, right: &mut Abs) {
+        for (pos, item) in frame.items() {
+            match item {
+                FrameItem::Text(text) => {
+                    let ink = text.bbox();
+                    left.set_min(at + pos.x + ink.min.x);
+                    right.set_max(at + pos.x + ink.max.x);
+                }
+                FrameItem::Group(group) => sides(&group.frame, at + pos.x, left, right),
+                _ => {}
+            }
+        }
+    }
+    let (mut left, mut right) = (Abs::zero(), frame.width());
+    sides(&frame, Abs::zero(), &mut left, &mut right);
+    // Letters may touch the edge a little.
+    let slack = Abs::pt(0.5);
+    if left > -slack && right < frame.width() + slack {
+        return frame;
+    }
+    let mut out = Frame::soft(Size::new(right - left, frame.height()));
+    out.push_frame(Point::with_x(-left), frame);
     out
 }
 

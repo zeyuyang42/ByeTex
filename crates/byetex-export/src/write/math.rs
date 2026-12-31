@@ -424,9 +424,10 @@ impl Writer<'_> {
             }
         }
         let lines: Vec<String> = lines.iter().map(|l| l.join("\\qquad\n")).collect();
-        // Rules are too tall for the usual distance of lines.
+        // Rules are too tall for the usual distance of lines, and a line that
+        // cannot hold one more must be allowed to end early.
         format!(
-            "{{\\lineskiplimit=8pt \\lineskip=8pt\n{}\\par}}\n",
+            "{{\\parindent=0pt \\rightskip=0pt plus 1fil\n\\lineskiplimit=8pt \\lineskip=8pt\n{}\\par}}\n",
             lines.join(" \\\\\n")
         )
     }
@@ -636,6 +637,7 @@ impl Writer<'_> {
         // `(1a)`, `(1b)`, …
         let dots = self.series.dotted && dotted(eq).is_some();
         let letters = dots || lettered(eq);
+        let mut fuller = None;
         if letters {
             let first = eq.rows.iter().find(|r| r.numbered);
             let first = first.and_then(|r| r.number.as_deref()).map(bare);
@@ -643,7 +645,8 @@ impl Writer<'_> {
                 true => n.split_once('.').map(|(whole, _)| whole),
                 false => sub_number(n).map(|(whole, _)| whole),
             });
-            let start = self.whole_number(whole);
+            fuller = whole.and_then(|w| fuller_number(eq, w));
+            let start = self.whole_number(fuller.or(whole));
             out.push_str(&start);
         }
         let mut lines = Vec::new();
@@ -704,6 +707,7 @@ impl Writer<'_> {
             };
             let form = match dots {
                 true => "\\renewcommand{\\theequation}{\\theparentequation.\\arabic{equation}}\n",
+                false if fuller.is_some() => "\\renewcommand{\\theequation}{\\arabic{parentequation}\\alph{equation}} % without the letter, as in the paper\n",
                 false => "",
             };
             text = format!("\\begin{{subequations}}{label}\n{form}{text}\\end{{subequations}}\n");
@@ -1706,14 +1710,29 @@ fn dotted(eq: &Equation) -> Option<usize> {
     count.parse().ok()
 }
 
-/// The digits and the letter of `(3b)`.
+/// `A3` of an equation whose lines have the bare count, `(3a)`: a rule that
+/// numbers lines by hand prints that, while all references say `(A3)`.
+fn fuller_number<'a>(eq: &'a Equation, count: &str) -> Option<&'a str> {
+    let own = bare(eq.number.as_deref()?);
+    let lead = own.strip_suffix(count)?;
+    let fits = eq.label.is_some()
+        && count.chars().all(|c| c.is_ascii_digit())
+        && lead.starts_with(|c: char| c.is_ascii_uppercase())
+        && !lead.ends_with(|c: char| c.is_ascii_digit());
+    fits.then_some(own)
+}
+
+/// The number and the letter of `(3b)` or `(A3b)`.
 fn sub_number(number: &str) -> Option<(&str, char)> {
     let bare = number.trim_matches(|c| "()[]".contains(c));
     let letter = bare.chars().last().filter(char::is_ascii_lowercase)?;
     let digits = bare.strip_suffix(letter)?;
     let digits = digits.trim_end_matches(['.', '-']);
-    let ok = digits.chars().any(|c| c.is_ascii_digit())
-        && digits.chars().all(|c| c.is_ascii_digit() || c == '.');
+    // `A` of an appendix.
+    let count = digits.strip_prefix(|c: char| c.is_ascii_uppercase());
+    let count = count.unwrap_or(digits);
+    let ok = count.chars().any(|c| c.is_ascii_digit())
+        && count.chars().all(|c| c.is_ascii_digit() || c == '.');
     ok.then_some((digits, letter))
 }
 

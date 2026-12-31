@@ -223,6 +223,16 @@ impl Writer<'_> {
                 out.push_str(&rules);
                 out.push('\n');
             }
+            Block::Par(body)
+                if (self.in_box || self.in_float) && !self.in_table && is_noted_rule(body) =>
+            {
+                // As far from the others as rules are among themselves.
+                let rule = self.inlines(body);
+                out.push_str(&format!(
+                    "{{\\parindent=0pt \\lineskiplimit=8pt \\lineskip=8pt\n{}\\par}}\n\n",
+                    rule.trim()
+                ));
+            }
             Block::Par(body) if self.wide_rule(body).is_some() => {
                 let rule = self.wide_rule(body).unwrap_or_default();
                 let rule = self.rules(&rule);
@@ -256,7 +266,7 @@ impl Writer<'_> {
                 let parts = crate::lower::theorem::apart(body);
                 let body = parts.as_ref().unwrap_or(body);
                 let mark = self.end_mark(body);
-                let body = self.inlines(&body[..body.len() - usize::from(mark.is_some())]);
+                let body = self.with_pictures(&body[..body.len() - usize::from(mark.is_some())]);
                 out.push_str(body.trim());
                 out.push_str(&mark.unwrap_or_default());
                 out.push_str("\n\n");
@@ -294,6 +304,7 @@ impl Writer<'_> {
                 self.narrow(from, out);
             }
             Block::Quote { body, attribution } => {
+                let from = out.len();
                 let stanza = |b: &Block| matches!(b, Block::Par(p) if has_lines(p));
                 let body = match body.len() > 1 && body.iter().all(stanza) {
                     true => {
@@ -309,6 +320,7 @@ impl Writer<'_> {
                     out.push_str(&format!("\n\\hfill--- {who}\n"));
                 }
                 out.push_str("\\end{quote}\n\n");
+                self.narrow(from, out);
             }
             Block::Code {
                 text,
@@ -464,7 +476,8 @@ impl Writer<'_> {
             } else if text(&run[0]) {
                 out.push_str(&format!(
                     "\\begin{{{env}}}\n{}\n\\end{{{env}}}\n\n",
-                    inner.trim()
+                    // Nothing is indented here.
+                    inner.trim().trim_start_matches("\\noindent ")
                 ));
             } else {
                 out.push_str(&inner);
@@ -709,7 +722,7 @@ impl Writer<'_> {
         }
         self.define(
             "\\makeatletter % the width of the lines in a list\n\\newdimen\\listwidth\n\
-             \\appdef\\set@listindent@{\\listwidth\\linewidth\\advance\\listwidth-\\leftskip}\n\
+             \\appdef\\set@listindent@{\\listwidth\\linewidth\\advance\\listwidth-\\leftskip\\advance\\listwidth-\\rightskip}\n\
              \\appdef\\set@listindent@parshape{\\listwidth\\linewidth}\n\
              \\let\\set@listindent\\set@listindent@parshape\n\\makeatother",
         );
@@ -935,4 +948,12 @@ fn goes_on(body: &[Inline]) -> bool {
         Some(Inline::Emph(b) | Inline::Strong(b)) => goes_on(b),
         _ => false,
     }
+}
+
+/// An inference rule with a few words beside it, such as `($y$ fresh)`.
+fn is_noted_rule(body: &[Inline]) -> bool {
+    let rule = |i: &Inline| matches!(i, Inline::Math(tex) if tex.starts_with("\\dfrac{"));
+    body.first().is_some_and(rule)
+        && crate::lower::figure::words_inline(&body[1..]) <= 6
+        && !body.iter().any(|i| matches!(i, Inline::Break))
 }

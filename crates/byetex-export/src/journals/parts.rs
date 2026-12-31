@@ -382,7 +382,21 @@ pub fn whole_initials(name: &str) -> String {
     let mut start = true;
     let mut left = name.chars().peekable();
     while let Some(c) = left.next() {
-        if start && !c.is_ascii() {
+        if start && c == '\\' {
+            // A drawn letter: a command stays with what it is given.
+            let mut group = String::from(c);
+            let mut depth = 0i32;
+            while let Some(c) = left.next_if(|c| depth > 0 || c.is_alphanumeric() || *c == '{') {
+                depth += i32::from(c == '{') - i32::from(c == '}');
+                group.push(c);
+            }
+            let alone = left.peek().is_none_or(|next| next.is_whitespace());
+            out.push_str(&match alone && group.contains('{') {
+                true => format!("{{{{{group}}}}}"),
+                false if group.contains('{') => format!("{{{group}}}"),
+                false => group,
+            });
+        } else if start && !c.is_ascii() {
             // The class takes the braces off a word that is all in braces.
             let alone = left.peek().is_none_or(|next| next.is_whitespace());
             out.push_str(&if alone {
@@ -523,9 +537,19 @@ pub fn and(w: &Writer) -> &'static str {
     }
 }
 
+/// The same where the class may turn it into capitals, which would take the
+/// bytes of a Chinese character apart.
+pub fn and_kept(w: &Writer) -> String {
+    let and = and(w);
+    match w.shouts() && matches!(w.lang(), "zh" | "ja") {
+        true => format!("\\NoCaseChange{{{and}}}"),
+        false => and.to_string(),
+    }
+}
+
 /// `A, B, and C`.
 pub fn enumerate(w: &Writer, items: &[String]) -> String {
-    let and = and(w);
+    let and = and_kept(w);
     // `A. Bee, B. Ek, on behalf of the X Study Group`
     let group = |s: &String| {
         ["on behalf of ", "for the "]
@@ -1395,7 +1419,9 @@ pub fn old_text(w: &mut Writer, printed: &str) -> String {
         !own.is_some_and(shown)
     });
     // `\acmDOI{10.0000/1}` prints the whole address.
-    let bare = printed.replace("\\allowbreak ", "");
+    let bare = printed
+        .replace("\\allowbreak ", "")
+        .replace("\\allowbreak{}", "");
     let number = |l: &str| {
         let rest = l
             .strip_prefix("https://doi.org/")

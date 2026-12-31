@@ -384,6 +384,8 @@ pub struct Figure {
     /// The text speaks of the left and the right one.
     pub sided: bool,
     pub letters: Letters,
+    /// The width that the author's page has for it, or 0.
+    pub room: f64,
 }
 
 /// What the panels of a figure are counted with.
@@ -661,6 +663,11 @@ pub enum Inline {
     /// A second mark for an earlier footnote.
     FootnoteRef(String),
     Graphic(Graphic),
+    /// A line to write on, so many points long or as long as there is room.
+    Blank {
+        width: Option<f64>,
+        dots: bool,
+    },
     /// Short lines over each other, as in a word with its gloss below it.
     Stack(Vec<Inlines>),
     /// Blocks met inside a line, such as a display in an emphasized

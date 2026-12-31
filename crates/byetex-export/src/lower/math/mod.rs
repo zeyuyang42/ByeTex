@@ -103,12 +103,29 @@ pub fn display(
             let mut breaks = Vec::new();
             if single {
                 // Nothing to align with.
+                let mut before = 0;
                 tex = row.cells.iter().fold(String::new(), |mut out, cell| {
                     let at = out.len() + usize::from(!out.is_empty() && !cell.tex.is_empty());
+                    // The author's own points stand at signs, too.
+                    if !out.is_empty() && cell.dangling {
+                        let plus = ["+", "-", "\\pm", "\\mp", "\\cdot", "\\times"];
+                        let kind = match plus.iter().any(|s| cell.tex.starts_with(s)) {
+                            true => ir::BreakKind::Binary,
+                            false => ir::BreakKind::Relation,
+                        };
+                        breaks.push(ir::Break {
+                            at,
+                            width: before,
+                            kind,
+                        });
+                        before += 500;
+                    }
                     breaks.extend(cell.breaks.iter().map(|b| ir::Break {
                         at: b.at + at,
-                        ..*b
+                        width: b.width + before,
+                        kind: b.kind,
                     }));
+                    before += (cell.extent.width.max(0.0) * 1000.0) as u32;
                     if !out.is_empty() && !cell.tex.is_empty() {
                         out.push(' ');
                     }
