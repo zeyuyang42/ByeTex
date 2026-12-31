@@ -356,3 +356,27 @@ fn a_street_named_after_a_university_is_a_street() {
     assert_eq!(home.address.as_deref(), Some("Universitetsparken 5"));
     assert_eq!(home.city.as_deref(), Some("2100 Lorne"));
 }
+
+#[test]
+fn a_unit_per_line_and_one_house_for_all() {
+    let p = below("Ann Bee\n\nDepartment of Riveting\n\nCid Dee\n\nDepartment of Welding\n\nHarbour University, Tarn");
+    assert_eq!(
+        people(&p),
+        [
+            "Ann Bee @ Department of Riveting, Harbour University, Tarn",
+            "Cid Dee @ Department of Welding, Harbour University, Tarn"
+        ]
+    );
+}
+
+#[test]
+fn a_unit_in_an_italian_note_belongs_to_the_house_below() {
+    let p = below(&format!(
+        "Ann Bee{} \\ _Università di Tarn_",
+        note("Ricercatrice, Dipartimento di Biologia.")
+    ));
+    assert_eq!(
+        people(&p),
+        ["Ann Bee @ Dipartimento di Biologia, Università di Tarn"]
+    );
+}

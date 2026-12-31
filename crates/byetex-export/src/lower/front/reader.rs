@@ -2545,7 +2545,9 @@ fn house_below(items: &mut [Item], tags: &[Tag]) {
     };
     let mut cells: Vec<(usize, Option<usize>)> = Vec::new();
     for i in (0..at).rev().take_while(above) {
-        let Some(cell) = items[i].cell.or((!row).then_some(items[i].par)) else {
+        // Without cells each name begins a person.
+        let person = || (0..=i).rev().find(|&n| tags[n] == Tag::Names);
+        let Some(cell) = items[i].cell.or((!row).then(person).flatten()) else {
             continue;
         };
         if !cells.iter().any(|(c, _)| *c == cell) {
@@ -2565,7 +2567,7 @@ fn house_below(items: &mut [Item], tags: &[Tag]) {
         return;
     };
     // Each of them stands right below a name.
-    let named = |&i: &usize| i > 0 && tags[i - 1] == Tag::Names && items[i - 1].par == items[i].par;
+    let named = |&i: &usize| i > 0 && tags[i - 1] == Tag::Names;
     if !row && !units.iter().all(named) {
         return;
     }
