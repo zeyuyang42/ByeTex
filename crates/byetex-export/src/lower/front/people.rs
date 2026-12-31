@@ -412,6 +412,7 @@ impl People {
             .map(|p| p.marks.iter().any(|m| !is_symbol(m)))
             .collect();
         self.link();
+        self.units_in_houses();
         let groups = std::mem::take(&mut self.groups);
         let mut done: Vec<std::ops::Range<usize>> = Vec::new();
         for (who, _) in &groups {
@@ -432,6 +433,7 @@ impl People {
                 })
                 .collect();
             if free.is_empty() {
+                self.both_houses(who, &places, &before);
                 continue;
             }
             let mine = if places.len() == 1 || who.len() == 1 {
@@ -498,6 +500,90 @@ impl People {
                 .persons
                 .iter()
                 .all(|p| p.joined || !p.author.affiliations.is_empty())
+    }
+
+    /// `Old Museum` in the notes on the names and `North College` below them, in
+    /// lines without marks: they have both, unless the one is in the other.
+    fn both_houses(&mut self, who: &std::ops::Range<usize>, places: &[usize], marked: &[bool]) {
+        let [place] = places else { return };
+        let line = |a: usize| text::tokens(&describe(&self.affiliations[a]));
+        let new = line(*place);
+        let known = |i: usize| {
+            let own = &self.persons[i].author.affiliations;
+            own.iter().any(|&a| {
+                let old = line(a);
+                !self.ids[a].is_empty()
+                    || new.iter().all(|w| old.contains(w))
+                    || old.iter().all(|w| new.contains(w))
+            })
+        };
+        // `Partners: North College` are not hers.
+        let said = describe(&self.affiliations[*place]);
+        let sure = words::is_house(&said) && !said.contains(':');
+        if !sure
+            || who
+                .clone()
+                .any(|i| marked.get(i) != Some(&false) || known(i))
+        {
+            return;
+        }
+        for i in who.clone() {
+            self.persons[i].author.affiliations.push(*place);
+        }
+    }
+
+    /// `Department of Rivets` in the note on a name, `Harbour University` below
+    /// it: the note does not say all, and the house is that of everybody above.
+    fn units_in_houses(&mut self) {
+        // `Associate Professor, Department of Rivets, Senior Member`: the unit,
+        // and what else it says of the person.
+        let split = |line: &str| -> Option<(String, Vec<String>)> {
+            let person = |p: &&str| words::beside_place(p).is_some() || words::is_membership(p);
+            let parts = line.split([',', ';']).map(str::trim);
+            let parts = parts.filter(|p| !p.is_empty() && !words::says_corresponding(p));
+            let (about, left): (Vec<&str>, Vec<&str>) = parts.partition(person);
+            let about = about.into_iter().map(str::to_string).collect();
+            match left.as_slice() {
+                [unit] if words::is_part_of_house(unit) => Some((unit.to_string(), about)),
+                _ => None,
+            }
+        };
+        let line = |a: usize| describe(&self.affiliations[a]);
+        let mut found = Vec::new();
+        for (at, person) in self.persons.iter().enumerate() {
+            let own = &person.author.affiliations;
+            if own.iter().any(|&a| !self.ids[a].is_empty()) {
+                continue;
+            }
+            let units: Option<Vec<_>> = own.iter().map(|&a| split(&line(a))).collect();
+            let mut below = self.groups.iter().filter(|(who, _)| who.contains(&at));
+            let (Some(units), Some((_, house)), None) = (units, below.next(), below.next()) else {
+                continue;
+            };
+            let house = line(*house);
+            if !own.is_empty() && split(&house).is_none() {
+                found.push((at, units, house));
+            }
+        }
+        for (at, units, house) in found {
+            let mut whole = Vec::new();
+            for (unit, about) in units {
+                let place = words::affiliation(&format!("{unit}, {house}"));
+                whole.push(self.affiliation(place, Vec::new()));
+                for said in about {
+                    super::guard::add_note(&mut self.persons[at].author, &said);
+                }
+            }
+            let old = std::mem::replace(&mut self.persons[at].author.affiliations, whole);
+            self.gone.extend(old);
+        }
+        let used = |a: &usize| {
+            self.persons
+                .iter()
+                .any(|p| p.author.affiliations.contains(a))
+        };
+        let gone = std::mem::take(&mut self.gone);
+        self.gone = gone.into_iter().filter(|a| !used(a)).collect();
     }
 
     /// Removes the affiliations that went into another one.
@@ -1848,7 +1934,9 @@ fn listed(body: &[Inline]) -> Vec<Person> {
                 let line = text::footnote_text(&body);
                 match &mut current.author.note {
                     Some(note) => {
-                        note.push(Inline::Text(" ".into()));
+                        // Two notes are two sentences.
+                        let ended = text::plain(note).trim_end().ends_with(['.', '!', '?', ';']);
+                        note.push(Inline::Text(if ended { " " } else { ". " }.into()));
                         note.extend(line);
                     }
                     slot => *slot = Some(line),
@@ -2308,7 +2396,10 @@ pub fn read_note(person: &mut Person, people_affiliations: &mut Vec<(Affiliation
         };
         let at = mails.iter().position(own).unwrap_or(0);
         person.author.email = Some(mails.remove(at));
-    } else if !mails.is_empty() {
+    } else if mails
+        .iter()
+        .any(|m| person.author.email.as_ref() != Some(m))
+    {
         person.author.note = Some(note);
         return;
     }

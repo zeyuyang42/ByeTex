@@ -413,6 +413,8 @@ fn lines_of(items: &[Item], looks: &[Look], tags: &[Tag]) -> Vec<usize> {
                     !(words::is_name(word) && word.contains(' ')) && !look.mail
                 })
                 || super::kinds::is_note_label(&look.text)
+                || super::kinds::is_legend(&look.text)
+                || super::kinds::is_source(&look.text)
                 || words::says_equal(&look.text)
                 || words::says_corresponding(&look.text)
                 || look.lead.is_some()

@@ -36,6 +36,8 @@ pub struct Known {
     pub closed: bool,
     /// Size of ordinary text.
     pub usual: f64,
+    /// The paper is not in English.
+    pub foreign: bool,
 }
 
 /// What the page says.
@@ -965,7 +967,13 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
             front.title.extend(notes);
         }
     }
-    let subtitle: Vec<usize> = first_run(&tags, items, Tag::Subtitle);
+    let mut subtitle: Vec<usize> = first_run(&tags, items, Tag::Subtitle);
+    let mut title = title;
+    if subtitle.is_empty() && front.title.is_empty() && front.subtitle.is_empty() {
+        if let Some(from) = second_half(items, &title) {
+            subtitle = title.split_off(from);
+        }
+    }
     if front.title.is_empty() {
         front.title = joined(items, &title);
         // `Title: Cooking Rice` in a table of the paper's data.
@@ -980,12 +988,20 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
         let line = text::unstyled(joined(items, &subtitle));
         let language = |body: &Inlines| words::language(&text::plain_no_marks(body));
         let heads = (0..start).filter(|&i| opens(&items[i])).count();
-        let other = match (language(&front.title), language(&line)) {
-            (Some(a), Some(b)) => a != b && heads > 1,
-            // `Balıkçı Teknelerinin Renkleri`
-            (None, Some("en")) => heads > 1,
-            _ => heads > 1 && of_second(items, start, &line),
-        };
+        let english = |body: &Inlines| words::is_english(&text::plain_no_marks(body));
+        // The document may not say its language, but its text does.
+        let text = items.iter().map(Item::text);
+        let mut text = text.filter(|t| tokens(t).len() > 14);
+        let text = text.find_map(|t| words::language(&t));
+        let foreign = known.foreign || text.is_some_and(|l| l != "en");
+        let english = foreign && english(&line) && !english(&front.title);
+        let other = english
+            || match (language(&front.title), language(&line)) {
+                (Some(a), Some(b)) => a != b && heads > 1,
+                // `Balıkçı Teknelerinin Renkleri`
+                (None, Some("en")) => heads > 1,
+                _ => heads > 1 && of_second(items, start, &line),
+            };
         if other {
             other_title = line;
         } else {
@@ -1234,6 +1250,22 @@ fn one_title(items: &[Item], tags: &mut [Tag]) {
     for run in runs.iter().take_while(|r| size(r) < best) {
         run.iter().for_each(|&i| tags[i] = Tag::Label);
     }
+}
+
+/// `Behind the Pane`, and `The Window as a Device` below it in a smaller size:
+/// where the subtitle begins, though the PDF has both as one title.
+fn second_half(items: &[Item], title: &[usize]) -> Option<usize> {
+    let line = |at: usize| items[title[at]].line();
+    let size = |at: usize| line(at).map_or(0.0, |l| l.size);
+    let from = (1..title.len()).find(|&n| size(n) < size(0) * 0.88)?;
+    let same = (1..from).all(|n| (size(n) - size(0)).abs() < 0.05);
+    let below = (from..title.len()).all(|n| size(n) < size(0) * 0.88);
+    let above = items[title[from - 1]].text();
+    let last = tokens(&above).pop().unwrap_or_default();
+    let text = items[title[from]].text();
+    let open = above.trim_end().ends_with([':', ',', '–', '—', '-']) || proof::is_small_word(&last);
+    let new = text.starts_with(|c: char| c.is_uppercase() || !c.is_alphabetic());
+    (same && below && !open && new && tokens(&text).len() > 1).then_some(from)
 }
 
 /// Lines from the first with this role to the end of its run.
@@ -1903,7 +1935,17 @@ fn authors(
             !items[at].used && !own
         };
         left.extend(whole.used.iter().filter(missed).map(|&at| items[at].text()));
-        (block::faults(&people, &left, &hints), front, items, people)
+        // Somebody's line that became a part of an address
+        let homes: Vec<String> = people.affiliations.iter().map(people::describe).collect();
+        let eaten = (0..tags.len()).filter(|&i| {
+            let name = looks[i].text.trim();
+            let housed = tags.get(i + 1) == Some(&Tag::Place) && items[i + 1].par == items[i].par;
+            let named = tags[i] == Tag::Names && looks[i].names > 0.9 && name.contains(' ');
+            let named = named && housed && items[i].cell == items[i + 1].cell;
+            named && homes.iter().any(|h| h.split(", ").any(|p| p == name))
+        });
+        let faults = block::faults(&people, &left, &hints) + 3.0 * eaten.count() as f64;
+        (faults, front, items, people)
     };
     let (lines, whole) = (read(None), read(Some(&block)));
     let better = whole.0 + 0.01 < lines.0;
@@ -2493,12 +2535,19 @@ fn house_below(items: &mut [Item], tags: &[Tag]) {
     }) else {
         return;
     };
+    // `Ann Bee \ Department of Rivets` in a paragraph each, one below another
+    let row = items[..at].iter().rev().find(|i| i.line().is_some());
+    let row = row.is_some_and(|i| i.cell.is_some());
+    let people = |i: usize| matches!(tags[i], Tag::Names | Tag::Place | Tag::Contact);
+    let above = |&i: &usize| match row {
+        true => items[i].line().is_none() || items[i].cell.is_some(),
+        false => people(i) && items[i].cell.is_none() && items[i].par != items[at].par,
+    };
     let mut cells: Vec<(usize, Option<usize>)> = Vec::new();
-    for i in (0..at)
-        .rev()
-        .take_while(|&i| items[i].line().is_none() || items[i].cell.is_some())
-    {
-        let Some(cell) = items[i].cell else { continue };
+    for i in (0..at).rev().take_while(above) {
+        let Some(cell) = items[i].cell.or((!row).then_some(items[i].par)) else {
+            continue;
+        };
         if !cells.iter().any(|(c, _)| *c == cell) {
             cells.push((cell, None));
         }
@@ -2515,6 +2564,11 @@ fn house_below(items: &mut [Item], tags: &[Tag]) {
     let Some(units) = units.filter(|u| u.len() > 1 && u.iter().all(own)) else {
         return;
     };
+    // Each of them stands right below a name.
+    let named = |&i: &usize| i > 0 && tags[i - 1] == Tag::Names && items[i - 1].par == items[i].par;
+    if !row && !units.iter().all(named) {
+        return;
+    }
     let mut tail = vec![Inline::Text(", ".into())];
     tail.extend(items[at].line().map(|l| l.body.clone()).unwrap_or_default());
     for i in units {

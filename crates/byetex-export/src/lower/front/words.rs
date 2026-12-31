@@ -7024,6 +7024,27 @@ pub fn language(text: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether a line is English for sure, even with few words that say so:
+/// `Online phase-error compensation in a gyroscope`.
+pub fn is_english(text: &str) -> bool {
+    // `in` and `an` are German, too.
+    const OWN: &[&str] = &[
+        "the", "of", "and", "for", "with", "from", "by", "through", "between", "its", "their",
+        "how", "why", "without",
+    ];
+    if text.chars().any(|c| c.is_alphabetic() && !c.is_ascii()) {
+        return language(text) == Some("en");
+    }
+    let list = tokens(text);
+    let count = list.iter().filter(|w| OWN.contains(&w.as_str())).count();
+    let pairs = list.windows(2);
+    let pairs = pairs.filter(|w| matches!(w[0].as_str(), "in" | "on" | "at") && w[1] == "a");
+    match language(text) {
+        Some("en") | None => count + pairs.count() > 0,
+        Some(_) => count > 2,
+    }
+}
+
 /// `independent scholar`, small as it may be
 pub fn is_own_house(text: &str) -> bool {
     let mut letters = text.chars();
@@ -7951,6 +7972,53 @@ fn is_county(text: &str, country: Option<&str>) -> bool {
             .is_some_and(|r| r.starts_with(char::is_uppercase))
 }
 
+/// `Fatigue Branch`, `Lehrstuhl für Stahlbau`, `Office of Bridges`: a part of
+/// some house that is not named.
+pub fn is_part_of_house(text: &str) -> bool {
+    const FIRST: &[&str] = &[
+        "office",
+        "school",
+        "section",
+        "sección",
+        "seção",
+        "sezione",
+        "sektion",
+        "amt",
+        "referat",
+        "chair",
+        "chaire",
+        "cátedra",
+        "cattedra",
+        "professur",
+        "katedra",
+        "katedry",
+        "zakład",
+        "wydział",
+        "кафедра",
+        "факультет",
+        "отдел",
+        "servicio",
+        "service",
+        "división",
+        "division",
+        "afdeling",
+        "avdelning",
+        "avdelingen",
+        "osasto",
+        "bölümü",
+        "vakgroep",
+    ];
+    let list = tokens(text);
+    let first = list.first().map(String::as_str).unwrap_or_default();
+    let last = list.last().map(String::as_str).unwrap_or_default();
+    let sure = ["branch", "division", "department", "section"].contains(&last);
+    let part = ["unit", "group"].contains(&last) && !is_firm(text);
+    !text.contains(", ")
+        && !is_house(text)
+        && list.len() > 1
+        && (is_department(text) || FIRST.contains(&first) || sure || part)
+}
+
 /// Whether this is a whole organisation rather than a part of one.
 pub fn is_house(text: &str) -> bool {
     const HOUSES: &[&str] = &[
@@ -7995,6 +8063,46 @@ pub fn is_firm(text: &str) -> bool {
         "project",
     ];
     let house = text.split(", ").next().unwrap_or_default();
+    // `Vane Structural Consultants`: one person is not several.
+    const TRADES: &[&str] = &[
+        "consultants",
+        "consulting",
+        "engineers",
+        "surveyors",
+        "architects",
+        "solicitors",
+        "planners",
+        "contractors",
+        "advisers",
+        "advisors",
+        "conservators",
+        "geologists",
+        "ingenieure",
+        "architekten",
+        "ingénieurs",
+        "architectes",
+        "consultores",
+        "arquitectos",
+        "ingenieros",
+        "ingegneri",
+        "architetti",
+        "rådgivere",
+        "arkitekter",
+        "ingeniører",
+    ];
+    let mut large = house.split_whitespace();
+    let plural = tokens(house)
+        .pop()
+        .is_some_and(|w| TRADES.contains(&w.as_str()));
+    if plural
+        && house.contains(' ')
+        && large.all(|w| w == "and" || !w.starts_with(char::is_lowercase))
+        && !tokens(house)
+            .first()
+            .is_some_and(|w| POSTS.contains(&w.as_str()))
+    {
+        return true;
+    }
     if let Some(before) = house.strip_suffix(" Associates") {
         if !tokens(before).iter().any(|w| POSTS.contains(&w.as_str())) {
             return true;
@@ -8799,6 +8907,13 @@ fn is_class(words: &[String]) -> bool {
         && rest.into_iter().all(number)
 }
 
+/// `Donostia, Spain`: a town, and nobody's house.
+fn is_town_and_country(text: &str) -> bool {
+    text.split_once(", ").is_some_and(|(town, country)| {
+        (is_country(country) || is_region(country)) && !is_place(town) && !is_firm(town)
+    })
+}
+
 /// The place in a line under a name, and what else the line says of the
 /// author: `Orchard University, supervised by E. Fox`, `Engineer, Kestrel Inc.`
 pub fn place_and_remark(text: &str) -> (&str, Option<&str>) {
@@ -8818,8 +8933,10 @@ pub fn place_and_remark(text: &str) -> (&str, Option<&str>) {
     let commas = || text.match_indices(", ").map(|(at, _)| at);
     if let Some(at) = commas().next() {
         let (first, rest) = (&text[..at], text[at + 2..].trim_start());
-        // `Master baker, Bee & Daughters, Lorne`
+        // `Master baker, Bee & Daughters, Lorne`; what stands before nothing
+        // but a town is all that tells where somebody works.
         let named = is_post(first)
+            && !is_town_and_country(rest)
             && rest.contains(", ")
             && rest.starts_with(char::is_uppercase)
             && no_home(rest).is_none();

@@ -15,7 +15,7 @@ struct Said {
     text: String,
 }
 
-pub fn check(front: &mut ir::Front, layout: &Layout) {
+pub fn check(front: &mut ir::Front, layout: &Layout, marks: &[Vec<String>]) {
     if front.anonymous || front.authors.len() < 2 {
         return;
     }
@@ -24,7 +24,8 @@ pub fn check(front: &mut ir::Front, layout: &Layout) {
         .iter()
         .map(|a| behind(layout, &a.name))
         .collect();
-    let Some(carried) = carried else { return };
+    let Some(mut carried) = carried else { return };
+    without_numbers_of_notes(&mut carried, marks);
     let (said, bare) = notes(layout);
     let mut said = parted(said, &carried);
     let bare = without_notes(bare, &carried, &mut said);
@@ -32,6 +33,21 @@ pub fn check(front: &mut ir::Front, layout: &Layout) {
     mails(front, &carried, &said);
     places(front, &carried, &said);
     strangers(front, &carried, &said);
+}
+
+/// `Ann Bee²˒¹`, where the source has only the `2`: the other number is that of
+/// a footnote, which counts on its own and leads to no address.
+fn without_numbers_of_notes(carried: &mut [Vec<String>], marks: &[Vec<String>]) {
+    if carried.len() != marks.len() {
+        return;
+    }
+    let is_number = |m: &String| m.bytes().all(|b| b.is_ascii_digit());
+    for (seen, typed) in carried.iter_mut().zip(marks) {
+        let typed: Vec<String> = typed.iter().flat_map(|m| people::marks_of(m)).collect();
+        if typed.iter().any(|m| seen.contains(m)) {
+            seen.retain(|m| !is_number(m) || typed.contains(m));
+        }
+    }
 }
 
 /// `* Reader in Law, University of Tarn. ** Barrister, Quay Chambers.`: who
@@ -342,6 +358,58 @@ pub fn loose_mails(front: &mut ir::Front) {
             }
         });
     }
+}
+
+/// Every sentence of a note on the paper that the abstract, the keywords or the
+/// fields of the authors have as well goes: whoever read it second did not know
+/// that it was taken.
+pub fn one_place_each(front: &mut ir::Front) {
+    let notes = std::mem::take(&mut front.thanks);
+    // A comment is not a place on the page.
+    let asides = std::mem::take(&mut front.asides);
+    let mut printed = super::front_texts(front);
+    front.asides = asides;
+    // `Associate Professor. I am grateful to …` has two of them.
+    let own = front.authors.iter().filter_map(|a| a.note.as_ref());
+    for note in own {
+        let text = text::plain(note);
+        printed.extend(words::sentences(&text).iter().map(|s| tokens(s)));
+    }
+    printed.push(front.keywords.iter().flat_map(|k| text::words(k)).collect());
+    let mut kept: Vec<ir::Inlines> = Vec::new();
+    for mut note in notes {
+        let text = text::plain(&note);
+        let parts = pieces(&text);
+        let is_word = |p: &str| {
+            let label = p.trim().trim_end_matches(['.', ':', ' ']);
+            words::lead(label).is_some_and(|l| l == words::Lead::Keywords)
+        };
+        let known: Vec<bool> = parts
+            .iter()
+            .map(|p| {
+                let words = tokens(p);
+                words.is_empty() || super::coverage(&words, &printed) >= words.len()
+            })
+            .collect();
+        // Single words are found in any text.
+        let long = |n: usize| tokens(parts[n]).len() > 3;
+        let all = (0..parts.len()).all(|n| known[n] || is_word(parts[n]));
+        let some = (0..parts.len()).any(|n| known[n] && long(n));
+        if all && some {
+            continue;
+        }
+        // `2020 Mathematics Subject Classification. 35J70. Key words. Drift.`
+        let mut end = parts.len();
+        while end > 0 && known[end - 1] && long(end - 1) && !is_word(parts[end - 1]) {
+            end -= 1;
+        }
+        if end < parts.len() && end > 0 && is_word(parts[end - 1]) {
+            let len: usize = parts[..end - 1].iter().map(|p| p.len()).sum();
+            keep(&mut note, text[..len].trim_end().len());
+        }
+        kept.push(note);
+    }
+    front.thanks = kept;
 }
 
 /// `† Corresponding author. This version: May 2024.` in a note on the paper,

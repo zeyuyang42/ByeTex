@@ -131,10 +131,273 @@ pub fn is_note_label(text: &str) -> bool {
 /// Tells such lines from people and addresses.
 pub fn read(items: &mut [Item], looks: &[Look], tags: &mut [Tag]) {
     told_in_turn(items, looks, tags);
+    no_address(items, looks, tags);
     labels(items, looks, tags);
     other_titles(items, looks, tags);
     helpers(looks, tags);
     listed_again(items, looks, tags);
+}
+
+/// Lines with the name of a house in them that say something else than where
+/// somebody works.
+fn no_address(items: &[Item], looks: &[Look], tags: &mut [Tag]) {
+    let title: Vec<usize> = (0..tags.len()).filter(|&i| tags[i] == Tag::Title).collect();
+    let words = |i: usize| tokens(looks[i].text.trim());
+    let named = |tags: &[Tag], i: usize| tags[..i].contains(&Tag::Names);
+    for at in 0..tags.len() {
+        let free = matches!(
+            tags[at],
+            Tag::Place | Tag::Names | Tag::Contact | Tag::Subtitle
+        );
+        if !free || items[at].line().is_none() {
+            continue;
+        }
+        let text = looks[at].text.trim();
+        if is_legend(text) || is_source(text) && (named(tags, at) || tags[at] == Tag::Subtitle) {
+            tags[at] = Tag::Label;
+            continue;
+        }
+        if tags[at] == Tag::Subtitle || looks[at].mark.is_some() || looks[at].mail {
+            continue;
+        }
+        // The title once more, over the text on the next page
+        let own = words(at);
+        let again = |t: usize| t + 1 < at && own.len() > 1 && words(t) == own;
+        let titled = |t: &usize| matches!(tags[*t], Tag::Title | Tag::Subtitle);
+        if (0..at).filter(titled).any(again) {
+            tags[at] = Tag::Label;
+            continue;
+        }
+        // `Ann Bee is a curator at the Old Museum.` says where she works.
+        let of_person = (0..tags.len()).any(|i| {
+            let name = words(i);
+            i != at && tags[i] == Tag::Names && name.iter().any(|n| n.len() > 3 && own.contains(n))
+        });
+        if tags[at] == Tag::Place && !of_person && says_something(text) {
+            tags[at] = Tag::Note;
+            continue;
+        }
+        // `Night Shifts at the Institute of Technology` between title and names
+        let above = at > 0 && tags[at - 1] == Tag::Title;
+        let below = tags[at + 1..].iter().position(|t| *t == Tag::Names);
+        let housed = below.is_some_and(|n| tags[at + 1 + n..].contains(&Tag::Place));
+        if tags[at] == Tag::Place && above && housed && tells_of_house(text) {
+            tags[at] = Tag::Subtitle;
+        }
+    }
+    // A line that comes back below the second title belongs to the first one.
+    for at in 1..tags.len() {
+        let own = words(at);
+        if tags[at] != Tag::Place || tags[at - 1] != Tag::Title || own.len() < 4 {
+            continue;
+        }
+        let again = (at + 1..tags.len()).find(|&i| tags[i] == Tag::Place && words(i) == own);
+        let below = |i: usize| title.iter().any(|&t| t < at && words(t) == words(i - 1));
+        if let Some(again) = again.filter(|&i| below(i)) {
+            tags[at] = Tag::Subtitle;
+            tags[again] = Tag::Label;
+        }
+    }
+}
+
+/// `Abbreviations: HCA = Harbour City Archive; LM = Lorne Museum`, or the same
+/// with colons: what short forms stand for.
+pub fn is_legend(text: &str) -> bool {
+    const LEGEND: &[&str] = &[
+        "abbreviation",
+        "abkürzung",
+        "abbreviazion",
+        "abréviation",
+        "abreviatur",
+        "abreviaç",
+        "sigle",
+        "sigla",
+        "siglen",
+        "skrót",
+        "förkortning",
+        "forkortels",
+        "afkorting",
+        "zkratk",
+        "сокращени",
+        "kısaltma",
+        "lyhenteet",
+        "legend",
+        "legende",
+        "légende",
+        "leyenda",
+        "notation",
+    ];
+    let head = text.split([':', '.']).next().unwrap_or_default();
+    let list = tokens(head);
+    let headed = head.len() < text.len()
+        && (1..=3).contains(&list.len())
+        && list.iter().any(|w| LEGEND.iter().any(|l| w.starts_with(l)));
+    let is_short = |w: &str| {
+        let w = w.trim_matches(|c: char| !c.is_alphanumeric());
+        let large = w.chars().filter(|c| c.is_uppercase()).count();
+        (2..=7).contains(&w.chars().count()) && large > 1 && large * 2 > w.chars().count()
+    };
+    let keys = |sign: &str| {
+        let before = text.match_indices(sign).map(|(at, _)| &text[..at]);
+        before
+            .filter(|b| b.split_whitespace().last().is_some_and(is_short))
+            .count()
+    };
+    // `TNM – Tarn Net Museum; …`: the first letters of what follows
+    let spelt = text.split(';').all(|part| {
+        part.split_once(" – ").is_some_and(|(key, long)| {
+            let first = long.split_whitespace().filter_map(|w| w.chars().next());
+            let first: String = first.filter(|c| c.is_uppercase()).collect();
+            key.trim() == first && first.chars().count() > 1
+        })
+    });
+    let contact = text.contains('@') || text.contains("://");
+    headed
+        || spelt
+        || keys(" = ") > 0
+        || text.matches(" = ").count() > 1
+        || !contact && keys(": ") > 1
+}
+
+/// `from The Organ Works of Casimir Holm`, `aus: Lampen im Regen`, `Chapter 3 of
+/// A Study of Brass`: the larger work.
+pub fn is_source(text: &str) -> bool {
+    const FROM: &[&str] = &[
+        "from ",
+        "aus ",
+        "aus: ",
+        "tiré de ",
+        "tirée de ",
+        "tiré d’",
+        "extrait de ",
+        "extrait d’",
+        "extrait du ",
+        "extraído de ",
+        "extraída de ",
+        "tratto da ",
+        "tratta da ",
+        "estratto da ",
+        "taken from ",
+        "excerpted from ",
+        "uit ",
+        "uit: ",
+        "ur ",
+    ];
+    const PART: &[&str] = &[
+        "chapter",
+        "kapitel",
+        "chapitre",
+        "capítulo",
+        "capitolo",
+        "rozdział",
+        "hoofdstuk",
+        "part",
+        "teil",
+        "partie",
+        "parte",
+    ];
+    let bare = text.trim_start_matches(['(', '[']);
+    let from = FROM.iter().find_map(|f| bare.strip_prefix(f));
+    let house = |t: &str| words::is_place(t) || words::is_country(t);
+    // `aus Lindach` is where somebody comes from, `taken from` never is.
+    let taken = !["from ", "aus ", "uit ", "ur "]
+        .iter()
+        .any(|f| bare.starts_with(f));
+    if from.is_some_and(|r| taken || !house(r) || r.contains(|c: char| c.is_ascii_digit())) {
+        return true;
+    }
+    let list = tokens(bare);
+    let [part, number, of, _, ..] = list.as_slice() else {
+        return false;
+    };
+    let counted = number.bytes().all(|b| b.is_ascii_digit())
+        || number.chars().all(|c| "ivxlc".contains(c))
+        || [
+            "one", "two", "three", "four", "five", "six", "seven", "eight",
+        ]
+        .contains(&number.as_str());
+    let of = [
+        "of", "from", "aus", "von", "des", "der", "de", "du", "di", "da", "del", "z", "uit",
+    ]
+    .contains(&of.as_str());
+    PART.contains(&part.as_str()) && counted && of
+}
+
+/// `Manuscripts in the Harbour City Archive are cited by folio.`
+fn says_something(text: &str) -> bool {
+    const VERBS: &[&str] = &[
+        "is", "are", "was", "were", "has", "have", "wird", "werden", "wurde", "wurden", "ist",
+        "sind", "sont", "est", "fut", "son", "fueron", "sono", "è", "são", "foi", "foram", "fue",
+    ];
+    const WHO: &[&str] = &[
+        "author",
+        "authors",
+        "autor",
+        "autorin",
+        "autoren",
+        "auteur",
+        "auteurs",
+        "autrice",
+        "autora",
+        "autores",
+        "autore",
+        "autori",
+        "verfasser",
+        "verfasserin",
+        "both",
+        "beide",
+        "he",
+        "she",
+        "they",
+        "er",
+        "sie",
+        "il",
+        "elle",
+        "we",
+        "i",
+    ];
+    let list = tokens(text);
+    let first: Vec<&str> = text.split_whitespace().take(2).collect();
+    let small = text.split_whitespace();
+    let small = small.filter(|w| w.starts_with(char::is_lowercase)).count();
+    text.ends_with('.')
+        && (words::is_sentence(text) || small > 3 && !text.contains(','))
+        && list.iter().skip(1).any(|w| VERBS.contains(&w.as_str()))
+        && !list.iter().any(|w| WHO.contains(&w.as_str()))
+        && !words::is_given(&first.join(" "))
+}
+
+/// `Night Shifts at the Institute of Technology`: what is told of a house, and
+/// not the house. `Research Group at the University of X` is one.
+fn tells_of_house(text: &str) -> bool {
+    const AT: &[&str] = &[
+        " at the ",
+        " in the ",
+        " in a ",
+        " of the ",
+        " an der ",
+        " im ",
+        " am ",
+        " in der ",
+        " in einem ",
+        " in einer ",
+        " à l’",
+        " à la ",
+        " au ",
+        " dans ",
+        " en la ",
+        " en el ",
+        " en un ",
+        " nella ",
+        " nell’",
+        " na ",
+        " no ",
+    ];
+    let cut = AT.iter().filter_map(|a| text.find(a)).min();
+    cut.is_some_and(|at| {
+        let head = &text[..at];
+        !is_somewhere(head) && !words::is_given(head) && !head.contains(',')
+    })
 }
 
 /// `Bee: North College (bee@x.org); Dee: Old Museum`: a note that tells of each
