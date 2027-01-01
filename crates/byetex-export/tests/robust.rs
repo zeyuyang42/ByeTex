@@ -405,7 +405,10 @@ fn a_table_of_thousands_of_rows_has_room_to_wait() {
 #figure(table(columns: 3, ..range(9000).map(i => [#i])), caption: [Big]) <t>
 See @t.
 ";
-    has(&done(source, "ieee").tex, &["\\maxdeadcycles="]);
+    has(
+        &done(source, "ieee").tex,
+        &["\\extrafloats{", "\\maxdeadcycles="],
+    );
     let short = source.replace("9000", "40");
     lacks(&done(&short, "ieee").tex, &["\\maxdeadcycles"]);
 }

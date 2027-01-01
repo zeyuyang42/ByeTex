@@ -358,10 +358,12 @@ impl Writer<'_> {
         };
         self.free_captions();
         if pieces.len() > 40 {
-            // So many wait for a page that LaTeX takes it for an endless loop.
-            self.define(
-                "\\maxdeadcycles=1000 % lets LaTeX set the many pages of the longest table in a row",
-            );
+            // So many wait for a page that LaTeX runs out of room for them, or
+            // takes it for an endless loop.
+            self.define(&format!(
+                "\\extrafloats{{{}}}\\maxdeadcycles=1000 % for the many pages of the longest table",
+                pieces.len()
+            ));
         }
         let numbered = caption.contains("\\caption{");
         let mut caption = caption;

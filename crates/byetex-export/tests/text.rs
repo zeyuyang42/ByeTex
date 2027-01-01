@@ -267,7 +267,10 @@ fn notes_can_be_referred_to() {
 
 #[test]
 fn labels_keep_their_names() {
-    let tex = text("arxiv", "= A <sec:my_größe>\nIn @sec:my_größe[Part].");
+    let tex = text(
+        "arxiv",
+        "#set heading(numbering: \"1.\")\n= A <sec:my_größe>\nIn @sec:my_größe[Part].",
+    );
     has(&tex, &["\\label{sec:my_grosse}", "\\ref{sec:my_grosse}"]);
 }
 
@@ -1589,7 +1592,7 @@ fn marks_across_a_letter_load_their_package() {
 fn titles_of_bookmarks_are_plain_letters() {
     let out = text(
         "ieee",
-        "= One\n== On $sum_(i=1)^n a_i$ and $chevron.l x chevron.r ∂ alpha$ of $\"100%\" {y}$\n@x\n= Two <x>",
+        "#set heading(numbering: \"1.\")\n= One\n== On $sum_(i=1)^n a_i$ and $chevron.l x chevron.r ∂ alpha$ of $\"100%\" {y}$\n@x\n= Two <x>",
     );
     has(&out, &["{∑i=1n ai}", "{⟨x ⟩∂α}", "{100\\%  \\{y\\}}"]);
     assert!(!out.contains("alphabeta"), "{out}");
