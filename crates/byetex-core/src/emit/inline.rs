@@ -6,7 +6,7 @@ use crate::ir::Node;
 
 use super::{
     color_command_parts, color_from_model_spec, consume_trailing_inline_space, environment_name,
-    first_curly_group, named_color, Emitter,
+    first_curly_group, named_color, typst_string_escape, Emitter,
 };
 
 /// True if `s` (ignoring trailing whitespace) ends with an *unterminated* Typst
@@ -263,40 +263,71 @@ impl<'a> Emitter<'a> {
             None => return node.end_byte(),
         };
 
-        // The source_code span may begin with [key=val,...] (the optional
-        // lstlisting argument that the grammar does not parse as a field).
-        // Strip it and extract `language=` if present.
-        let rest = raw.trim_start_matches('\n');
-        let (lang, code) = if rest.starts_with('[') {
-            let end_bracket = rest.find(']').unwrap_or(rest.len().saturating_sub(1));
-            let options = &rest[1..end_bracket];
-            let lang = options.split(',').find_map(|kv| {
-                let kv = kv.trim();
-                kv.strip_prefix("language")
-                    .map(|r| r.trim().strip_prefix('=').unwrap_or("").trim())
-                    .filter(|v| !v.is_empty())
-                    .map(|v| v.trim_matches('{').trim_matches('}').to_lowercase())
-            });
-            let code = rest[end_bracket + 1..].trim_start_matches('\n');
-            (lang, code.to_string())
-        } else {
-            (None, rest.to_string())
-        };
-
-        let escaped = code
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"")
-            .replace('\n', "\\n");
-
-        let _ = match lang.as_deref() {
-            Some(l) => write!(
-                self.out,
-                "\n#raw(\"{}\", block: true, lang: \"{}\")\n",
-                escaped, l
-            ),
-            None => write!(self.out, "\n#raw(\"{}\", block: true)\n", escaped),
-        };
+        // The source_code span begins with the `[key=val,…]` that the grammar
+        // does not parse as a field.
+        let mut at = 0;
+        let options = crate::front::optional(&raw, &mut at).map(|r| raw[r].to_string());
+        let options = options.unwrap_or_default();
+        let lang = code_option(&options, "language")
+            .map(|v| v.trim_matches(['{', '}']).to_lowercase())
+            .filter(|v| !v.is_empty());
+        self.push_code(
+            raw[at..].trim_start_matches('\n'),
+            &options,
+            lang.as_deref(),
+        );
         node.end_byte()
+    }
+
+    /// `\begin{minted}[options]{python}…\end{minted}`, which the parser takes for text.
+    pub(in crate::emit) fn emit_minted_environment(&mut self, node: Node<'_>) -> usize {
+        let source = &self.src[node.start_byte()..node.end_byte()];
+        let mut at = "\\begin{minted}".len();
+        let options = crate::front::optional(source, &mut at).map(|r| source[r].to_string());
+        let lang = crate::front::group(source, &mut at).map(|r| source[r].to_lowercase());
+        let end = source
+            .rfind("\\end{")
+            .map_or(source.len(), |end| end.max(at));
+        let code = source[at..end].trim_matches('\n').to_string();
+        self.push_code(&code, &options.unwrap_or_default(), lang.as_deref());
+        node.end_byte()
+    }
+
+    fn push_code(&mut self, code: &str, options: &str, lang: Option<&str>) {
+        let code = match code_option(options, "escapeinside") {
+            Some(signs) => self.without_escapes(code, &signs),
+            None => code.to_string(),
+        };
+        let _ = write!(
+            self.out,
+            "\n#raw(\"{}\", block: true",
+            typst_string_escape(&code).replace('\n', "\\n")
+        );
+        if let Some(lang) = lang.filter(|lang| !lang.is_empty()) {
+            let _ = write!(self.out, ", lang: \"{}\"", typst_string_escape(lang));
+        }
+        self.out.push_str(")\n");
+    }
+
+    /// `escapeinside=@@` lets LaTeX into the code: `@$\size$@` prints what it says.
+    fn without_escapes(&mut self, code: &str, signs: &str) -> String {
+        let signs = signs.trim();
+        let (open, close) = match signs.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+            Some(both) => both.split_once("}{").unwrap_or_else(|| halves(both)),
+            None => halves(signs),
+        };
+        let (mut out, mut rest) = (String::new(), code);
+        while let Some((before, (tex, after))) = rest
+            .split_once(open)
+            .filter(|_| !open.is_empty())
+            .and_then(|(before, from)| Some((before, from.split_once(close)?)))
+        {
+            let text = self.render_in_sub_emitter(tex, false, true);
+            out.push_str(before);
+            out.push_str(&text.trim().replace(['$', '\\'], ""));
+            rest = after;
+        }
+        out + rest
     }
 
     /// Emit a `\begin{verbatim}…\end{verbatim}` environment as a `#raw` block.
@@ -633,4 +664,22 @@ fn braces_balanced(s: &str) -> bool {
         }
     }
     depth == 0
+}
+
+/// The value of `key=…` among the options of a listing.
+fn code_option(options: &str, key: &str) -> Option<String> {
+    crate::front::list(options, &[","]).iter().find_map(|o| {
+        Some(
+            o.strip_prefix(key)?
+                .trim_start()
+                .strip_prefix('=')?
+                .trim()
+                .to_string(),
+        )
+    })
+}
+
+fn halves(signs: &str) -> (&str, &str) {
+    let middle = signs.char_indices().nth(signs.chars().count() / 2).map_or(0, |(at, _)| at);
+    signs.split_at(middle)
 }

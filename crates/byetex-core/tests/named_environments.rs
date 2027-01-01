@@ -94,3 +94,63 @@ fn a_rule_in_the_text_is_a_dash() {
     let out = converted(r"\vrule width 23pt{} and \vrule height 2pt b");
     assert_eq!(out.typst.replace("  ", " ").trim(), "——— and b");
 }
+
+/// The text of a box stood right behind the sentence before it, and a dot
+/// between them became a part of a label.
+#[test]
+fn a_box_begins_a_paragraph() {
+    for (define, name) in [
+        ("\\newtcolorbox{mybox}{colback=gray}\n", "mybox"),
+        ("", "tcolorbox"),
+    ] {
+        let out = converted(&format!(
+            "{define}One.\n\\begin{{{name}}}\nTwo.\n\\end{{{name}}}\nThree."
+        ));
+        let text = out.typst.trim().replace("\n\n\n", "\n\n");
+        assert_eq!(text, "One.\n\nTwo.\n\nThree.", "{name}");
+    }
+}
+
+#[test]
+fn minted_is_code() {
+    for options in ["", "[fontsize=\\footnotesize,breaklines]"] {
+        let out = converted(&format!(
+            "\\begin{{minted}}{options}{{python}}\ndef f():\n    return \"$x$\"\n\\end{{minted}}"
+        ));
+        let want = r#"#raw("def f():\n    return \"$x$\"", block: true, lang: "python")"#;
+        assert_eq!(out.typst.trim(), want);
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    }
+}
+
+/// `escapeinside` lets LaTeX into the code: what it prints is not the source.
+#[test]
+fn latex_within_code_is_named() {
+    for env in ["minted", "lstlisting"] {
+        let language = if env == "minted" { "{python}" } else { "" };
+        let out = converted(&format!(
+            "\\newcommand{{\\size}}{{K}}\n\
+             \\begin{{{env}}}[escapeinside=@@]{language}\nf(@$\\size$@, @$a_1$@)\n\\end{{{env}}}"
+        ));
+        assert!(out.typst.contains(r#"#raw("f(K, a_1)"#), "{}", out.typst);
+    }
+}
+
+/// The length behind `\vskip` and `\kern` was printed.
+#[test]
+fn a_length_without_braces_is_a_space() {
+    for (tex, typst) in [
+        (r"a\vskip 0.3in\noindent b", "a#v(0.3in);b"),
+        (r"a\vskip .2in plus 1fil minus 2pt b", "a#v(.2in); b"),
+        (r"a\hskip 2pt\relax b\kern-1pt c", "a#h(2pt); b#h(-1pt); c"),
+        (r"a\vskip-\parskip b", "a b"),
+        (
+            r"$a\kern-.1em b\mskip 9mu c$",
+            "$a #h(-.1em) b #h(0.500em) c$",
+        ),
+    ] {
+        let out = converted(tex);
+        assert_eq!(out.typst.trim(), typst, "{tex}");
+        assert!(out.warnings.is_empty(), "{tex}: {:?}", out.warnings);
+    }
+}

@@ -36,3 +36,26 @@ fn a_shared_address_keeps_all_its_lines() {
     let out = title_page("Ann Lee, Bo Ek\\\\ Dept of Maths\\\\ Univ One");
     assert!(out.contains("Dept of Maths, Univ One"), "{out}");
 }
+
+/// Names over two lines with marks: those of the second line were lost, and all
+/// had the first address.
+#[test]
+fn marks_lead_to_the_address() {
+    let out = title_page(
+        "\n\tAnn Lee$^{1}$, Bo Ek$^{*\\dagger2,1}$, \\\\\n\tCy Fox$^{1}$, and \\hskip 24pt\\rule{0pt}{24pt} Di Gao$^{*3}$\\thanks{Mail: d@x.org} \\\\\n\
+         \\vspace{0.5em}\n\\small $^{1}$Univ One, Oslo, $^{2}$Univ Two, \\\\\n\\small $^{*3}$Univ Three\\\\ * Equal_work #1, $\\ddagger$ Lead \\\\ $^\\dagger$Mail us \\\\ Page: \\url{x.org}\n",
+    );
+    for text in [
+        "author: (\"Ann Lee\", \"Bo Ek\", \"Cy Fox\", \"Di Gao\",)",
+        "Ann Lee#super[1], Bo Ek#super[2,1], Cy Fox#super[1], Di Gao#super[3]",
+        "#super[1] Univ One, Oslo",
+        "#super[2] Univ Two",
+        "#super[3] Univ Three",
+        "\\* Equal\\_work \\#1, ‡ Lead",
+        "†Mail us",
+        "Page: x.org",
+    ] {
+        assert!(out.contains(text), "{text} in {out}");
+    }
+    assert_eq!(out.matches("d\\@x.org").count(), 1, "{out}");
+}

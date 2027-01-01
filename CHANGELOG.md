@@ -24,6 +24,16 @@ Notable changes to ByeTex. Format loosely follows
   `\\ {text}`), everything in `\begin{small}`, `\begin{bfseries}` and the like,
   a `restatable` theorem and its repetition, the title of a `tcolorbox`, code in
   panels, and the lines after `\\` in `\author`.
+- **Authors with marks** (`Ann$^{1}$, Bo$^{2,3}$ \\ … \\ $^{1}$Univ One`) get all their
+  addresses, and the names of a second line are no longer lost.
+- **`\NewDocumentCommand`:** its arguments and `\IfValueTF` are read. Until now `#1` and
+  `IfValueT` were printed, and table cells and formulas made with such a command were
+  empty.
+- **Text that does not belong there is gone:** what stands behind `\endinput`, and the
+  length behind `\vskip`, `\hskip` and `\kern`.
+- **A quote, a centred line or a box begins its own paragraph**; its text was glued to
+  the sentence in front (`One.Two`).
+- **`minted`** is code, also with options and with LaTeX in it.
 - **Files read with `\input` are treated like the main file:** theorems there had no
   "Theorem 1" in front, and the lines of an `align` no numbers of their own.
 - **Labels keep their numbers:** `\ref` to a list item, an algorithm line or a second

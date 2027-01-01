@@ -268,7 +268,7 @@ fn plain(text: &str, name: &str, at: &mut usize, names: &mut Names) -> Option<St
 }
 
 /// How long the glue at the start of `text` is, `1em plus 0.5em minus 0.4em\relax`.
-fn glue(text: &str) -> usize {
+pub(crate) fn glue(text: &str) -> usize {
     let mut rest = text.trim_start_matches(['=', ' ']);
     let mut end = 0;
     loop {
@@ -276,7 +276,11 @@ fn glue(text: &str) -> usize {
         let unit = number.trim_start_matches('\\');
         let letters = unit.len() - unit.trim_start_matches(|c: char| c.is_ascii_alphabetic()).len();
         // A register is a whole word, a unit has two letters.
-        let letters = if unit.len() < number.len() { letters } else { letters.min(2) };
+        let letters = match unit.strip_prefix("fil") {
+            _ if unit.len() < number.len() => letters,
+            Some(more) => 3 + more.len() - more.trim_start_matches('l').len(),
+            None => letters.min(2),
+        };
         if letters == 0 {
             return end;
         }

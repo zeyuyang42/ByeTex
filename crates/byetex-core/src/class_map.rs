@@ -658,6 +658,144 @@ fn parse_generic_block(s: &str) -> Vec<Author> {
     vec![parse_one_author(normalised.trim())]
 }
 
+/// `Ann$^{1}$, Bo$^{2,*}$ \\ Cy$^{1}$ \\ $^{1}$Univ One \\ $^{2}$Univ Two`: names,
+/// then the addresses behind their marks. Gives the authors with their numbers
+/// and what the numbers stand for.
+pub(crate) fn parse_marked_authors(
+    raw: &str,
+    class: &DocClass,
+) -> Option<(Vec<Author>, std::collections::BTreeMap<u32, String>)> {
+    if matches!(class, DocClass::IeeeTran { .. } | DocClass::Beamer) {
+        return None;
+    }
+    let s = &sanitize_author_block(raw);
+    if s.contains("\\and") || s.contains("\\And") || s.contains("\\AND") {
+        return None;
+    }
+    // `start, end, marks` of every superscript.
+    let mut marks: Vec<(usize, usize, Vec<String>)> = Vec::new();
+    let mut at = 0;
+    while at < s.len() {
+        let rest = &s[at..];
+        let found = ["$^", "${}^", "\\textsuperscript"].iter().find_map(|open| {
+            let inner = rest.strip_prefix(open)?;
+            let mut end = 0;
+            let text = match crate::front::group(inner, &mut end) {
+                Some(text) => &inner[text],
+                None => {
+                    end = inner.find('$')?;
+                    &inner[..end]
+                }
+            };
+            let end = end + usize::from(inner[end..].starts_with('$'));
+            Some((open.len() + end, text))
+        });
+        match found {
+            Some((len, text)) => {
+                // `*\dagger2` is 2.
+                let digits = |m: &str| m.chars().filter(char::is_ascii_digit).collect::<String>();
+                let keys = text
+                    .split(',')
+                    .map(digits)
+                    .filter(|k| !k.is_empty())
+                    .collect();
+                marks.push((at, at + len, keys));
+                at += len;
+            }
+            None => at += rest.chars().next().map_or(1, char::len_utf8),
+        }
+    }
+    const SIZES: [&str; 6] = [
+        "\\small",
+        "\\footnotesize",
+        "\\normalsize",
+        "\\large",
+        "\\it",
+        "\\rm",
+    ];
+    // The first mark with nothing in front of it on its line.
+    let first = marks.iter().position(|(start, ..)| {
+        let line = s[..*start].rsplit("\\\\").next().unwrap_or_default();
+        SIZES
+            .iter()
+            .fold(line.to_string(), |l, size| l.replace(size, ""))
+            .trim()
+            .is_empty()
+    })?;
+    let (names, addresses) = marks.split_at(first);
+    let mut legend = std::collections::BTreeMap::new();
+    // `$^*$Equal contribution`, and lines behind the last address.
+    let mut notes: Vec<String> = Vec::new();
+    let numbered = |(.., keys): &(usize, usize, Vec<String>)| !keys.is_empty();
+    let last = addresses.iter().rposition(numbered)?;
+    for (i, (start, from, keys)) in addresses.iter().enumerate() {
+        let to = addresses.get(i + 1).map_or(s.len(), |(start, ..)| *start);
+        let mut lines = s[*from..to].split("\\\\").map(|line| {
+            let line = latex_text_to_typst(line);
+            let line = line
+                .trim()
+                .trim_matches([',', ';'])
+                .trim_end_matches(" and")
+                .trim();
+            crate::emit::escape_text_for_typst_content(line)
+        });
+        let number = keys.iter().find_map(|k| k.parse::<u32>().ok());
+        let text = match (number, i == last) {
+            (Some(_), true) => lines.next().unwrap_or_default(),
+            _ => lines
+                .by_ref()
+                .filter(|l| !l.is_empty())
+                .collect::<Vec<_>>()
+                .join(", "),
+        };
+        match number {
+            Some(number) => {
+                legend.entry(number).or_insert(text);
+            }
+            None => {
+                let sign = s[*start..*from].replace(['$', '^', '{', '}'], "");
+                let sign = crate::emit::escape_text_for_typst_content(&latex_text_to_typst(&sign));
+                notes.push(format!("{sign}{text}"));
+            }
+        }
+        notes.extend(lines.filter(|l| !l.is_empty()));
+    }
+    let last = legend.values_mut().next_back()?;
+    for note in notes {
+        last.push_str(" #linebreak() ");
+        last.push_str(&note);
+    }
+    let mut from = 0;
+    let mut authors: Vec<Author> = Vec::new();
+    let end_of_names = (addresses[0].0, addresses[0].0, Vec::new());
+    for (start, end, keys) in names.iter().chain([&end_of_names]) {
+        // What stands before a mark: a note of the last author, and a name.
+        let (raw, note) = extract_thanks(&s[from..*start].replace("\\\\", " "));
+        from = *end;
+        if let (Some(note), Some(last)) = (note, authors.last_mut()) {
+            last.email = last.email.take().or_else(|| extract_email_token(&note));
+        }
+        let raw = raw.trim().trim_start_matches([',', '&']).trim();
+        let raw = raw.strip_prefix("and ").unwrap_or(raw);
+        let mut list = split_top_level_commas_owned(raw);
+        let Some(marked) = list
+            .pop()
+            .filter(|name| !name.trim().is_empty() && !keys.is_empty())
+        else {
+            continue;
+        };
+        authors.extend(list.iter().map(|n| parse_one_author(n.trim())));
+        let marked = marked.trim();
+        let mut author = parse_one_author(marked.strip_prefix("and ").unwrap_or(marked));
+        let known = |k: &&String| k.parse().is_ok_and(|n: u32| legend.contains_key(&n));
+        let numbers: Vec<&str> = keys.iter().filter(known).map(String::as_str).collect();
+        author.affil_ref = (!numbers.is_empty()).then(|| numbers.join(","));
+        authors.push(author);
+    }
+    let numbered = authors.iter().filter(|a| a.affil_ref.is_some()).count();
+    (numbered > 1).then_some((authors, legend))
+}
+
 /// Split once on the first top-level `\\` (LaTeX line break) — a `\\` nested
 /// inside `{...}` is skipped, so `\institute{a \\ b}` is not split mid-braces.
 /// Other escapes (`\{`, `\&`) are stepped over so they don't perturb the depth.
@@ -1772,6 +1910,7 @@ const AUTHOR_KEEP_CMDS: &[&str] = &[
 /// Font-style/size commands whose inner text is KEPT (the command stripped) —
 /// e.g. affiliation lines wrapped in `\small{University}` keep "University".
 const AUTHOR_UNWRAP_CMDS: &[&str] = &[
+    "url",
     "textbf",
     "textit",
     "emph",
@@ -1894,6 +2033,38 @@ fn sanitize_macros(s: &str) -> String {
                 out.push_str(&s[i..k]);
                 i = k;
                 continue;
+            }
+            if let "hskip" | "vskip" | "kern" = name {
+                i = j + crate::respell::glue(&s[j..]);
+                out.push(' ');
+                continue;
+            }
+            if name == "rule" {
+                let _ = crate::front::optional(s, &mut j);
+                let _ = (
+                    crate::front::group(s, &mut j),
+                    crate::front::group(s, &mut j),
+                );
+                i = j;
+                continue;
+            }
+            // The marks of a note, `$\ddagger$ Project lead`.
+            if let Some(sign) = match name {
+                "dagger" => Some('†'),
+                "ddagger" => Some('‡'),
+                _ => None,
+            } {
+                if out.ends_with('$') && s[j..].starts_with('$') {
+                    out.pop();
+                    out.push(sign);
+                    i = j + 1;
+                    continue;
+                }
+                if out.ends_with(['^', '{']) {
+                    out.push(sign);
+                    i = j;
+                    continue;
+                }
             }
             // Skip an optional `[..]` arg then an optional `{..}` body.
             let mut a = k;

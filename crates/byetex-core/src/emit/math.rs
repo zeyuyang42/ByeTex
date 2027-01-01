@@ -782,7 +782,7 @@ impl<'a> Emitter<'a> {
         node: Node<'_>,
         name: &str,
     ) -> usize {
-        if self.macros.contains_key(name) {
+        if let Some(name) = self.macro_called(name) {
             return self.expand_user_macro(node, name);
         }
         self.warn_ambiguous_math(node, name);

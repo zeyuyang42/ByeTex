@@ -1196,6 +1196,7 @@ impl<'a> Emitter<'a> {
                 preseeded_macros
                     .entry(name.to_string())
                     .or_insert_with(|| MacroDef {
+                        spec: None,
                         params: seed.params,
                         body: seed.body.to_string(),
                         optional_defaults: HashMap::new(),
@@ -1544,6 +1545,7 @@ impl<'a> Emitter<'a> {
                                 if lookup_math_symbol(macro_name).is_none() {
                                     self.macros.entry(macro_name.to_string()).or_insert_with(
                                         || MacroDef {
+                                            spec: None,
                                             params: seed.params,
                                             body: seed.body.to_string(),
                                             optional_defaults: HashMap::new(),
@@ -2655,6 +2657,9 @@ impl<'a> Emitter<'a> {
         if node.kind() == "listing_environment" {
             return self.emit_listing_environment(node);
         }
+        if node.kind() == "minted_environment" {
+            return self.emit_minted_environment(node);
+        }
 
         // `\begin{verbatim}…\end{verbatim}` is its own node kind; its body lives
         // in a `comment` child. Render it as a `#raw(block: true)` block.
@@ -3242,11 +3247,47 @@ impl<'a> Emitter<'a> {
             .collect()
     }
 
+    /// `\vskip 0.3in plus 1fil` has its length behind it, not in braces.
+    fn emit_glue(&mut self, node: Node<'_>, name: &str) -> usize {
+        let start = node.start_byte() + name.len();
+        let end = start + crate::respell::glue(&self.src[start..]);
+        self.skip_until = self.skip_until.max(end);
+        let length = self.src[start..end].trim_start_matches(['=', ' ']);
+        let length = length.split(" plus ").next().unwrap_or_default();
+        let length = length.split(" minus ").next().unwrap_or_default().trim();
+        let length = length
+            .trim_end_matches("\\relax")
+            .trim()
+            .replace("true", "");
+        // 18 mu are one em.
+        let length = match length.strip_suffix("mu").map(|n| n.trim().parse::<f64>()) {
+            Some(Ok(n)) => Some(format!("{:.3}em", n / 18.0)),
+            _ => convertible_length(&length),
+        };
+        match (length, name) {
+            (Some(length), "\\vskip") if !self.in_math => {
+                let _ = write!(self.out, "#v({length});");
+            }
+            (Some(length), _) if self.in_math => {
+                let _ = write!(self.out, " #h({length}) ");
+            }
+            (Some(length), _) => {
+                let _ = write!(self.out, "#h({length});");
+            }
+            _ => {}
+        }
+        end.max(node.end_byte())
+    }
+
     fn emit_generic_command(&mut self, node: Node<'_>) -> usize {
         let name = command_name_text(node, self.src);
 
         if let Some(end) = self.try_newif_command(node, name.as_deref()) {
             return end;
+        }
+
+        if let Some("\\vskip" | "\\hskip" | "\\kern" | "\\mskip" | "\\mkern") = name.as_deref() {
+            return self.emit_glue(node, name.as_deref().unwrap_or_default());
         }
 
         if name.as_deref() == Some("\\newcolumntype") {
@@ -4088,8 +4129,7 @@ impl<'a> Emitter<'a> {
                 self.out.push_str("#h(0.5em);");
                 node.end_byte()
             }
-            Some("\\kern")
-            | Some("\\quad")
+            Some("\\quad")
             | Some("\\qquad")
             | Some("\\,")
             | Some("\\;")
@@ -5672,7 +5712,7 @@ impl<'a> Emitter<'a> {
                 // harvested earlier. Expand it inline and let the
                 // re-parse pick up nested commands.
                 if let Some(n) = name.as_deref() {
-                    if self.macros.contains_key(n) {
+                    if let Some(n) = self.macro_called(n) {
                         return self.expand_user_macro(node, n);
                     }
                 }
@@ -5910,7 +5950,7 @@ impl<'a> Emitter<'a> {
                     self.ensure_paragraph_break();
                     let _ = write!(self.out, "*{}*\n\n", title.trim());
                 }
-                self.emit_environment_body(node)
+                self.emit_block_body(node)
             }
             Some("em" | "itshape" | "slshape" | "it" | "bfseries" | "bf") if !self.in_math => {
                 let bold = env.as_deref().is_some_and(|e| e.starts_with("bf"));
@@ -5927,8 +5967,11 @@ impl<'a> Emitter<'a> {
             )
             // Subject classes next to the abstract.
             | Some("AMS") | Some("keyword")
-            | Some("center") | Some("flushleft")
-            | Some("flushright") | Some("quote") | Some("quotation") | Some("verse")
+                => self.emit_environment_body(node),
+            Some("center") | Some("flushleft") | Some("flushright") | Some("raggedright")
+            | Some("raggedleft") | Some("centering") | Some("sloppypar") | Some("landscape")
+            | Some("spacing") | Some("singlespace") | Some("singlespacing")
+            | Some("onehalfspace") | Some("doublespace") | Some("quote") | Some("quotation") | Some("verse")
             // Acknowledgements, keyword-list, and conference-specific metadata
             // blocks that carry plain content with no Typst-renderable structure.
             | Some("ack") | Some("keywords") | Some("MSCcodes") | Some("icmlauthorlist")
@@ -5940,7 +5983,7 @@ impl<'a> Emitter<'a> {
             // and author name arg are in the environment arguments and will be
             // dropped; pass the bio text through.
             | Some("IEEEbiography") | Some("IEEEbiographynophoto")
-                => self.emit_environment_body(node),
+                => self.emit_block_body(node),
             // Matrix family — handled wherever we encounter them. If we're
             // not already in math mode, the surrounding container will wrap
             // us; pmatrix() etc. assume math context.
@@ -6010,7 +6053,7 @@ impl<'a> Emitter<'a> {
             Some(other) if self.theorem_kinds.contains_key(other) => {
                 let display = self.theorem_kinds[other].clone();
                 if display.is_empty() {
-                    self.emit_environment_body(node)
+                    self.emit_block_body(node)
                 } else {
                     self.emit_theorem_env(node, &display)
                 }
@@ -6064,6 +6107,9 @@ impl<'a> Emitter<'a> {
                 return node.end_byte();
             }
         };
+        if matches!(n, "\\vskip" | "\\hskip" | "\\kern" | "\\mskip" | "\\mkern") {
+            return self.emit_glue(node, n);
+        }
         if matches!(n, "\\not" | "\\boxed" | "\\pmod" | "\\mod" | "\\pod") {
             return self.emit_math_around(node, n);
         }

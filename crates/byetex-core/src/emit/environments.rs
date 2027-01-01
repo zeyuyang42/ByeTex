@@ -438,10 +438,25 @@ impl<'a> Emitter<'a> {
     /// Strips trailing whitespace already in `self.out` so that preamble noise
     /// (dropped `\documentclass`, `\usepackage`, blank lines) doesn't leak
     /// in as leading newlines.
+    /// A `center`, `quote` or box: paragraphs of its own.
+    pub(in crate::emit) fn emit_block_body(&mut self, env: Node<'_>) -> usize {
+        self.ensure_paragraph_break();
+        let end = self.emit_environment_body(env);
+        self.ensure_paragraph_break();
+        end
+    }
+
     pub(in crate::emit) fn emit_environment_body(&mut self, env: Node<'_>) -> usize {
-        while self.out.ends_with('\n') || self.out.ends_with(' ') || self.out.ends_with('\t') {
-            self.out.pop();
-        }
+        let before = self.out.trim_end_matches([' ', '\t', '\n']).len();
+        // The text in front keeps its distance: `One.\n\begin{quote}Two.` is no `One.Two.`.
+        let space = match &self.out[before..] {
+            _ if before == 0 => "",
+            space if space.contains("\n\n") => "\n\n",
+            "" => "",
+            _ => "\n",
+        };
+        self.out.truncate(before);
+        self.out.push_str(space);
         // A transparent wrapper (`center`, `document`, …) emits its body inline
         // after the trim above. But if the buffer now ends with a Typst set-rule
         // statement (e.g. `\appendix` → `#set heading(numbering: "A.1")`,
@@ -845,6 +860,7 @@ impl<'a> Emitter<'a> {
         let body = format!("\\par\\textbf{{{display} {which}.}} {}\n\n", body.trim());
         for name in [format!("\\{name}*"), format!("\\{name}")] {
             let again = MacroDef {
+                spec: None,
                 params: 0,
                 body: body.clone(),
                 optional_defaults: HashMap::new(),

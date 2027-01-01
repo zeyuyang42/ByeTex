@@ -42,3 +42,13 @@ fn every_line_of_an_align_has_a_number() {
     let out = typst("\\begin{align} a &= b \\label{q} \\\\ c &= d \\end{align} See \\ref{q}.");
     assert!(out.contains("@preview/equate"), "{out}");
 }
+
+/// Old drafts stand behind it, and were printed.
+#[test]
+fn nothing_behind_endinput_is_read() {
+    let out = typst("New.\n\\newcommand{\\x}{a\\endinput}\n\\ifdefined\\y\\endinput\\fi\nMore.\n% \\endinput\n50\\%.\n\\endinput\nOld.");
+    for text in ["New.", "More.", "50%."] {
+        assert!(out.contains(text), "{out}");
+    }
+    assert!(!out.contains("Old."), "{out}");
+}

@@ -342,7 +342,12 @@ pub(crate) fn optional(text: &str, at: &mut usize) -> Option<Range<usize>> {
     delimited(text, at, '[', ']')
 }
 
-fn delimited(text: &str, at: &mut usize, open: char, close: char) -> Option<Range<usize>> {
+pub(crate) fn delimited(
+    text: &str,
+    at: &mut usize,
+    open: char,
+    close: char,
+) -> Option<Range<usize>> {
     let mut start = *at;
     skip_space(text, &mut start);
     if !text[start..].starts_with(open) {

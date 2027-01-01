@@ -6,7 +6,7 @@ use std::path::Path;
 /// The text of a file. What is not UTF-8 is taken for Latin-1, as Windows
 /// writes it, unless the file names another encoding for `inputenc`.
 pub fn read_source(path: &Path) -> io::Result<String> {
-    decode(std::fs::read(path)?).map_err(|encoding| {
+    let text = decode(std::fs::read(path)?).map_err(|encoding| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
@@ -14,7 +14,44 @@ pub fn read_source(path: &Path) -> io::Result<String> {
                 path.display()
             ),
         )
+    })?;
+    Ok(if path.extension().is_some_and(|e| e == "tex") {
+        before_endinput(text)
+    } else {
+        text
     })
+}
+
+/// What LaTeX reads of a file: nothing behind the line with `\endinput`. One in a
+/// definition or behind a condition may never be reached.
+fn before_endinput(mut text: String) -> String {
+    let (mut at, mut depth) = (0, 0);
+    while let Some(found) = text[at..].find(['\\', '{', '}', '%']) {
+        at += found;
+        match text.as_bytes()[at] {
+            b'{' => depth += 1,
+            b'}' => depth -= 1,
+            b'%' => {
+                at += text[at..].find('\n').unwrap_or(text.len() - at);
+                continue;
+            }
+            _ => {
+                let name = crate::front::command(&text, at);
+                let end = at + 1 + name.len();
+                let after = text[end..].trim_start();
+                let waits = ["\\fi", "\\else"].iter().any(|c| after.starts_with(c));
+                if name == "endinput" && depth == 0 && !waits {
+                    text.truncate(at);
+                    return text;
+                }
+                let next = text[end..].chars().next().filter(|_| name.is_empty());
+                at = end + next.map_or(0, char::len_utf8);
+                continue;
+            }
+        }
+        at += 1;
+    }
+    text
 }
 
 pub(crate) fn is_utf8(path: &Path) -> bool {
