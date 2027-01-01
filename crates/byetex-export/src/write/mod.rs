@@ -214,6 +214,7 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
         tex,
         assets,
         warnings: w.warnings,
+        inputs: paper.inputs.clone(),
     }
 }
 

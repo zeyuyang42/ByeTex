@@ -38,6 +38,10 @@ pub struct Paper {
     pub printed: crate::net::Printed,
     /// Taken into `printed`.
     pub formulas: crate::net::Translated,
+    /// The names of all labels.
+    pub labels: Vec<String>,
+    /// The files on disk that were read.
+    pub inputs: Vec<std::path::PathBuf>,
 }
 
 /// See [`Paper::math_parts`].
