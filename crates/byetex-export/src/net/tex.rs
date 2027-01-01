@@ -221,7 +221,7 @@ fn command<'t>(rest: &'t str, out: &mut Words) -> &'t str {
             if name == "begin" && FORMULAS.contains(&plain) {
                 return formula(body, &format!("\\end{{{env}}}"), out);
             }
-            if name == "begin" && VERBATIM.contains(&plain) {
+            if name == "begin" && (VERBATIM.contains(&plain) || crate::tex::is_code(plain)) {
                 let end = format!("\\end{{{env}}}");
                 if let Some(at) = body.find(&end) {
                     out.text.push_str(&body[..at]);

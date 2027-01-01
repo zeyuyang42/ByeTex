@@ -1430,3 +1430,15 @@ fn the_colour_of_the_running_text_is_none() {
     has(&text, &["\\textcolor{textred}{Hay.}"]);
     assert_eq!(text.matches("\\textcolor").count(), 1, "{text}");
 }
+
+#[test]
+fn code_about_latex_ends_where_its_own_environment_ends() {
+    let code = "#raw(\"a\\n\\\\end{Verbatim}\\n漢 é\\n\\\\begin{odd}\\nfour words of more code\", block: true, lang: \"python\")";
+    let text = tex("ieee", &format!("= Hills\nWe read.\n{code}\nWe wrote."));
+    has(
+        &text,
+        &["\\end{Verbatim}\n漢 é\n\\begin{odd}", "\\CJK{UTF8}"],
+    );
+    lacks(&text, &["\\begin{CJK}", "\\ifcsname odd"]);
+    assert_eq!(text.matches("four words of more code").count(), 1, "{text}");
+}

@@ -538,6 +538,14 @@ pub fn has_cjk(text: &str, family: &str) -> bool {
     text.chars().any(|c| in_cjk(family, c))
 }
 
+/// Environments that print what is in them as it stands, also `VerbatimX`.
+pub fn is_code(env: &str) -> bool {
+    let env = env.trim_start_matches('B');
+    ["Verbatim", "verbatim", "lstlisting"]
+        .iter()
+        .any(|name| env.starts_with(name))
+}
+
 /// Puts each stretch of Chinese or Japanese in an environment of its own;
 /// `None` where one stands in an argument that LaTeX moves or in code.
 pub fn scoped_cjk(text: &str, family: &str) -> Option<String> {
@@ -564,10 +572,11 @@ pub fn scoped_cjk(text: &str, family: &str) -> Option<String> {
     let mut open: Vec<(char, String)> = Vec::new();
     let mut last = String::new();
     let mut rest = text;
-    let mut verbatim = false;
+    // The environment of code that is open. Code can hold the end of another.
+    let mut verbatim: Option<String> = None;
     while let Some(c) = rest.chars().next() {
         if in_cjk(family, c) {
-            if verbatim || !open.iter().all(|(_, o)| STAYS.contains(&o.as_str())) {
+            if verbatim.is_some() || !open.iter().all(|(_, o)| STAYS.contains(&o.as_str())) {
                 return None;
             }
             let mut end = 0;
@@ -596,19 +605,17 @@ pub fn scoped_cjk(text: &str, family: &str) -> Option<String> {
                 len = 1 + name
                     .len()
                     .max(rest[1..].chars().next().map_or(0, char::len_utf8));
-                for (what, is) in [("\\begin{", true), ("\\end{", false)] {
-                    let env = rest.strip_prefix(what).map(|r| r.trim_start_matches('B'));
-                    if env.is_some_and(|e| {
-                        e.starts_with("Verbatim")
-                            || e.starts_with("verbatim")
-                            || e.starts_with("lstlisting")
-                    }) {
-                        verbatim = is;
+                let env = |what: &str| rest.strip_prefix(what)?.split('}').next();
+                match &verbatim {
+                    Some(open) if env("\\end{") == Some(open.as_str()) => verbatim = None,
+                    Some(_) => {}
+                    None => {
+                        verbatim = env("\\begin{").filter(|e| is_code(e)).map(str::to_string);
                     }
                 }
                 last = name;
             }
-            _ if verbatim => {}
+            _ if verbatim.is_some() => {}
             '{' => open.push((c, std::mem::take(&mut last))),
             '[' if !last.is_empty() => open.push((c, std::mem::take(&mut last))),
             '}' => last = open.pop().map(|(_, name)| name).unwrap_or_default(),
