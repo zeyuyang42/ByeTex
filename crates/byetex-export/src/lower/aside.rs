@@ -2,9 +2,9 @@
 //! notes set them.
 
 use typst::diag::SourceResult;
-use typst::foundations::{Content, SequenceElem, StyleChain, StyledElem};
+use typst::foundations::{Content, SequenceElem, Smart, StyleChain, StyledElem};
 use typst::introspection::{MetadataElem, SplitLocator};
-use typst::layout::{BoxElem, HElem, PlaceElem};
+use typst::layout::{BoxElem, HElem, PlaceElem, Sizing};
 use typst::model::{CiteElem, FigureElem, OutlineElem, ParbreakElem, RefElem, TableElem};
 use typst::text::{RawElem, SpaceElem};
 use typst::visualize::ImageElem;
@@ -51,7 +51,12 @@ fn placed(body: &Content, styles: StyleChain, out: &mut Vec<Content>) -> bool {
 
 fn is_bare(elem: &BoxElem, styles: StyleChain) -> bool {
     let sides = elem.stroke.get_cloned(styles);
-    elem.fill.get_ref(styles).is_none() && !sides.iter().any(|s| matches!(s, Some(Some(_))))
+    // With a size of its own it is a canvas.
+    let sized = !matches!(elem.width.get(styles), Sizing::Auto)
+        && !matches!(elem.height.get(styles), Smart::Auto);
+    !sized
+        && elem.fill.get_ref(styles).is_none()
+        && !sides.iter().any(|s| matches!(s, Some(Some(_))))
 }
 
 /// Whether the compiler makes words of it: a work, a table of contents.

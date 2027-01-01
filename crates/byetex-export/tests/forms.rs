@@ -1321,3 +1321,61 @@ fn a_chinese_number_before_a_heading_is_its_number() {
         ],
     );
 }
+
+/// Packages keep their own name for a statement in the supplement.
+#[test]
+fn a_statement_is_called_what_its_rule_prints() {
+    let source = "#set text(lang: \"fr\")\n\
+        #let say = (theorem: \"Théorème\", lemma: \"Lemme\", proof: \"Preuve\")\n\
+        #let make(kind, body, ..n) = figure(body, kind: \"group\", supplement: [#kind], numbering: \"1\", caption: none)\n\
+        #show figure.where(kind: \"group\"): it => block(width: 100%)[#{ set align(left); strong[#say.at(it.supplement.text) #if it.supplement != [proof] { it.counter.display() }] + \". \" + it.body }]\n\
+        = Collines\n#make(\"theorem\")[Les bœufs paissent.]\n#make(\"lemma\")[Le foin sèche.]\n#make(\"proof\")[On le voit.]";
+    let text = tex("ieee", source);
+    has(&text, &["{Théorème}", "{Lemme}", "\\begin{proof}[Preuve]"]);
+}
+
+#[test]
+fn a_statement_without_a_number_on_the_page_has_none() {
+    let source = "#show figure.where(kind: \"remark\"): it => block(width: 100%, align(left)[*Remark.* #it.body])\n\
+        #show figure.where(kind: \"theorem\"): it => block(width: 100%, align(left)[*Theorem #it.counter.display().* #it.body])\n\
+        #let remark(body) = figure(body, kind: \"remark\", supplement: [Remark], numbering: \"1\")\n\
+        #let theorem(body) = figure(body, kind: \"theorem\", supplement: [Theorem], numbering: \"1\")\n\
+        = Hills\n#theorem[Oxen graze.]\n#remark[Hay dries.]\n#theorem[Cows graze.]";
+    let text = tex("ieee", source);
+    has(
+        &text,
+        &[
+            "\\newtheorem{theorem}{Theorem}",
+            "\\newtheorem*{remark}{Remark}",
+        ],
+    );
+}
+
+/// A show rule may print more than the figure: a source, a note.
+#[test]
+fn lines_that_a_rule_sets_under_a_figure_stay() {
+    let source = "#show figure: it => block[#it.caption #it.body #block[Source: own work.]]\n\
+        = Hills\n#figure(caption: [The hill.], rect(width: 2cm, height: 1cm, fill: red))\n\
+        #figure(caption: [The barn.], table(columns: 2, [a], [b]))";
+    let text = tex("ieee", source);
+    assert_eq!(text.matches("Source: own work.").count(), 2, "{text}");
+    let source = "#show figure: it => block[#it.body #block[*#it.supplement #it.counter.display()*: #it.caption.body]]\n\
+        = Hills\n#figure(caption: [The hill.], rect(width: 2cm, height: 1cm, fill: red))";
+    let text = tex("ieee", source);
+    assert_eq!(text.matches("The hill.").count(), 1, "{text}");
+}
+
+/// `Anexo A` comes after `Apêndice A`: two lists of letters.
+#[test]
+fn annexes_behind_appendices_keep_their_word() {
+    let source = "#set text(lang: \"pt\")\n#set heading(numbering: \"1\")\n\
+        #let more(word, body) = { set heading(numbering: \"A\", supplement: word); counter(heading).update(0); body }\n\
+        = Colinas\nVer @b e @c.\n#more([Apêndice])[= Mapas <b>\nz\n]\n#more([Anexo])[= Regras <c>\nz\n]";
+    let text = tex("ieee", source);
+    has(
+        &text,
+        &["\\renewcommand{\\appendixname}{Anexo}", "Anexo~\\ref{c}"],
+    );
+    let text = tex("elsevier", source);
+    has(&text, &["Ver \\ref{b} e \\ref{c}."]);
+}

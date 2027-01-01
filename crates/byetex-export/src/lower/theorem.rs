@@ -701,7 +701,7 @@ fn each(blocks: &mut [Block], f: &mut dyn FnMut(&mut Theorem)) {
 
 /// Reads "Proof." or "Proof of Theorem 3." off the front of `blocks`. Returns
 /// what to print instead of the class's own word.
-fn take_proof_head(blocks: &mut Vec<Block>) -> Option<Option<Inlines>> {
+pub(super) fn take_proof_head(blocks: &mut Vec<Block>) -> Option<Option<Inlines>> {
     let first = first_par(blocks)?;
     let chars = plain(first, false);
     let start = skip(&chars, 0, char::is_whitespace);

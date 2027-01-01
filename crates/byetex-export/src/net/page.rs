@@ -95,7 +95,11 @@ impl Printed {
     pub fn ink(&self) -> Option<crate::ir::Color> {
         let all: usize = self.inks.iter().map(|(_, n)| n).sum();
         let (ink, n) = self.inks.iter().max_by_key(|(_, n)| n)?;
-        ink.filter(|_| n * 2 > all)
+        // White on a dark ground is no ink for a white page.
+        let dark = |c: &crate::ir::Color| {
+            299 * u32::from(c.r) + 587 * u32::from(c.g) + 114 * u32::from(c.b) < 160_000
+        };
+        ink.filter(|c| n * 2 > all && dark(c))
     }
 }
 

@@ -217,6 +217,10 @@ impl Writer<'_> {
                 out.truncate(out.trim_end().len());
                 out.push_str("\n\n");
             }
+            Block::AppendixWord(word) => {
+                let word = crate::tex::escape(word);
+                out.push_str(&format!("\\renewcommand{{\\appendixname}}{{{word}}}\n"));
+            }
             Block::Series(series) => self.start_series_of_sections(series),
             Block::Par(body) if crate::lower::math::rules::are_rules(body) => {
                 let rules = self.rules(body);

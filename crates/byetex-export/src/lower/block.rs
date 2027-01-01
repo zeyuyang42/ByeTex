@@ -222,6 +222,15 @@ pub fn blocks(
                             ctx.lenient_blocks(elem, styles, &mut out, |ctx, out| {
                                 block(ctx, elem, styles, locator, out)
                             });
+                            if let (Some(elem), Some(Block::Figure(figure))) =
+                                (elem.to_packed::<FigureElem>(), out.last_mut())
+                            {
+                                let shown = &pairs[i + 1..end];
+                                let more = ctx.lenient(|ctx| {
+                                    figure::lines_below(ctx, elem, styles, shown, figure)
+                                });
+                                figure.body.extend(more.unwrap_or_default());
+                            }
                             if let (Some(elem), Some(Block::Theorem(t))) =
                                 (elem.to_packed::<FigureElem>(), out.last_mut())
                             {
@@ -244,12 +253,21 @@ pub fn blocks(
                                 let nameless = t.name.as_ref().is_none_or(Vec::is_empty);
                                 // The rule may print `2.1` where the figure counts 1.
                                 let short = t.number.as_ref().is_some_and(|n| !n.contains('.'));
-                                if (nameless || short || !t.italic) && t.kind != "proof" {
+                                let small = !t.word.contains(char::is_uppercase);
+                                if nameless || (short || small || !t.italic) && t.kind != "proof" {
                                     let shown = &pairs[i + 1..end];
                                     let head =
                                         ctx.lenient(|ctx| figure::shown_head(ctx, elem, shown));
-                                    let (name, number, italic) = head.unwrap_or_default();
-                                    t.italic |= italic;
+                                    let (head, italic, bare) = head.unwrap_or_default();
+                                    let theorem::Head { word, number, name } = head;
+                                    let proof = t.kind == "proof";
+                                    if !proof && figure::is_called(&word, &t.word) {
+                                        t.word = word;
+                                    }
+                                    t.italic |= italic && !proof;
+                                    if bare {
+                                        (t.numbered, t.number) = (false, None);
+                                    }
                                     // One piece has one place: in the text, it is no name.
                                     let twice = |n: &Vec<_>| theorem::begins_with_name(&t.body, n);
                                     if nameless && !name.as_ref().is_some_and(twice) {
@@ -554,6 +572,9 @@ pub fn block(
                 ctx.before_appendix = first.saturating_sub(number);
                 out.push(Block::AppendixStart);
             }
+        }
+        if level == 1 && ctx.in_appendix && lettered {
+            out.extend(new_word(ctx, elem, styles));
         }
         let shifted = ctx.in_appendix || ctx.series.is_some();
         if let (Some(first), true) = (count.first_mut(), shifted) {
@@ -1863,6 +1884,33 @@ fn push_par(out: &mut Vec<Block>, body: ir::Inlines) {
 /// The heading's own look is the class's business.
 fn heading_styles(styles: StyleChain) -> StyleChain {
     styles
+}
+
+/// What an appendix is called, if that is not what those before it are
+/// called, or the class.
+fn new_word(
+    ctx: &mut Ctx,
+    elem: &typst::foundations::Packed<HeadingElem>,
+    styles: StyleChain,
+) -> Option<Block> {
+    use typst::foundations::Smart;
+    if !calls_itself_appendix(elem, styles) {
+        return None;
+    }
+    let Smart::Custom(Some(typst::model::Supplement::Content(word))) =
+        elem.supplement.get_ref(styles)
+    else {
+        return None;
+    };
+    let word = word.plain_text().trim().to_string();
+    let lang = styles.get(typst::text::TextElem::lang);
+    let known = ctx.appendix_word.replace(word.clone());
+    let small = word.to_lowercase();
+    let usual = match known {
+        Some(known) => known.to_lowercase() == small,
+        None => lang.as_str() == "fr" || !small.starts_with("annex") && !small.starts_with("anexo"),
+    };
+    (!usual).then_some(Block::AppendixWord(word))
 }
 
 /// Whether references to a section say `Appendix`.

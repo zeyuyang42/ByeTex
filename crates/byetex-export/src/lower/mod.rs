@@ -70,6 +70,8 @@ pub struct Ctx<'a, 'e> {
     /// Elements whose start tag sat just before the current paragraph.
     pub open: Vec<Content>,
     pub in_appendix: bool,
+    /// What the last appendix is called in the text.
+    pub appendix_word: Option<String>,
     /// See [`ir::Paper::section_sign`].
     pub section_sign: bool,
     /// See [`ir::Paper::chapter`]; 0 when the headings disagree.
@@ -232,6 +234,7 @@ pub fn document(
         },
         open: Vec::new(),
         in_appendix: false,
+        appendix_word: None,
         section_sign: false,
         chapter: None,
         before_appendix: 0,
@@ -329,6 +332,7 @@ pub fn document(
 /// How far the headings are counted.
 pub struct Counted {
     in_appendix: bool,
+    appendix_word: Option<String>,
     before_appendix: u64,
     series: Option<ir::Series>,
     sections: usize,
@@ -342,6 +346,7 @@ impl Ctx<'_, '_> {
     pub fn counted(&self) -> Counted {
         Counted {
             in_appendix: self.in_appendix,
+            appendix_word: self.appendix_word.clone(),
             before_appendix: self.before_appendix,
             series: self.series.clone(),
             sections: self.sections,
@@ -353,6 +358,7 @@ impl Ctx<'_, '_> {
 
     pub fn recount(&mut self, to: Counted) {
         self.in_appendix = to.in_appendix;
+        self.appendix_word = to.appendix_word;
         self.before_appendix = to.before_appendix;
         self.series = to.series;
         self.sections = to.sections;
