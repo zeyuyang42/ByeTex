@@ -132,21 +132,22 @@ fn join(parts: impl Iterator<Item = String>) -> String {
         .join(", ")
 }
 
+pub const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
 fn long_date(date: &Datetime) -> String {
-    const MONTHS: [&str; 12] = [
-        "January",
-        "February",
-        "March",
-        "April",
-        "May",
-        "June",
-        "July",
-        "August",
-        "September",
-        "October",
-        "November",
-        "December",
-    ];
     match (date.day(), date.month(), date.year()) {
         (Some(d), Some(m), Some(y)) => {
             let month = MONTHS.get(usize::from(m).saturating_sub(1)).unwrap_or(&"");

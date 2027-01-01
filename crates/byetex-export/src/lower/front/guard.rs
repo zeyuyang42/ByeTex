@@ -443,7 +443,9 @@ fn only_people(authors: &[ir::Author], text: &str) -> bool {
     for author in authors {
         let name = author.name.split([',', '(']).next().unwrap_or_default();
         let name: Vec<String> = tokens(name).iter().map(bare).collect();
-        while let Some(at) = (!name.is_empty())
+        // `2026` as a name has no letters, and would be found without end.
+        let some = !name.is_empty() && name.iter().all(|w| !w.is_empty());
+        while let Some(at) = some
             .then(|| {
                 let own = |w: &[String]| w.iter().map(bare).eq(name.iter().cloned());
                 left.windows(name.len()).position(own)

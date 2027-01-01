@@ -1,6 +1,9 @@
 //! What title pages call things, in English, German, French, Spanish and a
 //! few neighbours; and how names, dates, affiliations and addresses look.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use super::text::{squeeze, tokens};
 use crate::ir::{Affiliation, HistoryDate, Stage};
 
@@ -409,6 +412,25 @@ pub fn is_helper(name: &str) -> bool {
 
 /// The role that a template argument plays, by its name.
 pub fn role(name: &str) -> Option<Role> {
+    // Asked for every argument of every call in the paper, drawings included.
+    thread_local! {
+        static KNOWN: RefCell<HashMap<String, Option<Role>>> = RefCell::default();
+    }
+    if let Some(role) = KNOWN.with_borrow(|known| known.get(name).copied()) {
+        return role;
+    }
+    let role = role_of(name);
+    KNOWN.with_borrow_mut(|known| {
+        // Names may come from data: no end of them.
+        if known.len() > 10_000 {
+            known.clear();
+        }
+        known.insert(name.to_string(), role);
+    });
+    role
+}
+
+fn role_of(name: &str) -> Option<Role> {
     if is_helper(name) {
         return None;
     }

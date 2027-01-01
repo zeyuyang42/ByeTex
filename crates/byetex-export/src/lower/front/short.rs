@@ -94,6 +94,10 @@ fn short(name: &str, words: &[Word]) -> Option<String> {
         return None;
     }
     let folded = |w: &str| tokens(&fold(w));
+    // `*** † ‡`: signs are nothing to shorten or to look for.
+    if given.iter().any(|w| folded(w).is_empty()) || folded(&family).is_empty() {
+        return None;
+    }
     let first = |w: &str| {
         let letters = folded(w).into_iter();
         letters.filter_map(|w| w.chars().next()).map(String::from)
@@ -109,6 +113,9 @@ fn short(name: &str, words: &[Word]) -> Option<String> {
         more.flat_map(folded).collect()
     };
     let at = |part: &[String], edge: bool| -> Vec<usize> {
+        if part.is_empty() {
+            return Vec::new();
+        }
         let found = words.windows(part.len()).enumerate().filter(|(_, w)| {
             w.iter().zip(part).all(|(a, b)| a.text == *b)
                 && w.iter().all(|w| w.edge == edge && !w.list)
@@ -185,4 +192,26 @@ fn short(name: &str, words: &[Word]) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_of_signs_have_no_short_form() {
+        let word = |text: &str| Word {
+            text: text.to_string(),
+            edge: false,
+            list: false,
+            comma: false,
+        };
+        let words = ["a", "bee", "wrote"].map(word);
+        for name in ["† ‡ §", "* * *", "— — —", "A † ‡", "† A. ‡", "‡ § Bee"]
+        {
+            short(name, &words);
+            short(name, &[]);
+        }
+        assert_eq!(short("† ‡ §", &words), None);
+    }
 }

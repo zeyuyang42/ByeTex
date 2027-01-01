@@ -708,3 +708,52 @@ fn the_school_at_the_head_of_a_cover() {
         "{who:?}"
     );
 }
+
+#[test]
+fn a_date_as_the_cover_writes_it() {
+    for (line, date) in [
+        (
+            "Abgabedatum: #datum.display(\"[day padding:none].[month padding:none].[year]\")",
+            "{3.9.2026}",
+        ),
+        (
+            "Lorne, den #datum.display(\"[day].[month].[year]\")",
+            "{03.09.2026}",
+        ),
+        ("#datum.display(\"[month].[year]\")", "{09.2026}"),
+    ] {
+        let page = format!("  align(center)[Hausarbeit \\ #v(2cm) #text(18pt)[#titel] \\ #v(2cm) #autor \\ #v(2cm) {line}]\n  pagebreak()");
+        let args = "titel: [Netze am Abend], autor: \"Nora Falk\", datum: datetime(year: 2026, month: 9, day: 3)";
+        let p = paper("de", "titel: none, autor: none, datum: none", &page, args);
+        let out = set(&p, "prl");
+        assert!(out.contains(&format!("\\date{date}")), "{out}");
+        assert!(
+            !tex(&p, "ieee").contains("September"),
+            "{}",
+            tex(&p, "ieee")
+        );
+    }
+}
+
+/// An author or a title of signs alone has no words to look for.
+#[test]
+fn names_and_titles_of_signs() {
+    let text = "#set document(title: \"A whole title of many words\")\n";
+    for (title, author) in [
+        ("[Nets for Two]", "*** † ‡"),
+        ("[Nets for Two]", "† ‡ §"),
+        ("[Nets for Two]", "A. † ‡"),
+        ("[† ‡]", "Nora Falk"),
+        ("[—]", "— — —"),
+        ("[May]", "2026"),
+    ] {
+        for journal in ["ieee", "acm-sigconf", "prl", "elsevier", "lncs"] {
+            let page = "  align(center)[#text(17pt)[A whole title of many words] \\ #title \\ #authors.join([, ])]\n  parbreak()";
+            let args = format!("title: {title}, authors: (\"{author}\", \"Ann Bee\")");
+            let p = whole(&format!(
+                "{text}#let tpl(title: none, authors: (), body) = {{\n{page}\n  body\n}}\n#show: tpl.with({args})\n\n{TEXT}"
+            ));
+            tex(&p, journal);
+        }
+    }
+}

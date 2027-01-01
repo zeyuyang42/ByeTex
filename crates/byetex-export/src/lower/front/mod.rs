@@ -170,7 +170,9 @@ pub fn resolve(
         let [whole, part] = [title.as_str(), &own].map(layout::letters);
         let layout = captured.pages.layout();
         let first = whole != part && layout.page_of(title) == Some(0);
-        let longer = whole.len() > part.len() && whole.windows(part.len()).any(|w| w == part);
+        let longer = !part.is_empty()
+            && whole.len() > part.len()
+            && whole.windows(part.len()).any(|w| w == part);
         if first && whole.len() > 11 && (longer || layout.page_of(&own).is_some_and(|p| p > 0)) {
             chapter = Some(own);
             front.title.clear();
@@ -1898,6 +1900,30 @@ fn date_as_printed(front: &mut ir::Front, items: &[Item], tags: &[Tag]) {
     let said = |l: &Inlines| tokens(&plain(l)) == tokens(&given);
     if let ([one], false) = (all.as_slice(), all.iter().any(said)) {
         front.date = text::one_line(one.clone());
+    }
+    // `Abgabedatum: 1.9.2026`, `Lorne, den 01.09.2026`, `09.2026`
+    let month = (1..=12).find(|m| given.starts_with(data::MONTHS[*m as usize - 1]));
+    let (true, [day, _], Some(month)) = (all.is_empty() && !typed, &numbers[..], month) else {
+        return;
+    };
+    let year = year as u32;
+    let printed = items.iter().find_map(|item| {
+        let text = squeeze(&item.text());
+        let from = text.find(|c: char| c.is_ascii_digit())?;
+        let (lead, date) = text.split_at(from);
+        let there = digits(date);
+        let whole = [
+            [*day, month, year],
+            [month, *day, year],
+            [year, month, *day],
+        ];
+        let fits =
+            whole.iter().any(|w| *w == there[..]) || lead.is_empty() && there == [month, year];
+        let bare = !date.contains(|c: char| c.is_alphabetic());
+        (fits && bare && tokens(lead).len() <= 8).then(|| date.trim().to_string())
+    });
+    if let Some(date) = printed {
+        front.date = vec![Inline::Text(date)];
     }
 }
 
