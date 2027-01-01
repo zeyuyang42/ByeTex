@@ -647,7 +647,9 @@ impl<'a> Emitter<'a> {
 
         // Pass 2 — render each line.
         let mut body = String::new();
+        let outer_number = self.place_number.clone();
         for (i, spec) in specs.iter().enumerate() {
+            self.place_number = Some((i + 1).to_string());
             let content = self
                 .with_sub_buffer(|e| {
                     if let Some(first) = spec.nodes.first() {
@@ -675,6 +677,7 @@ impl<'a> Emitter<'a> {
                 let _ = write!(body, " #strong[{}]", spec.suffix);
             }
         }
+        self.place_number = outer_number;
         // Frame with top/bottom rules (the booktabs-style algorithm box).
         format!(
             "block(width: 100%, stroke: (top: 0.8pt, bottom: 0.8pt), inset: (y: 4pt))[#align(left)[{body}]]"
@@ -940,7 +943,7 @@ impl<'a> Emitter<'a> {
             let scaled = match crate::emit::resizebox_wrapping(self.src, t.start_byte()) {
                 // Bare call in the figure's code context; the table needs its
                 // `#` back inside the content block — but only if it had one.
-                Some(w) if had_hash => {
+                Some(w) if had_hash && !self.for_export => {
                     self.used_fit_width = true;
                     format!("byetex-fit({w})[#{bare}]")
                 }
@@ -1281,7 +1284,11 @@ impl<'a> Emitter<'a> {
             }
             if c.kind() == "label_definition" {
                 if let Some(k) = extract_label_name(*c, self.src) {
-                    run_labels.push(k);
+                    // The caption in front has the number.
+                    match blocks.last_mut() {
+                        Some(block) if block.label.is_none() => block.label = Some(k),
+                        _ => run_labels.push(k),
+                    }
                 }
                 continue;
             }

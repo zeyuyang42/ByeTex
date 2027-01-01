@@ -272,8 +272,40 @@ pub fn lower(ts_tree: &TsTree, src: &str) -> Tree {
     // Repair tree-sitter-latex's underscore-truncated label keys before the tree
     // is frozen (Phase C1).
     normalize_truncated_labels(&mut nodes, src);
+    free_groups_behind_line_breaks(&mut nodes, src);
 
     Tree { nodes }
+}
+
+/// Makes the `{…}` behind a `\\` a neighbour of it. To the grammar every group
+/// behind a command is its argument, but this one takes none: in `\\ {y}_2` the
+/// group is the start of the next line, and was lost with the command.
+fn free_groups_behind_line_breaks(nodes: &mut [NodeData], src: &str) {
+    for id in 0..nodes.len() {
+        let text = &src[nodes[id].start_byte..nodes[id].end_byte];
+        let breaks = text.starts_with("\\\\") || text.starts_with("\\newline");
+        if !breaks || &*nodes[id].kind != "generic_command" {
+            continue;
+        }
+        let children = nodes[id].children.clone();
+        let group = |id: &usize| nodes[*id].kind.starts_with("curly_group");
+        let (Some(parent), Some(first)) = (nodes[id].parent, children.iter().position(group))
+        else {
+            continue;
+        };
+        let (own, freed) = children.split_at(first);
+        let Some(&last) = own.last() else { continue };
+        nodes[id].end_byte = nodes[last].end_byte;
+        nodes[id].end_position = nodes[last].end_position;
+        nodes[id].children = own.to_vec();
+        for child in freed {
+            nodes[*child].parent = Some(parent);
+            nodes[*child].field_name = None;
+        }
+        let at = nodes[parent].children.iter().position(|c| *c == id);
+        let at = at.map_or(nodes[parent].children.len(), |at| at + 1);
+        nodes[parent].children.splice(at..at, freed.iter().copied());
+    }
 }
 
 /// Index one past the `}` that closes the label-key brace at `open`.

@@ -512,7 +512,16 @@ impl<'a> Emitter<'a> {
         // The substitution is byte-length-preserving, so every offset below
         // stays valid; `sanitize_label_key` and the final output pass restore it.
         let source = match self.for_export {
-            true => crate::respell::respell(&source, &mut self.names),
+            true => {
+                let roots: Vec<&Path> = self
+                    .root_dir
+                    .as_deref()
+                    .into_iter()
+                    .chain([base_dir.as_path()])
+                    .collect();
+                let source = crate::respell::with_float_bodies(&source, &roots);
+                crate::respell::respell(&source, &mut self.names)
+            }
             false => source,
         };
         let source = crate::respell::labels_behind_titles(&source);
@@ -640,6 +649,19 @@ impl<'a> Emitter<'a> {
         // parent's `finish()` to add the `@preview/subpar` import, so flow the
         // flag back (mirrors the numbering flags above; corpus 2605.31063).
         self.used_subpar |= sub.used_subpar;
+        self.label_aliases.append(&mut sub.label_aliases);
+        // The head of a theorem, the numbers of the lines and the hidden anchors
+        // are set up once, by the parent's `finish()`.
+        self.used_theorem_kinds
+            .extend(sub.used_theorem_kinds.drain());
+        for (kind, plain) in sub.theorem_styles.drain() {
+            self.theorem_styles.entry(kind).or_insert(plain);
+        }
+        self.amsthm_loaded |= sub.amsthm_loaded;
+        self.used_equate |= sub.used_equate;
+        self.equate_active |= sub.equate_active;
+        self.used_text_label_anchor |= sub.used_text_label_anchor;
+        self.places.append(&mut sub.places);
         // The numbered-affiliation state must come back too: the `\affil[n]`
         // path never touches `raw_authors`, so without this an included preamble
         // loses every affiliation it declared.

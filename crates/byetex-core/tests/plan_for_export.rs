@@ -299,3 +299,86 @@ fn endinput_ends_its_own_file() {
     assert!(typst.contains("The body."), "{typst}");
     assert!(!typst.contains("scraps"), "{typst}");
 }
+
+/// `\\[-6mm]\notag` in the end only moves the text up, and a label in a line
+/// without a number means the number that follows.
+#[test]
+fn a_label_goes_to_the_line_with_the_number() {
+    let p = plan(
+        r"\documentclass{article}
+\begin{document}
+\begin{align}\label{a}
+ x &= y\,.\\[-6mm]\notag
+\end{align}
+\begin{align}
+ x &= y \label{b} \nonumber \\ z &= w
+\end{align}
+See \eqref{a} and \eqref{b}.
+\end{document}",
+    );
+    let typst = &p.plan.main_typst;
+    assert!(typst.contains("x &= y thin. $ <a>"), "{typst}");
+    assert!(typst.contains("z &= w #<b>"), "{typst}");
+}
+
+/// A group that stays open is no fault to LaTeX, and no argument of the
+/// command in the paragraph before.
+#[test]
+fn a_group_open_at_the_end_does_not_stop_the_export() {
+    let p = plan(
+        "\\documentclass{article}\n\\begin{document}\nText.\n\\bibliography{refs}\n\n{\n\\small\nEnd.\n\\end{document}\n",
+    );
+    assert!(p.plan.main_typst.contains("End."));
+    assert!(
+        p.notes.iter().any(|n| n.starts_with("line 6:")),
+        "{:?}",
+        p.notes
+    );
+}
+
+/// Steps, panels and their labels are read like those of the main file.
+#[test]
+fn the_body_of_a_float_can_be_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("alg")).unwrap();
+    fs::write(
+        dir.path().join("alg/steps.tex"),
+        "% The steps\n\\begin{algorithmic}[1]\n\\State One.\n\n\\State\\label{s} Two.\n\\end{algorithmic}\n",
+    )
+    .unwrap();
+    let main = dir.path().join("main.tex");
+    fs::write(
+        &main,
+        "\\documentclass{article}\n\\begin{document}\n\\begin{algorithm}[t]\n\\input{alg/steps}\n\
+         \\caption{Steps}\\label{a}\n\\end{algorithm}\nSee \\ref{s}. \\unknowncommand\n\\end{document}\n",
+    )
+    .unwrap();
+    let p = plan_for_export(&main, false).unwrap();
+    let typst = &p.plan.main_typst;
+    assert!(typst.contains("Two."), "{typst}");
+    assert!(typst.contains("See #link(<s>)[2]."), "{typst}");
+    // The lines keep their numbers.
+    assert!(
+        p.plan.warnings.iter().any(|w| w.range.start_line == 7),
+        "{:?}",
+        p.plan.warnings
+    );
+}
+
+/// A table in `layout(…)` cannot be read: its citations were not found.
+#[test]
+fn a_table_that_is_made_to_fit_comes_as_it_is() {
+    let p = plan(
+        r"\documentclass{article}
+\begin{document}
+\begin{table}
+\resizebox{\textwidth}{!}{\begin{tabular}{l} a \\ \end{tabular}}
+\caption{One}
+\end{table}
+\resizebox{\textwidth}{!}{\begin{tabular}{l} b \\ \end{tabular}}
+\end{document}",
+    );
+    let typst = &p.plan.main_typst;
+    assert!(!typst.contains("byetex-fit"), "{typst}");
+    assert_eq!(typst.matches("table(").count(), 2, "{typst}");
+}

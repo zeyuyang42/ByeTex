@@ -2,9 +2,9 @@
 //!
 //! In Typst math, `func(a,b)` passes *two* arguments — comma is an arg
 //! separator — so `\mathtt{inv,h}` → `mono(inv,h)` is invalid.  When the
-//! rendered content of a single-arg math wrapper contains a comma, the
-//! emitter must switch to content-block syntax `func[inner]` where commas
-//! are just content.
+//! rendered content of a single-arg math wrapper contains a comma, that comma
+//! must be escaped. (`func[inner]` is no call in math: it prints the name of the
+//! function and the brackets.)
 
 use byetex_core::{convert, ConvertOptions};
 
@@ -26,11 +26,11 @@ fn mathtt_with_comma_does_not_use_paren_syntax() {
 }
 
 #[test]
-fn mathtt_with_comma_uses_bracket_syntax() {
+fn mathtt_with_comma_escapes_it() {
     let out = convert_str(r"$\mathtt{inv,h}$");
     assert!(
-        out.typst.contains("mono[inv,h]") || out.typst.contains("mono[i n v,h]"),
-        "expected bracket syntax for comma content, got: {}",
+        out.typst.contains("mono(i n v\\,h)"),
+        "expected an escaped comma, got: {}",
         out.typst
     );
 }
@@ -48,13 +48,23 @@ fn overline_with_comma_does_not_use_paren_syntax() {
 }
 
 #[test]
-fn overline_with_comma_uses_bracket_syntax() {
+fn overline_with_comma_escapes_it() {
     let out = convert_str(r"$\overline{a,b}$");
     assert!(
-        out.typst.contains("overline["),
-        "expected bracket syntax for comma content, got: {}",
+        out.typst.contains("overline(a\\,b)"),
+        "expected an escaped comma, got: {}",
         out.typst
     );
+}
+
+/// A comma between inner brackets separates nothing of the wrapper, and a
+/// wrapper of two calls has the same rule.
+#[test]
+fn only_a_comma_of_the_wrapper_is_escaped() {
+    let out = convert_str(r"$\overline{f(a,b)} \mathbf{xy,\pm z}$");
+    assert!(out.typst.contains("overline(f(a,b))"), "{}", out.typst);
+    assert!(out.typst.contains("x y\\,"), "{}", out.typst);
+    assert!(!out.typst.contains('['), "{}", out.typst);
 }
 
 // ── Negative: no regression for single-arg (no comma) ───────────────────────

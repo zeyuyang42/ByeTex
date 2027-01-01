@@ -426,6 +426,7 @@ pub fn plan_for_export(
     let refs = harvest_referenced_labels_in_input_closure(main_tex, &base_dir);
     let macros = harvest_macros_in_input_closure(main_tex, &base_dir);
     let source = crate::respell::with_title_page(&source, &base_dir);
+    let source = crate::respell::with_float_bodies(&source, &[&base_dir]);
     let mut names = crate::respell::Names::default();
     names.anonymous = crate::front::is_anonymous(&source);
     let source = crate::respell::respell(&source, &mut names);

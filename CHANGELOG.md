@@ -19,13 +19,24 @@ Notable changes to ByeTex. Format loosely follows
   Also the text, code and formulas of a float without a picture (a grey box stood
   there), the content of `\makebox`, `\parbox` and `\hyperref` with options, and
   `listing` floats.
+- **More text that disappeared without a warning:** what stands in braces after a
+  command that takes none (`\quad {text}`, `\textbf{a} {text}`, `\color{gray}{text}`,
+  `\\ {text}`), everything in `\begin{small}`, `\begin{bfseries}` and the like,
+  a `restatable` theorem and its repetition, the title of a `tcolorbox`, code in
+  panels, and the lines after `\\` in `\author`.
+- **Files read with `\input` are treated like the main file:** theorems there had no
+  "Theorem 1" in front, and the lines of an `align` no numbers of their own.
+- **Labels keep their numbers:** `\ref` to a list item, an algorithm line or a second
+  label of the same equation prints the number LaTeX prints.
 - **Papers that did not compile:** `\path{...}` in a table cell, and a BibTeX month
   with its day in front (`month = {02 Jul}`).
 - **Formulas as LaTeX sets them:** braces that only group are no longer printed
   (`{\leq}`, `1{,}000`), `\in^\theta` keeps its scripts beside the relation,
   `\left|…\right|` and `\left\{…\right\}` stretch, an `array` is a matrix with its
   rules and not a list of cases, `\hspace{2cm}` is 2 cm wide, and a word in
-  `\mathsf` is one word.
+  `\mathsf` is one word. `\sqrt[3]{x}` keeps its degree, `\boxed`, `\pmod` and
+  `\not` are set, `x^\frac{1}{2}` is one exponent, and a comma in `\mathtt{a,b}` no
+  longer ends the argument.
 - **Code keeps its characters:** `\texttt{a\_b}` printed the backslash.
 - **LaTeX files in Latin-1 or Windows-1252 are read**, and a file with an argument or
   an environment that never ends stops `byetex export` with the line of the fault.

@@ -40,8 +40,8 @@ pub(in crate::emit) use braceless::{
 };
 pub(crate) use escape::{
     escape_paren_semicolons, escape_text_cell, escape_text_for_typst_content,
-    escape_unbalanced_math_brackets, is_typst_label_char, needs_text_escape,
-    protect_top_level_commas, sanitize_label_key, strip_cell_keep_markers,
+    escape_top_level_commas, escape_unbalanced_math_brackets, is_typst_label_char,
+    needs_text_escape, protect_top_level_commas, sanitize_label_key, strip_cell_keep_markers,
     strip_trailing_typst_label,
 };
 pub(in crate::emit) use figures::parse_graphicspath_dirs;
@@ -482,6 +482,12 @@ pub(crate) struct Emitter<'a> {
     in_float_text: bool,
     /// In an `array` that becomes a matrix, which can draw lines.
     in_array: bool,
+    /// In `x_\mathrm{a}{b}` the second group is not in the script.
+    only_arguments: bool,
+    /// What `\ref` prints for a label here, in an item or a line of an algorithm.
+    place_number: Option<String>,
+    /// The invisible places of an export, each with what `\ref` prints.
+    places: Vec<(String, Option<String>)>,
     /// Theorem `kind:` strings actually emitted, so `finish()` can add one head
     /// show rule per kind (`#show figure.where(kind: …): "Theorem N (Note). body"`).
     used_theorem_kinds: std::collections::HashSet<String>,
@@ -606,6 +612,8 @@ pub(crate) struct Emitter<'a> {
     /// Set when a `#subpar.grid(...)` is emitted; triggers the conditional
     /// `#import "@preview/subpar:0.2.2"` at the top of the document in `finish()`.
     used_subpar: bool,
+    /// `(b, a)` for each `\label{a}\label{b}`: two names of one element.
+    label_aliases: Vec<(String, String)>,
     /// `\author[2,3]{…}`'s optional index list, parallel to `raw_authors` and
     /// consumed together with it by `materialize_authors`.
     author_affil_refs: Vec<Option<String>>,
@@ -1236,6 +1244,9 @@ impl<'a> Emitter<'a> {
             theorem_kinds: HashMap::new(),
             in_float_text: false,
             in_array: false,
+            only_arguments: false,
+            place_number: None,
+            places: Vec::new(),
             used_theorem_kinds: std::collections::HashSet::new(),
             theorem_styles: HashMap::new(),
             amsthm_loaded: false,
@@ -1260,6 +1271,7 @@ impl<'a> Emitter<'a> {
             sub_equations: None,
             names: Default::default(),
             used_subpar: false,
+            label_aliases: Vec::new(),
             author_affil_refs: Vec::new(),
             numbered_affils: std::collections::BTreeMap::new(),
             used_fit_width: false,
@@ -1274,6 +1286,7 @@ impl<'a> Emitter<'a> {
     }
 
     pub(crate) fn emit_root(&mut self, root: Node<'_>) {
+        self.label_aliases = label_aliases(self.src);
         let _ = self.emit_node(root);
     }
 
@@ -1895,6 +1908,9 @@ impl<'a> Emitter<'a> {
         // Now that the text is final, resolve the deferred equation boxes.
         self.apply_deferred_equation_boxes();
 
+        self.refer_by_the_first_name();
+        self.refer_to_places();
+
         // Backstop for dangling `\ref`/`\cref` targets. A label that LaTeX would
         // merely warn about — commented out (`% \label{x}`, corpus 2605.31586),
         // or in a dropped/unsupported environment — leaves a `@key` reference
@@ -2018,6 +2034,12 @@ impl<'a> Emitter<'a> {
             let b = inner.as_bytes();
             (0..b.len()).any(|i| b[i] == b'$' && (i == 0 || b[i - 1] != b'\\'))
         };
+        if let Some(formula) = bold_formula(inner.trim()) {
+            let formula = self.render_in_sub_emitter(formula, true, true);
+            self.ensure_math_letter_boundary("bold(");
+            let _ = write!(self.out, "bold({})", formula.trim());
+            return;
+        }
         if has_reference(inner) {
             let text = self.render_in_sub_emitter(inner, false, true);
             let _ = write!(self.out, "#[{}]", text.trim_end());
@@ -2122,6 +2144,7 @@ impl<'a> Emitter<'a> {
         // while a bare `\ref` in the same table works.
         sub.in_table_cell = self.in_table_cell;
         sub.newif_flags = self.newif_flags.clone();
+        sub.place_number = self.place_number.clone();
         sub.column_types = self.column_types.clone();
         sub.referenced_labels = self.referenced_labels.clone();
         if increment_depth {
@@ -2147,7 +2170,12 @@ impl<'a> Emitter<'a> {
         // numbering while top-level blocks go per-line, and the two drift apart.
         self.used_equate |= sub.used_equate;
         self.equate_active |= sub.equate_active;
+        self.used_text_label_anchor |= sub.used_text_label_anchor;
+        self.places.append(&mut sub.places);
+        self.used_theorem_kinds
+            .extend(sub.used_theorem_kinds.drain());
         self.used_subpar |= sub.used_subpar;
+        self.label_aliases.append(&mut sub.label_aliases);
         // The numbered-affiliation state must come back too: the `\affil[n]`
         // path never touches `raw_authors`, so without this an included preamble
         // loses every affiliation it declared.
@@ -2612,7 +2640,8 @@ impl<'a> Emitter<'a> {
 
         // Backslash commands: look up by name, fall through to warn-and-drop.
         if node.kind() == "generic_command" {
-            return self.emit_generic_command(node);
+            let end = self.emit_generic_command(node);
+            return self.emit_surplus_groups(node, end);
         }
 
         // \begin{X} ... \end{X}: dispatch by environment name.
@@ -2700,15 +2729,14 @@ impl<'a> Emitter<'a> {
             // counter leaves real figure/table numbering untouched. (Section,
             // figure, and math labels are absorbed by their own handlers and
             // never reach this arm.)
-            "label_definition" if self.in_float_text && !self.in_math => return node.end_byte(),
+            "label_definition"
+                if self.in_float_text && !self.in_math && self.place_number.is_none() =>
+            {
+                return node.end_byte()
+            }
             "label_definition" => {
                 if let Some((key, end)) = extract_label_name_and_end(node, self.src) {
-                    self.used_text_label_anchor = true;
-                    let _ = write!(
-                        self.out,
-                        " #box[#figure(kind: \"anchor\", supplement: none, numbering: \"1\", [])<{}>]",
-                        key
-                    );
+                    self.emit_anchor(&key);
                     self.skip_until = self.skip_until.max(end);
                     return end;
                 }
@@ -3161,6 +3189,57 @@ impl<'a> Emitter<'a> {
         for group in groups {
             self.emit_node(group);
         }
+    }
+
+    /// The groups behind a command that are none of its arguments, as in
+    /// `\quad {text}` and `\textbf{a} {text}`: to the grammar they all are.
+    fn emit_surplus_groups(&mut self, node: Node<'_>, end: usize) -> usize {
+        // A handler that went on in the source has taken what it needs.
+        let went_on = self
+            .src
+            .get(node.end_byte()..end)
+            .is_some_and(|s| !s.trim().is_empty());
+        if went_on || self.only_arguments {
+            return end;
+        }
+        let surplus = self.surplus_groups(node);
+        self.emit_neighbours(&surplus, end)
+    }
+
+    /// Writes `nodes` with the space in front of each.
+    fn emit_neighbours(&mut self, nodes: &[Node<'_>], end: usize) -> usize {
+        let Some(first) = nodes.first() else {
+            return end;
+        };
+        let mut last = self.src[..first.start_byte()].trim_end().len();
+        for node in nodes {
+            self.safe_copy(last, node.start_byte());
+            last = self.emit_node(*node);
+        }
+        last.max(end)
+    }
+
+    fn surplus_groups<'n>(&self, node: Node<'n>) -> Vec<Node<'n>> {
+        let Some(name) = command_name_text(node, self.src) else {
+            return Vec::new();
+        };
+        // Symbols in formulas have a path of their own.
+        let symbol = self.in_math && self.math_symbol(&name).is_some();
+        let Some(takes) = arguments_of(&name).filter(|_| !symbol) else {
+            return Vec::new();
+        };
+        if self.macros.contains_key(&name) {
+            return Vec::new();
+        }
+        let mut cursor = node.walk();
+        let groups = node.children(&mut cursor).filter(|c| {
+            c.kind().starts_with("curly_group") || takes == 0 && c.kind().starts_with("brack_group")
+        });
+        let skip_until = self.skip_until;
+        groups
+            .skip(takes)
+            .filter(|g| g.start_byte() >= skip_until)
+            .collect()
     }
 
     fn emit_generic_command(&mut self, node: Node<'_>) -> usize {
@@ -3741,6 +3820,26 @@ impl<'a> Emitter<'a> {
                 self.out.push('¶');
                 node.end_byte()
             }
+            // `\vrule height 2pt depth -1.6pt width 23pt` of BibTeX's styles.
+            Some("\\vrule") if !self.in_math => {
+                let (width, end) = rule_size(self.src, node.start_byte() + "\\vrule".len());
+                if width {
+                    self.out.push_str("———");
+                }
+                self.skip_until = self.skip_until.max(end);
+                end
+            }
+            Some("\\euro") | Some("\\texteuro") => {
+                self.out.push('€');
+                node.end_byte()
+            }
+            Some("\\textlangle") | Some("\\textrangle") => {
+                let left = name.as_deref() == Some("\\textlangle");
+                self.out.push(if left { '⟨' } else { '⟩' });
+                let mut end = node.end_byte();
+                crate::front::skip_space(self.src, &mut end);
+                end
+            }
             Some("\\copyright") => {
                 self.out.push('©');
                 node.end_byte()
@@ -4314,6 +4413,11 @@ impl<'a> Emitter<'a> {
             | Some("\\sisetup")
             | Some("\\lstset")
             | Some("\\tcbuselibrary")
+            | Some("\\tcbset")
+            | Some("\\lstdefinestyle")
+            | Some("\\lstdefinelanguage")
+            | Some("\\mdfsetup")
+            | Some("\\mdfdefinestyle")
             // TeX output / engine primitives
             | Some("\\pdfoutput")
             | Some("\\pdfcompresslevel")
@@ -4481,9 +4585,10 @@ impl<'a> Emitter<'a> {
             // \newtcolorbox{name}{opts} / \newmdenv{name}{opts}: harvest the
             // env name only. The body of any `\begin{name}...\end{name}` is
             // then passed through transparently (empty display = transparent sentinel).
-            Some("\\newtcolorbox") | Some("\\newmdenv") => {
-                self.harvest_tcolorbox_decl(node, self.src);
-                node.end_byte()
+            Some("\\newtcolorbox") | Some("\\newmdenv") | Some("\\newtcblisting") => {
+                let end = self.harvest_tcolorbox_decl(node, self.src);
+                self.skip_until = self.skip_until.max(end);
+                end.max(node.end_byte())
             }
             // `\newtcbtheorem[init]{name}{title}{options}{prefix}` (tcolorbox
             // theorem def). Unhandled, its 4 mandatory groups — especially the
@@ -4961,7 +5066,7 @@ impl<'a> Emitter<'a> {
             }
             // `\ ` (backslash-space) is LaTeX's literal-space marker; emit a
             // regular space and consume the original.
-            Some("\\ ") => {
+            Some("\\ ") | Some("\\\n") | Some("\\") => {
                 self.out.push(' ');
                 node.end_byte()
             }
@@ -5334,7 +5439,8 @@ impl<'a> Emitter<'a> {
                     return node.end_byte();
                 };
                 let rendered = self.render_curly_group_content(*content);
-                let target = (groups.len() >= 3)
+                // The exporter has the table, not its width.
+                let target = (groups.len() >= 3 && !self.for_export)
                     .then(|| {
                         self.src
                             .get(groups[0].start_byte() + 1..groups[0].end_byte().saturating_sub(1))
@@ -5523,12 +5629,7 @@ impl<'a> Emitter<'a> {
                         // to the `kind: "anchor"` show rule in `finish()`, renders
                         // nothing. Its own per-kind counter leaves real figure/
                         // table numbering untouched.
-                        self.used_text_label_anchor = true;
-                        let _ = write!(
-                            self.out,
-                            " #box[#figure(kind: \"anchor\", supplement: none, numbering: \"1\", [])<{}>]",
-                            key
-                        );
+                        self.emit_anchor(&key);
                     }
                 }
                 node.end_byte()
@@ -5589,6 +5690,64 @@ impl<'a> Emitter<'a> {
                 let end = if one { first } else { all };
                 self.skip_until = self.skip_until.max(end);
                 end
+            }
+        }
+    }
+
+    /// A hidden place in the text that `\ref` can name.
+    fn emit_anchor(&mut self, key: &str) {
+        if self.for_export {
+            let _ = write!(self.out, " #metadata(none)<{key}>");
+            self.places
+                .push((key.to_string(), self.place_number.clone()));
+            return;
+        }
+        self.used_text_label_anchor = true;
+        let numbering = match &self.place_number {
+            Some(number) => format!("_ => \"{number}\""),
+            None => "\"1\"".to_string(),
+        };
+        let _ = write!(
+            self.out,
+            " #box[#figure(kind: \"anchor\", supplement: none, numbering: {numbering}, [])<{key}>]",
+        );
+    }
+
+    /// Typst has no reference to a place; a link with the number is one.
+    fn refer_to_places(&mut self) {
+        for (key, number) in std::mem::take(&mut self.places) {
+            let body = match number {
+                Some(number) => escape_text_for_typst_content(&number),
+                None => format!("#byetex-section(<{key}>)"),
+            };
+            self.out = with_link(&self.out, &key, &format!("#link(<{key}>)[{body}]"));
+        }
+        if self.out.contains("#byetex-section(") {
+            self.out.insert_str(0, SECTION_OF);
+        }
+    }
+
+    /// Only one of several labels is on the element itself; the references by the
+    /// other names go there, too.
+    fn refer_by_the_first_name(&mut self) {
+        let mut groups: Vec<Vec<String>> = Vec::new();
+        for (name, first) in std::mem::take(&mut self.label_aliases) {
+            match groups.iter_mut().find(|g| g.contains(&first)) {
+                Some(group) => group.push(name),
+                None => groups.push(vec![first, name]),
+            }
+        }
+        for group in groups {
+            let anchor = |name: &str| {
+                let at = self.out.find(&format!("<{name}>"))?;
+                let line = self.out[..at].rsplit('\n').next().unwrap_or("");
+                (!line.starts_with("#hide[#figure(")).then_some(())
+            };
+            let Some(real) = group.iter().find(|name| anchor(name).is_some()).cloned() else {
+                continue;
+            };
+            for name in group.iter().filter(|name| **name != real) {
+                self.out = with_reference(&self.out, name, &real);
             }
         }
     }
@@ -5736,15 +5895,47 @@ impl<'a> Emitter<'a> {
                 self.out.push_str("#pagebreak(weak: true)\n\n");
                 node.end_byte()
             }
-            Some("center") | Some("flushleft")
+            Some("subfigure" | "subtable" | "subcaptionblock") if self.in_float_text => {
+                let mut at = node.start_byte() + "\\begin".len();
+                let _ = crate::front::group(self.src, &mut at);
+                while crate::front::optional(self.src, &mut at).is_some() {}
+                let _ = crate::front::group(self.src, &mut at);
+                self.skip_until = self.skip_until.max(at);
+                self.ensure_paragraph_break();
+                self.emit_environment_body(node)
+            }
+            Some("tcolorbox") => {
+                if let Some(title) = box_title(node, self.src) {
+                    let title = self.render_in_sub_emitter(&title, false, true);
+                    self.ensure_paragraph_break();
+                    let _ = write!(self.out, "*{}*\n\n", title.trim());
+                }
+                self.emit_environment_body(node)
+            }
+            Some("em" | "itshape" | "slshape" | "it" | "bfseries" | "bf") if !self.in_math => {
+                let bold = env.as_deref().is_some_and(|e| e.starts_with("bf"));
+                let body = self.render_env_body_to_string(node);
+                let wrap = if bold { "strong" } else { "emph" };
+                let _ = write!(self.out, "#{wrap}[{}]", body.trim());
+                node.end_byte()
+            }
+            // `\begin{small}` is `{\small`, whose size is not taken over either.
+            Some(
+                "tiny" | "scriptsize" | "footnotesize" | "small" | "normalsize" | "large" | "Large"
+                | "LARGE" | "huge" | "Huge" | "upshape" | "mdseries" | "rmfamily" | "sffamily"
+                | "ttfamily" | "scshape" | "displaystyle" | "textstyle" | "samepage",
+            )
+            // Subject classes next to the abstract.
+            | Some("AMS") | Some("keyword")
+            | Some("center") | Some("flushleft")
             | Some("flushright") | Some("quote") | Some("quotation") | Some("verse")
             // Acknowledgements, keyword-list, and conference-specific metadata
             // blocks that carry plain content with no Typst-renderable structure.
             | Some("ack") | Some("keywords") | Some("MSCcodes") | Some("icmlauthorlist")
-            // Color-styled box environments (tcolorbox, framed). Styling is not
+            // Color-styled box environments (framed, mdframed). Styling is not
             // round-trippable to Typst without a full color-name map; pass the
             // body through so at least the content is preserved.
-            | Some("tcolorbox") | Some("promptbox") | Some("framed") | Some("mdframed")
+            | Some("promptbox") | Some("framed") | Some("mdframed")
             // IEEE author biography blocks at the end of papers. The photo arg
             // and author name arg are in the environment arguments and will be
             // dropped; pass the bio text through.
@@ -5810,6 +6001,7 @@ impl<'a> Emitter<'a> {
             Some("definition") => self.emit_theorem_env(node, "Definition"),
             Some("example") => self.emit_theorem_env(node, "Example"),
             Some("remark") => self.emit_theorem_env(node, "Remark"),
+            Some("restatable") | Some("restatable*") => self.emit_restatable(node),
             // Proof env — no label-targeting needed; emit as a block.
             Some("proof") => self.emit_proof_env(node),
             // User-defined environments harvested from `\newtheorem` (non-empty
@@ -5872,6 +6064,9 @@ impl<'a> Emitter<'a> {
                 return node.end_byte();
             }
         };
+        if matches!(n, "\\not" | "\\boxed" | "\\pmod" | "\\mod" | "\\pod") {
+            return self.emit_math_around(node, n);
+        }
         // `emit_array_in_math` draws it.
         if name == Some("\\hline") && self.in_array {
             self.out.push_str("\"hline\" ");
@@ -6140,14 +6335,6 @@ impl<'a> Emitter<'a> {
                 node.end_byte()
             }
             "\\tag" | "\\tag*" => {
-                self.warn_silently_dropped(node);
-                node.end_byte()
-            }
-            // `\not` is a prefix slash-overlay (e.g. `\not =` → `≠`).
-            // Typst's cancel(...) takes an argument, so the bare prefix form
-            // can't be mechanically translated. Warn rather than silently
-            // dropping the negation, which would produce incorrect math.
-            "\\not" => {
                 self.warn_silently_dropped(node);
                 node.end_byte()
             }
@@ -6634,6 +6821,167 @@ pub(crate) fn wrap_for_command_name(name: &str) -> Option<(&'static str, &'stati
         "\\mathop" => ("op(", ")"),
         _ => return None,
     })
+}
+
+/// `@old` and `#ref(<old>` become those of `new`.
+fn with_reference(text: &str, old: &str, new: &str) -> String {
+    let text = text.replace(&format!("#ref(<{old}>"), &format!("#ref(<{new}>"));
+    let mark = format!("@{old}");
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find(&mark) {
+        let behind = &rest[at + mark.len()..];
+        // `@a:b` is another key, `@a.` the end of a sentence.
+        let more = behind.trim_start_matches(['.', ':']);
+        let longer = more.starts_with(is_typst_label_char);
+        out.push_str(&rest[..at]);
+        out.push('@');
+        out.push_str(if longer { old } else { new });
+        rest = behind;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Whether a width is among `height 2pt depth 1pt width 3pt`, and where that ends.
+fn rule_size(src: &str, from: usize) -> (bool, usize) {
+    let (mut width, mut end) = (false, from);
+    loop {
+        let rest = src[end..].trim_start();
+        let word = ["height", "depth", "width"]
+            .into_iter()
+            .find(|w| rest.starts_with(w));
+        let Some(word) = word else {
+            return (width, end);
+        };
+        let number = rest[word.len()..].trim_start();
+        let unit = number.trim_start_matches(|c: char| c.is_ascii_digit() || "+-. ".contains(c));
+        let letters = match unit.starts_with('\\') {
+            true => 1 + crate::front::command(unit, 0).len(),
+            false if unit.starts_with(|c: char| c.is_ascii_lowercase()) => 2,
+            false => return (width, end),
+        };
+        width |= word == "width";
+        end = src.len() - unit.get(letters..).unwrap_or_default().len();
+    }
+}
+
+/// `title={…}` of a `\begin{tcolorbox}[…]`.
+fn box_title(env: Node<'_>, src: &str) -> Option<String> {
+    let mut at = env.start_byte() + "\\begin".len();
+    let _ = crate::front::group(src, &mut at);
+    let options = crate::front::optional(src, &mut at)?;
+    let options = crate::front::list(&src[options], &[","]);
+    let title = options
+        .iter()
+        .find_map(|o| o.strip_prefix("title")?.trim().strip_prefix('='))?;
+    let title = title.trim();
+    let bare = title
+        .strip_prefix('{')
+        .and_then(|t| t.strip_suffix('}'))
+        .unwrap_or(title);
+    (!bare.trim().is_empty()).then(|| bare.trim().to_string())
+}
+
+/// How many `{…}` a command takes, for those whose handlers ignore the rest.
+fn arguments_of(name: &str) -> Option<usize> {
+    const NONE: &str = " quad qquad , ; : ! enspace thinspace negthinspace par noindent indent \
+        leavevmode medskip bigskip smallskip smallbreak medbreak bigbreak hfill hfil vfill \
+        dotfill hrulefill ldots dots textellipsis LaTeX TeX LaTeXe S P copyright textbackslash \
+        checkmark centering raggedright raggedleft ignorespaces relax xspace null strut \
+        allowbreak nobreak goodbreak break unskip protect bullet textbullet textendash \
+        textemdash bf it em tt sc rm sf sl bfseries itshape ttfamily scshape rmfamily sffamily \
+        slshape upshape mdseries normalfont boldmath unboldmath ss ae oe aa o l L O pounds dag \
+        ddag textdagger textdaggerdbl textregistered texttrademark flushbottom balance \
+        textasciitilde textasciicircum textless textgreater textbar textperiodcentered \
+        linebreak nolinebreak appendix today og fg i j euro degree frenchspacing sloppy fussy \
+        singlespacing onehalfspacing doublespacing textquoteright textquoteleft guillemotleft \
+        guillemotright nonumber notag displaystyle textstyle scriptstyle scriptscriptstyle limits nolimits ";
+    const ONE: &str = " textbf emph textit texttt textsc textsf textrm textsl textup textnormal \
+        textmd underline uline sout hl color vspace vspace* hspace hspace* mbox hbox fbox \
+        footnote footnotetext nameref vskip textsuperscript textsubscript ensuremath phantom vphantom hphantom \
+        centerline thispagestyle pagestyle enlargethispage uppercase lowercase MakeUppercase \
+        MakeLowercase index url mathbf mathrm mathcal mathbb mathfrak mathsf mathit mathtt \
+        mathscr boldsymbol bm hat bar tilde vec dot ddot widehat widetilde overline overbrace \
+        underbrace sqrt operatorname operatorname* check breve acute grave overrightarrow mathop \
+        mathbin mathrel mathord mathopen mathclose mathinner tag tag* xrightarrow xleftarrow ";
+    const TWO: &str = " setlength addtolength raisebox rotatebox frac dfrac tfrac cfrac binom \
+        dbinom tbinom overset underset stackrel ";
+    let name = format!(" {} ", name.strip_prefix('\\')?);
+    [NONE, ONE, TWO]
+        .iter()
+        .position(|names| names.contains(&name))
+}
+
+/// Each reference to `key` becomes `link`.
+fn with_link(text: &str, key: &str, link: &str) -> String {
+    let mut text = text
+        .replace(&format!("#ref(<{key}>, supplement: none)"), link)
+        .replace(&format!("#ref(<{key}>)"), link);
+    let mark = format!("@{key}");
+    let mut from = 0;
+    while let Some(found) = text[from..].find(&mark) {
+        let at = from + found;
+        let end = at + mark.len();
+        let behind = &text[end..];
+        let longer = behind
+            .trim_start_matches(['.', ':'])
+            .starts_with(is_typst_label_char);
+        if longer || text[..at].ends_with('\\') {
+            from = end;
+            continue;
+        }
+        let end = if behind.starts_with("[]") {
+            end + 2
+        } else {
+            end
+        };
+        text.replace_range(at..end, link);
+        from = at + link.len();
+    }
+    text
+}
+
+/// The number of the section a place is in.
+const SECTION_OF: &str = "#let byetex-section(key) = context {\n  \
+     let heads = query(selector(heading).before(key)).filter(it => it.numbering != none)\n  \
+     if heads.len() > 0 {\n    \
+     let head = heads.last()\n    \
+     numbering(head.numbering, ..counter(heading).at(head.location()))\n  \
+     }\n}\n";
+
+/// Each label that stands right behind another one, with that.
+fn label_aliases(src: &str) -> Vec<(String, String)> {
+    if src.matches("\\label").nth(1).is_none() {
+        return Vec::new();
+    }
+    let src = crate::front::without_comments(src);
+    let mut aliases = Vec::new();
+    let mut before: Option<String> = None;
+    for part in src.split("\\label{").skip(1) {
+        let Some((key, rest)) = part.split_once('}') else {
+            continue;
+        };
+        let key = sanitize_label_key(key);
+        if let Some(first) = before.take().filter(|first| *first != key) {
+            aliases.push((key.clone(), first));
+        }
+        before = rest.trim().is_empty().then_some(key);
+    }
+    aliases
+}
+
+/// `\boldmath$x$` and `\boldsymbol{$x$}`, which stand for a bold letter in old
+/// macros: what is between the dollars.
+fn bold_formula(text: &str) -> Option<&str> {
+    let formula = match text.strip_prefix("\\boldmath") {
+        Some(rest) => rest,
+        None => ["\\boldsymbol{", "\\bm{"]
+            .iter()
+            .find_map(|c| text.strip_prefix(c)?.strip_suffix('}'))?,
+    };
+    let formula = formula.trim().strip_prefix('$')?.strip_suffix('$')?;
+    (!formula.contains('$')).then_some(formula)
 }
 
 /// The address in `\href{…}` as it goes into a string of Typst.

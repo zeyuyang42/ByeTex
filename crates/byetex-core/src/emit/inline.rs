@@ -424,13 +424,15 @@ impl<'a> Emitter<'a> {
         if head.trim_start().starts_with("\\color")
             && !head.trim_start().starts_with("\\colorbox")
         {
-            return node.end_byte();
+            return self.emit_groups_from(node, 1);
         }
-        // Content is the LAST `{…}` group; render via the AST for nested markup.
+        // The content is the second `{…}` group; render via the AST for nested
+        // markup.
         let mut cursor = node.walk();
         let content_node = node
             .children(&mut cursor)
             .filter(|c| c.kind().starts_with("curly_group"))
+            .take(2)
             .last();
         let content = match content_node {
             Some(c) => self.render_curly_group_content(c),
@@ -458,7 +460,17 @@ impl<'a> Emitter<'a> {
             }
             None => self.out.push_str(&content),
         }
-        node.end_byte()
+        self.emit_groups_from(node, 2)
+    }
+
+    /// Writes the groups behind the first `takes`, which are no arguments.
+    fn emit_groups_from(&mut self, node: Node<'_>, takes: usize) -> usize {
+        let mut cursor = node.walk();
+        let groups = node
+            .children(&mut cursor)
+            .filter(|c| c.kind().starts_with("curly_group"));
+        let surplus: Vec<Node<'_>> = groups.skip(takes).collect();
+        self.emit_neighbours(&surplus, node.end_byte())
     }
 
     /// Resolve a colour arg to a Typst colour expression: an inline `[model]`

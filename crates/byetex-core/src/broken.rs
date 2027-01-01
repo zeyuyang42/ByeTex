@@ -115,6 +115,14 @@ pub(crate) fn find(text: &str) -> Broken {
                 }
                 continue;
             }
+            // No argument stands in the next paragraph.
+            b'\n'
+                if text[at + 1..]
+                    .trim_start_matches([' ', '\t', '\r'])
+                    .starts_with('\n') =>
+            {
+                last = None;
+            }
             b' ' | b'\t' | b'\n' | b'\r' | b']' => {}
             b'[' => {
                 // An option stands between the command and its argument.

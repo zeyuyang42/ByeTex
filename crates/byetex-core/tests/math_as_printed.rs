@@ -139,6 +139,8 @@ fn a_box_around_a_formula_is_that_formula() {
             "a = b",
         ),
         (r"\scalebox{0.9}{$a = b$}", "a = b"),
+        // A dollar that is printed ends no formula.
+        (r"\scalebox{0.9}{$\$ n \leq b$}", r"\$ n <= b"),
     ]);
     let out = convert(
         "A \\adjustbox{max width=\\linewidth}{in $x$} b.",
@@ -169,5 +171,56 @@ fn rules_in_an_array_are_drawn() {
             r"\begin{array}{|@{}l|r|} \hline a & b \\ \hline \end{array}",
             "mat(delim: #none, augment: #(hline: (0, 1,), vline: (0, 1, 2,)), a, b)",
         ),
+    ]);
+}
+
+/// `\mbox{…}` printed the dollars, and `\boldmath` with its backslash.
+#[test]
+fn a_formula_in_the_text_of_a_formula_is_one() {
+    check(&[
+        (r"\mbox{if $a = b$}", r#""if " a = b"#),
+        (r"\textbf{cost \$5}", r#""cost $5""#),
+        (r"\mbox{\boldsymbol{$\beta$}}^T", "bold(beta)^T"),
+        (r"\mbox{\boldmath$a + b$}", "bold(a + b)"),
+        (r"\mbox{\bm{$x$}}_1", "bold(x)_1"),
+        (r"L_{\textup{\textsc{pmh}}(a)}", r#"L_("pmh"(a))"#),
+        (r"\text{\small if \emph{all} of \$5}", r#""if all of $5""#),
+    ]);
+}
+
+/// Silent or nearly silent losses: the degree of a root, what a box holds, the
+/// modulus, a negation, and the name of a font in front of an open bracket.
+#[test]
+fn nothing_of_a_formula_gets_lost() {
+    check(&[
+        (r"\sqrt[3]{x}", "root(3, x)"),
+        (r"\sqrt[n+1] {\frac{a}{b}} c", "root(n+1, (a) / (b)) c"),
+        (
+            r"\boxed{a = b}",
+            "#box(stroke: 0.5pt, inset: 3pt, baseline: 3pt)[$a = b$]",
+        ),
+        (r"a \pmod{n}", "a quad (mod n)"),
+        (r"a \pmod n", "a quad (mod n)"),
+        (r"a \mod{n}", "a quad mod n"),
+        (r"a \pod{n}", "a quad (n)"),
+        (r"a \not\in B", "a in.not B"),
+        (r"a \not= b", "a eq.not b"),
+        (r"a \not\mathrel{R} b", "a cancel(R) b"),
+        (r"\binom{a,b}{c}", r"binom(a\,b, c)"),
+        (r"\mathbf{[0,1)}", r"bold(\[0\,1\))"),
+        (r"\widehat{(a,b]}", r"hat(\(a\,b\])"),
+    ]);
+}
+
+/// Without braces the script of `^\frac{1}{k}` was `"frac"`.
+#[test]
+fn a_script_can_be_a_fraction() {
+    check(&[
+        (r"x^\frac{1}{k} + y", "x^((1) / (k)) + y"),
+        (r"x_\sqrt{2}", "x_(sqrt(2))"),
+        (r"x^\binom{a}{b}_2", "x^(binom(a, b))_2"),
+        (r"x^é", "x^é"),
+        (r"a \triangleq b", "a eq.delta b"),
+        (r"a^\S", "a^(section)"),
     ]);
 }

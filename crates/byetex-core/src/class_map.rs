@@ -604,7 +604,16 @@ fn parse_generic_block(s: &str) -> Vec<Author> {
             .split("\\and")
             .map(str::trim)
             .filter(|p| !p.is_empty())
-            .map(parse_one_author)
+            .flat_map(|p| match split_once_top_level_dbslash(p) {
+                // `Name \\ Place \\ mail`: what is read below for one block. A
+                // place with a mark belongs to the authors with that mark.
+                Some((name, rest))
+                    if !name.trim().is_empty() && !rest.trim_start().starts_with("$^") =>
+                {
+                    parse_generic_block(p)
+                }
+                _ => vec![parse_one_author(p)],
+            })
             .collect();
     }
 
@@ -709,12 +718,20 @@ fn split_top_level_commas_owned(s: &str) -> Vec<String> {
 }
 
 /// From the `\\`-separated lines that follow the name list, derive a shared
-/// affiliation (first non-email line) and email (first line containing `@` or
+/// affiliation (the lines without an email) and email (first line containing `@` or
 /// an `\email{}`), applied to every author in the block.
 fn parse_shared_lines(tail: &str) -> (Option<crate::document::Affiliation>, Option<String>) {
-    let mut affil = None;
+    let mut places: Vec<String> = Vec::new();
     let mut email = None;
-    for line in tail.split("\\\\").map(str::trim).filter(|l| !l.is_empty()) {
+    for line in tail.split("\\\\").map(str::trim) {
+        // `\\[2pt]`
+        let line = match line.strip_prefix('[').and_then(|l| l.split_once(']')) {
+            Some((_, rest)) => rest.trim(),
+            None => line,
+        };
+        if line.is_empty() {
+            continue;
+        }
         // `\email{x}` or a bare `x@y` token.
         if let Some(e) = extract_email_token(line) {
             if email.is_none() {
@@ -722,12 +739,14 @@ fn parse_shared_lines(tail: &str) -> (Option<crate::document::Affiliation>, Opti
             }
             continue;
         }
-        if affil.is_none() {
-            affil = Some(crate::document::Affiliation::from_raw(Content::Typst(
-                latex_text_to_typst(line),
-            )));
+        let place = latex_text_to_typst(line);
+        let place = place.trim().trim_end_matches(',');
+        if !place.is_empty() {
+            places.push(place.to_string());
         }
     }
+    let affil = (!places.is_empty())
+        .then(|| crate::document::Affiliation::from_raw(Content::Typst(places.join(", "))));
     (affil, email)
 }
 
