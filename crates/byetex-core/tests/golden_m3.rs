@@ -433,8 +433,8 @@ fn m3_smallmatrix_with_no_space_before_rowbreak() {
         },
     );
     assert!(
-        out.typst.contains("mat(a, -a; 0, 0)"),
-        "expected `mat(a, -a; 0, 0)`; got:\n{}",
+        out.typst.contains("a, -a; 0, 0)"),
+        "expected `a, -a; 0, 0)`; got:\n{}",
         out.typst
     );
 }

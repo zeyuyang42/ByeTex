@@ -339,6 +339,62 @@ pub struct ExportPlan {
     pub notes: Vec<String>,
 }
 
+/// The main language of babel or polyglossia, as Typst calls it.
+fn language(source: &str) -> Option<&'static str> {
+    let preamble = source.split("\\begin{document}").next()?;
+    let lines = preamble.lines().map(|l| l.trim_start());
+    let preamble: String = lines.filter(|l| !l.starts_with('%')).collect();
+    for command in ["\\setmainlanguage", "\\setdefaultlanguage"] {
+        if let Some((_, rest)) = preamble.split_once(command) {
+            return language_code(rest.split_once('{')?.1.split_once('}')?.0);
+        }
+    }
+    let (before, _) = preamble.split_once("{babel}")?;
+    let own = before.strip_suffix(']').and_then(|b| b.rsplit_once('['));
+    let class = || preamble.split_once("\\documentclass[")?.1.split_once(']');
+    let options = own.map(|o| o.1).or_else(|| class().map(|c| c.0))?;
+    let options: Vec<&str> = options.split(',').map(str::trim).collect();
+    if let Some(main) = options.iter().find_map(|o| o.strip_prefix("main=")) {
+        return language_code(main);
+    }
+    // The last one is the main one; a class has other options, too.
+    let mut names = options.iter().rev().filter(|o| !o.contains('='));
+    match own {
+        Some(_) => language_code(names.next()?),
+        None => names.find_map(|name| language_code(name)),
+    }
+}
+
+/// `None` for English, which is what Typst takes.
+fn language_code(name: &str) -> Option<&'static str> {
+    Some(match name.trim() {
+        "ngerman" | "german" | "naustrian" | "austrian" | "nswissgerman" => "de",
+        "french" | "frenchb" | "francais" | "acadian" | "canadien" => "fr",
+        "spanish" => "es",
+        "italian" => "it",
+        "portuguese" | "portuges" | "brazilian" | "brazil" => "pt",
+        "catalan" => "ca",
+        "dutch" => "nl",
+        "swedish" => "sv",
+        "danish" => "da",
+        "norsk" | "bokmal" => "nb",
+        "nynorsk" => "nn",
+        "finnish" => "fi",
+        "polish" => "pl",
+        "czech" => "cs",
+        "slovak" => "sk",
+        "slovene" | "slovenian" => "sl",
+        "croatian" => "hr",
+        "hungarian" | "magyar" => "hu",
+        "romanian" => "ro",
+        "turkish" => "tr",
+        "greek" => "el",
+        "russian" => "ru",
+        "ukrainian" => "uk",
+        _ => return None,
+    })
+}
+
 /// [`plan_project`] for a paper that goes on to another class. The Typst is
 /// not meant to be looked at: the title page comes as data, and formulas carry
 /// marks for what only LaTeX can say.
@@ -382,6 +438,10 @@ pub fn plan_for_export(
             typst
         }
         None => out.typst,
+    };
+    let typst = match language(&source) {
+        Some(lang) => format!("#set text(lang: \"{lang}\")\n{typst}"),
+        None => typst,
     };
     // An empty figure numbers one line of an equation.
     let typst = format!(
@@ -430,7 +490,10 @@ fn bring_inside(asset: &mut AssetCopy, typst: &mut String) {
     }
     asset.rel_dest = Path::new("outside").join(up.to_string()).join(inside);
     if let Some(new) = asset.rel_dest.to_str() {
-        *typst = typst.replace(&format!("\"{old}\""), &format!("\"{}\"", new.replace('\\', "/")));
+        *typst = typst.replace(
+            &format!("\"{old}\""),
+            &format!("\"{}\"", new.replace('\\', "/")),
+        );
     }
 }
 

@@ -141,6 +141,7 @@ impl<'a> Emitter<'a> {
     pub(in crate::emit) fn math_wrap(&self, name: &str) -> Option<(&'static str, &'static str)> {
         match name {
             "\\mathbf" if self.for_export => Some(("upright(bold(", "))")),
+            "\\mathsf" if self.for_export => Some(("upright(sans(", "))")),
             _ => crate::emit::wrap_for_command_name(name),
         }
     }
@@ -551,7 +552,8 @@ impl<'a> Emitter<'a> {
     pub(in crate::emit) fn emit_math_delimiter(&mut self, node: Node<'_>) -> usize {
         let mut cursor = node.walk();
         let children: Vec<Node<'_>> = node.children(&mut cursor).collect();
-        for child in children {
+        let start = self.out.len();
+        for child in &children {
             let kind = child.kind();
             // Skip the size commands themselves.
             if matches!(
@@ -575,9 +577,36 @@ impl<'a> Emitter<'a> {
             if text == "." {
                 continue;
             }
-            self.emit_node(child);
+            self.emit_node(*child);
         }
+        self.stretch(&children, start);
         node.end_byte()
+    }
+
+    /// Typst stretches `(…)` and `[…]` by itself; every other pair needs `lr`.
+    fn stretch(&mut self, children: &[Node<'_>], start: usize) {
+        let text = |n: &Node<'_>| self.src.get(n.start_byte()..n.end_byte()).unwrap_or("");
+        let behind = |command: &str| {
+            let at = children.iter().position(|c| text(c) == command)?;
+            children.get(at + 1).map(text)
+        };
+        let (Some(left), Some(right)) = (behind("\\left"), behind("\\right")) else {
+            return;
+        };
+        if matches!((left, right), ("(", ")") | ("[", "]") | (".", ".")) {
+            return;
+        }
+        // `cases` has the brace already.
+        let body = self.out[start..].trim().to_string();
+        let done = body.starts_with("cases(") && right == ".";
+        // A `;` would make rows of it, and a line break belongs to the display.
+        if body.is_empty() || done || body.contains(';') || split_math_rows(&body).len() > 1 {
+            return;
+        }
+        let body = escape_unbalanced_math_brackets(&body);
+        self.out.truncate(start);
+        self.ensure_math_letter_boundary("lr(");
+        let _ = write!(self.out, "lr({})", protect_top_level_commas(&body));
     }
 
     pub(in crate::emit) fn emit_math_children(&mut self, node: Node<'_>) {
@@ -1243,8 +1272,21 @@ impl<'a> Emitter<'a> {
                 .get(start + 1..end.saturating_sub(1))
                 .unwrap_or("")
                 .to_string();
-            let rendered = self.render_in_sub_emitter(&inner_src, true, true);
-            self.out.push_str(rendered.trim());
+            // A box is text, and a formula in it has its own dollars.
+            let formula = without_comments(&inner_src);
+            let formula = formula.trim();
+            let formula = formula.strip_prefix('$').and_then(|f| f.strip_suffix('$'));
+            match formula {
+                Some(formula) if !formula.contains('$') => {
+                    let rendered = self.render_in_sub_emitter(formula, true, true);
+                    self.push_math_group(rendered.trim());
+                }
+                _ if inner_src.contains('$') => self.emit_math_text_mode(&inner_src),
+                _ => {
+                    let rendered = self.render_in_sub_emitter(&inner_src, true, true);
+                    self.out.push_str(rendered.trim());
+                }
+            }
         }
         if let Some((_, last_end)) = curlys.last().copied() {
             consumed = consumed.max(last_end);
@@ -1430,6 +1472,18 @@ impl<'a> Emitter<'a> {
             let inner = self.render_math_group(arg);
             let inner_trimmed = inner.trim();
             self.ensure_math_letter_boundary(left);
+            // A word in a font is one word, and upright.
+            let word = self.src[arg.start_byte() + 1..arg.end_byte() - 1].trim();
+            let command =
+                crate::emit::command_name_of(&self.src[node.start_byte()..arg.start_byte()]);
+            if matches!(&*command, "\\mathsf" | "\\mathbf" | "\\mathtt")
+                && word.len() > 1
+                && word.chars().all(|c| c.is_ascii_alphanumeric())
+                && word.starts_with(|c: char| c.is_ascii_alphabetic())
+            {
+                let _ = write!(self.out, "{left}\"{word}\"{right}");
+                return node.end_byte();
+            }
             // In Typst math `func(a,b)` passes two arguments — comma is an
             // arg separator. When the inner expression contains a comma and
             // the wrapper is a simple `funcname(` call (no named args already
@@ -1572,6 +1626,7 @@ impl<'a> Emitter<'a> {
         if needs_empty_base(&self.out) {
             self.out.push_str("\"\"");
         }
+        self.scripts_beside_relation();
         let arg = children.iter().find(|c| !matches!(c.kind(), "_" | "^"));
         self.out.push_str(marker);
         if let Some(arg) = arg {
@@ -1609,6 +1664,57 @@ impl<'a> Emitter<'a> {
         node.end_byte()
     }
 
+    /// LaTeX sets the scripts of a relation beside it, Typst above and below.
+    fn scripts_beside_relation(&mut self) {
+        let out = self.out.trim_end_matches(MATH_WORD_BOUNDARY);
+        let of_name = |c: char| c.is_ascii_alphabetic() || c == '.';
+        let name = out.trim_end_matches(of_name).len();
+        let sign = out.trim_end_matches(['=', '<', '>', ':', '!']).len();
+        let start = match (&out[name..], &out[sign..]) {
+            (word, _) if is_relation_name(word) => name,
+            (_, "=" | "<" | ">" | "<=" | ">=" | "!=" | ":=" | "<<" | ">>" | "==>" | "<==>") => sign,
+            _ => return,
+        };
+        let relation = out[start..].to_string();
+        self.out.truncate(start);
+        self.ensure_math_letter_boundary("scripts(");
+        let _ = write!(self.out, "scripts({relation})");
+    }
+
+    /// Writes what was in `{…}`. A sign alone in braces loses the space that
+    /// LaTeX and Typst set around it, as in `x{=}y`.
+    pub(in crate::emit) fn push_math_group(&mut self, inner: &str) {
+        let sign = inner.trim_end_matches(MATH_WORD_BOUNDARY).trim();
+        let is_name = !sign.is_empty() && sign.chars().all(|c| c.is_ascii_alphabetic() || c == '.');
+        let is_sign = is_name && (is_relation_name(sign) || is_operator_name(sign))
+            || matches!(
+                sign,
+                "=" | "<" | ">" | "<=" | ">=" | "!=" | ":=" | "+" | "-" | "*" | "!" | ":" | "|"
+            );
+        if sign == "," && !self.for_export {
+            self.out.push_str("\",\"");
+        } else if is_sign || sign == "," {
+            let sign = if sign == "," { "\",\"" } else { sign };
+            if !self.out.ends_with([' ', '(', '[']) {
+                self.out.push(' ');
+            }
+            let _ = write!(self.out, "class(\"normal\", {sign}){MATH_WORD_BOUNDARY}");
+        } else {
+            let touches = |c: char| c.is_alphanumeric() || matches!(c, '.' | '"' | ')' | ']');
+            if self
+                .out
+                .ends_with(|c| touches(c) || c == MATH_WORD_BOUNDARY)
+                && inner.starts_with(|c: char| c.is_alphanumeric() || matches!(c, '(' | '[' | '.'))
+            {
+                self.out.push(' ');
+            }
+            self.out.push_str(inner);
+            if inner.ends_with(touches) && !inner.ends_with('"') {
+                self.out.push(MATH_WORD_BOUNDARY);
+            }
+        }
+    }
+
     /// Render the inside of a math `{ ... }` group into a fresh sub-string,
     /// preserving math mode.
     pub(in crate::emit) fn render_math_group(&mut self, group: Node<'_>) -> String {
@@ -1636,7 +1742,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// `\begin{pmatrix} a & b \\ c & d \end{pmatrix}` → `mat(a, b; c, d)`.
-    pub(in crate::emit) fn emit_matrix_env(&mut self, node: Node<'_>, _env: Option<&str>) -> usize {
+    pub(in crate::emit) fn emit_matrix_env(&mut self, node: Node<'_>, env: Option<&str>) -> usize {
         let was = self.in_math;
         self.in_math = true;
         // Collect body source bytes between begin and end, then parse cells.
@@ -1672,17 +1778,25 @@ impl<'a> Emitter<'a> {
             .into_iter()
             .map(|row| {
                 row.split('&')
-                    .map(|cell| cell.trim().to_string())
+                    .map(|cell| protect_top_level_commas(cell.trim()))
                     .collect::<Vec<_>>()
                     .join(", ")
             })
             .collect();
+        let brackets = match env {
+            Some("bmatrix") => "delim: \"[\", ",
+            Some("Bmatrix") => "delim: \"{\", ",
+            Some("vmatrix") => "delim: \"|\", ",
+            Some("Vmatrix") => "delim: \"\u{2016}\", ",
+            Some("matrix" | "smallmatrix" | "array") => "delim: #none, ",
+            _ => "",
+        };
         // Bug #26: a preceding identifier letter (e.g. `Q\begin{pmatrix}`)
         // fuses with `mat(` into the undefined identifier `Qmat`. Insert
         // a space when the previous output ends in a letter — same shape
         // as `push_math_symbol` / `emit_math_wrap` guards.
         self.ensure_math_letter_boundary("mat(");
-        let _ = write!(self.out, "mat({})", rendered.join("; "));
+        let _ = write!(self.out, "mat({brackets}{})", rendered.join("; "));
         self.in_math = was;
         node.end_byte()
     }
@@ -1872,6 +1986,9 @@ impl<'a> Emitter<'a> {
     /// cells with `quad` and let cases render them as one stacked
     /// expression per row.
     pub(in crate::emit) fn emit_array_in_math(&mut self, node: Node<'_>) -> usize {
+        // Only `\left\{` makes a distinction of cases of it.
+        let before = self.src[..node.start_byte()].trim_end();
+        let cases = before.ends_with("\\{") || before.ends_with("\\lbrace");
         // Skip the column-spec curly_group (the first one); body
         // children are the rest.
         let mut cursor = node.walk();
@@ -1879,6 +1996,7 @@ impl<'a> Emitter<'a> {
             .children(&mut cursor)
             .filter(|c| !matches!(c.kind(), "begin" | "end" | "curly_group"))
             .collect();
+        let was = std::mem::replace(&mut self.in_array, !cases);
         let body_str = if body.is_empty() {
             String::new()
         } else {
@@ -1893,6 +2011,58 @@ impl<'a> Emitter<'a> {
                 emitter.safe_copy(last, end);
             })
         };
+        self.in_array = was;
+        if !cases {
+            let mut across = Vec::new();
+            let mut bodies = Vec::new();
+            for row in split_math_rows(&body_str) {
+                let mut row = row.trim();
+                while let Some(rest) = row.strip_prefix("\"hline\"") {
+                    across.push(bodies.len());
+                    row = rest.trim_start();
+                }
+                if !row.is_empty() {
+                    bodies.push(row.to_string());
+                }
+            }
+            let rows: Vec<String> = bodies
+                .iter()
+                .map(|row| {
+                    let cells = row.split('&').map(|cell| {
+                        protect_top_level_commas(&escape_unbalanced_math_brackets(cell.trim()))
+                    });
+                    cells.collect::<Vec<_>>().join(", ")
+                })
+                .collect();
+            self.ensure_math_letter_boundary("mat(");
+            let mut cursor = node.walk();
+            let spec = node
+                .children(&mut cursor)
+                .find(|c| c.kind() == "curly_group")
+                .map_or("", |c| self.curly_group_inner_trimmed(c));
+            let rules = [("hline", across), ("vline", column_rules(spec))]
+                .iter()
+                .filter(|(_, at)| !at.is_empty())
+                .map(|(name, at)| {
+                    let at: String = at.iter().map(|i| format!("{i}, ")).collect();
+                    format!("{name}: ({})", at.trim_end())
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let rules = if rules.is_empty() || rows.is_empty() {
+                String::new()
+            } else {
+                format!("augment: #({rules}), ")
+            };
+            let _ = write!(self.out, "mat(delim: #none, {rules}{})", rows.join("; "));
+            return node.end_byte();
+        }
+        // The brace in front is that of `cases`.
+        let brace = self.out.trim_end().strip_suffix("\\{").map(str::len);
+        if let Some(brace) = brace {
+            self.out.truncate(brace);
+        }
+        self.ensure_math_letter_boundary("cases(");
         // Rows are split on the rendered row-break (`\` from the
         // emit_math_command `\\` handler) — same as emit_cases_env.
         // Use the manual scan via `split_math_rows`.
@@ -1914,6 +2084,23 @@ impl<'a> Emitter<'a> {
         let _ = write!(self.out, "cases({})", rows.join(", "));
         node.end_byte()
     }
+}
+
+/// Behind how many columns `{c|c}` draws a rule.
+fn column_rules(spec: &str) -> Vec<usize> {
+    let (mut depth, mut columns, mut rules) = (0, 0, Vec::new());
+    for c in spec.chars() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            _ if depth > 0 => {}
+            '|' => rules.push(columns),
+            c if c.is_ascii_alphabetic() => columns += 1,
+            _ => {}
+        }
+    }
+    rules.dedup();
+    rules
 }
 
 /// Unwrap a redundant upright-text wrapper around an `\operatorname` argument.
@@ -2040,4 +2227,57 @@ fn with_one_point(body: &str) -> String {
         out.push(c);
     }
     out
+}
+
+/// The source without its `%` comments and their line ends.
+fn without_comments(tex: &str) -> String {
+    let mut out = String::with_capacity(tex.len());
+    for line in tex.split_inclusive('\n') {
+        let comment = line
+            .match_indices('%')
+            .find(|(at, _)| !line[..*at].ends_with('\\'));
+        out.push_str(comment.map_or(line, |(at, _)| &line[..at]));
+    }
+    out
+}
+
+/// Typst names of relations, which LaTeX sets with their scripts beside them.
+fn is_relation_name(name: &str) -> bool {
+    let first = name.split('.').next().unwrap_or_default();
+    matches!(
+        first,
+        "arrow"
+            | "arrows"
+            | "harpoon"
+            | "harpoons"
+            | "tack"
+            | "approx"
+            | "equiv"
+            | "prec"
+            | "succ"
+            | "in"
+            | "subset"
+            | "supset"
+            | "prop"
+            | "divides"
+            | "parallel"
+            | "perp"
+            | "models"
+            | "tilde"
+            | "lt"
+            | "gt"
+            | "eq"
+            | "asymp"
+            | "smile"
+            | "frown"
+            | "bowtie"
+    ) && name != "tilde"
+        || name == "colon.eq"
+}
+
+fn is_operator_name(name: &str) -> bool {
+    let first = name.split('.').next().unwrap_or_default();
+    matches!(first, "dot" | "times" | "plus" | "minus" | "ast" | "star" | "compose" | "div")
+        && name != "dot"
+        || matches!(name, "and" | "or" | "union" | "inter" | "without" | "slash")
 }

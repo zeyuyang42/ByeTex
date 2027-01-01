@@ -217,3 +217,85 @@ See \eqref{a}, \eqref{b} and \eqref{c}.
         assert!(typst.contains(row), "{typst}");
     }
 }
+
+/// `byetex export` writes addresses with places to break.
+#[test]
+fn addresses_with_breaks_are_read() {
+    let p = plan(
+        r"\documentclass[journal]{IEEEtran}
+\begin{document}
+\title{T}
+\author{Ann Lee and Bo Tan%
+\thanks{A. Lee and B. Tan are with the X Lab, Oslo (e-mail: \texttt{a.lee@\allowbreak x.\allowbreak org}; \texttt{bo@\allowbreak x.\allowbreak org}).}}
+\maketitle
+Text.
+\end{document}",
+    );
+    let typst = &p.plan.main_typst;
+    for mail in ["a.lee@x.org", "bo@x.org"] {
+        assert!(typst.contains(mail), "{mail}: {typst}");
+    }
+}
+
+#[test]
+fn the_language_of_the_paper_comes_along() {
+    for (packages, lang) in [
+        (r"\usepackage[ngerman,provide=*]{babel}", "de"),
+        (r"\usepackage[english,french]{babel}", "fr"),
+        (r"\usepackage[main=spanish,english]{babel}", "es"),
+        (
+            r"\usepackage{polyglossia}\setmainlanguage[variant=brazilian]{portuguese}",
+            "pt",
+        ),
+    ] {
+        let p = plan(&format!(
+            "\\documentclass{{article}}\n{packages}\n\\begin{{document}}\nX.\n\\end{{document}}"
+        ));
+        let typst = &p.plan.main_typst;
+        assert!(
+            typst.contains(&format!("#set text(lang: \"{lang}\")")),
+            "{packages}: {typst}"
+        );
+    }
+    let p = plan("\\documentclass{article}\n\\begin{document}\nX.\n\\end{document}");
+    assert!(!p.plan.main_typst.contains("lang:"));
+}
+
+#[test]
+fn authors_are_joined_in_their_language() {
+    let p = plan(
+        r"\documentclass[journal]{IEEEtran}
+\usepackage[ngerman]{babel}
+\begin{document}
+\title{T}
+\author{Jan Otto, Ute Kern und Eva Moll%
+\thanks{J. Otto und U. Kern: Institut A, 21255 Tostedt.}%
+\thanks{E. Moll: Werk B, 21073 Hamburg.}}
+\maketitle
+Text.
+\end{document}",
+    );
+    let typst = &p.plan.main_typst;
+    assert!(!typst.contains("Kern und"), "{typst}");
+    assert!(typst.contains("Eva Moll"), "{typst}");
+}
+
+/// The abstract was in a file with `\endinput`, and the paper ended there.
+#[test]
+fn endinput_ends_its_own_file() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("abstract.tex"),
+        "\\begin{abstract}\nShort.\n\\end{abstract}\n\\endinput\nscraps\n",
+    )
+    .unwrap();
+    let main = dir.path().join("main.tex");
+    std::fs::write(
+        &main,
+        "\\documentclass{article}\n\\begin{document}\n\\input{abstract}\nThe body.\n\\end{document}\n",
+    )
+    .unwrap();
+    let typst = plan_for_export(&main, false).unwrap().plan.main_typst;
+    assert!(typst.contains("The body."), "{typst}");
+    assert!(!typst.contains("scraps"), "{typst}");
+}

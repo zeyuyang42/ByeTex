@@ -256,6 +256,17 @@ pub(crate) fn escape_unbalanced_math_brackets(body: &str) -> String {
             i += 2;
             continue;
         }
+        // A bracket in a string is a letter.
+        if bytes[i] == b'"' {
+            let mut end = i + 1;
+            while end < bytes.len() && bytes[end] != b'"' {
+                end += if bytes[end] == b'\\' { 2 } else { 1 };
+            }
+            if end < bytes.len() {
+                i = end + 1;
+                continue;
+            }
+        }
         match bytes[i] {
             b'[' => {
                 bracket_paren_depths.push(paren_opens.len());

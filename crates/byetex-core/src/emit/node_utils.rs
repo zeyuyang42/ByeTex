@@ -808,3 +808,12 @@ pub(in crate::emit) fn peek_tex_assignment_end(src: &str, after_cmd: usize) -> O
     }
     Some(i)
 }
+
+/// Whether the first `{…}` behind the command and its `[options]` is `name`.
+pub(in crate::emit) fn first_curly_group_behind(src: &str, node: Node<'_>, name: &str) -> bool {
+    let command =
+        src[node.start_byte()..].trim_start_matches(|c: char| c == '\\' || c.is_alphabetic());
+    let at = src.len() - command.len();
+    let at = super::braceless::skip_options(src, at);
+    src[at..].starts_with(&format!("{{{name}}}"))
+}

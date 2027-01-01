@@ -59,7 +59,9 @@ fn texttt_escapes_are_read() {
         (r"{\_}x", "_x"),
         (r"\textbf{a\_b}", "a_b"),
     ] {
-        let t = typ(&format!(r"\begin{{document}}\texttt{{{latex}}}\end{{document}}"));
+        let t = typ(&format!(
+            r"\begin{{document}}\texttt{{{latex}}}\end{{document}}"
+        ));
         assert!(
             t.contains(&format!("#raw(\"{raw}\")")),
             "{latex}: want {raw}; got:\n{t}"

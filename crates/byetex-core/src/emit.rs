@@ -36,8 +36,7 @@ mod typography;
 pub(in crate::emit) use bibliography::{extract_bbl_bibitem_keys, harvest_bib_keys_from_dir};
 pub(crate) use braceless::{consume_braceless_arg, try_consume_math_arg, BracelessArg};
 pub(in crate::emit) use braceless::{
-    consume_trailing_arg_groups, consume_trailing_brace_groups, skip_options,
-    substitute_macro_args,
+    consume_trailing_arg_groups, consume_trailing_brace_groups, skip_options, substitute_macro_args,
 };
 pub(crate) use escape::{
     escape_paren_semicolons, escape_text_cell, escape_text_for_typst_content,
@@ -63,9 +62,9 @@ pub(crate) use math::FRACTION;
 pub(crate) use math_symbols::lookup_math_symbol;
 pub(crate) use node_utils::brace_balanced_end;
 pub(in crate::emit) use node_utils::{
-    ceil_char_boundary, color_command_parts, color_from_model_spec,
-    command_name_of, command_name_text, environment_name, extract_label_name,
-    extract_label_name_and_end, extract_label_ref_keys_and_end, first_curly_group, first_curly_like,
+    ceil_char_boundary, color_command_parts, color_from_model_spec, command_name_of,
+    command_name_text, environment_name, extract_label_name, extract_label_name_and_end,
+    extract_label_ref_keys_and_end, first_curly_group, first_curly_group_behind, first_curly_like,
     flatten_text_children, floor_char_boundary, is_command, is_comment, is_section_kind,
     is_verb_delimiter, leading_font_switch, math_font_decl_wrapper, named_color, needs_empty_base,
     needs_subscript_parens, nth_curly_group, parse_definecolor, peek_tex_assignment_end, range_of,
@@ -479,6 +478,10 @@ pub(crate) struct Emitter<'a> {
     /// that matches a key here, it routes to `emit_theorem_env_dyn` instead of
     /// `warn_unsupported_environment`.
     theorem_kinds: HashMap<String, String>,
+    /// In the text of a float, which prints the caption and the label itself.
+    in_float_text: bool,
+    /// In an `array` that becomes a matrix, which can draw lines.
+    in_array: bool,
     /// Theorem `kind:` strings actually emitted, so `finish()` can add one head
     /// show rule per kind (`#show figure.where(kind: …): "Theorem N (Note). body"`).
     used_theorem_kinds: std::collections::HashSet<String>,
@@ -1231,6 +1234,8 @@ impl<'a> Emitter<'a> {
             project_uses_chapter: false,
             in_document_body: false,
             theorem_kinds: HashMap::new(),
+            in_float_text: false,
+            in_array: false,
             used_theorem_kinds: std::collections::HashSet::new(),
             theorem_styles: HashMap::new(),
             amsthm_loaded: false,
@@ -2007,12 +2012,17 @@ impl<'a> Emitter<'a> {
     /// upright strings; an embedded `$…$` is re-entered as math (round-4 A5:
     /// `\text{if $x_t = y$}` must render the inner math, not a literal `$x_t = y$`).
     /// No `$` → a single quoted string (the historical behavior).
-    fn emit_math_text_mode(&mut self, inner: &str) {
+    pub(in crate::emit) fn emit_math_text_mode(&mut self, inner: &str) {
         // Split on UNESCAPED `$` only (a literal `\$` stays in the text run).
         let has_math = {
             let b = inner.as_bytes();
             (0..b.len()).any(|i| b[i] == b'$' && (i == 0 || b[i - 1] != b'\\'))
         };
+        if has_reference(inner) {
+            let text = self.render_in_sub_emitter(inner, false, true);
+            let _ = write!(self.out, "#[{}]", text.trim_end());
+            return;
+        }
         if !has_math {
             // The common case. Resolve LaTeX spacing commands first — see the
             // longer note on the split path below.
@@ -2690,6 +2700,7 @@ impl<'a> Emitter<'a> {
             // counter leaves real figure/table numbering untouched. (Section,
             // figure, and math labels are absorbed by their own handlers and
             // never reach this arm.)
+            "label_definition" if self.in_float_text && !self.in_math => return node.end_byte(),
             "label_definition" => {
                 if let Some((key, end)) = extract_label_name_and_end(node, self.src) {
                     self.used_text_label_anchor = true;
@@ -2725,7 +2736,7 @@ impl<'a> Emitter<'a> {
                         _ => {}
                     }
                 }
-                if let Some(u) = url {
+                if let Some(u) = url.as_deref().map(link_address) {
                     if let Some(d) = display {
                         let rendered = self.render_curly_group_content(d);
                         let _ = write!(self.out, "#link(\"{}\")[{}]", u, rendered);
@@ -2812,6 +2823,8 @@ impl<'a> Emitter<'a> {
                 }
                 return node.end_byte();
             }
+            // The float prints it.
+            "caption" if self.in_float_text => return node.end_byte(),
             "caption" => {
                 // Standalone caption (outside a figure) — drop with warning.
                 self.warn_unsupported_command(node);
@@ -3072,20 +3085,24 @@ impl<'a> Emitter<'a> {
         if self.in_math && node.kind() == "curly_group" {
             let mut cursor = node.walk();
             let children: Vec<Node<'_>> = node.children(&mut cursor).collect();
-            // The opening `{` and closing `}` need to land in the output
-            // so Typst sees a balanced group. Emit them around the
-            // scope-aware walk of the inner nodes.
+            // The braces only group; Typst would print them.
             let start_skip = usize::from(matches!(children.first().map(|n| n.kind()), Some("{")));
             let end_skip = usize::from(matches!(children.last().map(|n| n.kind()), Some("}")));
             let inner_len = children.len().saturating_sub(start_skip + end_skip);
-            if start_skip == 1 {
-                self.out.push('{');
-            }
-            if inner_len > 0 {
-                self.emit_math_node_slice(&children[start_skip..start_skip + inner_len]);
-            }
-            if end_skip == 1 {
-                self.out.push('}');
+            let inner = self.with_sub_buffer(|emitter| {
+                emitter.emit_math_node_slice(&children[start_skip..start_skip + inner_len]);
+            });
+            let inner = inner.trim();
+            if !inner.is_empty() {
+                self.push_math_group(inner);
+            } else if self.src[node.end_byte()..]
+                .trim_start()
+                .starts_with(['^', '_'])
+            {
+                // Something to hang the script of `{}^2` on.
+                self.out.push_str("\"\"");
+            } else {
+                self.out.push(' ');
             }
             return node.end_byte();
         }
@@ -3101,7 +3118,7 @@ impl<'a> Emitter<'a> {
             // braces — Typst reads `{...}` as a CODE block, which breaks after a
             // set rule (`#set heading(...){ ... }`) and lets nested groups leak
             // (`\textbf{{X}}` → `*{X}*`); corpus 2605.31603. (Math `{...}` is
-            // handled earlier in this function and keeps its braces.)
+            // handled earlier in this function.)
             let inner_end = node.end_byte().saturating_sub(1);
             let mut cursor = node.walk();
             let mut last = node.start_byte() + 1; // skip the opening `{`
@@ -3864,7 +3881,16 @@ impl<'a> Emitter<'a> {
                     Some(m) if !m.is_empty() => {
                         let _ = write!(self.out, "#super[{m}]");
                     }
-                    _ => self.out.push_str("#footnote[]"),
+                    _ => match self.partner_of(node, "\\footnotemark", "\\footnotetext") {
+                        // `\footnotetext{text}` stands somewhere behind it.
+                        Some(at) => {
+                            let end = brace_balanced_end(self.src.as_bytes(), at).unwrap_or(at + 1);
+                            let text = self.src.get(at + 1..end - 1).unwrap_or("");
+                            let text = self.render_in_sub_emitter(text, false, true);
+                            let _ = write!(self.out, "#footnote[{}]", text.trim());
+                        }
+                        None => self.out.push_str("#footnote[]"),
+                    },
                 }
                 // Mark the consumed `[N]` so its AST-sibling node isn't re-emitted.
                 self.skip_until = self.skip_until.max(end);
@@ -3959,6 +3985,10 @@ impl<'a> Emitter<'a> {
                 self.out.push('\u{2009}');
                 node.end_byte()
             }
+            Some("\\enspace") if self.for_export && !self.in_math => {
+                self.out.push_str("#h(0.5em);");
+                node.end_byte()
+            }
             Some("\\kern")
             | Some("\\quad")
             | Some("\\qquad")
@@ -4004,6 +4034,8 @@ impl<'a> Emitter<'a> {
             }
             // Layout-only alignment directives — warn so the user knows their
             // alignment intent was not preserved.
+            // A float is centred anyway.
+            Some("\\centering") if self.in_float_text => node.end_byte(),
             Some("\\centering")
             | Some("\\raggedright")
             | Some("\\raggedleft")
@@ -4180,6 +4212,21 @@ impl<'a> Emitter<'a> {
             {
                 node.end_byte()
             }
+            // newfloat names the float that `emit_figure` knows.
+            Some("\\DeclareFloatingEnvironment")
+                if first_curly_group_behind(self.src, node, "listing") =>
+            {
+                let end = consume_trailing_arg_groups(self.src, node.end_byte(), true);
+                self.skip_until = self.skip_until.max(end);
+                end
+            }
+            // Fonts, signs and names for what the text uses; a letter in an
+            // unknown font still warns where it stands.
+            Some("\\DeclareMathAlphabet")
+            | Some("\\SetMathAlphabet")
+            | Some("\\DeclareUnicodeCharacter")
+            | Some("\\setlocalecaption")
+            | Some("\\fvset") => node.end_byte(),
             Some("\\typeout")
             | Some("\\theoremstyle")
             | Some("\\crefname")
@@ -5212,6 +5259,12 @@ impl<'a> Emitter<'a> {
                 // result matches LaTeX irrespective of where `\maketitle` lives.
                 node.end_byte()
             }
+            // The mark has printed it.
+            Some("\\footnotetext")
+                if self.partner_of(node, "\\footnotetext", "\\footnotemark").is_some() =>
+            {
+                node.end_byte()
+            }
             // `\thanks{X}` attaches a footnote to whatever preceded it. We
             // render inline as a Typst footnote at the current position.
             Some("\\thanks") | Some("\\footnote") | Some("\\footnotetext") => {
@@ -5226,7 +5279,7 @@ impl<'a> Emitter<'a> {
             Some("\\mbox") | Some("\\hbox") | Some("\\fbox") => self.emit_inline_unwrap(node),
             // The same with options and sizes before the text.
             Some("\\makebox" | "\\framebox" | "\\hyperref") => self.emit_argument(node, 0),
-            Some("\\raisebox" | "\\parbox" | "\\rotatebox") => self.emit_argument(node, 1),
+            Some("\\raisebox" | "\\parbox" | "\\rotatebox" | "\\adjustbox") => self.emit_argument(node, 1),
             // `\fcolorbox{frame}{bg}{X}` (tree-sitter parses this as a generic
             // command, not a `color_reference`, so without a handler the whole
             // node — content included — was warned-and-dropped). Emit a filled,
@@ -5363,11 +5416,11 @@ impl<'a> Emitter<'a> {
                     .filter(|c| c.kind() == "curly_group")
                     .collect();
                 if groups.len() >= 2 {
-                    let url = self.curly_group_inner_trimmed(groups[0]);
+                    let url = link_address(self.curly_group_inner_trimmed(groups[0]));
                     let display = self.render_curly_group_content(groups[1]);
                     let _ = write!(self.out, "#link(\"{}\")[{}]", url, display);
                 } else if let Some(arg) = first_curly_group(node) {
-                    let url = self.curly_group_inner_trimmed(arg);
+                    let url = link_address(self.curly_group_inner_trimmed(arg));
                     let _ = write!(self.out, "#link(\"{}\")", url);
                 }
                 node.end_byte()
@@ -5375,7 +5428,7 @@ impl<'a> Emitter<'a> {
             // `\url{X}` → bare link in Typst.
             Some("\\url") => {
                 if let Some(arg) = first_curly_group(node) {
-                    let url = self.curly_group_inner_trimmed(arg);
+                    let url = link_address(self.curly_group_inner_trimmed(arg));
                     let _ = write!(self.out, "#link(\"{}\")", url);
                 }
                 node.end_byte()
@@ -5538,6 +5591,29 @@ impl<'a> Emitter<'a> {
                 end
             }
         }
+    }
+
+    /// Where the argument of the `other` command begins that belongs to this
+    /// one: the third mark has the third text. `None` when the numbers of both
+    /// differ, or the command has an `[n]` of its own.
+    fn partner_of(&self, node: Node<'_>, this: &str, other: &str) -> Option<usize> {
+        let places = |command: &str| -> Vec<usize> {
+            let all = self.src.match_indices(command);
+            all.map(|(at, _)| at)
+                .filter(|at| {
+                    let line = self.src[..*at].rsplit('\n').next().unwrap_or("");
+                    let next = self.src[at + command.len()..].chars().next();
+                    !line.replace("\\%", "").contains('%')
+                        && !next.is_some_and(|c| c == '[' || c.is_alphabetic())
+                })
+                .collect()
+        };
+        let (these, others) = (places(this), places(other));
+        let at = these.iter().position(|at| *at == node.start_byte())?;
+        if these.len() != others.len() {
+            return None;
+        }
+        Some(others[at] + other.len())
     }
 
     /// Prints the argument behind `before` others: the text of a box whose size
@@ -5706,7 +5782,13 @@ impl<'a> Emitter<'a> {
             // wholesale (round-5 dogfood).
             | Some("longtable") | Some("longtable*") | Some("xltabular")
                 => self.emit_tabular(node),
+            Some("algorithm") if self.theorem_kinds.get("algorithm").is_some_and(|d| !d.is_empty()) => {
+                let display = self.theorem_kinds["algorithm"].clone();
+                self.emit_theorem_env(node, &display)
+            }
             Some("figure") | Some("figure*") | Some("table") | Some("table*")
+            // `listing` comes from newfloat or minted.
+            | Some("listing") | Some("listing*")
             // algorithm / algorithm*: float wrapper around \begin{algorithmic}.
             // The inner algorithmic steps pass through; only the float shell
             // needs handling here.
@@ -5790,6 +5872,11 @@ impl<'a> Emitter<'a> {
                 return node.end_byte();
             }
         };
+        // `emit_array_in_math` draws it.
+        if name == Some("\\hline") && self.in_array {
+            self.out.push_str("\"hline\" ");
+            return node.end_byte();
+        }
         // `\nonumber`/`\notag` normally drop to nothing: Typst doesn't number an
         // equation unless asked. But inside a per-line-numbered align-family env
         // equate numbers EVERY line, so the suppression has to be expressed —
@@ -5841,6 +5928,7 @@ impl<'a> Emitter<'a> {
             "\\smash" => self.emit_math_layout_inner(node, 0),
             "\\raisebox" => self.emit_math_layout_inner(node, 1),
             "\\scalebox" => self.emit_math_layout_inner(node, 1),
+            "\\adjustbox" => self.emit_math_layout_inner(node, 1),
             // `\mathgroup{N}{X}` — TeX font-group hint, two args; the
             // first is the group code (we drop it), the second is the
             // content (we emit). Same shape as the layout helpers.
@@ -6020,13 +6108,23 @@ impl<'a> Emitter<'a> {
             // without these aliases they fall through to the unknown-command path
             // and leak as the literal string `"hspace*"` (dogfood 2605.22728).
             "\\hspace" | "\\hspace*" => {
+                let length = first_curly_group(node)
+                    .and_then(|g| self.src.get(g.start_byte() + 1..g.end_byte() - 1))
+                    .and_then(convertible_length);
+                if let Some(length) = length {
+                    // Behind `#h(…)` a bracket would be a call.
+                    let _ = write!(self.out, " #h({length}) ");
+                    return node.end_byte();
+                }
                 // `thin` must not fuse with a preceding identifier letter
                 // (e.g. `v\hspace{...}` → `vthin` = unknown variable).
                 self.ensure_math_letter_boundary("thin");
                 self.out.push_str("thin ");
                 node.end_byte()
             }
-            "\\vspace" | "\\vspace*" | "\\!" | "\\linebreak" | "\\nobreak" => node.end_byte(),
+            "\\vspace" | "\\vspace*" | "\\!" | "\\linebreak" | "\\nobreak" | "\\allowbreak" => {
+                node.end_byte()
+            }
             // `\tag{...}` / `\tag*{...}` add LaTeX equation labels for
             // presentation only; Typst handles equation numbering itself. Warn so
             // the user knows their custom label text was not preserved.
@@ -6509,7 +6607,8 @@ pub(crate) fn wrap_for_command_name(name: &str) -> Option<(&'static str, &'stati
         "\\mathcal" => ("cal(", ")"),
         "\\mathfrak" | "\\frak" => ("frak(", ")"),
         "\\mathscr" => ("scr(", ")"),
-        "\\mathsf" => ("sans(", ")"),
+        // `byetex export` declares the slanted one.
+        "\\mathsf" | "\\mathsfit" => ("sans(", ")"),
         "\\mathit" => ("italic(", ")"),
         "\\mathtt" => ("mono(", ")"),
         "\\mathbf" | "\\bm" | "\\bs" | "\\boldsymbol" | "\\pmb" | "\\bold" => ("bold(", ")"),
@@ -6534,6 +6633,39 @@ pub(crate) fn wrap_for_command_name(name: &str) -> Option<(&'static str, &'stati
         "\\emph" => ("italic(", ")"),
         "\\mathop" => ("op(", ")"),
         _ => return None,
+    })
+}
+
+/// The address in `\href{…}` as it goes into a string of Typst.
+fn link_address(tex: &str) -> String {
+    let mut url = tex.trim();
+    let mut out = String::new();
+    // REVTeX writes it into every `.bbl`, in front of a DOI or a whole address.
+    if let Some(rest) = url.strip_prefix("\\doibase") {
+        url = rest.trim_start();
+        if !url.starts_with("http") {
+            out.push_str("https://doi.org/");
+        }
+    }
+    let mut chars = url.chars().filter(|c| !c.is_whitespace()).peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if chars.peek().is_some_and(|c| "%#_&~{}$".contains(*c)) => {
+                out.extend(chars.next());
+            }
+            '\\' | '"' => out.extend(['\\', c]),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Whether the text has a `\ref` or a `\cite`, which are no letters to print.
+fn has_reference(tex: &str) -> bool {
+    tex.split('\\').skip(1).any(|command| {
+        ["ref{", "eqref{", "cref{", "Cref{", "autoref{", "cite"]
+            .iter()
+            .any(|name| command.starts_with(name))
     })
 }
 

@@ -709,6 +709,11 @@ impl<'a> Emitter<'a> {
         // keeps them all (the bare-algorithmic path emits every env).
         let mut algorithmic_bodies: Vec<Node<'_>> = Vec::new();
 
+        // `\begin{wrapfigure}{r}{…}\begin{algorithm}`: the float is in there.
+        if let Some(inner) = self.float_inside(node) {
+            return self.emit_figure(inner).max(node.end_byte());
+        }
+
         // Walk the entire subtree because IEEE-style templates often wrap
         // `\includegraphics` in `\centerline{...}` or `\centering{...}`.
         let mut stack: Vec<Node<'_>> = vec![node];
@@ -896,6 +901,7 @@ impl<'a> Emitter<'a> {
 
         let mut body_is_table = false;
         let mut body_is_algorithm = false;
+        let mut body_is_text = false;
         // Direct `\includegraphics` siblings sit side-by-side when they fit
         // (horizontal: true); emit_image_group falls back to vertical for
         // full-width panels that would overflow.
@@ -972,6 +978,11 @@ impl<'a> Emitter<'a> {
                 steps.push_str(&block);
             }
             steps
+        } else if let Some(text) = self.float_text(node) {
+            body_is_text = true;
+            // What has its label in there does not need another one.
+            labels.retain(|l| !self.emitted_labels.contains(l));
+            text
         } else {
             // Neither graphics nor a tabular body — warn and placeholder.
             self.warnings.push(Warning {
@@ -1014,6 +1025,15 @@ impl<'a> Emitter<'a> {
         }
         if kind.is_none() && body_is_algorithm {
             kind = Some("algorithm");
+        }
+        if kind.is_none() && body_is_text {
+            let name = environment_name(node, self.src).unwrap_or_default();
+            kind = Some(match name.trim_end_matches('*') {
+                "table" | "wraptable" => "table",
+                "listing" => "raw",
+                "algorithm" | "algorithm2e" => "algorithm",
+                _ => "image",
+            });
         }
         // Resolve caption text: `\caption{cap}` → 1st group; `\captionof{t}{cap}` → 2nd.
         let caption_node = caption.or(captionof);
@@ -1064,6 +1084,64 @@ impl<'a> Emitter<'a> {
             }
         }
         node.end_byte()
+    }
+
+    /// The only thing in a `wrapfigure` is sometimes another float.
+    fn float_inside<'n>(&self, node: Node<'n>) -> Option<Node<'n>> {
+        let name = environment_name(node, self.src)?;
+        if !matches!(name.as_str(), "wrapfigure" | "wraptable") {
+            return None;
+        }
+        let mut stack = vec![node];
+        while let Some(n) = stack.pop() {
+            let mut cursor = n.walk();
+            for child in n.children(&mut cursor) {
+                let name = environment_name(child, self.src);
+                if matches!(name.as_deref(), Some("algorithm" | "figure" | "table")) {
+                    return Some(child);
+                }
+                stack.push(child);
+            }
+        }
+        None
+    }
+
+    /// The body of a float that is text: formulas, rules, code. `None` when it
+    /// has none, or a drawing, which is no text.
+    fn float_text(&mut self, node: Node<'_>) -> Option<String> {
+        let source = self.src.get(node.start_byte()..node.end_byte())?;
+        let drawing = [
+            "{tikzpicture}",
+            "{picture}",
+            "{overpic}",
+            "{pspicture}",
+            "\\input",
+        ];
+        if drawing.iter().any(|d| source.contains(d)) {
+            return None;
+        }
+        // `{r}{0.5\textwidth}`
+        let name = environment_name(node, self.src).unwrap_or_default();
+        let arguments = if name.starts_with("wrap") { 2 } else { 0 };
+        let mut cursor = node.walk();
+        let body: Vec<Node<'_>> = node
+            .children(&mut cursor)
+            .filter(|c| !matches!(c.kind(), "begin" | "end"))
+            .skip(arguments)
+            .collect();
+        let was = std::mem::replace(&mut self.in_float_text, true);
+        let text = self.with_sub_buffer(|emitter| {
+            let Some(first) = body.first() else { return };
+            let mut last = first.start_byte();
+            for child in &body {
+                emitter.safe_copy(last, child.start_byte());
+                last = emitter.emit_node(*child);
+            }
+        });
+        self.in_float_text = was;
+        let text = text.trim();
+        text.contains(char::is_alphanumeric)
+            .then(|| format!("[\n{text}\n]"))
     }
 
     /// Emit `#subpar.grid(...)` from rendered panels `(inner_figure, label, _)`.

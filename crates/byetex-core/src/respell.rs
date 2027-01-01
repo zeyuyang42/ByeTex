@@ -440,6 +440,8 @@ pub(crate) fn with_title_page(source: &str, base: &Path) -> String {
             continue;
         }
         out.push_str(&source[done..start]);
+        // It ends this file, not the paper.
+        let content = content.split("\\endinput").next().unwrap_or_default();
         let paragraphs: Vec<String> = content
             .replace("\r\n", "\n")
             .split("\n\n")

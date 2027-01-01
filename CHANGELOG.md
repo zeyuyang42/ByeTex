@@ -16,6 +16,19 @@ Notable changes to ByeTex. Format loosely follows
 - **Text that disappeared without a warning when converting LaTeX:** a table cell in
   braces after a rule or a row end, number columns (`S`, `D`) and own column types, a
   caption whose algorithm holds a reference, and a `\label` inside a title or caption.
+  Also the text, code and formulas of a float without a picture (a grey box stood
+  there), the content of `\makebox`, `\parbox` and `\hyperref` with options, and
+  `listing` floats.
+- **Papers that did not compile:** `\path{...}` in a table cell, and a BibTeX month
+  with its day in front (`month = {02 Jul}`).
+- **Formulas as LaTeX sets them:** braces that only group are no longer printed
+  (`{\leq}`, `1{,}000`), `\in^\theta` keeps its scripts beside the relation,
+  `\left|…\right|` and `\left\{…\right\}` stretch, an `array` is a matrix with its
+  rules and not a list of cases, `\hspace{2cm}` is 2 cm wide, and a word in
+  `\mathsf` is one word.
+- **Code keeps its characters:** `\texttt{a\_b}` printed the backslash.
+- **LaTeX files in Latin-1 or Windows-1252 are read**, and a file with an argument or
+  an environment that never ends stops `byetex export` with the line of the fault.
 - **Beamer decks rendered at roughly twice their real physical size.** touying's
   `aspect-ratio:` only selects a Typst presentation *preset* —
   `presentation-4-3` is 280x210mm and `presentation-16-9` is 297x167mm, against

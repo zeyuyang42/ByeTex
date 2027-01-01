@@ -30,7 +30,10 @@ fn boxes_print_what_is_in_them() {
     for (tex, typst) in [
         (r"\hyperref[par:case]{Case 1}", "Case 1"),
         (r"\makebox{in $x$}", "in $x$"),
-        (r"\makebox[\dimexpr\textwidth-4em\relax][c]{in $x$}", "in $x$"),
+        (
+            r"\makebox[\dimexpr\textwidth-4em\relax][c]{in $x$}",
+            "in $x$",
+        ),
         (r"\framebox[2em][c]{f}", "f"),
         (r"\raisebox{1ex}{up}", "up"),
         (r"\raisebox{1ex}[0pt][0pt]{up}", "up"),
