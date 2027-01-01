@@ -1,11 +1,13 @@
 # Contributing to ByeTex
 
 Thanks for your interest! ByeTex is a Rust workspace — `byetex-core` (the pure
-converter) and `byetex` (the CLI) — that turns LaTeX into Typst for AI agents.
+converter, LaTeX → Typst), `byetex-export` (Typst → journal LaTeX) and `byetex`
+(the CLI).
 
 ## Setup
 
-- Rust 1.84+ (`rust-toolchain.toml` pins stable). Build with `cargo build --workspace`.
+- Rust 1.92+ (`rust-toolchain.toml` pins stable). Build with `cargo build --workspace`.
+  The converter alone builds with 1.84: `cargo build -p byetex --no-default-features`.
 - `typst` and `tectonic` on PATH enable the compile / visual tests; they skip
   gracefully when absent.
 
@@ -34,6 +36,13 @@ Skills live in `skills/<name>/SKILL.md` (Claude plugin format) and are embedded
 into the binary at build time. Add a directory with a `SKILL.md` (YAML
 frontmatter `name` + `description`), and point a warning's `suggested_skill` at
 it where relevant. `byetex skills list` should then show it.
+
+## Releases
+
+`scripts/build_release_local.sh vX.Y.Z` builds and packs all five targets on a Mac;
+elsewhere name the Linux and Windows ones after the version. A new dependency with an
+unlisted licence, or without its text, stops the packing: see
+`scripts/third_party_licenses.py`.
 
 ## License
 

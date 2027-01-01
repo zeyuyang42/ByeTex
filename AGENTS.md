@@ -32,6 +32,10 @@ For a multi-file paper, pass the project directory (or the entry `.tex` with
 - `byetex review paper.tex` — build a visual grading packet (truth↔typst page
   images) for the `byetex-visual-grading` skill.
 - `byetex explain -c '\frac12'` — show which LaTeX fragment produced which Typst.
+- `byetex export paper.typ --journal ieee` — the other direction: a Typst paper (or a
+  `.tex` for another journal) as LaTeX in the journal's class. `--list` names the
+  journals. Read the `note:` lines it prints and the title page of the `.tex`. See
+  [`docs/export.md`](docs/export.md).
 
 ## The repair loop (diagnose-first)
 

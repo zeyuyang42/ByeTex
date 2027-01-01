@@ -15,6 +15,13 @@ byetex convert ./my-paper --project     # a folder, an arXiv tarball, or a singl
 typst compile my-paper.typst-project/main.typ
 ```
 
+It also goes the other way: [`byetex export`](docs/export.md) turns a Typst paper into
+LaTeX in a journal's own class, ready to submit.
+
+```bash
+byetex export paper.typ --journal ieee        # byetex export --list shows all 65 formats
+```
+
 Math is hand-rolled to **native, editable** Typst — not delegated to an external engine,
 not rasterised to images:
 
@@ -187,7 +194,7 @@ cargo install --git https://github.com/zeyuyang42/ByeTex byetex
 Self-contained binaries are attached to each
 [release](https://github.com/zeyuyang42/ByeTex/releases) for macOS (arm64/x86_64),
 Linux musl (arm64/x86_64), and Windows x86_64 — each archive bundles the `byetex`
-binary and the `skills/` directory; verify against `SHA256SUMS`. See
+binary, the `skills/` directory and the licence texts; verify against `SHA256SUMS`. See
 [`packaging/README.md`](packaging/README.md) and
 [`docs/plugin-setup.md`](docs/plugin-setup.md) (Claude Code / Cursor).
 
@@ -411,6 +418,6 @@ Corpus pass-rate (clean + warnings): **87%** — 431/495 files.
 
 Dual-licensed under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE) — your choice.
 
-Vendored and third-party dependency licenses are documented in [NOTICE](NOTICE). The only
-vendored source is `crates/byetex-core/vendor/tree-sitter-latex/` (MIT, Patrick Förster
-2021). All 150 transitive cargo dependencies are MIT, Apache-2.0, Unlicense, or Zlib.
+Vendored and third-party dependency licenses are documented in [NOTICE](NOTICE); every
+release archive has the full texts in `THIRD-PARTY-LICENSES.txt`. The only vendored source
+is `crates/byetex-core/vendor/tree-sitter-latex/` (MIT, Patrick Förster 2021).

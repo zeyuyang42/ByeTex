@@ -68,7 +68,7 @@ ByeTex/
 ├── Cargo.toml                              ← Rust workspace config
 ├── README.md                               ← human-facing intro
 │
-├── crates/                                 ← two Rust libraries
+├── crates/                                 ← three Rust crates
 │   ├── byetex-core/                       ← the brain
 │   │   ├── src/
 │   │   │   ├── lib.rs                      ← public `convert()` function

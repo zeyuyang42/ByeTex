@@ -18,6 +18,9 @@ Downloads the matching `byetex-<tag>-<target>.tar.gz` from GitHub Releases
 (built by `.github/workflows/release.yml`) into `~/.local/bin`. Override with
 `BYETEX_VERSION` / `BYETEX_BINDIR`. Windows: download the `.zip` from Releases.
 
+An archive holds the binary, `skills/`, `README.md`, the licences, `NOTICE` and
+`THIRD-PARTY-LICENSES.txt` (packed by `scripts/stage_release.sh`).
+
 ## 2. Claude Code plugin
 
 ```bash
