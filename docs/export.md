@@ -12,8 +12,12 @@ byetex export --list                          # all journals
 ```
 
 The output folder holds the `.tex`, the bibliography and every picture. Things
-worth a look are printed as notes. Nothing is downloaded: packages come from the
-usual Typst folders, from `packages/` in the project, or from `--package-path`.
+worth a look are printed as notes.
+
+`byetex` downloads nothing and needs no `typst` beside it. If the paper imports
+packages from Typst Universe, run `typst compile paper.typ` once: that downloads
+them to where `byetex export` looks. It also looks in `packages/` beside the paper
+and in `--package-path`, both laid out as `preview/<name>/<version>/`.
 
 ## What comes out
 
@@ -88,8 +92,8 @@ have not been tried.
 ## Building without it
 
 The exporter needs Rust 1.92 and brings the Typst compiler along. For a small
-binary that only converts LaTeX to Typst, Rust 1.84 is enough:
+binary that only converts LaTeX to Typst, Rust 1.85 is enough:
 
 ```bash
-cargo install --git https://github.com/zeyuyang42/ByeTex byetex --no-default-features
+cargo install --locked --git https://github.com/zeyuyang42/ByeTex byetex --no-default-features
 ```

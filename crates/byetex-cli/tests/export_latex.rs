@@ -481,3 +481,25 @@ Text.
     assert!(!tex.contains("nocountry"), "{tex}");
     assert_eq!(said, "");
 }
+
+/// Nothing is downloaded, so a paper with a package this computer has never
+/// seen has to say how the package gets here.
+#[test]
+fn a_missing_package_is_named_with_the_way_to_get_it() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("paper.typ"),
+        "#import \"@preview/nowhere:1.2.3\": hi\n= One\n#hi",
+    )
+    .unwrap();
+    let run = export(dir.path(), &["paper.typ"]);
+    assert!(!run.status.success());
+    let told = errors(&run);
+    for part in [
+        "paper.typ:1: package not found (searched for @preview/nowhere:1.2.3)",
+        "`typst compile paper.typ`",
+        "packages/preview/nowhere/1.2.3",
+    ] {
+        assert!(told.contains(part), "{part}\n{told}");
+    }
+}

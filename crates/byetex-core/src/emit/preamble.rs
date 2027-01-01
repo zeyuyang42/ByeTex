@@ -276,11 +276,9 @@ impl<'a> Emitter<'a> {
         // When the abstract is deferred into the columns, the keywords
         // (e.g. IEEE "Index Terms") follow it there — leave them in metadata.
         if !defer_abstract && !self.metadata.keywords.is_empty() {
-            let kws = self
+            let kws = std::mem::take(&mut self
                 .metadata
-                .keywords
-                .drain(..)
-                .collect::<Vec<_>>()
+                .keywords)
                 .join(", ");
             let _ = writeln!(
                 self.out,
@@ -1452,6 +1450,7 @@ fn caption_font_size_in(src: &str) -> Option<f64> {
     found
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(in crate::emit) fn build_neutral_preamble(
     layout: &crate::class_map::Layout,
     class: &crate::class_map::DocClass,
@@ -1886,14 +1885,11 @@ fn strip_latex_font_wrappers(s: &str) -> String {
         "\\mbox{",
     ];
     let mut out = s.to_string();
-    loop {
-        let Some((pos, cmd_len)) = CMDS
-            .iter()
-            .filter_map(|c| out.find(c).map(|p| (p, c.len())))
-            .min_by_key(|(p, _)| *p)
-        else {
-            break;
-        };
+    while let Some((pos, cmd_len)) = CMDS
+        .iter()
+        .filter_map(|c| out.find(c).map(|p| (p, c.len())))
+        .min_by_key(|(p, _)| *p)
+    {
         let inner_start = pos + cmd_len;
         let bytes = out.as_bytes();
         let mut depth = 1i32;

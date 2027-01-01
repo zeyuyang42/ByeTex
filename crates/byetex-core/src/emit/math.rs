@@ -1949,34 +1949,6 @@ fn unwrap_upright_wrapper(mut s: &str) -> &str {
     }
 }
 
-#[cfg(test)]
-mod sanitize_text_tests {
-    use crate::emit::Emitter;
-
-    #[test]
-    fn spacers_become_spaces() {
-        assert_eq!(Emitter::sanitize_math_text(r"a.e.\ in"), "a.e. in");
-        assert_eq!(Emitter::sanitize_math_text(r"a\,b"), "a b");
-        assert_eq!(Emitter::sanitize_math_text(r"a\quad b"), "a b");
-        // A line break inside \text degrades to a space — far better than the
-        // two literal backslashes it used to render.
-        assert_eq!(Emitter::sanitize_math_text(r"a\\b"), "a b");
-    }
-
-    #[test]
-    fn negative_spacers_separate_nothing() {
-        assert_eq!(Emitter::sanitize_math_text(r"a\!b"), "ab");
-        assert_eq!(Emitter::sanitize_math_text(r"a\negthinspace b"), "ab");
-    }
-
-    #[test]
-    fn edge_space_is_kept_but_collapsed() {
-        assert_eq!(Emitter::sanitize_math_text("  a.e.  in  "), " a.e. in ");
-        assert_eq!(Emitter::sanitize_math_text("plain"), "plain");
-    }
-
-}
-
 /// Stands for the `/` of a `\frac` until the paper is finished, see
 /// [`with_plain_slashes`].
 pub(crate) const FRACTION: char = '\u{E0F1}';
@@ -2026,4 +1998,32 @@ fn with_one_point(body: &str) -> String {
         out.push(c);
     }
     out
+}
+
+#[cfg(test)]
+mod sanitize_text_tests {
+    use crate::emit::Emitter;
+
+    #[test]
+    fn spacers_become_spaces() {
+        assert_eq!(Emitter::sanitize_math_text(r"a.e.\ in"), "a.e. in");
+        assert_eq!(Emitter::sanitize_math_text(r"a\,b"), "a b");
+        assert_eq!(Emitter::sanitize_math_text(r"a\quad b"), "a b");
+        // A line break inside \text degrades to a space — far better than the
+        // two literal backslashes it used to render.
+        assert_eq!(Emitter::sanitize_math_text(r"a\\b"), "a b");
+    }
+
+    #[test]
+    fn negative_spacers_separate_nothing() {
+        assert_eq!(Emitter::sanitize_math_text(r"a\!b"), "ab");
+        assert_eq!(Emitter::sanitize_math_text(r"a\negthinspace b"), "ab");
+    }
+
+    #[test]
+    fn edge_space_is_kept_but_collapsed() {
+        assert_eq!(Emitter::sanitize_math_text("  a.e.  in  "), " a.e. in ");
+        assert_eq!(Emitter::sanitize_math_text("plain"), "plain");
+    }
+
 }

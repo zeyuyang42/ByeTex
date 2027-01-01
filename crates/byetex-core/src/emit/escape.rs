@@ -467,6 +467,20 @@ pub(crate) fn escape_text_cell(s: &str) -> String {
     out
 }
 
+/// Backstop: drop any `CELL_KEEP_SENTINEL` that reached the final output.
+///
+/// `escape_text_cell` consumes the fences on the normal cell path, but a few
+/// cell paths bypass it (`\multicolumn`/`\multirow` emit a `table.cell(...)`
+/// call directly), and a control character in the `.typ` would be far worse
+/// than an unescaped `@`.
+pub(crate) fn strip_cell_keep_markers(s: &str) -> String {
+    if s.contains(super::CELL_KEEP_SENTINEL) {
+        s.replace(super::CELL_KEEP_SENTINEL, "")
+    } else {
+        s.to_string()
+    }
+}
+
 #[cfg(test)]
 mod protect_comma_tests {
     use super::protect_top_level_commas;
@@ -512,19 +526,5 @@ mod protect_comma_tests {
             protect_top_level_commas(r#"a & "if x, y""#),
             r#"a & "if x, y""#
         );
-    }
-}
-
-/// Backstop: drop any `CELL_KEEP_SENTINEL` that reached the final output.
-///
-/// `escape_text_cell` consumes the fences on the normal cell path, but a few
-/// cell paths bypass it (`\multicolumn`/`\multirow` emit a `table.cell(...)`
-/// call directly), and a control character in the `.typ` would be far worse
-/// than an unescaped `@`.
-pub(crate) fn strip_cell_keep_markers(s: &str) -> String {
-    if s.contains(super::CELL_KEEP_SENTINEL) {
-        s.replace(super::CELL_KEEP_SENTINEL, "")
-    } else {
-        s.to_string()
     }
 }

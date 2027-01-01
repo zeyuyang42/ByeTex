@@ -86,6 +86,7 @@ Every capability is a `byetex` subcommand:
 | `skills read`       | Read a skill's full markdown body.                             |
 | `agent-brief`       | `convert --compile` — folds a real `typst` log into the brief. |
 | `review`            | Build a visual grading packet (truth↔typst page images).       |
+| `export`            | Typst paper → LaTeX in a journal's class (`-j ieee`, `--list`); also moves a `.tex` to another journal. Prints the path of the `.tex`, and `note:` lines on stderr. See [`export.md`](export.md). |
 | `corpus`            | Harvest / run the regression corpus.                           |
 
 ## Reading `warnings.json`

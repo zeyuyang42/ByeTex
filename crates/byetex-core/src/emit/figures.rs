@@ -129,30 +129,30 @@ impl<'a> Emitter<'a> {
         // Build the banner body (title / subtitle / subject / author).
         let mut banner = String::new();
         if let Some(title) = &title {
-            let _ = write!(
+            let _ = writeln!(
                 banner,
-                "    #text(size: 2.2em, fill: rgb(\"#4884d6\"))[{}]\\\n",
+                "    #text(size: 2.2em, fill: rgb(\"#4884d6\"))[{}]\\",
                 title.as_content()
             );
         }
         if let Some(subtitle) = &subtitle {
-            let _ = write!(
+            let _ = writeln!(
                 banner,
-                "    #text(size: 1.2em, fill: white)[{}]\\\n",
+                "    #text(size: 1.2em, fill: white)[{}]\\",
                 subtitle.as_content()
             );
         }
         if let Some(subject) = &subject {
-            let _ = write!(
+            let _ = writeln!(
                 banner,
-                "    #text(size: 1em, fill: white)[{}]\\\n",
+                "    #text(size: 1em, fill: white)[{}]\\",
                 subject.as_content()
             );
         }
         if let Some(author) = &author_line {
-            let _ = write!(
+            let _ = writeln!(
                 banner,
-                "    #text(size: 1em, fill: white)[{}]\n",
+                "    #text(size: 1em, fill: white)[{}]",
                 author
             );
         }
@@ -164,9 +164,9 @@ impl<'a> Emitter<'a> {
         // `numbering: none` — a cover page carries no page number.
         self.out.push_str("#page(margin: 0pt, numbering: none)[\n");
         if let Some(path) = &image_path {
-            let _ = write!(
+            let _ = writeln!(
                 self.out,
-                "  #image(\"{}\", width: 100%, height: 100%, fit: \"cover\")\n",
+                "  #image(\"{}\", width: 100%, height: 100%, fit: \"cover\")",
                 path
             );
             self.out.push_str("  #place(top + left, dx: 0pt, dy: 18%)[\n");
@@ -512,7 +512,8 @@ impl<'a> Emitter<'a> {
         // Within a single panel images stack vertically (horizontal: false).
         let (body, is_table) = if let Some(body) = self.emit_image_group(&graphics, false) {
             (body, false)
-        } else if let Some(t) = nested_tabular {
+        } else {
+            let t = nested_tabular?;
             let s = self
                 .with_sub_buffer(|e| {
                     e.emit_tabular(t);
@@ -523,8 +524,6 @@ impl<'a> Emitter<'a> {
                 s.strip_prefix('#').map(|s| s.to_string()).unwrap_or(s),
                 true,
             )
-        } else {
-            return None;
         };
         let kind = if is_table { Some("table") } else { None };
         let caption_text =
@@ -1289,7 +1288,8 @@ impl<'a> Emitter<'a> {
         }
         let (body, is_table) = if let Some(body) = self.emit_image_group(&graphics, false) {
             (body, false)
-        } else if let Some(t) = nested_tabular {
+        } else {
+            let t = nested_tabular?;
             let s = self
                 .with_sub_buffer(|e| {
                     e.emit_tabular(t);
@@ -1300,8 +1300,6 @@ impl<'a> Emitter<'a> {
                 s.strip_prefix('#').map(|s| s.to_string()).unwrap_or(s),
                 true,
             )
-        } else {
-            return None;
         };
         let cap_node = caption.or(captionof);
         let kind = self

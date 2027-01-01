@@ -9,13 +9,20 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 
+const EXAMPLES: &str = "Examples:
+  byetex export paper.typ --journal ieee      # writes paper-ieee/paper.tex
+  byetex export paper.typ -j elsevier-5p -o submission/
+  byetex export old.tex -j prb                # from one journal to another
+  byetex export --list";
+
 #[derive(clap::Args, Debug)]
+#[command(after_help = EXAMPLES)]
 pub struct Args {
     /// The paper: a `.typ` file, or a `.tex` file to move between journals.
     #[arg(required_unless_present = "list")]
     input: Option<PathBuf>,
 
-    /// Journal to write for; see `--list`.
+    /// The journal to write for; `--list` has all names.
     #[arg(long, short, default_value = "ieee")]
     journal: String,
 
@@ -23,12 +30,14 @@ pub struct Args {
     #[arg(long, short)]
     out: Option<PathBuf>,
 
-    /// Project root for absolute paths in the paper. Defaults to its folder.
+    /// Folder that paths like `/figures/a.png` in the paper start from.
+    /// Defaults to the folder of the paper.
     #[arg(long)]
     root: Option<PathBuf>,
 
-    /// Extra folder to look up `@preview` and `@local` packages in. The
-    /// standard Typst folders are always searched; nothing is downloaded.
+    /// Extra folder with packages, as `preview/<name>/<version>/`.
+    /// Packages that Typst has downloaded are found without it; byetex itself
+    /// downloads nothing.
     #[arg(long, value_name = "DIR")]
     package_path: Option<PathBuf>,
 
@@ -86,7 +95,7 @@ pub fn run(args: Args) -> Result<()> {
     let export = if is_latex {
         latex::export(&input, &mut options)?
     } else {
-        byetex_export::export(&input, &options)?
+        byetex_export::export(&input, &options).map_err(|error| with_package_help(error, &input))?
     };
 
     write_file(&target, export.tex.as_bytes())?;
@@ -98,6 +107,23 @@ pub fn run(args: Args) -> Result<()> {
     }
     println!("{}", target.display());
     Ok(())
+}
+
+/// Packages are never downloaded, so a missing one needs a word on how to get it.
+fn with_package_help(error: byetex_export::Error, input: &Path) -> anyhow::Error {
+    let text = error.to_string();
+    let missing = text
+        .split_once("package not found (searched for @")
+        .and_then(|(_, rest)| rest.split_once(')'))
+        .map(|(package, _)| package.replacen(':', "/", 1));
+    match missing {
+        Some(package) => anyhow::anyhow!(
+            "{text}\n\nbyetex does not download packages. Typst does: run `typst compile {}` once \
+             and export again. Or put the package into packages/{package}/ beside the paper.",
+            input.display()
+        ),
+        None => error.into(),
+    }
 }
 
 fn write_file(path: &Path, data: &[u8]) -> Result<()> {
