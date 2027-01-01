@@ -80,7 +80,9 @@ have not been tried.
 - What a journal asks for and the paper does not say (ACM concepts, MSC codes)
   is left as a `TODO` comment in the `.tex`.
 - Title pages are free in Typst, so an unusual one can put a name or an address
-  in the wrong place. Read that part of the `.tex` first.
+  in the wrong place. Read that part of the `.tex` first. A warning that starts
+  with `Check the authors:` names a line the exporter was unsure about, but it
+  does not notice every mistake.
 - Several bibliographies in one paper are merged into one.
 
 ## Building without it
