@@ -33,6 +33,97 @@
 
 use std::collections::HashMap;
 
+/// The works that fields of other entries cite, as in `note = {See \citet{b}}`,
+/// by name and year, which is what LaTeX prints.
+fn cited_by_name(input: &str) -> String {
+    use crate::front::{command, group, optional};
+    let mut out = String::with_capacity(input.len());
+    let mut done = 0;
+    for (here, _) in input.match_indices("\\cite") {
+        let name = command(input, here);
+        let mut at = here + 1 + name.len();
+        at += usize::from(input[at..].starts_with('*'));
+        while optional(input, &mut at).is_some() {}
+        let keys = match group(input, &mut at) {
+            Some(keys) if here >= done => &input[keys],
+            _ => continue,
+        };
+        let inside = !matches!(name, "citet" | "citeauthor" | "citeyear" | "textcite");
+        let works: Vec<String> = keys
+            .split(',')
+            .map(|key| {
+                let key = key.trim();
+                match author_and_year(input, key) {
+                    Some((author, year)) if inside => format!("{author}, {year}"),
+                    Some((author, _)) if name == "citeauthor" => author,
+                    Some((_, year)) if name == "citeyear" => year,
+                    Some((author, year)) => format!("{author} ({year})"),
+                    None => key.to_string(),
+                }
+            })
+            .collect();
+        out.push_str(&input[done..here]);
+        let known = works.iter().any(|work| work.contains(", "));
+        if inside && known {
+            out.push_str(&format!("({})", works.join("; ")));
+        } else {
+            out.push_str(&works.join(", "));
+        }
+        done = at;
+    }
+    out.push_str(&input[done..]);
+    out
+}
+
+/// `Lovelace et al.` and `2024` of an entry.
+fn author_and_year(bib: &str, key: &str) -> Option<(String, String)> {
+    let bytes = bib.as_bytes();
+    let (open, body) = bib.match_indices(key).find_map(|(at, _)| {
+        let before = bib[..at].trim_end();
+        let after = bib[at + key.len()..].trim_start();
+        let kind = before.strip_suffix(['{', '('])?.trim_end();
+        let word = kind.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+        let entry = word.ends_with('@') && after.starts_with(',');
+        entry.then(|| (bytes[before.len() - 1], at))
+    })?;
+    let body = &bib[body..find_entry_body_end(bytes, open, body)?];
+    let field = |names: [&str; 2]| {
+        let mut at = 0;
+        while let Some(eq) = memmem_outside_groups(body.as_bytes(), b'=', at) {
+            at = eq + 1;
+            let name = body[..eq]
+                .split([',', '\n', ' ', '\t'])
+                .rfind(|w| !w.is_empty());
+            if name.is_some_and(|n| names.iter().any(|w| n.eq_ignore_ascii_case(w))) {
+                let (text, ..) =
+                    read_bib_term(body.as_bytes(), body, &HashMap::new(), skip_space(body, at));
+                return Some(text.split_whitespace().collect::<Vec<_>>().join(" "));
+            }
+        }
+        None
+    };
+    let people = field(["author", "editor"])?;
+    let people: Vec<String> = people
+        .split(" and ")
+        .map(|name| match name.split_once(',') {
+            Some((last, _)) => last.trim().to_string(),
+            None if name.starts_with('{') => name.to_string(),
+            None => name.rsplit(' ').next().unwrap_or(name).to_string(),
+        })
+        .collect();
+    let author = match people.as_slice() {
+        [one] => one.clone(),
+        [one, other] if other != "others" => format!("{one} and {other}"),
+        _ => format!("{} et al.", people[0]),
+    };
+    let year = field(["year", "date"])?;
+    Some((author, year.chars().take(4).collect()))
+}
+
+fn skip_space(text: &str, at: usize) -> usize {
+    text.len() - text[at..].trim_start().len()
+}
+
 /// Rewrite a `.bib` source string so Typst's BibLaTeX parser accepts
 /// it. See module docs for the transformations applied.
 pub fn preprocess_bib(input: &str) -> String {
@@ -50,6 +141,7 @@ pub fn preprocess_bib_with_seen(
     input: &str,
     seen_keys: &mut std::collections::HashSet<String>,
 ) -> String {
+    let input = &cited_by_name(input);
     let string_defs = collect_string_defs(input);
     let mut out = String::with_capacity(input.len() + 64);
     let mut pos = 0usize;

@@ -371,3 +371,21 @@ fn normalizes_month_field_with_the_day_first() {
         assert!(out.contains(expected), "expected '{expected}'; got:\n{out}");
     }
 }
+
+/// A work cited inside an entry is printed with its name and year: nothing
+/// reads LaTeX citations there (2605.31584).
+#[test]
+fn a_citation_in_a_field_names_the_work() {
+    let out = preprocess_bib(
+        "@misc{a, title = {A}, note = {See \\citet{b}, \\citep[p.~3]{c,d_e} and \\cite{gone}}, year = 2025}\n\
+         @article{b, author = {Ada Lovelace and B. Knuth and others}, year = {2024}}\n\
+         @article{c, author = \"von Neumann, John and Godel, Kurt\", year = 1931}\n\
+         @article{d_e, editor = {{OpenAI}}, title = {T = 1}, date = {2023-05}}\n",
+    );
+    assert!(
+        out.contains(
+            "See Lovelace et al. (2024), (von Neumann and Godel, 1931; {OpenAI}, 2023) and gone}"
+        ),
+        "{out}"
+    );
+}
