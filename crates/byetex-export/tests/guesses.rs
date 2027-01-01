@@ -199,3 +199,24 @@ fn a_table_whose_width_is_in_doubt_may_shrink() {
     );
     lacks(&tex, &["adjustbox"]);
 }
+
+#[test]
+fn an_appendix_may_begin_with_c() {
+    for journal in ["ieee", "lncs", "acm-sigconf"] {
+        let tex = run(journal, "#set heading(numbering: \"1.\")\n= One\nText.\n#counter(heading).update(2)\n#set heading(numbering: \"A.1\")\n= Data\nText.\n= More\nText.");
+        has(&tex, &["\\setcounter{section}{2}"]);
+        // Counts on, but prints letters from A.
+        let tex = run(journal, "#set heading(numbering: \"1.\")\n= One\nText.\n= Two\nText.\n#set heading(numbering: n => numbering(\"A\", n - 2))\n= Data\nText.\n= More\nText.");
+        lacks(&tex, &["\\setcounter{section}"]);
+    }
+}
+
+#[test]
+fn white_letters_of_a_bar_are_printed_in_ink() {
+    let tex = run(
+        "ieee",
+        &format!("{BOX}= One\n#bx([Theorem], [The $n$ bodies])[All is well.]"),
+    );
+    has(&tex, &["\\begin{theorem}[The ${n}$ bodies]\nAll is well"]);
+    lacks(&tex, &["FFFFFF"]);
+}

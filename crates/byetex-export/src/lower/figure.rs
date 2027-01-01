@@ -660,7 +660,7 @@ fn statement(
     ir::Theorem {
         kind,
         word: if word.is_empty() { head.word } else { word },
-        name: head.name,
+        name: head.name.map(theorem::inked),
         label: None,
         numbered: true,
         // What the reader sees counts; packages keep counters of their own.

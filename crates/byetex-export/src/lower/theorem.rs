@@ -808,7 +808,7 @@ pub fn take_bar(word: Option<&str>, blocks: &mut Vec<Block>) -> Option<(Head, Op
             if !bold || !short || words.trim_end().ends_with('.') {
                 return None;
             }
-            Some(plain_name(title.clone()))
+            Some(set_off(title.clone()))
         }
         _ => return None,
     };
@@ -891,7 +891,7 @@ fn statement(head: Head, mut body: Vec<Block>) -> Theorem {
     Theorem {
         kind,
         word: head.word,
-        name: head.name,
+        name: head.name.map(inked),
         label: None,
         numbered: head.number.is_some(),
         number: head.number,
@@ -1578,6 +1578,57 @@ fn plain_name(name: Inlines) -> Inlines {
         }
         _ => name,
     }
+}
+
+/// A title without the bold letters of its bar.
+fn set_off(title: Inlines) -> Inlines {
+    let mut out = Vec::new();
+    for inline in title {
+        match inline {
+            Inline::Strong(b) | Inline::Colored(_, b) => out.extend(set_off(b)),
+            other => out.push(other),
+        }
+    }
+    super::inline::tidy(out)
+}
+
+/// White letters are for a dark bar; on the page nobody would see them.
+pub fn inked(name: Inlines) -> Inlines {
+    const COLOR: &str = "\\textcolor[HTML]{";
+    let light = |c: &str| {
+        let part = |at: usize| u8::from_str_radix(c.get(at..at + 2)?, 16).ok();
+        [0, 2, 4]
+            .iter()
+            .all(|at| part(*at).is_some_and(|v| v >= 0xd0))
+    };
+    let mut out = Vec::new();
+    for inline in name {
+        match inline {
+            Inline::Colored(c, b) if c.r.min(c.g).min(c.b) >= 0xd0 => out.extend(inked(b)),
+            Inline::Colored(c, b) => out.push(Inline::Colored(c, inked(b))),
+            Inline::Strong(b) => out.push(Inline::Strong(inked(b))),
+            Inline::Emph(b) => out.push(Inline::Emph(inked(b))),
+            Inline::Math(mut tex) => {
+                let mut from = 0;
+                while let Some(at) = tex[from..].find(COLOR).map(|at| at + from) {
+                    let color = at + COLOR.len();
+                    if tex
+                        .get(color..color + 7)
+                        .is_some_and(|c| c.ends_with('}') && light(c))
+                    {
+                        // The braces of what is coloured stay.
+                        tex.replace_range(at..color + 7, "");
+                        from = at;
+                    } else {
+                        from = color;
+                    }
+                }
+                out.push(Inline::Math(tex));
+            }
+            other => out.push(other),
+        }
+    }
+    super::inline::tidy(out)
 }
 
 /// Takes the outer style off a heading.

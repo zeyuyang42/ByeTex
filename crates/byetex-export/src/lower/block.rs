@@ -542,7 +542,12 @@ pub fn block(
                 ctx.in_appendix = true;
                 ctx.series = None;
                 // Some papers count on and only print letters.
-                ctx.before_appendix = count.first().map_or(0, |n| n.saturating_sub(1));
+                let first = count.first().copied().unwrap_or(1);
+                let printed = whole_number(ctx, elem, styles);
+                let letter = printed.and_then(|p| series_of(&p, first));
+                let letter = letter.filter(|(s, _)| s.numerals == ir::Numerals::Letters);
+                let number = letter.map_or(1, |(_, number)| number);
+                ctx.before_appendix = first.saturating_sub(number);
                 out.push(Block::AppendixStart);
             }
         }
