@@ -65,7 +65,10 @@ impl Seen {
 
     /// Outside figures, only what is clearly drawn is taken for a drawing.
     fn is_loose(self, words: usize) -> bool {
+        // The title of a box of text is put into its corner.
+        let titled = self.shapes == 0 && self.places == 1 && words > 20;
         self.text == 0
+            && !titled
             && words <= 120
             && self.places > 0
             && (self.shapes + self.frames > 0 || self.places > 2)
@@ -645,6 +648,19 @@ fn statement(
             number: inner.number.clone().or(number),
             ..inner.clone()
         };
+    }
+    // Our marks and gaps for the title page say nothing about a statement.
+    body.retain(|b| {
+        !matches!(b, Block::Par(p) if matches!(p.as_slice(), [Inline::Anchor(n)] if n.starts_with("byetex-box")))
+    });
+    for block in &mut body {
+        if let Block::Par(p) = block {
+            for inline in p {
+                if let Inline::Text(t) = inline {
+                    *t = t.replace(super::front::text::GAP, " ");
+                }
+            }
+        }
     }
     let head = match theorem::take_bar(Some(&word), &mut body) {
         Some((head, _)) => {

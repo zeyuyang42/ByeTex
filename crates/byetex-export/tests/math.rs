@@ -2675,3 +2675,16 @@ fn a_word_keeps_its_space_before_a_sign_that_joins_nothing() {
         ],
     );
 }
+
+/// `equate` sets the number into the formula and takes half an em back.
+#[test]
+fn a_number_in_the_formula_with_space_after_it() {
+    let source = "#set math.equation(numbering: \"(1)\")\n\
+        #show math.equation.where(block: true): it => if it.has(\"label\") and it.label == <own> { it } else [\n\
+        #math.equation(block: true, numbering: _ => none, it.body + h(2cm) + box(width: 1cm, align(right, \"(1)\")) + h(-0.5em))<own>]\n\
+        $ x = y + 1 $ <ox>\nSee @ox.";
+    let tex = body("equate", source);
+    for needle in ["\\begin{equation}\\label{ox}", "\\eqref{ox}"] {
+        assert!(tex.contains(needle), "missing {needle}\n{tex}");
+    }
+}

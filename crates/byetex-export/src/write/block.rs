@@ -428,7 +428,8 @@ impl Writer<'_> {
         if crate::lower::bib::is_reference_word(words.trim().trim_end_matches([':', '.'])) {
             return String::new();
         }
-        format!("\\section*{{{}}}\n", self.inlines(title).trim())
+        let words = self.inlines(title);
+        format!("\\section*{{{}}}\n", self.keep_case(words).trim())
     }
 
     /// Sets the section counters where the author's numbers jump.

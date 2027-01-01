@@ -667,6 +667,8 @@ pub enum Inline {
         label: Option<String>,
         /// As the author's PDF counts it.
         number: Option<u64>,
+        /// Nothing in the text leads to it.
+        bare: bool,
     },
     /// A second mark for an earlier footnote.
     FootnoteRef(String),

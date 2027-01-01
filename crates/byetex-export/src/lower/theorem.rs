@@ -441,6 +441,13 @@ fn finish_head(
             at = end;
         }
     }
+    // `*Proof* _the main claim_: They …`, where the word is known.
+    if name.is_none() && !separated && known.is_some() {
+        if let Some(end) = plain_styled_name(chars, start) {
+            name = Some(plain_name(slice(first, start, end)));
+            at = end;
+        }
+    }
     // ". —" takes two rounds.
     for _ in 0..2 {
         let start = skip(chars, at, char::is_whitespace);
@@ -468,6 +475,25 @@ fn finish_head(
     *first = body;
     drop_empty(blocks);
     Some(Head { word, number, name })
+}
+
+/// Where a name without brackets ends that begins here: a few words in a style
+/// of their own, in front of a full stop or of plain text.
+fn plain_styled_name(chars: &[(char, bool)], start: usize) -> Option<usize> {
+    let run = chars[start.min(chars.len())..]
+        .iter()
+        .take_while(|(c, styled)| *styled || c.is_whitespace())
+        .count();
+    let mut end = start + run;
+    while end > start && (chars[end - 1].0.is_whitespace() || is_separator(chars[end - 1].0)) {
+        end -= 1;
+    }
+    let words = &chars[start..end];
+    let sentence = words
+        .windows(2)
+        .any(|w| matches!(w[0].0, '.' | '!' | '?' | '。') && w[1].0.is_whitespace());
+    (!words.is_empty() && words.len() <= 80 && !sentence && start + run < chars.len())
+        .then_some(end)
 }
 
 /// The reference that is the character at this place.
@@ -639,7 +665,10 @@ fn call_proof(t: &mut Theorem) {
     };
     let text = super::front::text::plain(name).to_lowercase();
     let mut words = text.split(|c: char| !c.is_alphabetic());
-    if words.any(|w| family(w) == Some("proof")) || text.trim().is_empty() {
+    let said = ["証明", "证明", "證明", "증명"]
+        .iter()
+        .any(|w| text.contains(w));
+    if said || words.any(|w| family(w) == Some("proof")) || text.trim().is_empty() {
         return;
     }
     let word = if t.word.is_empty() { "Proof" } else { &t.word };
@@ -712,7 +741,8 @@ fn take_proof_head(blocks: &mut Vec<Block>) -> Option<Option<Inlines>> {
         stop = sep;
     }
     let mut name_end = end;
-    while name_end > start && (is_separator(chars[name_end - 1].0) || chars[name_end - 1].0 == ' ')
+    let blank = |c: char| c.is_whitespace() || c == super::front::text::GAP;
+    while name_end > start && (is_separator(chars[name_end - 1].0) || blank(chars[name_end - 1].0))
     {
         name_end -= 1;
     }
@@ -736,6 +766,13 @@ const ABOUT: &[&str] = &[
 /// " of Theorem 3", " of the main result".
 fn is_about(rest: &str) -> bool {
     let rest = rest.trim();
+    // `定理 1 の証明`
+    if ["の証明", "的证明", "的證明", "の略証", "의 증명"]
+        .iter()
+        .any(|end| rest.ends_with(end))
+    {
+        return true;
+    }
     let mut words = rest.split([' ', '\u{a0}']);
     let first = words.next().unwrap_or_default();
     let first = first.trim_end_matches(is_separator);

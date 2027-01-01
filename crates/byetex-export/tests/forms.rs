@@ -1125,3 +1125,121 @@ fn numbered_code_in_an_algorithm_keeps_its_numbers() {
         &["[1]\n\\State \\texttt{ox", "\n\\State \\texttt{home"],
     );
 }
+
+#[test]
+fn notes_beside_the_text_go_to_the_foot() {
+    let beside = "#box(place(dx: 9cm, text(7pt)[Ask the farmer]))";
+    let out = tex("ieee", &format!("The oxen{beside} stood there."));
+    has(&out, &["The oxen\\asidenote{Ask the farmer} stood there."]);
+    // With a mark of its own it is a footnote.
+    let mark = "#super[1]#box(place(dx: 9cm, text(7pt)[#super[1] Ask the farmer]))";
+    let out = tex("ieee", &format!("The oxen{mark} stood there."));
+    has(&out, &["The oxen\\footnote{Ask the farmer} stood there."]);
+    // Over the text it is something else.
+    let over = "#box(place(dx: 2pt, text(7pt)[Ask]))";
+    assert!(!tex("ieee", &format!("The oxen{over} stood.")).contains("asidenote"));
+}
+
+#[test]
+fn the_colour_of_all_text_is_no_colour() {
+    let gray = |body: &str| format!("#set text(fill: luma(40%))\n{HEAD}{body}");
+    let long = format!("{SAID} {SAID} #text(red)[Red ox.] {SAID}");
+    let out = bare("ieee", &gray(&long));
+    assert_eq!(out.matches("\\textcolor").count(), 1, "{out}");
+}
+
+#[test]
+fn a_framed_text_with_its_title_on_the_frame_stays_text() {
+    let body = format!("#block(stroke: 1pt, inset: 8pt, width: 100%)[#place(top + left, dy: -14pt, box(fill: white)[*Rule*])\n{SAID} {SAID}]");
+    let out = tex("ieee", &body);
+    has(&out, &["The oxen were standing", "Rule"]);
+    assert!(!out.contains("\\includegraphics"), "{out}");
+}
+
+#[test]
+fn rows_that_only_make_room_are_no_rows() {
+    let body = "#table(columns: 2, stroke: none, table.hline(), table.cell(colspan: 2)[], table.hline(), [Ox], [Hay], table.hline(), [1], [2], table.hline())";
+    let out = tex("ieee", body);
+    assert!(!out.contains("\\multicolumn"), "{out}");
+}
+
+#[test]
+fn a_list_of_figures_takes_its_heading_along() {
+    let body = "#heading(numbering: none)[Pictures]\n#outline(title: none, target: figure)\n\n= Hay\nMore.";
+    let out = tex("ieee", body);
+    assert!(!out.contains("Pictures}"), "{out}");
+}
+
+#[test]
+fn proofs_with_a_gap_or_a_name_lose_their_typed_head() {
+    let proof = |fmt: &str, args: &str| {
+        format!(
+            "#let proof(name: none, body) = figure(kind: \"thmenv\", supplement: [Proof], numbering: none, block(width: 100%, {fmt}))\n\
+             #show figure.where(kind: \"thmenv\"): it => align(left, it.body)\n#proof{args}[They stand there.]\n\nMore."
+        )
+    };
+    let gap = "[*Proof* #h(0.9em) #body #h(1fr) $square$]";
+    for journal in ["ieee", "lncs", "acm-sigconf"] {
+        let out = tex(journal, &proof(gap, ""));
+        has(&out, &["\\begin{proof}\nThey stand there."]);
+    }
+    let named = "[_Proof_ #emph(name): #body #h(1fr) $square$]";
+    let out = tex("ieee", &proof(named, "(name: [the main claim])"));
+    has(&out, &["Proof (the main claim)", "]\nThey stand there."]);
+    let out = tex("ieee", &proof(named, "(name: [定理 1 の証明])"));
+    assert_eq!(out.matches("の証明").count(), 1, "{out}");
+}
+
+#[test]
+fn a_sign_from_a_font_for_code_is_no_code() {
+    let mono = "text(font: \"DejaVu Sans Mono\")";
+    let body =
+        format!("#block[#{mono}[▶] *Theorem 1.* _{SAID}_]\n\n#block[_Proof._ We look. #{mono}[◀]]");
+    let out = tex("ieee", &body);
+    has(&out, &["\\begin{theorem}"]);
+    assert!(!out.contains("triangle"), "{out}");
+}
+
+#[test]
+fn code_in_a_line_keeps_its_line_breaks() {
+    let body = "Say #raw(\"do f(x)\\n    hay\") now.";
+    has(
+        &tex("ieee", body),
+        &["\\texttt{do f(x)} \\\\\n\\hspace*{2.1em}\\texttt{hay} now."],
+    );
+}
+
+#[test]
+fn references_keep_the_signs_around_the_number() {
+    let body = "#set heading(numbering: \"1.\")\n\
+        #show ref: it => link(it.target)[第#counter(heading).at(it.target).first()章]\n\
+        = Hay <hay>\n@hay に書く。";
+    has(
+        &tex("lncs", body),
+        &["第\\end{CJK}\\ref{hay}\\begin{CJK}{UTF8}{min}章"],
+    );
+}
+
+#[test]
+fn a_word_for_sections_in_another_language_stays() {
+    let body = "#set heading(numbering: \"1.\", supplement: [Sekcia])\n= Hay <hay>\nSee @hay.";
+    has(&tex("ieee", body), &["Sekcia~\\ref{hay}"]);
+}
+
+#[test]
+fn citations_made_by_a_rule_keep_their_text() {
+    let body = "#show ref: it => if it.element == none [(Smith 1999)] else { it }\nSee @smith.";
+    has(&tex("ieee", body), &["See (Smith 1999)."]);
+}
+
+#[test]
+fn a_reference_to_a_page_says_page() {
+    let body = "#set page(numbering: \"1\")\n#set heading(numbering: \"1.\")\n= Hay <hay>\nSee #ref(<hay>, form: \"page\").";
+    has(&tex("lncs", body), &["See page~\\pageref{hay}."]);
+}
+
+#[test]
+fn a_quotation_in_a_line_keeps_its_work() {
+    let body = "He said #quote(attribution: <a>)[oxen stand] so.\n#bibliography(bytes(\"@book{a, title={T}, author={B, C}, year=2001}\"))";
+    has(&tex("ieee", body), &["``oxen stand''~\\cite{a} so."]);
+}

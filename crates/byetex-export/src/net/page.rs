@@ -70,6 +70,8 @@ pub struct Printed {
     pub swallowed: Vec<String>,
     /// How many letters of running text there are in each language.
     pub languages: Vec<(Locale, usize)>,
+    /// The same for the colours.
+    pub inks: Vec<(Option<crate::ir::Color>, usize)>,
 }
 
 impl Printed {
@@ -87,6 +89,13 @@ impl Printed {
             Some((most, _)) if count(named.lang) * 3 < all && count(most.lang) * 2 > all => *most,
             _ => named,
         }
+    }
+
+    /// The colour of most of the text, which nobody takes for a colour.
+    pub fn ink(&self) -> Option<crate::ir::Color> {
+        let all: usize = self.inks.iter().map(|(_, n)| n).sum();
+        let (ink, n) = self.inks.iter().max_by_key(|(_, n)| n)?;
+        ink.filter(|_| n * 2 > all)
     }
 }
 
@@ -139,6 +148,8 @@ struct Reader {
     entries: Vec<Location>,
     /// Notes that a citation has made.
     cited: Vec<Location>,
+    /// The last heading has a number.
+    counted: bool,
 }
 
 impl Printed {
@@ -197,6 +208,12 @@ impl Reader {
                             Some((_, n)) => *n += letters,
                             None => languages.push((locale, letters)),
                         }
+                        let ink = crate::lower::ink(&text.fill);
+                        let inks = &mut self.out.inks;
+                        match inks.iter_mut().find(|(i, _)| *i == ink) {
+                            Some((_, n)) => *n += letters,
+                            None => inks.push((ink, letters)),
+                        }
                     }
                     let x = at.x.to_pt();
                     let piece = Piece {
@@ -221,6 +238,14 @@ impl Reader {
                     }
                     if elem.elem().name() == "equation" && is_block(elem) {
                         self.out.displays.push(self.out.pieces.len());
+                    }
+                    match elem.elem().name() {
+                        "heading" => {
+                            let numbering = elem.field_by_name("numbering");
+                            self.counted = !matches!(numbering, Ok(Value::None) | Err(_));
+                        }
+                        "outline" if !self.counted => self.heads_list(),
+                        _ => {}
                     }
                     self.note(elem);
                     if let (Some((part, stands)), Some(location)) = (part, elem.location()) {
@@ -262,6 +287,19 @@ impl Reader {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// The heading right before a table of contents goes with it.
+    fn heads_list(&mut self) {
+        let Some(unit) = self.out.pieces.last().map(|p| p.unit) else {
+            return;
+        };
+        for piece in self.out.pieces.iter_mut().rev() {
+            if piece.unit != unit || piece.part != Part::Heading {
+                break;
+            }
+            piece.part = Part::List;
         }
     }
 

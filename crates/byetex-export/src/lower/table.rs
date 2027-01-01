@@ -269,11 +269,48 @@ fn cells(
         .map(|x| column_rule(grid, x, col_count, row_count))
         .collect();
     table.dashed = dashes(grid, col_count, row_count);
+    without_spacers(&mut table);
+    let row_count = table.rows.len();
     for (x, column) in table.columns.iter_mut().enumerate() {
         column.align = common_align(&table.rows[table.header_rows.min(row_count)..], x)
             .or_else(|| common_align(&table.rows, x));
     }
     Ok(table)
+}
+
+/// Takes out the empty rows that only keep a line away from the text, as
+/// `table.cell(colspan: 3, inset: 2pt)[]` does. LaTeX's rules have that space.
+fn without_spacers(table: &mut ir::Table) {
+    let columns = table.columns.len();
+    for y in (0..table.rows.len()).rev() {
+        let spacer = match table.rows[y].cells.as_slice() {
+            [c] => {
+                columns > 1
+                    && (c.colspan, c.rowspan) == (columns, 1)
+                    && c.fill.is_none()
+                    && c.body
+                        .iter()
+                        .all(|b| matches!(b, Block::Par(p) if p.is_empty()))
+            }
+            _ => false,
+        };
+        let ruled = |y: usize| !matches!(table.rules.get(y), None | Some(ir::RowRule::None));
+        if !spacer || table.rows.len() == 1 || !(ruled(y) || ruled(y + 1)) {
+            continue;
+        }
+        table.rows.remove(y);
+        table.header_rows -= usize::from(y < table.header_rows);
+        let weight = |rule: &ir::RowRule| match rule {
+            ir::RowRule::None => 0,
+            ir::RowRule::Partial(_) => 1,
+            ir::RowRule::Full { heavy } => 2 + usize::from(*heavy),
+        };
+        let weaker = usize::from(weight(&table.rules[y + 1]) < weight(&table.rules[y]));
+        table.rules.remove(y + weaker);
+        if y + 1 < table.dashed.0.len() {
+            table.dashed.0.remove(y + weaker);
+        }
+    }
 }
 
 /// The cells of a grid, and whether a line goes across before each row and

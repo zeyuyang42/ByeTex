@@ -562,6 +562,10 @@ impl<'a> Writer<'a> {
             self.need("hyperref");
         }
         let mut text = without_double_parens(&format!("{front}{body}{tail}"));
+        text = with_one_list(&text);
+        if !cites(&text) && !cites(&self.title_block) && !self.caseless.iter().any(|t| cites(t)) {
+            text = without_empty_list(&text);
+        }
         if let Some(family) = paper.cjk.filter(|_| self.need("CJKutf8")) {
             text = with_run_in_headings(&text, self.journal.class, family);
             if self.journal.class == "achemso" {
@@ -607,6 +611,49 @@ impl<'a> Writer<'a> {
             whole
         }
     }
+}
+
+/// Whether any work is cited, in the text or out of it (`\\nocite`).
+fn cites(text: &str) -> bool {
+    text.split('\\').skip(1).any(|part| {
+        let name = part.split(|c: char| !c.is_ascii_alphabetic()).next();
+        name.is_some_and(|n| n.contains("cite") || n.contains("Cite"))
+    })
+}
+
+/// BibTeX makes one list: the last one has all works.
+fn with_one_list(text: &str) -> String {
+    let lists = |line: &str| line.starts_with("\\bibliography{");
+    let mut left = text.lines().filter(|l| lists(l)).count();
+    if left < 2 {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        if left == 1 || !line.starts_with("\\bibliography") {
+            out.push_str(line);
+        }
+        left -= usize::from(lists(line) && left > 1);
+    }
+    out
+}
+
+/// A list without works stops BibTeX, and LaTeX in some classes. The author
+/// may cite something later.
+fn without_empty_list(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut told = false;
+    for line in text.split_inclusive('\n') {
+        if line.starts_with("\\bibliography") {
+            if !told {
+                out.push_str("% No work is cited yet. With the first \\cite, take in:\n");
+                told = true;
+            }
+            out.push_str("% ");
+        }
+        out.push_str(line);
+    }
+    out
 }
 
 /// The appendices before the references, where the journal wants that, and

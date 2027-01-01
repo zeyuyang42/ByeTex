@@ -18,7 +18,9 @@ use typst::model::{
 };
 use typst::routines::Pair;
 use typst::text::{RawElem, SpaceElem};
-use typst::visualize::{CircleElem, EllipseElem, ImageElem, LineElem, RectElem, SquareElem};
+use typst::visualize::{
+    CircleElem, CurveElem, EllipseElem, ImageElem, LineElem, RectElem, SquareElem,
+};
 use typst_html::HtmlElem;
 
 use super::front::{BOX_CLOSE, BOX_OPEN};
@@ -1001,7 +1003,21 @@ pub fn block(
             };
             out.extend(inner.into_iter().filter(anchor));
         }
-    } else if child.is::<OutlineElem>()
+    } else if child.is::<OutlineElem>() {
+        // The class makes its own list, with a heading of its own.
+        let listed = |b: &Block| {
+            matches!(
+                b,
+                Block::Heading {
+                    numbered: false,
+                    ..
+                }
+            )
+        };
+        if out.last().is_some_and(listed) {
+            out.pop();
+        }
+    } else if is_unseen(child, styles)
         || child.is::<SpaceElem>()
         || child.is::<ParbreakElem>()
         || child.is::<ColbreakElem>()
@@ -1634,7 +1650,10 @@ fn enumeration(
                 let shown = numbering
                     .apply(ctx.engine, context.track(), item.span(), &numbers)?
                     .display();
+                // A number that is set with `place` makes no drawing.
+                let seen = ctx.seen;
                 let parts = ctx.inlines(&shown, locator, styles)?;
+                ctx.seen = seen;
                 let all = |set: fn(&ir::Inline) -> bool| {
                     let blank =
                         |i: &ir::Inline| matches!(i, ir::Inline::Text(t) if t.trim().is_empty());
@@ -1695,6 +1714,14 @@ fn is_rule(elem: &typst::foundations::Packed<LineElem>, styles: StyleChain) -> b
 }
 
 /// Draws whatever has no LaTeX equivalent as a vector picture.
+/// A curve that is neither drawn nor filled.
+fn is_unseen(child: &Content, styles: StyleChain) -> bool {
+    child.to_packed::<CurveElem>().is_some_and(|c| {
+        c.fill.get_ref(styles).is_none()
+            && matches!(c.stroke.get_cloned(styles), Smart::Custom(None))
+    })
+}
+
 fn draw(
     ctx: &mut Ctx,
     child: &Content,

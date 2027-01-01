@@ -11,6 +11,7 @@
 //! a heading looks, not the paper's template.
 
 pub mod algorithm;
+mod aside;
 pub mod bib;
 mod blank;
 pub mod block;
@@ -177,19 +178,6 @@ fn is_mono(font: &str) -> bool {
 
 impl Look {
     pub fn of(styles: StyleChain) -> Self {
-        let color = match styles.get_ref(TextElem::fill) {
-            Paint::Solid(color) => {
-                let c = color.to_rgb();
-                let byte = |v: f32| (v * 255.0).round() as u8;
-                let color = ir::Color {
-                    r: byte(c.red),
-                    g: byte(c.green),
-                    b: byte(c.blue),
-                };
-                (color != ir::Color { r: 0, g: 0, b: 0 }).then_some(color)
-            }
-            _ => None,
-        };
         Self {
             bold: styles.get(TextElem::weight).to_number() >= 600,
             italic: styles.get(TextElem::style) != FontStyle::Normal,
@@ -198,9 +186,20 @@ impl Look {
                 .into_iter()
                 .next()
                 .is_some_and(|f| is_mono(f.as_str())),
-            color,
+            color: ink(styles.get_ref(TextElem::fill)),
         }
     }
+}
+
+/// The colour of some text, unless a reader takes it for black.
+pub(crate) fn ink(fill: &Paint) -> Option<ir::Color> {
+    let Paint::Solid(color) = fill else {
+        return None;
+    };
+    let c = color.to_rgb();
+    let byte = |v: f32| (v * 255.0).round() as u8;
+    let (r, g, b) = (byte(c.red), byte(c.green), byte(c.blue));
+    (r.max(g).max(b) > 0x33).then_some(ir::Color { r, g, b })
 }
 
 /// What a body is realized as.
@@ -227,7 +226,10 @@ pub fn document(
         assets: Vec::new(),
         bib: Vec::new(),
         warnings: Vec::new(),
-        base: Look::default(),
+        base: Look {
+            color: captured.pages.layout().print.ink(),
+            ..Look::default()
+        },
         open: Vec::new(),
         in_appendix: false,
         section_sign: false,
