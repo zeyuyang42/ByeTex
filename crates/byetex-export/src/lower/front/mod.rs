@@ -546,6 +546,9 @@ pub fn resolve(
         front.anonymous = true;
     }
     front.anonymous |= front.authors.iter().any(|a| shown::says_anonymous(&a.name));
+    if front.anonymous {
+        front.hidden = std::mem::take(&mut hidden.names);
+    }
     if let Some(warning) = hidden.warning(front.anonymous) {
         ctx.warn(warning);
     }

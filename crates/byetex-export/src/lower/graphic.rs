@@ -595,7 +595,12 @@ fn add_asset(ctx: &mut Ctx, path: &str, data: Vec<u8>, width_pt: Option<f64>) ->
         .collect();
     let mut name = clean.clone();
     let mut n = 2;
-    while ctx.assets.iter().any(|a| a.path == name) {
+    // Many disks do not tell `Fig.png` from `fig.png`.
+    while ctx
+        .assets
+        .iter()
+        .any(|a| a.path.eq_ignore_ascii_case(&name))
+    {
         let (stem, ext) = clean.rsplit_once('.').unwrap_or((&clean, "bin"));
         name = format!("{stem}-{n}.{ext}");
         n += 1;

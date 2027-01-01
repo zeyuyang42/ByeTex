@@ -357,16 +357,16 @@ fn normalize_truncated_labels(nodes: &mut [NodeData], src: &str) {
 
     // Pass 1 — detect truncated label groups: (group_id, old_end, real_close).
     let mut fixes: Vec<(usize, usize, usize)> = Vec::new();
-    for id in 0..n {
-        match &*nodes[id].kind {
+    for (id, node) in nodes.iter().enumerate() {
+        match &*node.kind {
             "curly_group_label" | "curly_group_label_list" => {}
             _ => continue,
         }
-        let open = nodes[id].start_byte;
+        let open = node.start_byte;
         let Some(real_close) = label_brace_end(bytes, open) else {
             continue;
         };
-        let old_end = nodes[id].end_byte;
+        let old_end = node.end_byte;
         if real_close > old_end {
             fixes.push((id, old_end, real_close));
         }
@@ -432,16 +432,8 @@ fn normalize_truncated_labels(nodes: &mut [NodeData], src: &str) {
             *flag = true;
         }
     }
-    for id in 0..n {
-        if nodes[id].children.iter().any(|&c| pruned[c]) {
-            let kept: Vec<usize> = nodes[id]
-                .children
-                .iter()
-                .copied()
-                .filter(|&c| !pruned[c])
-                .collect();
-            nodes[id].children = kept;
-        }
+    for node in nodes.iter_mut() {
+        node.children.retain(|&c| !pruned[c]);
     }
 }
 

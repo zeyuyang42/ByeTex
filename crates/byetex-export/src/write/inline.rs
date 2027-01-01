@@ -583,7 +583,13 @@ impl Writer<'_> {
             Inline::Anchor(label) => {
                 if self.known.targets.contains(label) || self.known.labels.is_none() {
                     self.need("hyperref");
-                    out.push_str(&format!("\\phantomsection\\label{{{}}}", self.label(label)));
+                    // Captions and headings are also written to files.
+                    let protect = match self.in_argument || self.in_heading || self.one_paragraph {
+                        true => "\\protect",
+                        false => "",
+                    };
+                    let label = self.label(label);
+                    out.push_str(&format!("{protect}\\phantomsection\\label{{{label}}}"));
                 }
             }
             Inline::Footnote {

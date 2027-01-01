@@ -38,6 +38,10 @@ pub struct Paper {
     pub printed: crate::net::Printed,
     /// Taken into `printed`.
     pub formulas: crate::net::Translated,
+    /// The names of all labels.
+    pub labels: Vec<String>,
+    /// The files on disk that were read.
+    pub inputs: Vec<std::path::PathBuf>,
 }
 
 /// See [`Paper::math_parts`].
@@ -100,6 +104,8 @@ pub struct Front {
     pub others: String,
     /// The page names nobody; the one author says so.
     pub anonymous: bool,
+    /// The names that the page keeps to itself.
+    pub hidden: Vec<String>,
     pub affiliations: Vec<Affiliation>,
     pub abstract_: Vec<Block>,
     pub keywords: Vec<Inlines>,

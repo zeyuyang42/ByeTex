@@ -32,7 +32,7 @@ jobs:
           - target: aarch64-apple-darwin
             os: macos-latest
           - target: x86_64-pc-windows-gnu
-            os: windows-latest
+            os: ubuntu-latest
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -45,50 +45,33 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
-      - name: Install musl tools
-        if: contains(matrix.target, 'musl')
-        run: sudo apt-get install -y musl-tools
+      # Linux and Windows are cross-compiled with zig, as in
+      # scripts/build_release_local.sh; only the Apple targets need their own system.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
 
-      - name: Cross-compile for aarch64-unknown-linux-musl
-        if: matrix.target == 'aarch64-unknown-linux-musl'
-        run: |
-          sudo apt-get install -y gcc-aarch64-linux-gnu
-          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=aarch64-linux-gnu-gcc" >> $GITHUB_ENV
-          echo "CC_aarch64_unknown_linux_musl=aarch64-linux-gnu-gcc" >> $GITHUB_ENV
+      - name: Install cargo-zigbuild
+        if: ${{ !contains(matrix.target, 'apple') }}
+        run: pip install cargo-zigbuild ziglang
 
       - name: Build release binary
-        run: cargo build -p byetex --release --target ${{ matrix.target }}
+        run: cargo ${{ contains(matrix.target, 'apple') && 'build' || 'zigbuild' }} -p byetex --release --locked --target ${{ matrix.target }}
 
-      - name: Stage artifact
-        shell: bash
+      - name: Pack archive
         run: |
-          mkdir -p dist
-          NAME="byetex-${{ inputs.tag }}-${{ matrix.target }}"
-          STAGE="dist/${NAME}"
-          mkdir -p "${STAGE}"
-          if [[ "${{ matrix.target }}" == *windows* ]]; then
-            cp "target/${{ matrix.target }}/release/byetex.exe" "${STAGE}/"
-          else
-            cp "target/${{ matrix.target }}/release/byetex" "${STAGE}/"
-          fi
-          cp -r skills "${STAGE}/"
-          cp README.md "${STAGE}/" 2>/dev/null || true
-          cp LICENSE-MIT "${STAGE}/" 2>/dev/null || true
-          cp LICENSE-APACHE "${STAGE}/" 2>/dev/null || true
-          cd dist
-          if [[ "${{ matrix.target }}" == *windows* ]]; then
-            7z a "${NAME}.zip" "${NAME}"
-          else
-            tar czf "${NAME}.tar.gz" "${NAME}"
-          fi
-          ls -la
+          scripts/stage_release.sh "${{ inputs.tag }}" "${{ matrix.target }}"
+          ls -la dist
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: byetex-${{ matrix.target }}
-          path: dist/byetex-*.{tar.gz,zip}
-          if-no-files-found: ignore
+          # No braces: upload-artifact does not expand them.
+          path: |
+            dist/byetex-*.tar.gz
+            dist/byetex-*.zip
+          if-no-files-found: error
 
   release:
     name: publish GitHub Release
@@ -109,7 +92,7 @@ jobs:
           ls -la dist/
 
       - name: Generate checksums
-        run: cd dist && sha256sum byetex-*.tar.gz byetex-*.zip > SHA256SUMS 2>/dev/null || true
+        run: cd dist && sha256sum byetex-*.tar.gz byetex-*.zip > SHA256SUMS
 
       - name: Create GitHub release
         uses: softprops/action-gh-release@v2

@@ -12,6 +12,14 @@ Notable changes to ByeTex. Format loosely follows
   paper from one journal to another. The Typst compiler is built in, which needs
   Rust 1.92; `--no-default-features` leaves it out. See `docs/export.md`.
 
+### Changed
+- The release binary grows from about 6 to 49 MB (21 MB to download), because the
+  Typst compiler and its fonts are inside. Start-up and `convert` are as fast as before.
+- Release archives carry `NOTICE` and `THIRD-PARTY-LICENSES.txt`, the licence texts of
+  everything in the binary.
+- Without the exporter the lowest Rust version is 1.85; the 1.84 stated before had not
+  worked since a dependency moved on. Install from source with `--locked`.
+
 ### Fixed
 - **Text that disappeared without a warning when converting LaTeX:** a table cell in
   braces after a rule or a row end, number columns (`S`, `D`) and own column types, a

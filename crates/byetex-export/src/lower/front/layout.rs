@@ -6,6 +6,8 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
+use ecow::EcoVec;
+use typst::diag::SourceDiagnostic;
 use typst::foundations::{Content, Element};
 use typst::introspection::Location;
 use typst::layout::{Frame, FrameItem, Point};
@@ -80,6 +82,8 @@ pub struct Layout {
     margins: Vec<f64>,
     pub print: Printed,
     pub places: Places,
+    /// Why there are no pages.
+    pub errors: EcoVec<SourceDiagnostic>,
 }
 
 /// The elements of the paper as they are on its pages.
@@ -177,8 +181,12 @@ struct Row {
 impl Layout {
     fn new(world: &dyn World) -> Self {
         let mut out = Self::default();
-        let Ok(document) = typst::compile::<PagedDocument>(world).output else {
-            return out;
+        let document = match typst::compile::<PagedDocument>(world).output {
+            Ok(document) => document,
+            Err(errors) => {
+                out.errors = errors;
+                return out;
+            }
         };
         out.print = Printed::read(&document);
         out.places = Places::read(&document);

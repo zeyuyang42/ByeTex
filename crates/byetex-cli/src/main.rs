@@ -23,6 +23,13 @@ mod export;
                   typst compile paper.typ       # the success criterion\n\n\
                   Start with `byetex skills read byetex-getting-started`."
 )]
+#[cfg_attr(
+    feature = "export",
+    command(
+        after_help = "The other direction, a Typst paper as LaTeX for a journal:\n  \
+                      byetex export paper.typ --journal ieee"
+    )
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -236,11 +243,11 @@ enum Command {
         out: Option<PathBuf>,
     },
 
-    /// Write a Typst paper as LaTeX in a journal's own class, ready to submit:
-    /// `byetex export paper.typ --journal ieee`. The output folder holds
-    /// `<stem>.tex`, the bibliography and every picture. A `.tex` input is
-    /// converted to Typst first, which moves a paper from one journal to
-    /// another in one step. `--list` prints the journals.
+    /// Write a Typst paper as LaTeX in a journal's own class, ready to submit.
+    ///
+    /// The output folder holds `<stem>.tex`, the bibliography and every picture.
+    /// A `.tex` input is converted to Typst first, which moves a paper from one
+    /// journal to another in one step. Things to look at are printed as notes.
     #[cfg(feature = "export")]
     Export(export::Args),
 }

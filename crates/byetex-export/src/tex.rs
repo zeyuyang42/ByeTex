@@ -1256,10 +1256,17 @@ pub fn label(name: &str) -> String {
     out
 }
 
+/// An address on one line: browsers, too, pass over line breaks in it. In a
+/// comment such a break would make LaTeX of what follows.
+pub fn one_line(url: &str) -> String {
+    let breaks = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
+    url.split(breaks).map(str::trim).collect()
+}
+
 /// A URL inside `\href` or `\url`, safe in arguments of other commands.
 pub fn url(url: &str) -> String {
     let mut out = String::with_capacity(url.len());
-    for c in url.trim().chars() {
+    for c in one_line(url).chars() {
         match c {
             '%' | '#' => {
                 out.push('\\');

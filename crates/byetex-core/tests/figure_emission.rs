@@ -65,7 +65,6 @@ fn missing_standalone_image_placeholder_has_sigil() {
     let opts = ConvertOptions {
         source_name: Some("paper.tex".into()),
         base_dir: Some(dir.clone()),
-        ..Default::default()
     };
     let out = convert(&fs::read_to_string(dir.join("paper.tex")).unwrap(), &opts);
     assert!(

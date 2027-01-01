@@ -1806,11 +1806,9 @@ impl<'a> Emitter<'a> {
                         }
                     }
                     if !self.metadata.keywords.is_empty() {
-                        let kws = self
+                        let kws = std::mem::take(&mut self
                             .metadata
-                            .keywords
-                            .drain(..)
-                            .collect::<Vec<_>>()
+                            .keywords)
                             .join(", ");
                         let _ =
                             writeln!(self.out, "#v(0.3em)\n#text(size: 0.9em)[*Keywords:* {kws}]");
@@ -4529,7 +4527,7 @@ impl<'a> Emitter<'a> {
                     }
                 }
                 self.skip_until = self.skip_until.max(end);
-                return end;
+                end
             }
             // Commands like `\author{Alice}\email{a@x} \author{Bob}\email{b@y}`
             // place per-author fields as siblings of `\author{}` rather than
@@ -6156,7 +6154,7 @@ impl<'a> Emitter<'a> {
                 // `\only` → `#only`; cover-style commands → `#uncover`.
                 let func = if cmd == "\\only" { "only" } else { "uncover" };
                 self.ensure_paragraph_break();
-                let _ = write!(self.out, "#{func}(\"{s}\")[{rendered}]\n");
+                let _ = writeln!(self.out, "#{func}(\"{s}\")[{rendered}]");
             }
             _ => {
                 // Collapsed: show content unconditionally, spec dropped.

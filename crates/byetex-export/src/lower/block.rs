@@ -158,10 +158,16 @@ pub fn blocks(
                 } else if is_semantic(elem) {
                     match elem.location().and_then(|loc| end_of(pairs, i + 1, loc)) {
                         Some(end) if elem.is::<EquationElem>() => {
-                            ctx.lenient_blocks(elem, styles, &mut out, |ctx, out| {
-                                let inside = &pairs[i + 1..end];
-                                super::math::block(ctx, elem, inside, styles, locator, out)
-                            });
+                            ctx.lenient_blocks(
+                                elem,
+                                styles,
+                                locator,
+                                &mut out,
+                                |ctx, locator, out| {
+                                    let inside = &pairs[i + 1..end];
+                                    super::math::block(ctx, elem, inside, styles, locator, out)
+                                },
+                            );
                             // Its end tag is next.
                             i = end;
                             continue;
@@ -217,9 +223,13 @@ pub fn blocks(
                             let own = inside.find(|(c, _)| !c.is::<TagElem>());
                             let own = own.filter(|_| elem.is::<TableElem>());
                             let styles = own.map_or(styles, |(_, inner)| *inner);
-                            ctx.lenient_blocks(elem, styles, &mut out, |ctx, out| {
-                                block(ctx, elem, styles, locator, out)
-                            });
+                            ctx.lenient_blocks(
+                                elem,
+                                styles,
+                                locator,
+                                &mut out,
+                                |ctx, locator, out| block(ctx, elem, styles, locator, out),
+                            );
                             if let (Some(elem), Some(Block::Theorem(t))) =
                                 (elem.to_packed::<FigureElem>(), out.last_mut())
                             {
@@ -306,7 +316,7 @@ pub fn blocks(
             continue;
         }
         let from = out.len();
-        ctx.lenient_blocks(child, styles, &mut out, |ctx, out| {
+        ctx.lenient_blocks(child, styles, locator, &mut out, |ctx, locator, out| {
             block(ctx, child, styles, locator, out)
         });
         i += 1;

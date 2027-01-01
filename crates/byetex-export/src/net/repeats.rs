@@ -91,31 +91,41 @@ pub fn doubled(paper: &Paper, tex: &str) -> Vec<String> {
     }
     let mut met = Counts::new();
     let mut again = vec![false; own.letters.len()];
+    // Letters that the pages have, but fewer times. Others stand around a
+    // reference or a formula: the pages say nothing about how often.
+    let mut sure = vec![false; own.letters.len()];
     for (at, part) in own.letters.windows(LETTERS).enumerate() {
         let seen = met.entry(part).or_default();
         *seen += 1;
-        if *seen > known.get(part).copied().unwrap_or(1) {
+        let printed = known.get(part).copied();
+        if *seen > printed.unwrap_or(1) {
             again[at..at + LETTERS].fill(true);
+            if printed.is_some() {
+                sure[at..at + LETTERS].fill(true);
+            }
         }
     }
     let mut out: Vec<String> = Vec::new();
     let mut run: Vec<&str> = Vec::new();
-    let mut end = |run: &mut Vec<&str>| {
+    let mut known_again = false;
+    let mut end = |run: &mut Vec<&str>, known_again: &mut bool| {
         let addresses = front.authors.len() > 1 && run.iter().all(|w| address.contains(&plain(w)));
-        if run.len() >= PASSAGE && !addresses {
+        if run.len() >= PASSAGE && !addresses && *known_again {
             out.push(run.join(" "));
         }
         run.clear();
+        *known_again = false;
     };
     for word in &own.words {
         let same = again[word.at.clone()].iter().filter(|a| **a).count();
         if word.at.is_empty() || same * 2 >= word.at.len() {
             run.push(&word.shown);
+            known_again |= sure[word.at.clone()].contains(&true);
         } else {
-            end(&mut run);
+            end(&mut run, &mut known_again);
         }
     }
-    end(&mut run);
+    end(&mut run, &mut known_again);
     out
 }
 

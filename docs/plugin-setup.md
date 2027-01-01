@@ -8,7 +8,7 @@ needs the `byetex` binary on PATH — install it first.
 ```bash
 curl -fsSL https://raw.githubusercontent.com/zeyuyang42/ByeTex/main/install.sh | sh
 # or build from source:
-cargo install --git https://github.com/zeyuyang42/ByeTex byetex
+cargo install --locked --git https://github.com/zeyuyang42/ByeTex byetex
 ```
 
 ## 2. Install the plugin (Claude Code)
