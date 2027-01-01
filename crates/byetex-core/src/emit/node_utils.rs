@@ -607,7 +607,7 @@ pub(in crate::emit) fn split_math_rows(body: &str) -> Vec<&str> {
 /// Find the byte index one past the `}` that closes the `{` at `start`.
 /// Returns `None` if `bytes[start]` is not `{` or braces are unbalanced.
 /// Skips `\{` and `\}` so escaped braces don't affect the depth count.
-pub(in crate::emit) fn brace_balanced_end(bytes: &[u8], start: usize) -> Option<usize> {
+pub(crate) fn brace_balanced_end(bytes: &[u8], start: usize) -> Option<usize> {
     if bytes.get(start) != Some(&b'{') {
         return None;
     }

@@ -601,7 +601,8 @@ impl Reader<'_> {
             })
             .unwrap_or(text.len());
         let mut at = text.find("\\documentclass").unwrap_or(0);
-        while let Some(next) = text[at..end].find('\\').map(|p| p + at) {
+        // A missing brace closes at the end of the paper, behind the title page.
+        while let Some(next) = text.get(at..end).and_then(|t| t.find('\\')).map(|p| p + at) {
             let name = command(text, next);
             let mut after = next + 1 + name.len();
             if name.is_empty() {

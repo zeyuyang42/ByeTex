@@ -426,7 +426,7 @@ pub fn diagnose_flat(
     typst_bin: &str,
 ) -> Result<(PathBuf, Vec<Diagnostic>)> {
     let source =
-        std::fs::read_to_string(input).with_context(|| format!("read {}", input.display()))?;
+        crate::read::read_source(input).with_context(|| format!("read {}", input.display()))?;
     let converted = convert_capturing_source_map(
         &source,
         &ConvertOptions {
@@ -504,7 +504,7 @@ pub fn diagnose_project(
 
     let main_typ = out_dir.join("main.typ");
     write_warnings_sidecar(&main_typ, &plan.warnings);
-    let source = std::fs::read_to_string(&plan.entry_tex)
+    let source = crate::read::read_source(&plan.entry_tex)
         .with_context(|| format!("read {}", plan.entry_tex.display()))?;
     let stderr = compile_typ_stderr(&main_typ, typst_bin);
     let diags = map_typst_errors(

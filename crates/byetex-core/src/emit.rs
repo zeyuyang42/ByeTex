@@ -60,8 +60,9 @@ pub(crate) use macros::{
 };
 pub(crate) use math::FRACTION;
 pub(crate) use math_symbols::lookup_math_symbol;
+pub(crate) use node_utils::brace_balanced_end;
 pub(in crate::emit) use node_utils::{
-    brace_balanced_end, ceil_char_boundary, color_command_parts, color_from_model_spec,
+    ceil_char_boundary, color_command_parts, color_from_model_spec,
     command_name_of, command_name_text, environment_name, extract_label_name,
     extract_label_name_and_end, extract_label_ref_keys_and_end, first_curly_group, first_curly_like,
     flatten_text_children, floor_char_boundary, is_command, is_comment, is_section_kind,
@@ -1874,9 +1875,11 @@ impl<'a> Emitter<'a> {
         // LaTeX-style double quotes ``X'' → ASCII "X" (Typst will smart-quote).
         // Done as a final string pass so we don't have to wrangle token-level
         // detection for adjacent `-` / backtick / apostrophe runs.
-        self.out = post_process_typography(&self.out);
-        self.out = break_raw_paren_chains(&self.out);
-        self.out = break_math_comment_tokens(&self.out);
+        let (text, code) = take_raw_strings(&self.out);
+        let text = post_process_typography(&text);
+        let text = break_raw_paren_chains(&text);
+        let text = break_math_comment_tokens(&text);
+        self.out = put_raw_strings_back(&text, &code);
         // Cheap guard: the marker is rare, and this would otherwise clone the
         // whole document on every conversion.
         if self.out.contains(CELL_KEEP_SENTINEL) {
@@ -4013,6 +4016,14 @@ impl<'a> Emitter<'a> {
             // group. No visible output; drop it with its args (the options leaked
             // into the body, dogfood F5). Only these take a `[opt]`, so they're the
             // only commands allowed to consume a leading `[...]`.
+            // `\suppressfloats[t]` takes the `[opt]` alone.
+            Some("\\suppressfloats") => {
+                let end = node.end_byte();
+                let option = self.src[end..].strip_prefix('[').and_then(|o| o.find(']'));
+                let end = option.map_or(end, |len| end + len + 2);
+                self.skip_until = self.skip_until.max(end);
+                end
+            }
             Some("\\setminted") | Some("\\setmintedinline") | Some("\\usemintedstyle") => {
                 let end = consume_trailing_arg_groups(self.src, node.end_byte(), true);
                 self.skip_until = self.skip_until.max(end);
@@ -5510,7 +5521,15 @@ impl<'a> Emitter<'a> {
                     }
                 }
                 self.warn_unsupported_command(node);
-                node.end_byte()
+                // The grammar leaves `[t]{x}` in `\unk[t]{x}` beside the command;
+                // it goes with it. Behind a space it could be text.
+                let end = node.end_byte();
+                if self.src[end..].starts_with('[') {
+                    let end = consume_trailing_arg_groups(self.src, end, true);
+                    self.skip_until = self.skip_until.max(end);
+                    return end;
+                }
+                end
             }
         }
     }
@@ -5708,6 +5727,10 @@ impl<'a> Emitter<'a> {
             // to text, and the inner `\label`s reach the orphan-label anchor.
             Some("algorithmic") | Some("algorithmicx") | Some("algpseudocode")
             | Some("algpseudocodex") | Some("ALC@g") => self.emit_environment_body(node),
+            // fancyvrb's others; the parser takes care of `Verbatim`.
+            Some("Verbatim*") | Some("BVerbatim") | Some("LVerbatim") => {
+                self.emit_verbatim_environment(node)
+            }
             _ => {
                 self.warn_unsupported_environment(node, env.as_deref());
                 node.end_byte()
@@ -6476,6 +6499,43 @@ pub(crate) fn wrap_for_command_name(name: &str) -> Option<(&'static str, &'stati
         "\\mathop" => ("op(", ")"),
         _ => return None,
     })
+}
+
+/// Stands for a string of `#raw("…")` while the last passes run over the text.
+const CODE: char = '\u{E0F2}';
+
+/// Code is no text: a `--` in it is no dash and a `$` begins no formula.
+fn take_raw_strings(s: &str) -> (String, Vec<&str>) {
+    let mut text = String::with_capacity(s.len());
+    let mut code = Vec::new();
+    let mut rest = s;
+    while let Some(at) = rest.find("#raw(\"") {
+        let (before, string) = rest.split_at(at + "#raw(\"".len());
+        let mut escaped = false;
+        let end = string.find(|c: char| {
+            let ends = c == '"' && !escaped;
+            escaped = c == '\\' && !escaped;
+            ends
+        });
+        let Some(end) = end else { break };
+        text.push_str(before);
+        text.push(CODE);
+        code.push(&string[..end]);
+        rest = &string[end..];
+    }
+    text.push_str(rest);
+    (text, code)
+}
+
+fn put_raw_strings_back(text: &str, code: &[&str]) -> String {
+    let mut parts = text.split(CODE);
+    let mut out = parts.next().unwrap_or_default().to_string();
+    let mut code = code.iter();
+    for part in parts {
+        out.push_str(code.next().copied().unwrap_or_default());
+        out.push_str(part);
+    }
+    out
 }
 
 /// be preserved, but in our text-mode output the only `\`` we emit comes from

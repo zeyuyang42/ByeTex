@@ -426,7 +426,7 @@ pub(crate) fn with_title_page(source: &str, base: &Path) -> String {
         };
         let file = clean[file].trim();
         let path = base.join(file);
-        let read = |p: &Path| std::fs::read_to_string(p).ok();
+        let read = |p: &Path| crate::read::read_source(p).ok();
         let content = read(&path.with_file_name(format!(
             "{}.tex",
             path.file_name().unwrap_or_default().to_string_lossy()

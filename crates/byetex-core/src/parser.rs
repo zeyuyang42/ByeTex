@@ -16,7 +16,17 @@ pub fn parse(source: &str) -> Tree {
     parser.set_language(&language).expect(
         "vendored tree-sitter-latex grammar is compatible with the linked tree-sitter runtime",
     );
+    // fancyvrb's environment is as verbatim as the one the grammar knows. The
+    // names are equally long, so that every position stays.
+    let same = ["\\begin{Verbatim}", "\\end{Verbatim}"]
+        .iter()
+        .any(|side| source.contains(side))
+        .then(|| {
+            source
+                .replace("\\begin{Verbatim}", "\\begin{verbatim}")
+                .replace("\\end{Verbatim}", "\\end{verbatim}")
+        });
     parser
-        .parse(source, None)
+        .parse(same.as_deref().unwrap_or(source), None)
         .expect("tree-sitter parse never returns None for in-memory UTF-8 input")
 }

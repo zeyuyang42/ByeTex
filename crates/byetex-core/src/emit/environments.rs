@@ -836,21 +836,30 @@ impl<'a> Emitter<'a> {
     /// `byetex-tikz-to-typst` skill becomes reachable via `suggested_skill`.
     pub(in crate::emit) fn emit_tikz_placeholder(&mut self, node: Node<'_>) -> usize {
         let snippet = self.src[node.start_byte()..node.end_byte()].to_string();
+        let (message, place) = match self.for_export {
+            // It goes back to LaTeX, where the picture can be used as it is.
+            true => (
+                "the TikZ picture is left out; copy it from your LaTeX file",
+                "TikZ picture left out \u{2014} copy it from your LaTeX file",
+            ),
+            false => (
+                "tikzpicture dropped — TikZ has no Typst equivalent. Re-create it with \
+                 the `cetz` package, or export the picture to PDF/SVG and `#image` it.",
+                "tikzpicture omitted \u{2014} re-create with cetz, or embed the picture as an image",
+            ),
+        };
         self.warnings.push(Warning {
             range: range_of(node),
             category: Category::Tikz,
             severity: Severity::Warning,
-            message: "tikzpicture dropped — TikZ has no Typst equivalent. Re-create it with \
-                      the `cetz` package, or export the picture to PDF/SVG and `#image` it."
-                .to_string(),
+            message: message.to_string(),
             snippet,
             suggested_skill: Some("byetex-tikz-to-typst".to_string()),
         });
         self.ensure_paragraph_break();
         self.out
             .push_str("#block(stroke: 0.5pt + gray, inset: 8pt, radius: 2pt)[\n");
-        self.out
-            .push_str("  #text(gray)[(tikzpicture omitted \u{2014} re-create with cetz, or embed the picture as an image)]\n");
+        let _ = writeln!(self.out, "  #text(gray)[({place})]");
         self.out.push_str("]\n");
         node.end_byte()
     }

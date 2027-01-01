@@ -154,7 +154,7 @@ impl<'a> Emitter<'a> {
         let Some(resolved) = resolved else {
             return Vec::new();
         };
-        let Ok(source) = std::fs::read_to_string(&resolved) else {
+        let Ok(source) = crate::read::read_source(&resolved) else {
             return Vec::new();
         };
         let mut out = Vec::new();
@@ -193,7 +193,7 @@ impl<'a> Emitter<'a> {
                 .filter(|r| *r != base_dir.as_path())
                 .and_then(|r| resolve_input_path(r, &raw_path))
         })?;
-        let source = std::fs::read_to_string(&resolved).ok()?;
+        let source = crate::read::read_source(&resolved).ok()?;
         // Cheap pre-check: only parse when a tabular-family env is present.
         if !source.contains("\\begin{tabular")
             && !source.contains("\\begin{array")

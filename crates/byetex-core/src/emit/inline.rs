@@ -5,8 +5,8 @@ use std::fmt::Write;
 use crate::ir::Node;
 
 use super::{
-    color_command_parts, color_from_model_spec, consume_trailing_inline_space, first_curly_group,
-    named_color, Emitter,
+    color_command_parts, color_from_model_spec, consume_trailing_inline_space, environment_name,
+    first_curly_group, named_color, Emitter,
 };
 
 /// True if `s` (ignoring trailing whitespace) ends with an *unterminated* Typst
@@ -216,6 +216,16 @@ impl<'a> Emitter<'a> {
             // `\textit{X}` string. Peel the wrappers, render monospace, and apply
             // the style via `#text(...)`.
             let (plain, italic, bold) = peel_mono_font_styles(content);
+            let Some(plain) = plain_characters(plain) else {
+                // Macros, formulas, colours: read it as LaTeX.
+                let content = self.render_curly_group_content(arg);
+                let _ = write!(
+                    self.out,
+                    "#text(font: \"DejaVu Sans Mono\")[{}]",
+                    content.trim()
+                );
+                return node.end_byte();
+            };
             // Escape only the characters Typst's string literal must
             // escape; everything else (including `_`, `*`, `#`) stays
             // literal because `#raw(...)` doesn't reparse the content.
@@ -304,11 +314,14 @@ impl<'a> Emitter<'a> {
                 _ => {}
             }
         }
-        let code = self
-            .src
-            .get(start..end_pos)
-            .unwrap_or("")
-            .trim_matches('\n');
+        let mut code = self.src.get(start..end_pos).unwrap_or("");
+        // fancyvrb's options stand behind the name.
+        if environment_name(node, self.src).is_some_and(|env| env.contains("Verbatim")) {
+            if let Some(options) = code.trim_start_matches([' ', '\t']).strip_prefix('[') {
+                code = options.find(']').map_or(code, |len| &options[len + 1..]);
+            }
+        }
+        let code = code.trim_matches('\n');
         let escaped = code
             .replace('\\', "\\\\")
             .replace('"', "\\\"")
@@ -525,6 +538,63 @@ fn peel_mono_font_styles(s: &str) -> (&str, bool, bool) {
             return (cur, italic, bold);
         }
     }
+}
+
+/// The characters that `s` prints in a typewriter font: `a\_b` is `a_b`. `None`
+/// when there is more to it than characters.
+fn plain_characters(s: &str) -> Option<String> {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(c) = rest.chars().next() {
+        rest = &rest[c.len_utf8()..];
+        match c {
+            '{' | '}' => {}
+            '$' => return None,
+            '~' => out.push(' '),
+            '%' => {
+                let line = rest.find('\n').map_or(rest.len(), |len| len + 1);
+                rest = rest[line..].trim_start();
+            }
+            c if c.is_whitespace() => {
+                rest = rest.trim_start();
+                out.push(' ');
+            }
+            '\\' => {
+                let len = rest
+                    .find(|c: char| !c.is_ascii_alphabetic())
+                    .unwrap_or(rest.len());
+                let len = len.max(rest.chars().next().map_or(0, char::len_utf8));
+                let name = &rest[..len];
+                rest = &rest[len..];
+                out.push_str(match name {
+                    "_" | "%" | "&" | "#" | "$" | "{" | "}" | " " => name,
+                    "textunderscore" => "_",
+                    "textbackslash" => "\\",
+                    "textasciitilde" => "~",
+                    "textasciicircum" => "^",
+                    "textless" => "<",
+                    "textgreater" => ">",
+                    "textbar" => "|",
+                    "textquotesingle" => "'",
+                    "textquotedbl" => "\"",
+                    "textasciigrave" => "`",
+                    "textbraceleft" | "lbrace" => "{",
+                    "textbraceright" | "rbrace" => "}",
+                    "textdollar" => "$",
+                    "slash" => "/",
+                    "-" | "/" | "allowbreak" | "protect" | "relax" => "",
+                    // An accent on nothing is the character.
+                    "~" | "^" if rest.starts_with("{}") => name,
+                    _ => return None,
+                });
+                if name.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                    rest = rest.trim_start();
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    Some(out)
 }
 
 /// True if every `{` in `s` has a matching `}` (escaped `\{`/`\}` ignored) — used

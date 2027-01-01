@@ -570,7 +570,7 @@ fn scan_project_sources<T>(
         files.extend(local);
     }
     for f in files {
-        if let Ok(text) = std::fs::read_to_string(&f) {
+        if let Ok(text) = crate::read::read_source(&f) {
             if let Some(hit) = probe(&text) {
                 return Some(hit);
             }

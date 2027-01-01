@@ -368,7 +368,7 @@ impl<'a> Emitter<'a> {
         if !self.visited_includes.insert(canonical.clone()) {
             return; // already harvested on this chain
         }
-        let source = match std::fs::read_to_string(&resolved) {
+        let source = match crate::read::read_source(&resolved) {
             Ok(s) => s,
             Err(_) => return,
         };
@@ -487,7 +487,7 @@ impl<'a> Emitter<'a> {
             });
             return false;
         }
-        let source = match std::fs::read_to_string(&resolved) {
+        let source = match crate::read::read_source(&resolved) {
             Ok(s) => s,
             Err(e) => {
                 self.warnings.push(Warning {

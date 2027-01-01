@@ -1062,14 +1062,14 @@ pub(in crate::emit) fn harvest_bib_keys_from_dir(
         }
         match path.extension().and_then(|e| e.to_str()) {
             Some(e) if e.eq_ignore_ascii_case("bib") => {
-                if let Ok(content) = std::fs::read_to_string(&path) {
+                if let Ok(content) = crate::read::read_source(&path) {
                     for key in extract_bib_entry_keys(&content) {
                         out.insert(sanitize_label_key(&key));
                     }
                 }
             }
             Some(e) if e.eq_ignore_ascii_case("bbl") => {
-                if let Ok(content) = std::fs::read_to_string(&path) {
+                if let Ok(content) = crate::read::read_source(&path) {
                     for key in extract_bbl_bibitem_keys(&content) {
                         let k = sanitize_label_key(&key);
                         out.insert(k.clone());
@@ -1241,7 +1241,7 @@ pub(in crate::emit) fn probe_any_bbl(base: &Path) -> Option<String> {
     // Prefer the first hit (sorted) — when an arXiv source bundles
     // multiple `.bbl` files they're usually variants of the same
     // bibliography, so picking one consistently is acceptable.
-    std::fs::read_to_string(&found[0]).ok()
+    crate::read::read_source(&found[0]).ok()
 }
 
 /// Recursively collect `.bib` file paths (relative to `base`, `/`-separated)

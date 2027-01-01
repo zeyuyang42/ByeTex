@@ -15,6 +15,7 @@ pub mod diagnose;
 pub(crate) mod ir;
 pub mod parser;
 pub mod project;
+pub mod read;
 pub mod skills;
 pub mod snippet;
 pub mod validate;
@@ -22,6 +23,7 @@ pub mod warnings;
 
 pub use diagnose::Diagnostic;
 
+mod broken;
 mod class_map;
 mod document;
 mod front;
