@@ -627,10 +627,11 @@ fn push_quoted(s: &str) -> String {
 
 /// Normalise a bib `month` field value for Typst's hayagriva parser.
 ///
-/// Hayagriva accepts a month identifier or abbreviation but rejects
-/// ranges (`May-June`), day numbers (`May 13`), or period-suffixed
-/// abbreviations (`nov.`). Returns a cleaned value keeping only the
-/// first consecutive run of alphabetic characters.
+/// Hayagriva accepts the name of a month, its abbreviation or its number. What
+/// follows has to be the day: a range (`May-June`) stops it with "missing
+/// number", and in `02 Jul` it reads the `02` as the month and stops at `Jul`.
+/// Keeps the name of the month when there is one, else the first word, else
+/// the first number.
 fn normalize_month_value(value_text: &str) -> String {
     let v = value_text.trim().trim_end_matches(',');
     let (open, close, inner) = if v.starts_with('{') && v.ends_with('}') {
@@ -640,12 +641,45 @@ fn normalize_month_value(value_text: &str) -> String {
     } else {
         return value_text.to_string();
     };
-    // Take the first run of alphabetic chars.
-    let first_word: String = inner.chars().take_while(|c| c.is_alphabetic()).collect();
-    if first_word.is_empty() || first_word == inner {
-        return value_text.to_string(); // nothing to normalize
+    let words = || {
+        inner
+            .split(|c: char| !c.is_alphabetic())
+            .filter(|w| !w.is_empty())
+    };
+    let kept = words()
+        .find(|w| is_month_name(w))
+        .or_else(|| words().next())
+        .or_else(|| {
+            inner
+                .split(|c: char| !c.is_ascii_digit())
+                .find(|n| !n.is_empty())
+        });
+    match kept {
+        Some(kept) if kept != inner.trim_matches(['{', '}', ' ']) => {
+            format!("{open}{kept}{close}")
+        }
+        _ => value_text.to_string(),
     }
-    format!("{}{}{}", open, first_word, close)
+}
+
+/// `jul`, `July`, `Sept`: three letters or more from the front of a month.
+fn is_month_name(word: &str) -> bool {
+    const MONTHS: [&str; 12] = [
+        "january",
+        "february",
+        "march",
+        "april",
+        "may",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+    ];
+    let word = word.to_lowercase();
+    word.len() >= 3 && MONTHS.iter().any(|m| m.starts_with(&word))
 }
 
 /// Normalise a bib `day` field value for Typst's hayagriva parser.
