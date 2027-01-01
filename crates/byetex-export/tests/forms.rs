@@ -1421,3 +1421,12 @@ fn a_styled_word_that_goes_on_is_no_name_of_its_own() {
     let source = "= Hills\n#figure(kind: \"algorithm\", supplement: [Algorithm], block[\n*Algorithm 1* #smallcaps[Graze]$(e)$\n+ Take an ox.\n+ Feed it hay.\n+ Return the ox.\n])";
     has(&tex("ieee", source), &["\\textsc{Graze}$(e)$"]);
 }
+
+#[test]
+fn the_colour_of_the_running_text_is_none() {
+    let words = "The weight of the grain grows with the rain. ".repeat(8);
+    let source = format!("#set text(fill: rgb(\"#102030\"))\n= Hills\n{words} #text(red)[Hay.]");
+    let text = tex("ieee", &source);
+    has(&text, &["\\textcolor{textred}{Hay.}"]);
+    assert_eq!(text.matches("\\textcolor").count(), 1, "{text}");
+}

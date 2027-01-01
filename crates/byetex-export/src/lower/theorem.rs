@@ -495,8 +495,7 @@ fn plain_styled_name(chars: &[(char, bool)], start: usize) -> Option<usize> {
     // `#smallcaps[Contract]$(e)$` goes on.
     let next = chars.get(start + run).map(|(c, _)| *c);
     let closed = end < start + run || next.is_some_and(is_separator);
-    (!words.is_empty() && words.len() <= 80 && !sentence && closed && next.is_some())
-        .then_some(end)
+    (!words.is_empty() && words.len() <= 80 && !sentence && closed && next.is_some()).then_some(end)
 }
 
 /// The reference that is the character at this place.

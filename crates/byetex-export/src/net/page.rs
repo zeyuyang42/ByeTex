@@ -99,7 +99,8 @@ impl Printed {
         let dark = |c: &crate::ir::Color| {
             299 * u32::from(c.r) + 587 * u32::from(c.g) + 114 * u32::from(c.b) < 160_000
         };
-        ink.filter(|c| n * 2 > all && dark(c))
+        // A few coloured words are no running text.
+        ink.filter(|c| *n >= 200 && n * 2 > all && dark(c))
     }
 }
 
