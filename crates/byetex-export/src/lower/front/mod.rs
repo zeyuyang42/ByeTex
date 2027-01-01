@@ -788,6 +788,16 @@ pub fn resolve(
     guard::one_place_each(&mut front);
     guard::loose_mails(&mut front);
     second_mails(&mut front);
+    school_of_cover(&mut front);
+    // `I agree that this version is checked …` says nothing of the paper.
+    let thanks = std::mem::take(&mut front.thanks);
+    for line in thanks {
+        let said = squeeze(&plain(&line));
+        match words::is_declaration(&said) {
+            true => aside(&mut front, &said),
+            false => front.thanks.push(line),
+        }
+    }
     guard::once(&mut front);
     guard::school_once(&mut front, captured.pages.layout());
     front.running = running;
@@ -1391,6 +1401,36 @@ fn contact(front: &mut ir::Front, mut mails: Vec<String>) -> bool {
     open.is_empty()
 }
 
+/// The university at the head of a thesis, whose author has no place yet.
+fn school_of_cover(front: &mut ir::Front) {
+    let [author] = front.authors.as_mut_slice() else {
+        return;
+    };
+    let thesis = |line: &String| {
+        words::is_supervision(line)
+            || words::is_declaration(line)
+            || words::is_thesis(line)
+            || words::is_kind_of_thesis(&tokens(line))
+    };
+    let free = author.affiliations.is_empty() && front.affiliations.is_empty();
+    if !free || !front.page.iter().chain(&front.asides).any(thesis) {
+        return;
+    }
+    let school = front.page.iter().take(4).find(|line| {
+        let words = tokens(line);
+        let names = ["univers", "uniwers", "hochschul", "politecn", "politech"];
+        (2..=10).contains(&words.len())
+            && words.iter().any(|w| names.iter().any(|n| w.starts_with(n)))
+            && words::is_place(line)
+            && !line.contains([':', ';', '/', '@'])
+            && !line.contains(|c: char| c.is_ascii_digit())
+    });
+    if let Some(school) = school {
+        front.affiliations.push(words::affiliation(school));
+        author.affiliations.push(0);
+    }
+}
+
 /// A second address of somebody who has one goes with it.
 fn second_mails(front: &mut ir::Front) {
     let printed = front.page.iter().cloned();
@@ -1412,14 +1452,15 @@ fn second_mails(front: &mut ir::Front) {
     });
     for mail in found {
         let local = mail.split('@').next().unwrap_or_default();
-        let fits = |a: &&mut ir::Author| people::fits_mail(&a.name, local) > 0.6;
+        // `jdoe@` may be an adviser's, `jado@` being Jane Doe's.
+        let fits = |a: &&mut ir::Author| {
+            let own = a.email.as_deref().and_then(|m| m.split('@').next());
+            own.is_some_and(|own| own.eq_ignore_ascii_case(local))
+        };
         let mut owners: Vec<&mut ir::Author> = front.authors.iter_mut().filter(fits).collect();
         let [owner] = owners.as_mut_slice() else {
             continue;
         };
-        if owner.email.is_none() {
-            continue;
-        }
         let note = owner.note.get_or_insert_default();
         if !note.is_empty() {
             note.push(Inline::Text(" ".into()));
@@ -2328,7 +2369,8 @@ fn heading_level(block: &Block) -> Option<usize> {
     }
 }
 
-/// `Dahl, Bo` right below the title is the author who is told of further down.
+/// `Dahl, Bo` right below the title is the author who is told of further down,
+/// and `Bachelor's Thesis` no part of the title.
 fn name_as_subtitle(front: &mut ir::Front) {
     let words = |t: &str| {
         let mut all = tokens(t);
@@ -2340,7 +2382,9 @@ fn name_as_subtitle(front: &mut ir::Front) {
         let all = tokens(&a.name);
         words(&a.name) == own || all.len() > own.len() && words(&all[1..].join(" ")) == own
     };
-    if own.len() > 1 && front.authors.iter().any(same) {
+    // `Bakalářská práce` is what kind of work it is.
+    let kind = words::is_kind_of_thesis(&tokens(&plain(&front.subtitle)));
+    if kind || own.len() > 1 && front.authors.iter().any(same) {
         front.subtitle.clear();
     }
 }

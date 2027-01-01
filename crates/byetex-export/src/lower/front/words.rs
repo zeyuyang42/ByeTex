@@ -7709,9 +7709,17 @@ pub fn affiliation(text: &str) -> Affiliation {
         }
     }
     // `by Ann Bee from the University of Oslo`
-    for word in ["from the ", "from ", "at the ", "of the ", "the "] {
+    for word in ["from the ", "from ", "at the ", "at ", "of the ", "the "] {
         if let Some(rest) = text.strip_prefix(word).filter(|r| is_place(r)) {
             text = rest;
+            break;
+        }
+    }
+    // `at North College on 4 May 2026`: when the thesis was handed in
+    for word in [" on ", " am ", ", on "] {
+        let split = text.rsplit_once(word);
+        if let Some((place, _)) = split.filter(|(p, d)| is_place(p) && date(d).is_some()) {
+            text = place;
             break;
         }
     }
@@ -9209,6 +9217,11 @@ pub fn is_declaration(text: &str) -> bool {
     // `We hereby show`, `I declare no conflict`: what a paper says itself.
     let about = [
         "thesis",
+        "plagiarism",
+        "plagiarised",
+        "plagiat",
+        "plagiate",
+        "plagio",
         "dissertation",
         "work",
         "report",
@@ -10448,6 +10461,8 @@ mod tests {
         assert_eq!(a.country.as_deref(), Some("Norway"));
         let a = affiliation("Lakeside Research Laboratory");
         assert_eq!(a.institution, "Lakeside Research Laboratory");
+        let a = affiliation("at Lorne College of Design on 04.05.2026");
+        assert_eq!(a.institution, "Lorne College of Design");
         let a = affiliation("Bureau of Nets, Boulder, CO 80305 USA");
         assert_eq!(a.institution, "Bureau of Nets");
         assert_eq!(a.city.as_deref(), Some("Boulder"));

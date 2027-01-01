@@ -665,3 +665,46 @@ fn a_shared_note_is_written_alike() {
         .collect();
     assert!(notes.len() == 2 && notes[0] == notes[1], "{out}");
 }
+
+#[test]
+fn an_adviser_has_an_address_of_his_own() {
+    let page = "  align(center)[#text(17pt)[#title] \\ #v(1cm) By \\ #authors.map(a => [#a.name \\ #a.email]).join([\\ ]) \\ #v(1cm) Advised by \\ #advisers.map(a => [#a.name \\ #a.email]).join([\\ ])]\n  pagebreak()";
+    let args = "title: [Nets for Two], authors: ((name: \"Jane Falk\", email: \"jafa@north.edu\"), (name: \"Ann Bee\", email: \"anbe@north.edu\")), advisers: ((name: \"Prof. John Falk\", email: \"jfalk@north.edu\"),)";
+    let p = paper("en", "title: none, authors: (), advisers: ()", page, args);
+    assert!(!set(&p, "ieee").contains("jfalk"), "{}", set(&p, "ieee"));
+    assert_eq!(p.front.authors[0].email.as_deref(), Some("jafa@north.edu"));
+}
+
+#[test]
+fn a_kind_of_thesis_is_no_subtitle() {
+    let page = "  align(center)[#text(17pt)[#title] \\ #text(13pt)[#subtitle] \\ #author]\n  pagebreak()\n  [I hereby certify that I have written this work myself and used no other sources than those named. I agree that this electronic version is being checked for copied passages.]\n  pagebreak()";
+    let args = "title: [Tiché sítě], subtitle: [Bakalářská práce], author: \"Nora Falk\"";
+    let p = paper(
+        "cs",
+        "title: none, subtitle: none, author: none",
+        page,
+        args,
+    );
+    let out = set(&p, "ieee");
+    assert!(
+        !out.contains("Bakalářská") && !out.contains("I agree"),
+        "{out}"
+    );
+}
+
+#[test]
+fn the_school_at_the_head_of_a_cover() {
+    let page = "  align(center)[#text(14pt)[*UNIVERSITÀ DEGLI STUDI DI LORNE*]\n\n  CORSO DI STUDIO IN NAUTICA - F004\n  #v(2cm)\n  #text(18pt)[*#titolo*]]\n  v(2cm)\n  [Relatore: Prof. #relatore]\n  align(right)[Tesi di Laurea di: \\ #autore - 747]\n  [Azienda ospitante: Reti spa]\n  pagebreak()";
+    let args = "titolo: \"Le reti della sera\", autore: \"Livia Falco\", relatore: \"Primo Bello\"";
+    let p = paper(
+        "it",
+        "titolo: none, autore: none, relatore: none",
+        page,
+        args,
+    );
+    let who = people(&p);
+    assert!(
+        who[0].starts_with("Livia Falco @") && who[0].to_uppercase().contains("UNIVERSITÀ"),
+        "{who:?}"
+    );
+}

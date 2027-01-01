@@ -4515,6 +4515,9 @@ fn merge(front: &mut ir::Front, mut people: People, linked: bool) {
         let more = !author.name.contains(' ')
             || page.name.starts_with(&author.name)
             || words::without_title(&page.name) == author.name;
+        // `Ann Bee - 747`: her number is no name.
+        let digit = |t: &str| t.contains(|c: char| c.is_ascii_digit());
+        let more = more && (!digit(&page.name) || digit(&author.name));
         if more && of(&page.name).len() > of(&author.name).len() {
             author.name = page.name;
         }
