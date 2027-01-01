@@ -416,6 +416,101 @@ pub fn one_place_each(front: &mut ir::Front) {
     front.thanks = kept;
 }
 
+/// `Ann Bee¹ (ORCID: 0000-…); Cid Dee²`: nothing but authors, their marks and
+/// what their own fields hold.
+fn only_people(authors: &[ir::Author], text: &str) -> bool {
+    const LABELS: &[&str] = &["orcid", "id", "ids", "mail", "email", "e"];
+    let (mails, rest) = words::emails(text);
+    let mail = |m: &String| authors.iter().any(|a| a.email.as_ref() == Some(m));
+    if !mails.iter().all(mail) {
+        return false;
+    }
+    let mut kept = String::new();
+    for word in rest.split_whitespace() {
+        match words::orcid(word) {
+            Some(id) if authors.iter().any(|a| a.orcid.as_ref() == Some(&id)) => {}
+            Some(_) => return false,
+            None => {
+                kept.push_str(word);
+                kept.push(' ');
+            }
+        }
+    }
+    // `Dee2`: the mark of a name
+    let bare = |t: &String| fold(t.trim_end_matches(|c: char| c.is_ascii_digit()));
+    let mut left: Vec<String> = tokens(&kept);
+    let mut found = false;
+    for author in authors {
+        let name = author.name.split([',', '(']).next().unwrap_or_default();
+        let name: Vec<String> = tokens(name).iter().map(bare).collect();
+        while let Some(at) = (!name.is_empty())
+            .then(|| {
+                let own = |w: &[String]| w.iter().map(bare).eq(name.iter().cloned());
+                left.windows(name.len()).position(own)
+            })
+            .flatten()
+        {
+            left.splice(at..at + name.len(), [String::new()]);
+            found = true;
+        }
+    }
+    // `© Ann Bee, 2025` says more.
+    let number = |t: &String| t.len() < 3 && t.bytes().all(|b| b.is_ascii_digit());
+    found
+        && !text.contains('©')
+        && left.iter().all(|t| {
+            t.chars().count() < 2
+                || number(t)
+                || LABELS.contains(&t.as_str())
+                || people::AND.contains(&t.as_str())
+                || words::is_degree(t)
+        })
+}
+
+/// A line that was read as names, marks and identifiers is no note as well,
+/// whatever took it for one.
+pub fn no_people(front: &mut ir::Front) {
+    let authors = front.authors.clone();
+    let only = |t: &str| only_people(&authors, t);
+    // `Dee2`, `Bee-Holm1,*`
+    let marked = |t: &str| {
+        let list = tokens(t);
+        authors.iter().any(|a| {
+            let name = a.name.split([',', '(']).next().unwrap_or_default();
+            let last = tokens(name).pop().unwrap_or_default();
+            list.iter().any(|w| {
+                let sign = w.strip_prefix(last.as_str()).unwrap_or_default();
+                !last.is_empty() && !sign.is_empty() && sign.bytes().all(|b| b.is_ascii_digit())
+            })
+        })
+    };
+    let gone = |note: &mut ir::Inlines| -> bool {
+        if only(&text::plain_no_marks(note)) || only(&text::plain(note)) {
+            return true;
+        }
+        // Before or behind what somebody else has to say. Names without a mark
+        // belong to it: `Ann Bee and Cid Dee. 2025. Moving Targets.`
+        let only = |t: &str| only(t) && marked(t);
+        let text = text::plain(note);
+        let parts = pieces(&text);
+        let size = |n: usize| parts[..n].iter().map(|p| p.len()).sum::<usize>();
+        if let Some(n) = (1..parts.len()).rev().find(|&n| only(&text[size(n)..])) {
+            keep(note, text[..size(n)].trim_end().len());
+        } else if let Some(n) = (1..parts.len()).rev().find(|&n| only(&text[..size(n)])) {
+            cut(note, size(n));
+        }
+        false
+    };
+    front.thanks.retain_mut(|n| !gone(n));
+    front.unplaced.retain_mut(|n| !gone(n));
+    front.asides.retain(|t| !only(t));
+    for author in &mut front.authors {
+        if author.note.as_mut().is_some_and(&gone) {
+            author.note = None;
+        }
+    }
+}
+
 /// `† Corresponding author. This version: May 2024.` in a note on the paper,
 /// while the author has the role: only the rest is new.
 pub fn once(front: &mut ir::Front) {
@@ -1013,4 +1108,65 @@ fn notes(layout: &Layout) -> (Vec<Said>, String) {
         }
     }
     (said, bare)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn note(text: &str) -> ir::Inlines {
+        vec![ir::Inline::Text(text.into())]
+    }
+
+    #[test]
+    fn authors_read_as_such_are_no_note() {
+        let ann = ir::Author {
+            name: "Ann Bee-Holm".into(),
+            orcid: Some("0000-0000-1234-5670".into()),
+            email: Some("ann@x.org".into()),
+            ..Default::default()
+        };
+        let cid = ir::Author {
+            name: "Cid Dee, PhD".into(),
+            ..Default::default()
+        };
+        let left = |text: &str| {
+            let mut front = ir::Front {
+                authors: vec![ann.clone(), cid.clone()],
+                thanks: vec![note(text)],
+                ..Default::default()
+            };
+            front.authors[0].note = Some(note(text));
+            no_people(&mut front);
+            let own = front.authors[0].note.as_ref().map(|n| text::plain(n));
+            let paper = front.thanks.first().map(|n| text::plain(n));
+            assert_eq!(own, paper);
+            own.unwrap_or_default()
+        };
+        for line in [
+            "Ann Bee-Holm1,* (ORCID: 0000-0000-1234-5670); Cid Dee2",
+            "Ann Bee-Holm / Cid Dee",
+            "Ann Bee-Holm a,b (ann@x.org) and Cid Dee, PhD b",
+        ] {
+            assert_eq!(left(line), "", "{line}");
+        }
+        assert_eq!(
+            left("Ann Bee-Holm1; Cid Dee2. We thank the crew of the ferry."),
+            "We thank the crew of the ferry."
+        );
+        // An identifier or a word that no field holds
+        for line in [
+            "Ann Bee-Holm (ORCID: 0000-0000-9999-5670); Cid Dee2",
+            "Ann Bee-Holm and Cid Dee contributed equally.",
+            "Cid Dee took the photographs.",
+            "© Ann Bee-Holm",
+            "Ann Bee-Holm, 2025",
+            "Ann Bee-Holm (bee@y.org)",
+            // A reference to the paper, and a note with its writer
+            "Ann Bee-Holm and Cid Dee. 2025. Moving Targets to Thumbs. In Proceedings.",
+            "Ann Bee-Holm 0000-0000-1234-5670. We have no conflict of interest.",
+        ] {
+            assert_eq!(left(line), line);
+        }
+    }
 }

@@ -308,11 +308,20 @@ pub fn is_legend(text: &str) -> bool {
         let large = w.chars().filter(|c| c.is_uppercase()).count();
         (2..=7).contains(&w.chars().count()) && large > 1 && large * 2 > w.chars().count()
     };
+    // `Ann Bee (ORCID: …); Cid Dee (ORCID: …)` explains nothing.
+    const IDS: &[&str] = &[
+        "ORCID", "ID", "MAIL", "EMAIL", "TEL", "URL", "DOI", "ISNI", "FAX",
+    ];
     let keys = |sign: &str| {
         let before = text.match_indices(sign).map(|(at, _)| &text[..at]);
-        before
-            .filter(|b| b.split_whitespace().last().is_some_and(is_short))
-            .count()
+        let last = before.filter_map(|b| b.split_whitespace().last());
+        let last = last.filter(|w| is_short(w));
+        let bare = last.map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()));
+        let mut all: Vec<String> = bare.map(|w| w.replace('-', "").to_uppercase()).collect();
+        all.retain(|w| !IDS.contains(&w.as_str()));
+        all.sort_unstable();
+        all.dedup();
+        all.len()
     };
     // `TNM – Tarn Net Museum; …`: the first letters of what follows
     let spelt = text.split(';').all(|part| {
