@@ -763,6 +763,13 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
         if helper && !look.known_names && about() {
             *tag = Tag::Label;
         }
+        // `Present address of Ann Bee: North College, Oslo` at the foot
+        if *tag == Tag::Names && look.text.contains(':') && words::is_status(&look.text) {
+            *tag = Tag::Note;
+        }
+        if *tag == Tag::Subtitle && words::is_kind_of_thesis(&tokens(&look.text)) {
+            *tag = Tag::Label;
+        }
         // `Training Company: Corp SE` and below it `Department: Sales`
         let unit = look.text.split_once(':').is_some_and(|(label, _)| {
             let label = tokens(label);

@@ -80,6 +80,20 @@ const ROLES: &[(Role, &[&str])] = &[
             "candidate",
             "student",
             "students",
+            "members",
+            "teammembers",
+            "groupmembers",
+            "autorzy",
+            "szerzo",
+            "szerző",
+            "szerzők",
+            "författare",
+            "forfatter",
+            "forfattere",
+            "yazar",
+            "yazarlar",
+            "tekijä",
+            "tekijät",
         ],
     ),
     (
@@ -128,6 +142,19 @@ const ROLES: &[(Role, &[&str])] = &[
             "adresses",
             "affiliated",
             "employer",
+            "uczelnia",
+            "uniwersytet",
+            "ateneo",
+            "università",
+            "universidade",
+            "universiteit",
+            "universitet",
+            "univerzita",
+            "yliopisto",
+            "egyetem",
+            "üniversite",
+            "hochschule",
+            "hogeschool",
         ],
     ),
     (
@@ -8684,6 +8711,11 @@ pub fn is_supervision(text: &str) -> bool {
         "adviser",
         "advisers",
         "mentor",
+        "tutor",
+        "tutors",
+        "tutor aziendale",
+        "tutor accademico",
+        "tutor académico",
         "examiner",
         "examiners",
         "betreuer",
@@ -8769,7 +8801,9 @@ pub fn is_supervision(text: &str) -> bool {
         let rest = start.strip_prefix(*w);
         rest.is_some_and(|r| r.starts_with(' ') && r.len() > 1)
     };
-    if BY.iter().any(begins) {
+    // `Praca napisana pod kierunkiem`, `Thesis written under the supervision of`
+    let ends = |w: &&str| w.contains(' ') && start.ends_with(&format!(" {w}"));
+    if BY.iter().any(begins) || start.split(' ').count() <= 9 && BY.iter().any(ends) {
         return true;
     }
     let titled = |t: &str| without_title(t.trim()) != t.trim();
@@ -9123,6 +9157,7 @@ pub fn is_declaration(text: &str) -> bool {
         "we hereby",
         "i the undersigned",
         "i agree to",
+        "i agree that",
         "i confirm that",
         "i certify that",
         "i declare that",
@@ -9245,7 +9280,7 @@ pub fn is_cover_line(text: &str) -> bool {
 }
 
 /// `Bakalářská práce`, `TRABAJO DE FIN DE GRADO`: nothing but what kind of work.
-fn is_kind_of_thesis(words: &[String]) -> bool {
+pub fn is_kind_of_thesis(words: &[String]) -> bool {
     const KINDS: &[&str] = &[
         "bachelor thesis",
         "bachelor s thesis",

@@ -588,3 +588,80 @@ fn a_catalogue_card_is_no_address() {
     assert!(!out.contains("42 p.") && !out.contains("III"), "{out}");
     assert_eq!(out.matches("\\affiliation").count(), 1, "{out}");
 }
+
+#[test]
+fn a_figure_that_the_template_prints() {
+    let page = "  align(center)[#text(17pt)[#title] \\ #authors.join(\", \")]\n  block(stroke: 0.5pt, inset: 6pt)[*Highlights* #list(..highlights)]\n  [*Abstract.* #abstract]\n  parbreak()\n  figure(rect(width: 60%)[Mesh #sym.arrow Net], caption: [The work at a glance.])";
+    let args = "title: [Nets for Two], authors: (\"Nora Falk\", \"Ann Bee\"), abstract: [This paper treats a small question in some detail and gives an answer.], highlights: ([Nets swell.], [Knots hold.])";
+    let params = "title: none, authors: (), abstract: none, highlights: ()";
+    for journal in ["ieee", "prl", "elsevier"] {
+        let out = tex(&paper("en", params, page, args), journal);
+        assert!(out.contains("caption{The work at a glance.}"), "{out}");
+    }
+}
+
+#[test]
+fn where_somebody_is_now_is_no_name() {
+    let page = "  align(center)[#text(17pt)[#title] \\ #authors.enumerate().map(((i, a)) => [#a#super[#numbering(\"a\", i + 1)]]).join(\", \")]\n  align(center, text(9pt, affils.enumerate().map(((i, a)) => [#super[#numbering(\"a\", i + 1)] #a]).join(\"; \")))\n  place(bottom, float: true)[#line(length: 3cm) #text(8pt)[#now]]\n  [*Abstract.* This paper treats a small question in some detail and gives an answer.]\n  parbreak()";
+    let args = "title: [Nets for Two], authors: (\"Nora Falk\", \"Ann Bee\"), affils: (\"North College, Lorne, Norway\", \"Tarn Museum, Accra, Ghana\"), now: [Present address of Nora Falk: Mesh Labs, Tarn.]";
+    let p = paper(
+        "en",
+        "title: none, authors: (), affils: (), now: none",
+        page,
+        args,
+    );
+    assert_eq!(
+        people(&p),
+        [
+            "Nora Falk @ North College, Lorne, Norway",
+            "Ann Bee @ Tarn Museum, Accra, Ghana"
+        ]
+    );
+    assert!(set(&p, "ieee").contains("Mesh Labs"));
+}
+
+#[test]
+fn the_members_of_a_group_in_a_table() {
+    let page = "  align(center)[#text(12pt)[#course] \\ #text(18pt)[*#title*] \\ Group #group]\n  table(columns: 2, [*Name*], [*Student number*], ..members.map(m => (m.name, m.number)).flatten())\n  [Instructor: #teacher #h(1fr) Due: 12 May 2026]\n  v(5mm)";
+    let args = "title: [Knots under Load], course: [NET 204 Rope Mechanics], group: 7, members: ((name: \"Nora Falk\", number: \"20261\"), (name: \"Ann Bee\", number: \"20262\")), teacher: \"Prof. Ute Brandt\"";
+    let p = paper(
+        "en",
+        "title: none, course: none, group: none, members: (), teacher: none",
+        page,
+        args,
+    );
+    assert_eq!(people(&p), ["Nora Falk @ ", "Ann Bee @ "]);
+    assert_eq!(plain(&p.front.title), "Knots under Load");
+}
+
+#[test]
+fn a_cover_in_polish() {
+    let page = "  align(center)[#text(14pt)[#uczelnia] \\ #wydzial #v(2cm) #autor \\ nr albumu: 112233 #v(1cm) #text(18pt)[*#tytul*] #v(1cm) Praca magisterska #v(1cm)]\n  align(right)[Praca napisana pod kierunkiem \\ #promotor]\n  v(1fr)\n  align(center)[Lorne, 2026]\n  pagebreak()";
+    let args = "tytul: \"Sieci\", autor: \"Nora Falk\", promotor: \"dr hab. Lech Port\", uczelnia: \"Uniwersytet w Lorne\", wydzial: \"Wydział Sieci\"";
+    let p = paper(
+        "pl",
+        "tytul: none, autor: none, promotor: none, uczelnia: none, wydzial: none",
+        page,
+        args,
+    );
+    assert_eq!(
+        people(&p),
+        ["Nora Falk @ Wydział Sieci, Uniwersytet w Lorne"]
+    );
+    assert_eq!(plain(&p.front.title), "Sieci");
+    assert!(p.front.subtitle.is_empty());
+}
+
+#[test]
+fn a_shared_note_is_written_alike() {
+    let page = "  align(center)[#text(17pt)[#title] \\ Nora Falk#super[1,†,\\*], Ann Bee#super[1,†] \\ #super[1]North College, Lorne]\n  [†These authors contributed equally to this work. \\ \\*Corresponding author: nora\\@north.edu]\n\n  [*Abstract.* This paper treats a small question in some detail and gives an answer.]\n  parbreak()";
+    let out = tex(
+        &paper("en", "title: none", page, "title: [Nets for Two]"),
+        "prl",
+    );
+    let notes: Vec<&str> = out
+        .lines()
+        .filter(|l| l.contains("contributed equally"))
+        .collect();
+    assert!(notes.len() == 2 && notes[0] == notes[1], "{out}");
+}

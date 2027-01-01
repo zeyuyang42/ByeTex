@@ -210,6 +210,13 @@ fn front(w: &mut Writer) -> String {
         _ => parts::corresponding(w),
     };
     let colon = parts::colon(w);
+    // Written alike for all, or the class prints it twice.
+    let bare = |n: &str| {
+        words::says_equal(n) && !n.trim_end_matches('.').contains(". ") && !n.ends_with("..")
+    };
+    let notes = |a: &crate::ir::Author| a.note.as_ref().map(parts::text_of).unwrap_or_default();
+    let equal = |a: &crate::ir::Author| a.equal_contribution || bare(&notes(a));
+    let mailed = front.authors.iter().any(|a| a.email.is_some() && equal(a));
     for author in &front.authors {
         out.push_str(&format!("\\author{{{}}}\n", w.name(&author.name)));
         // The class prints a note that two authors share once, with one mark.
@@ -219,10 +226,10 @@ fn front(w: &mut Writer) -> String {
         for (i, note) in notes.iter().enumerate() {
             // The class goes on with a semicolon.
             let more = i < last || author.email.is_some();
-            let short = words::says_equal(note) && !note.trim_end_matches('.').contains(". ");
+            let short = bare(note);
             let note = match note
                 .strip_suffix('.')
-                .filter(|n| more && short && !n.ends_with('.'))
+                .filter(|n| (more || mailed) && short && !n.ends_with('.'))
             {
                 Some(bare) => bare,
                 None => note,

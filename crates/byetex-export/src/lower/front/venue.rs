@@ -162,7 +162,7 @@ fn meeting(front: &Front, event: &mut Event) {
             let town = place.starts_with(char::is_uppercase)
                 && !place.contains(|c: char| c.is_ascii_digit())
                 && place.matches(", ").count() < 2;
-            (year(last) && town && names(name)).then(|| (name, place, last))
+            (year(last) && town && names(name)).then_some((name, place, last))
         });
         let parts: Vec<(&str, &str, &str)> = parts.collect();
         if let ([], [(name, place, year)]) = (found.as_slice(), parts.as_slice()) {

@@ -430,9 +430,18 @@ fn parts_of_date(data: &Data) -> Option<Inlines> {
 /// An argument with the name of a school.
 fn is_study(key: &str) -> bool {
     let key = key.to_lowercase();
-    ["univ", "college", "school", "hochschule"]
-        .iter()
-        .any(|w| key.contains(w))
+    [
+        "univ",
+        "uniw",
+        "uczelni",
+        "college",
+        "school",
+        "hochschule",
+        "hogeschool",
+        "ateneo",
+    ]
+    .iter()
+    .any(|w| key.contains(w))
 }
 
 /// `(name: …, student-id: …, company: …)`: he writes as a student of the
@@ -800,7 +809,8 @@ fn field(key: &str) -> Option<Field> {
         | "faculty" | "fakultät" | "abteilung" | "département" | "departamento"
         | "subdepartment" | "institut" | "unit" | "section" | "fachbereich" | "faculté"
         | "faculdade" | "facultad" | "dipartimento" | "wydział" | "katedra" | "кафедра"
-        | "факультет" | "avdeling" | "institutt" => Field::Department,
+        | "факультет" | "avdeling" | "institutt" | "wydzial" | "fakulta" | "facoltà"
+        | "facolta" | "tiedekunta" | "tanszék" | "faculteit" | "vakgroep" => Field::Department,
         "institution"
         | "organization"
         | "organisation"
@@ -838,6 +848,10 @@ fn field(key: &str) -> Option<Field> {
         | "universiteit"
         | "universitet"
         | "uniwersytet"
+        | "uczelnia"
+        | "univerzita"
+        | "yliopisto"
+        | "egyetem"
         | "istituzione"
         | "instituição"
         | "instituicao"

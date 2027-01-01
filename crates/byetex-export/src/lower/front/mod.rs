@@ -1424,7 +1424,7 @@ fn second_mails(front: &mut ir::Front) {
         if !note.is_empty() {
             note.push(Inline::Text(" ".into()));
         }
-        note.push(Inline::Text(format!("E-mail: {mail}.")));
+        note.push(Inline::Text(mail.clone()));
         let only = |line: &Inlines| {
             let (all, rest) = words::emails(&plain(line));
             all == [mail.clone()] && tokens(&rest).is_empty()
@@ -2490,7 +2490,9 @@ fn leftovers(
             }
             What::Block(block) => {
                 // A picture beside the abstract; others may be a journal's sign.
-                let own = !by_template || item.from_body || tag == Tag::Abstract || {
+                // One with a caption is the paper's whoever prints it.
+                let named = matches!(block, Block::Figure(f) if f.caption.is_some());
+                let own = !by_template || item.from_body || tag == Tag::Abstract || named || {
                     let words = text::block_words(block);
                     let sure = coverage(&words, &printed);
                     let given = coverage(&words, told);
