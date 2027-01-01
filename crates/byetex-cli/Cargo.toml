@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 # Without the `export` feature the workspace's lower version is enough.
 rust-version.workspace = true
 description = "LaTeX -> Typst converter for AI agents: CLI + repair/grading skills."
