@@ -472,11 +472,25 @@ fn only_people(authors: &[ir::Author], text: &str) -> bool {
 pub fn no_people(front: &mut ir::Front) {
     let authors = front.authors.clone();
     let only = |t: &str| only_people(&authors, t);
+    // `Dee2`, `Bee-Holm1,*`
+    let marked = |t: &str| {
+        let list = tokens(t);
+        authors.iter().any(|a| {
+            let name = a.name.split([',', '(']).next().unwrap_or_default();
+            let last = tokens(name).pop().unwrap_or_default();
+            list.iter().any(|w| {
+                let sign = w.strip_prefix(last.as_str()).unwrap_or_default();
+                !last.is_empty() && !sign.is_empty() && sign.bytes().all(|b| b.is_ascii_digit())
+            })
+        })
+    };
     let gone = |note: &mut ir::Inlines| -> bool {
         if only(&text::plain_no_marks(note)) || only(&text::plain(note)) {
             return true;
         }
-        // Before or behind what somebody else has to say
+        // Before or behind what somebody else has to say. Names without a mark
+        // belong to it: `Ann Bee and Cid Dee. 2025. Moving Targets.`
+        let only = |t: &str| only(t) && marked(t);
         let text = text::plain(note);
         let parts = pieces(&text);
         let size = |n: usize| parts[..n].iter().map(|p| p.len()).sum::<usize>();
@@ -1148,6 +1162,9 @@ mod tests {
             "© Ann Bee-Holm",
             "Ann Bee-Holm, 2025",
             "Ann Bee-Holm (bee@y.org)",
+            // A reference to the paper, and a note with its writer
+            "Ann Bee-Holm and Cid Dee. 2025. Moving Targets to Thumbs. In Proceedings.",
+            "Ann Bee-Holm 0000-0000-1234-5670. We have no conflict of interest.",
         ] {
             assert_eq!(left(line), line);
         }
