@@ -804,8 +804,7 @@ pub struct Mark {
     assets: usize,
     warnings: usize,
     seen: Seen,
-    appendix: bool,
-    series: (Option<ir::Series>, u64),
+    counted: super::Counted,
 }
 
 impl Mark {
@@ -815,8 +814,7 @@ impl Mark {
             assets: ctx.assets.len(),
             warnings: ctx.warnings.len(),
             seen: ctx.seen,
-            appendix: ctx.in_appendix,
-            series: (ctx.series.clone(), ctx.before_appendix),
+            counted: ctx.counted(),
         }
     }
 
@@ -826,8 +824,7 @@ impl Mark {
         ctx.warnings.truncate(self.warnings);
         ctx.drawn.retain(|_, index| *index < self.assets);
         ctx.seen = self.seen;
-        ctx.in_appendix = self.appendix;
-        (ctx.series, ctx.before_appendix) = self.series;
+        ctx.recount(self.counted);
         ctx.open.clear();
     }
 }

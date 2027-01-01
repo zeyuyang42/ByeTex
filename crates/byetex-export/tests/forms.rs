@@ -1282,3 +1282,42 @@ fn a_rule_that_cites_in_its_own_words_keeps_them() {
     let plain = format!("#show ref: set text(blue)\nOxen @a.\n\n{bib}");
     has(&tex("ieee", &plain), &["Oxen~\\cite{a}."]);
 }
+
+/// A rule like `smallcaps` makes us read a heading twice; the first look
+/// must not already start the appendix.
+#[test]
+fn an_appendix_under_a_rule_for_headings_starts_once() {
+    let source = "#show heading.where(level: 1): smallcaps\n\
+        #let appendix(body) = { set heading(numbering: \"A\", supplement: [Appendix]); counter(heading).update(0); body }\n\
+        = Hills\nx\n= Rivers\ny\n#appendix[\n= Maps\nz\n= Lists\nz\n]";
+    let text = tex(
+        "ieee",
+        &format!("#set heading(numbering: \"1.1\")\n{source}"),
+    );
+    has(&text, &["\\appendices", "\\section{Maps}"]);
+    assert_eq!(text.matches("\\appendices").count(), 1, "{text}");
+    lacks(&text, &["\\setcounter{section}"]);
+}
+
+#[test]
+fn a_chinese_number_before_a_heading_is_its_number() {
+    let source = "#set text(lang: \"zh\")\n\
+        #let top(..n) = { let n = n.pos(); if n.len() == 1 [第#numbering(\"一\", n.first())章] else { numbering(\"1.1\", ..n) } }\n\
+        #set heading(numbering: top)\n\
+        #show heading.where(level: 1): it => align(center)[#if it.numbering != none { counter(heading).display(it.numbering) } #it.body]\n\
+        = 山丘\nx\n= 河流\ny\n\
+        #counter(heading).update(0)\n\
+        #set heading(numbering: (..n) => context [附錄#numbering(\"A.1\", ..n)])\n\
+        = 地圖\nz\n= 清單\nz";
+    let text = tex("lncs", source);
+    has(
+        &text,
+        &[
+            "\\section{山丘}",
+            "\\section{河流}",
+            "\\appendix",
+            "\\section{地圖}",
+            "\\section{清單}",
+        ],
+    );
+}

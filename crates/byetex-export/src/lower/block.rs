@@ -1874,7 +1874,7 @@ fn calls_itself_appendix(
     match elem.supplement.get_ref(styles) {
         Smart::Custom(Some(typst::model::Supplement::Content(word))) => {
             let word = word.plain_text().to_lowercase();
-            ["append", "anhang", "annex", "apéndice", "apêndice"]
+            super::headings::APPENDIX
                 .iter()
                 .any(|w| word.starts_with(w))
         }
@@ -1899,6 +1899,7 @@ pub fn is_lettered(
         return false;
     };
     // `A.`, `Appendix A`, `ANHANG A:`
+    let text = apart(&text);
     let mut words = text
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
@@ -1945,11 +1946,29 @@ fn new_series(
     Some(Block::Series(series))
 }
 
+/// `附錄A` as `附錄 A`: Chinese and Japanese leave no space before a number.
+fn apart(number: &str) -> String {
+    let mut out = String::new();
+    for c in number.chars() {
+        let wide = |c: char| ('\u{3040}'..='\u{9fff}').contains(&c);
+        let meets = |last: char| {
+            wide(last) && c.is_ascii_alphanumeric() || wide(c) && last.is_ascii_alphanumeric()
+        };
+        if out.chars().last().is_some_and(meets) {
+            out.push(' ');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// The number of a top-level heading taken apart: `SI-2` is the second of
 /// those with `SI-`.
 fn series_of(printed: &str, count: u64) -> Option<(ir::Series, u64)> {
     use ir::Numerals;
-    let word = |w: &str| w.chars().count() > 3 && w.chars().all(char::is_alphabetic);
+    let word =
+        |w: &str| (w.chars().count() > 3 || !w.is_ascii()) && w.chars().all(char::is_alphabetic);
+    let printed = apart(printed);
     let words: Vec<&str> = printed.split_whitespace().filter(|w| !word(w)).collect();
     let [number] = words.as_slice() else {
         return None;
@@ -2057,11 +2076,9 @@ fn shown_number(
         letters.flat_map(char::to_lowercase).collect()
     };
     // Only to look at: nothing of it stays.
-    let (nodes, watch) = (ctx.nodes.len(), std::mem::take(&mut ctx.watch));
+    let (nodes, counted) = (ctx.nodes.len(), ctx.counted());
+    let watch = std::mem::take(&mut ctx.watch);
     let (seen, open) = (ctx.seen, std::mem::take(&mut ctx.open));
-    let (sections, in_appendix) = (ctx.sections, ctx.in_appendix);
-    let (last, sign) = (ctx.printed.clone(), ctx.section_sign);
-    let series = (ctx.series.clone(), ctx.before_appendix);
     // The same places as in `resets`.
     let printed = match elem.location() {
         Some(at) => {
@@ -2088,11 +2105,9 @@ fn shown_number(
     };
     let title = ctx.plain_inlines(&elem.body, locator, heading_styles(styles));
     ctx.forget(nodes);
+    ctx.recount(counted);
     ctx.watch = watch;
     (ctx.seen, ctx.open) = (seen, open);
-    (ctx.sections, ctx.in_appendix) = (sections, in_appendix);
-    (ctx.printed, ctx.section_sign) = (last, sign);
-    (ctx.series, ctx.before_appendix) = series;
     // The rule may also show the heading as it is, with something around it.
     fn is_heading(block: &Block) -> bool {
         match block {
@@ -2107,7 +2122,8 @@ fn shown_number(
         return Ok(Shown::Usual);
     }
     let printed = text(&printed);
-    ctx.around = around(&printed, &title);
+    let number = whole_number(ctx, elem, styles).filter(|_| numbered);
+    ctx.around = around(&printed, &title, number.as_deref());
     if numbered {
         let hidden = bare(&printed) == bare(&title);
         return Ok(if hidden { Shown::Hidden } else { Shown::Usual });
@@ -2140,12 +2156,14 @@ fn shown_number(
 }
 
 /// The words that are printed before and after a title, without its number.
-fn around(printed: &str, title: &str) -> (String, String) {
+fn around(printed: &str, title: &str, number: Option<&str>) -> (String, String) {
     let title = title.trim();
     let parts: Vec<&str> = printed.split(title).collect();
     let [before, after] = parts.as_slice() else {
         return Default::default();
     };
+    let own = number.and_then(|n| before.trim_start().strip_prefix(n.trim()));
+    let before = own.unwrap_or(before);
     let mut words: Vec<&str> = before.split_whitespace().collect();
     // `Chapter 2 |`
     for n in [2, 1] {

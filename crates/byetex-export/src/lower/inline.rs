@@ -252,10 +252,11 @@ pub fn semantic(
         let numbered = heading.numbering.get_ref(styles).is_some();
         let named = |label| refs::is_jump_target(ctx, label);
         if numbered && !elem.label().is_some_and(named) {
-            let count = ctx.nodes.len();
+            let (count, counted) = (ctx.nodes.len(), ctx.counted());
             let printed = words(&inlines(ctx, inside, locator)?);
             let title = words(&ctx.inlines(&heading.body, locator, styles)?);
             ctx.forget(count);
+            ctx.recount(counted);
             let bare = |text: &str| -> String {
                 let letters = text.chars().filter(|c| c.is_alphanumeric());
                 letters.flat_map(char::to_lowercase).collect()

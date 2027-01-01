@@ -546,9 +546,8 @@ fn unnumbered(body: &Inlines) -> String {
     }
 }
 
-const APPENDIX: &[&str] = &[
-    "appendix",
-    "appendices",
+pub(super) const APPENDIX: &[&str] = &[
+    "appendi",
     "app.",
     "anhang",
     "annexe",
@@ -556,7 +555,15 @@ const APPENDIX: &[&str] = &[
     "apéndice",
     "appendice",
     "apêndice",
+    "anexo",
+    "allegat",
+    "bijlage",
     "приложение",
+    "додаток",
+    "附錄",
+    "附录",
+    "付録",
+    "부록",
 ];
 
 /// `Appendix B: Proofs` or, after the last section, `B. Proofs`: which one it
@@ -565,7 +572,10 @@ fn appendix(body: &Inlines) -> Option<(u64, usize)> {
     let words = text::plain(body);
     let mut rest = words.trim_start();
     let word = rest.split([' ', '\u{a0}']).next()?;
-    let named = APPENDIX.contains(&word.to_lowercase().as_str());
+    // `附录A 数据`
+    let word = word.trim_end_matches(|c: char| !word.is_ascii() && c.is_ascii_uppercase());
+    let small = word.to_lowercase();
+    let named = APPENDIX.iter().any(|w| small.starts_with(w));
     if named {
         rest = rest[word.len()..].trim_start();
     }
@@ -1128,7 +1138,7 @@ fn next_number(text: &str) -> Option<(usize, Kind)> {
         if (digit || roman) && WORDS.contains(&word.as_str()) {
             return Some((at, Kind::Section));
         }
-        if !digit && APPENDIX.contains(&word.as_str()) {
+        if !digit && APPENDIX.iter().any(|w| word.starts_with(w)) {
             return Some((at, Kind::Appendix));
         }
     }

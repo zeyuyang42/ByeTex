@@ -326,7 +326,41 @@ pub fn document(
     Ok((paper, ctx.nodes, ctx.strays))
 }
 
+/// How far the headings are counted.
+pub struct Counted {
+    in_appendix: bool,
+    before_appendix: u64,
+    series: Option<ir::Series>,
+    sections: usize,
+    chapter: Option<u64>,
+    printed: Vec<u64>,
+    section_sign: bool,
+}
+
 impl Ctx<'_, '_> {
+    /// To go back to after something that is only looked at.
+    pub fn counted(&self) -> Counted {
+        Counted {
+            in_appendix: self.in_appendix,
+            before_appendix: self.before_appendix,
+            series: self.series.clone(),
+            sections: self.sections,
+            chapter: self.chapter,
+            printed: self.printed.clone(),
+            section_sign: self.section_sign,
+        }
+    }
+
+    pub fn recount(&mut self, to: Counted) {
+        self.in_appendix = to.in_appendix;
+        self.before_appendix = to.before_appendix;
+        self.series = to.series;
+        self.sections = to.sections;
+        self.chapter = to.chapter;
+        self.printed = to.printed;
+        self.section_sign = to.section_sign;
+    }
+
     /// What comes now has all columns of the page.
     fn across(&mut self, styles: StyleChain) {
         let n = styles.get(typst::layout::PageElem::columns).get() as f64;
