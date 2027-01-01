@@ -475,3 +475,65 @@ fn the_title_in_two_parts_is_not_lost_on_the_next_page() {
     let paper = tex(&p, "acm-sigconf");
     assert!(!paper.contains("On the paper's pages"), "{paper}");
 }
+
+/// A line that has been read as authors, marks and identifiers is no note.
+#[test]
+fn a_line_of_authors_is_no_note_as_well() {
+    let id = |n: u32| format!("0000-0000-1234-567{n}");
+    let link = |n: u32| format!("#link(\"https://orcid.org/{0}\")[{0}]", id(n));
+    let icon = |n: u32| {
+        format!(
+            "#link(\"https://orcid.org/{}\")[#box(circle(radius: 3pt, fill: green))]",
+            id(n)
+        )
+    };
+    let (a, b, c) = (
+        "Bohuslava Trnková-Leitner",
+        "Iestyn Prydderch",
+        "Agnieszka Wrzos-Malik",
+    );
+    let lines = [
+        format!("{a}#super[1,\\*]; {b}#super[2]; {c}#super[1,3]"),
+        format!("{a}#super[1,\\*] (ORCID: {}); {b}#super[2]; {c}#super[1,3] (ORCID: {})", link(0), link(1)),
+        format!("{a}#super[1,\\*] (ORCID: {}); {b}#super[2] (ORCID: {}); {c}#super[1,3] (ORCID: {})", id(0), id(2), id(1)),
+        format!("{a}#super[1,\\*] ORCID: {} / {b}#super[2] / {c}#super[1,3] ORCID: {}", id(0), id(1)),
+        format!("{a}#super[1,\\*] {}, {b}#super[2] and {c}#super[1,3] {}", icon(0), icon(1)),
+        format!("{a}#super[1,\\*] (ID: {}), {b}#super[2], and {c}#super[1,3] (ID: {})", link(0), link(1)),
+        format!("{a}#super[1,\\*] (b\\@x.org); {b}#super[2] (i\\@x.org); {c}#super[1,3] (w\\@x.org)"),
+        format!("{a}#super[1,\\*] (MAIL: b\\@x.org); {b}#super[2] (MAIL: i\\@x.org); {c}#super[1,3] (MAIL: w\\@x.org)"),
+        format!("{a}#super[1,\\*] (ORCID: {}); {b}#super[2] (ORCID: {}) \\ {c}#super[1,3] (ORCID: {})", id(0), id(2), id(1)),
+        format!("{a}#super[1,\\*] (ORCID: {}); {b}#super[2] (ORCID: {});\n\n{c}#super[1,3] (ORCID: {})", id(0), id(2), id(1)),
+    ];
+    let homes = "#super[1]Harbour University, Lorne \\ #super[2]Museum of Nets, Tarn \\ #super[3]Old College, Lorne";
+    let mut wrong = Vec::new();
+    for line in &lines {
+        let typed = below(&format!("{line}\n\n{homes}"));
+        // The same lines under a template that knows the names
+        let told = whole(&format!(
+            "#let paper(authors: (), body) = [#align(center)[#text(17pt)[*Slow Snails*]\n\n{line}\n\n{homes}]\n\n#body]\n#show: paper.with(authors: ((\"{a}\", \"1\"), (\"{b}\", \"2\"), (\"{c}\", \"3\")))\n\n{TEXT}"
+        ));
+        for p in [typed, told] {
+            let names: Vec<&str> = p.front.authors.iter().map(|a| a.name.as_str()).collect();
+            let notes: Vec<String> = (p.front.authors.iter().filter_map(|a| a.note.as_ref()))
+                .chain(&p.front.thanks)
+                .chain(&p.front.unplaced)
+                .map(|n| plain(n))
+                .collect();
+            let again = |t: &String| [a, b, c].iter().any(|n| t.contains(n));
+            if names != [a, b, c] || notes.iter().chain(&p.front.asides).any(again) {
+                wrong.push(format!(
+                    "{line}\n  {names:?} {notes:?} {:?}",
+                    p.front.asides
+                ));
+            }
+            for journal in ["ieee", "prl", "lncs", "elsevier", "acm-sigconf"] {
+                let tex = tex(&p, journal);
+                let most = if journal == "ieee" { 2 } else { 1 };
+                if tex.matches(c).count() > most {
+                    wrong.push(format!("{journal}: {line}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

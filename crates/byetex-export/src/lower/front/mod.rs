@@ -719,6 +719,7 @@ pub fn resolve(
             front.asides.push(line);
         }
     }
+    guard::no_people(&mut front);
     guard::one_place_each(&mut front);
     guard::loose_mails(&mut front);
     guard::once(&mut front);

@@ -100,6 +100,7 @@ pub fn tidy(items: &mut Vec<Item>) {
     with_years(items);
     roles_below(items);
     two_by_slash(items);
+    with_ids(items);
     then_house(items);
     in_columns(items);
     with_their_houses(items);
@@ -2148,6 +2149,40 @@ fn two_by_slash(items: &mut [Item]) {
                     *t = t.replacen(" / ", " and ", 1);
                     break;
                 }
+            }
+        }
+    }
+}
+
+/// `Ann Bee¹ ORCID: 0000-… / Cid Dee² (ID: 0000-…)`: names with their numbers
+/// and nothing else. The labels go, and the stroke is a separator.
+fn with_ids(items: &mut [Item]) {
+    const LABELS: &[&str] = &["ORCID iD: ", "ORCID: ", "ID: ", "MAIL: ", "Mail: "];
+    for item in items.iter_mut().take(24) {
+        let What::Line(line) = &mut item.what else {
+            continue;
+        };
+        let text = text::plain_no_marks(&line.body).replace(['(', ')'], " ");
+        let marked = line.body.iter().any(|i| matches!(i, Inline::Super(_)));
+        if !marked && words::orcid(&text).is_none() {
+            continue;
+        }
+        let (_, rest) = words::emails(&text);
+        let label = |w: &&str| LABELS.iter().any(|l| l.split(' ').any(|l| l == *w));
+        let words = rest.split_whitespace();
+        let words = words.filter(|w| words::orcid(w).is_none() && !label(w));
+        let rest = words.collect::<Vec<_>>().join(" ");
+        let rest = rest.replace(" / ", ", ").replace(" and ", ", ");
+        let mut names = rest.split([',', ';']).map(str::trim);
+        if !names.all(|n| n.is_empty() || n == "and" || is_full_name(n)) {
+            continue;
+        }
+        for inline in &mut line.body {
+            if let Inline::Text(t) = inline {
+                for label in LABELS {
+                    *t = t.replace(label, "");
+                }
+                *t = t.replace(" / ", "; ");
             }
         }
     }
