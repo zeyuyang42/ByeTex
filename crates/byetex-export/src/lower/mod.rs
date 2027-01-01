@@ -320,6 +320,8 @@ pub fn document(
         own: None,
         printed: Default::default(),
         formulas: std::mem::take(&mut ctx.formulas),
+        labels: Vec::new(),
+        inputs: Vec::new(),
     };
     theorem::as_their_kind(&mut paper, &ctx.float_numbers);
     floats::finish(&mut paper, &ctx.float_numbers);

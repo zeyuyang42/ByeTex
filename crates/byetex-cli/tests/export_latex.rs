@@ -158,7 +158,10 @@ fn moved(source: &str, journal: &str) -> (String, String) {
     let run = export(dir.path(), &["paper.tex", "-j", journal, "-o", "out"]);
     assert!(run.status.success(), "{}", errors(&run));
     let tex = fs::read_to_string(dir.path().join("out/paper.tex")).unwrap();
-    (tex, errors(&run))
+    // Without the line on what to do next.
+    let said = errors(&run);
+    let notes = said.split_inclusive('\n').filter(|l| !l.starts_with("next: "));
+    (tex, notes.collect())
 }
 
 #[track_caller]
@@ -480,4 +483,26 @@ Text.
     assert_eq!(tex.matches("Hilltop College").count(), 1, "{tex}");
     assert!(!tex.contains("nocountry"), "{tex}");
     assert_eq!(said, "");
+}
+
+/// Nothing is downloaded, so a paper with a package this computer has never
+/// seen has to say how the package gets here.
+#[test]
+fn a_missing_package_is_named_with_the_way_to_get_it() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("paper.typ"),
+        "#import \"@preview/nowhere:1.2.3\": hi\n= One\n#hi",
+    )
+    .unwrap();
+    let run = export(dir.path(), &["paper.typ"]);
+    assert!(!run.status.success());
+    let told = errors(&run);
+    for part in [
+        "paper.typ:1: the package @preview/nowhere:1.2.3 is not on this computer",
+        "`typst compile paper.typ`",
+        "preview/nowhere/1.2.3 with --package-path",
+    ] {
+        assert!(told.contains(part), "{part}\n{told}");
+    }
 }

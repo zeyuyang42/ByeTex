@@ -175,7 +175,7 @@ pub fn inlines(ctx: &mut Ctx, pairs: &[Pair], locator: &mut SplitLocator) -> Sou
         let styles = super::math::styles_inside(&pairs[i..end])
             .filter(|_| elem.is::<EquationElem>())
             .unwrap_or(pairs[end].1);
-        ctx.lenient_inlines(&elem, &mut out, |ctx, out| {
+        ctx.lenient_inlines(&elem, styles, locator, &mut out, |ctx, locator, out| {
             semantic(ctx, &elem, &pairs[i..end], styles, locator, out)
         });
         for (inner, _) in &pairs[i..=end] {
@@ -210,9 +210,15 @@ pub fn inlines(ctx: &mut Ctx, pairs: &[Pair], locator: &mut SplitLocator) -> Sou
                             .filter(|_| elem.is::<EquationElem>())
                             .unwrap_or(styles);
                         let from = ctx.nodes.len();
-                        ctx.lenient_inlines(elem, &mut out, |ctx, out| {
-                            semantic(ctx, elem, &pairs[i + 1..end], styles, locator, out)
-                        });
+                        ctx.lenient_inlines(
+                            elem,
+                            styles,
+                            locator,
+                            &mut out,
+                            |ctx, locator, out| {
+                                semantic(ctx, elem, &pairs[i + 1..end], styles, locator, out)
+                            },
+                        );
                         ctx.tags_once(from, &pairs[i + 1..=end]);
                         i = end + 1;
                         continue;
@@ -226,7 +232,7 @@ pub fn inlines(ctx: &mut Ctx, pairs: &[Pair], locator: &mut SplitLocator) -> Sou
             i += 1;
             continue;
         }
-        ctx.lenient_inlines(child, &mut out, |ctx, out| {
+        ctx.lenient_inlines(child, styles, locator, &mut out, |ctx, locator, out| {
             element(ctx, child, styles, locator, out)
         });
         if ctx.pseudocode && is_slot(child, styles) {

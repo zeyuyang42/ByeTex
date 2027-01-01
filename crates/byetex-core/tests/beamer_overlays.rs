@@ -4,6 +4,7 @@
 //! - `\pause`                → `#pause`
 //! - sequential `\item<n->`  → a `#pause` BETWEEN items (each reveals one sub-slide later)
 //! - `\only<n>{X}`           → a touying reveal (`#only`/`#uncover`) at slide top-level
+//!
 //! Inside a context (columns/block) the reveal would panic with
 //! "Unsupported mark touying-fn-wrapper", so it is rendered COLLAPSED there.
 //! The `<…>` spec must never leak as text, and content is never dropped.

@@ -524,9 +524,12 @@ Text."#
 
 #[test]
 fn hidden_authors_stay_hidden() {
-    let p = blind(true);
+    let mut p = blind(true);
     assert_eq!(names(&p.front), ["Anonymous Author(s)"]);
     assert!(p.front.anonymous);
+    // Kept aside only to look for it in the finished LaTeX.
+    let hidden = std::mem::take(&mut p.front.hidden);
+    assert_eq!(hidden, ["Ann Secret-Name"]);
     let all = format!("{p:?}").to_lowercase();
     for word in ["secret", "hidden univ", "ann@"] {
         assert!(!all.contains(word), "{word}");
@@ -538,6 +541,7 @@ fn hidden_authors_stay_hidden() {
     );
     assert_eq!(p.front.asides, ["Submission #142"]);
     assert!(p.front.unplaced.is_empty(), "{:?}", p.front.unplaced);
+    p.front.hidden = hidden;
     for journal in ["ieee", "acm-sigconf", "prl", "elsevier", "lncs"] {
         let tex = byetex_export::write::write(&p, find(journal).unwrap()).tex;
         assert!(!tex.to_lowercase().contains("secret"), "{journal}: {tex}");

@@ -9,6 +9,7 @@ use typst::foundations::{Content, Value};
 use typst::introspection::{Location, Tag};
 use typst::layout::{Frame, FrameItem, Point};
 use typst::model::{Destination, FootnoteBody, FootnoteElem, FootnoteEntry, LinkElem, LinkTarget};
+use typst::pdf::AttachElem;
 use typst::text::{FontStyle, Lang, Locale};
 use typst_layout::PagedDocument;
 
@@ -68,6 +69,8 @@ pub struct Printed {
     /// Notes whose mark is printed while their text is not: Typst loses the
     /// notes of some placed titles.
     pub swallowed: Vec<String>,
+    /// The names of files that are attached to the PDF.
+    pub attached: Vec<String>,
     /// How many letters of running text there are in each language.
     pub languages: Vec<(Locale, usize)>,
     /// The same for the colours.
@@ -237,6 +240,10 @@ impl Reader {
                 }
                 FrameItem::Tag(Tag::Start(elem, _)) => {
                     self.link(elem);
+                    if let Some(file) = elem.to_packed::<AttachElem>() {
+                        let name = file.path.derived.rsplit('/').next().unwrap_or_default();
+                        self.out.attached.push(name.to_string());
+                    }
                     let mut part = part_of(elem);
                     if self.is_cited(elem) {
                         part = Some((Part::List, Stands::Afloat));

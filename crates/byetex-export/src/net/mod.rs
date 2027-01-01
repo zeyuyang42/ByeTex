@@ -902,6 +902,66 @@ pub fn lost_notes(paper: &Paper, tex: &str) -> Vec<String> {
     notes.filter(|n| !is_there(n)).cloned().collect()
 }
 
+/// The first line of the LaTeX that has a name which the pages do not print.
+pub fn line_with(paper: &Paper, tex: &str, name: &str) -> Option<String> {
+    let letters = |text: &str| -> String {
+        let text = crate::lower::front::text::fold(text);
+        text.chars().filter(|c| c.is_alphanumeric()).collect()
+    };
+    let part = letters(name);
+    // A single short word may be a part of any other.
+    if part.chars().count() < 6 || !name.trim().contains(' ') {
+        return None;
+    }
+    if letters(&paper.printed.words()).contains(&part) {
+        return None;
+    }
+    let line = tex.lines().find(|line| letters(line).contains(&part))?;
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let more = if words.len() > 12 { " …" } else { "" };
+    Some(format!("{}{more}", words[..words.len().min(12)].join(" ")))
+}
+
+/// What the heads, feet and backgrounds of the pages say and the LaTeX does not.
+pub fn lost_edges(paper: &Paper, tex: &str) -> Vec<String> {
+    // Around the number of a page, and behind the first author's name.
+    const SMALL: &[&str] = &[
+        "page", "pages", "of", "seite", "von", "sur", "página", "pagina", "et", "al",
+    ];
+    let all = tex::words(tex);
+    let mut there = Text::default();
+    there.push(&format!("{} {}", all.text, all.aside), 0, false);
+    let known: HashSet<&[char]> = there
+        .words
+        .iter()
+        .map(|w| &there.letters[w.at.clone()])
+        .collect();
+    let text = paper.printed.text(|p| p.part == Part::Edge);
+    let place = |word: &compare::Word| {
+        let piece = &paper.printed.pieces[word.piece];
+        (piece.page, piece.unit)
+    };
+    let mut out: Vec<String> = Vec::new();
+    let mut met: HashSet<Vec<char>> = HashSet::new();
+    for line in text.words.chunk_by(|a, b| place(a) == place(b)) {
+        let letters = line.iter().flat_map(|w| &text.letters[w.at.clone()]);
+        // The same line with another number is on every page.
+        let letters: Vec<char> = letters.copied().filter(|c| !c.is_numeric()).collect();
+        let lost = line.iter().any(|word| {
+            let shown = word.shown.to_lowercase();
+            let bare = shown.trim_matches(|c: char| !c.is_alphanumeric());
+            weight(&shown) > 0
+                && !SMALL.contains(&bare)
+                && !known.contains(&text.letters[word.at.clone()])
+        });
+        if lost && met.insert(letters) {
+            let words: Vec<&str> = line.iter().map(|w| w.shown.as_str()).collect();
+            out.push(words.join(" "));
+        }
+    }
+    out
+}
+
 /// E-mail addresses of the pages that are at most in a comment of the LaTeX.
 pub fn lost_mails(paper: &Paper, tex: &str) -> Vec<String> {
     if paper.front.anonymous {

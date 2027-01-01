@@ -5,10 +5,14 @@ use byetex_export::ir::{Block, Inline, Paper};
 use byetex_export::{export, journals, net, read, write, Options};
 
 fn paper(source: &str) -> Paper {
+    paper_with(source, &Options::default())
+}
+
+fn paper_with(source: &str, options: &Options) -> Paper {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("paper.typ");
     std::fs::write(&path, source).unwrap();
-    read(&path, &Options::default()).unwrap()
+    read(&path, options).unwrap()
 }
 
 fn tex(paper: &Paper) -> String {
@@ -269,10 +273,14 @@ fn whole_papers_are_left_alone() {
 
 #[test]
 fn a_paper_without_pages_still_comes_out() {
-    // Typst cannot lay this out for pages.
-    let paper = paper(&format!(
-        "{HEAD}{BODY}#context if target() == \"paged\" {{ panic(\"no\") }}\n"
-    ));
+    // Typst cannot lay this out for pages, which only a paper that was LaTeX
+    // is forgiven.
+    let forgiving = Options {
+        forgiving: true,
+        ..Default::default()
+    };
+    let source = format!("{HEAD}{BODY}#context if target() == \"paged\" {{ panic(\"no\") }}\n");
+    let paper = paper_with(&source, &forgiving);
     assert!(paper.printed.pieces.is_empty());
     let mut other = paper.clone();
     net::mend(&mut other);

@@ -45,6 +45,10 @@ pub struct Options {
     /// The class of the paper, if it was LaTeX before. Exported to the same
     /// journal it keeps its options.
     pub own: Option<Own>,
+    /// Go on when only the pages of the paper fail in Typst, and tell why. For
+    /// papers that were LaTeX before, which runs with a reference that leads
+    /// nowhere.
+    pub forgiving: bool,
 }
 
 impl Default for Options {
@@ -54,6 +58,7 @@ impl Default for Options {
             journal: "ieee".into(),
             package_path: None,
             own: None,
+            forgiving: false,
         }
     }
 }
@@ -87,6 +92,8 @@ pub struct Export {
     pub assets: Vec<Asset>,
     /// Things a person should look at, in plain words.
     pub warnings: Vec<String>,
+    /// The files on disk that were read, which nobody should write to.
+    pub inputs: Vec<PathBuf>,
 }
 
 /// Why an export could not start or finish.
@@ -94,7 +101,8 @@ pub struct Export {
 pub enum Error {
     /// The input could not be read.
     Io(PathBuf, String),
-    /// Typst itself rejects the paper; one line per diagnostic.
+    /// Typst itself rejects the paper: the place and the message of each error,
+    /// and its hints on lines of their own.
     Typst(Vec<String>),
     /// No such journal.
     UnknownJournal(String),
@@ -120,14 +128,16 @@ impl std::error::Error for Error {}
 
 /// Reads a Typst paper into the neutral model.
 pub fn read(input: &Path, options: &Options) -> Result<ir::Paper, Error> {
-    let mut paper = read_world(&world::ExportWorld::new(input, options)?)?;
+    let mut world = world::ExportWorld::new(input, options)?;
+    let mut paper = read_world(&world, options.forgiving)?;
     paper.own = options.own.clone();
+    paper.inputs = world.inputs();
     Ok(paper)
 }
 
-fn read_world(world: &world::ExportWorld) -> Result<ir::Paper, Error> {
+fn read_world(world: &world::ExportWorld, forgiving: bool) -> Result<ir::Paper, Error> {
     with_deep_stack(|| {
-        let mut paper = engine::evaluate(world)?;
+        let mut paper = engine::evaluate(world, forgiving)?;
         lower::headings::finish(&mut paper);
         lower::equations::finish(&mut paper);
         lower::bib::finish(&mut paper);
@@ -166,7 +176,7 @@ pub fn export(input: &Path, options: &Options) -> Result<Export, Error> {
 pub fn export_project(project: Project, journal_id: &str) -> Result<Export, Error> {
     let journal = journal(journal_id)?;
     let world = world::ExportWorld::in_memory(project)?;
-    Ok(write::write(&read_world(&world)?, journal))
+    Ok(write::write(&read_world(&world, false)?, journal))
 }
 
 fn journal(id: &str) -> Result<&'static journals::Journal, Error> {

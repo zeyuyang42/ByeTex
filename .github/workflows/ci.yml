@@ -45,6 +45,18 @@ jobs:
       - name: cargo test
         run: cargo test --workspace --all-targets
 
+  promises:
+    # What README.md and NOTICE say and the other jobs do not see.
+    name: lowest Rust version, licences
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.85.0
+      - name: Converter alone with the lowest Rust
+        run: cargo +1.85.0 build --locked -p byetex --no-default-features
+      - name: Every licence is known and has its text
+        run: python3 scripts/third_party_licenses.py --target x86_64-unknown-linux-musl --out licences.txt
+
   corpus:
     name: corpus pass-rate
     runs-on: ubuntu-latest

@@ -161,10 +161,10 @@ impl<'a> Emitter<'a> {
         };
 
         self.ensure_paragraph_break();
-        let _ = write!(
+        let _ = writeln!(
             self.out,
             "#block(width: 100%, inset: 8pt, radius: 2pt, fill: rgb(\"{accent}\").lighten(88%), \
-             stroke: (left: 2pt + rgb(\"{accent}\")))[\n"
+             stroke: (left: 2pt + rgb(\"{accent}\")))["
         );
         if !title.is_empty() {
             let _ = write!(
@@ -235,9 +235,9 @@ impl<'a> Emitter<'a> {
         }
 
         self.ensure_paragraph_break();
-        let _ = write!(self.out, "#grid(columns: ({}), gutter: 1em,\n", specs.join(", "));
+        let _ = writeln!(self.out, "#grid(columns: ({}), gutter: 1em,", specs.join(", "));
         for cell in &cells {
-            let _ = write!(self.out, "  [{cell}],\n");
+            let _ = writeln!(self.out, "  [{cell}],");
         }
         self.out.push_str(")\n");
         env.end_byte()
@@ -308,9 +308,9 @@ impl<'a> Emitter<'a> {
         }
 
         self.ensure_paragraph_break();
-        let _ = write!(self.out, "#grid(columns: ({}), gutter: 1em,\n", specs.join(", "));
+        let _ = writeln!(self.out, "#grid(columns: ({}), gutter: 1em,", specs.join(", "));
         for cell in &cells {
-            let _ = write!(self.out, "  [{cell}],\n");
+            let _ = writeln!(self.out, "  [{cell}],");
         }
         self.out.push_str(")\n");
         Some(env.end_byte())

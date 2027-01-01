@@ -180,6 +180,8 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
     tell_mails(&mut w, &tex);
     tell_notes(&mut w, &mut tex);
     tell_links(&mut w, &mut tex);
+    tell_edges(&mut w, &tex);
+    tell_names(&mut w, &tex);
 
     let mut assets: Vec<Asset> = w
         .used_assets
@@ -214,6 +216,7 @@ pub fn write(paper: &Paper, journal: &Journal) -> Export {
         tex,
         assets,
         warnings: w.warnings,
+        inputs: paper.inputs.clone(),
     }
 }
 
@@ -224,8 +227,8 @@ fn tell_links(w: &mut Writer, tex: &mut String) {
         return;
     }
     let one = |(words, url): &(String, String)| match words.as_str() {
-        words if words.is_empty() || words == url => url.clone(),
-        words => format!("{words}: {url}"),
+        words if words.is_empty() || words == url => tex::one_line(url),
+        words => format!("{words}: {}", tex::one_line(url)),
     };
     let lost: Vec<String> = lost.iter().map(one).collect();
     let lines: String = lost
@@ -265,6 +268,47 @@ fn tell_notes(w: &mut Writer, tex: &mut String) {
     tex.insert_str(0, &lines.collect::<String>());
 }
 
+/// Says what belongs to the pages or to the PDF and not to the text.
+fn tell_edges(w: &mut Writer, tex: &str) {
+    let mut lost = crate::net::lost_edges(w.paper, tex);
+    if !lost.is_empty() {
+        let rest = lost.len().saturating_sub(4);
+        lost.truncate(4);
+        let more = match rest {
+            0 => String::new(),
+            n => format!(" and {n} more"),
+        };
+        w.warn(format!(
+            "The journal prints its own running heads and page numbers, so these lines at the edge \
+             or in the background of your pages are left out: “{}”{more}. If one of them has to \
+             stay, put it into the text.",
+            lost.join("”; “")
+        ));
+    }
+    let attached = &w.paper.printed.attached;
+    if !attached.is_empty() {
+        w.warn(format!(
+            "These files are attached to your PDF, which LaTeX does not do here; please send them \
+             to the journal yourself: {}.",
+            attached.join(", ")
+        ));
+    }
+}
+
+/// Says where the name of a hidden author is left, in the description of a
+/// picture or in an address.
+fn tell_names(w: &mut Writer, tex: &str) {
+    for name in &w.paper.front.hidden {
+        let Some(line) = crate::net::line_with(w.paper, tex, name) else {
+            continue;
+        };
+        w.warn(format!(
+            "This paper is anonymous, but the name “{name}” is still in the .tex, where a reader \
+             of your PDF does not see it: “{line}”. Please take it out."
+        ));
+    }
+}
+
 /// Says which e-mail addresses are at most in a comment.
 fn tell_mails(w: &mut Writer, tex: &str) {
     let lost = crate::net::lost_mails(w.paper, tex);
@@ -285,7 +329,7 @@ fn tell_doubled(w: &mut Writer, tex: &str) {
         let more = if words.len() > 12 { " …" } else { "" };
         w.warn(format!(
             "This passage of {} words stands twice in the LaTeX, but once on the paper's pages; \
-             please delete one of them: “{start}{more}”.",
+             please check whether one of them can go: “{start}{more}”.",
             words.len()
         ));
     }
@@ -451,6 +495,31 @@ fn with_run_in_headings(text: &str, class: &str, family: &str) -> String {
     out.join("\n") + end
 }
 
+/// The LaTeX names of labels that are no longer apart once their accents are
+/// gone. A label that LaTeX can take as it is keeps its name.
+fn unique_labels(names: &[String]) -> HashMap<String, String> {
+    let (kept, changed): (Vec<&String>, Vec<&String>) =
+        names.iter().partition(|name| tex::label(name) == **name);
+    let mut taken: HashSet<String> = kept.into_iter().cloned().collect();
+    let mut out = HashMap::new();
+    for name in changed {
+        if out.contains_key(name) {
+            continue;
+        }
+        let plain = tex::label(name);
+        let mut own = plain.clone();
+        let mut n = 2;
+        while !taken.insert(own.clone()) {
+            own = format!("{plain}-{n}");
+            n += 1;
+        }
+        if own != plain {
+            out.insert(name.clone(), own);
+        }
+    }
+    out
+}
+
 const PLACE: char = '\u{e002}';
 
 impl<'a> Writer<'a> {
@@ -464,7 +533,7 @@ impl<'a> Writer<'a> {
             preamble: Vec::new(),
             title_block: String::new(),
             theorem_plan: theorem::Plan::new(&paper.body, journal.class, journal.theorems),
-            labels: HashMap::new(),
+            labels: unique_labels(&paper.labels),
             used_assets: BTreeSet::new(),
             algorithm_word: String::new(),
             warnings: paper.warnings.clone(),
@@ -539,7 +608,9 @@ impl<'a> Writer<'a> {
             front = front.replacen("\\maketitle\n", &format!("{teaser}\\maketitle\n"), 1);
             body = &body[1..];
         }
-        let old = crate::journals::parts::old_text(self, &front);
+        // Some classes have the title page in the preamble.
+        let printed = format!("{}\n{front}", self.title_block);
+        let old = crate::journals::parts::old_text(self, &printed);
         let blocks = self.arrange(body);
         let front = old + &front + self.below_title(&blocks);
         self.roman = !matches!(self.journal.class, "IEEEtran" | "nature");

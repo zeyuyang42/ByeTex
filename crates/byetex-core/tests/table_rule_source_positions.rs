@@ -235,12 +235,10 @@ fn a_rule_immediately_after_a_row_break_does_not_swallow_it() {
 #[test]
 fn a_collapsed_multirow_placeholder_row_still_emits_its_rules() {
     let out = convert(
-        &format!(
-            "\\documentclass{{article}}\n\\usepackage{{booktabs}}\n\\usepackage{{multirow}}\n\\begin{{document}}\n\
-             \\begin{{tabular}}{{cc}}\n\\toprule\na & b \\\\\n\\midrule\n\
-             \\multirow{{2}}{{*}}{{X}} & \\multirow{{2}}{{*}}{{Y}} \\\\\n & \\\\\n\\bottomrule\n\
-             \\end{{tabular}}\n\\end{{document}}\n"
-        ),
+        "\\documentclass{article}\n\\usepackage{booktabs}\n\\usepackage{multirow}\n\\begin{document}\n\
+             \\begin{tabular}{cc}\n\\toprule\na & b \\\\\n\\midrule\n\
+             \\multirow{2}{*}{X} & \\multirow{2}{*}{Y} \\\\\n & \\\\\n\\bottomrule\n\
+             \\end{tabular}\n\\end{document}\n",
         &ConvertOptions::default(),
     );
     let rules = full_rules(&out.typst);
