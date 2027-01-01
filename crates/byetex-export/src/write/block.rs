@@ -891,7 +891,7 @@ fn letter(n: u64, base: u8) -> String {
     }
 }
 
-pub(super) fn roman(mut n: u64) -> String {
+pub(crate) fn roman(mut n: u64) -> String {
     let mut out = String::new();
     if n > 400 {
         return out;
