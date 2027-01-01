@@ -51,6 +51,28 @@ paper.typ
 A new journal is one entry in `crates/byetex-export/src/journals/`: its class,
 options, bibliography style and title page.
 
+## How well it works
+
+Measured on ten sets of 54 invented papers that were written after the code they
+tested, each exported to IEEE, ACM, Physical Review, Elsevier and Springer LNCS
+(270 exports a set). Each row is the first run, before anything was fixed.
+
+| | 8th set | 9th set | 10th set |
+|---|---|---|---|
+| give a PDF | 268 | 270 | 270 |
+| meet the whole goal, counting text kept in comments | 233 | 247 | 255 |
+| meet the whole goal, printed text only | 207 | 224 | 237 |
+| no real fault for a careful reader | 172 | 184 | 205 |
+| a serious fault | 42 | 27 | 20 |
+
+The whole goal: LaTeX runs without an error, at least 99.5 % of the words are kept,
+and every display equation, reference and citation matches. All 20 serious faults
+of the tenth set were on title pages, in four papers. The sets differ in how hard
+they are, so small differences between them mean little.
+
+The papers are invented. Real papers from arXiv and packages from Typst Universe
+have not been tried.
+
 ## Limits
 
 - Text in Korean and right-to-left scripts becomes small pictures under
