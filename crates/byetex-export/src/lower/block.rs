@@ -296,8 +296,10 @@ pub fn blocks(
                 } else if let Some(label) = elem.label() {
                     // A paragraph that a link leads to, or something unseen
                     // beside it that carries the label.
-                    let prose =
-                        elem.is::<ParElem>() || elem.is::<BlockElem>() || elem.is::<MetadataElem>();
+                    let prose = elem.is::<ParElem>()
+                        || elem.is::<BlockElem>()
+                        || elem.is::<GridElem>()
+                        || elem.is::<MetadataElem>();
                     let text = ctx.figures == 0 && !ctx.watch.before_headings();
                     if prose && text && super::refs::is_jump_target(ctx, label) {
                         out.push(Block::Par(vec![ir::Inline::Anchor(label_name(label))]));

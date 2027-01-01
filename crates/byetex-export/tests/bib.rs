@@ -632,3 +632,27 @@ fn a_list_with_an_empty_title_takes_the_heading_before_it() {
     let text = latex("lncs", source);
     assert!(!text.contains("section*{References}"), "{text}");
 }
+
+/// Packages with a BibTeX of their own set each work as a grid with a label.
+#[test]
+fn works_in_grids_of_their_own_become_one_list() {
+    let source = "#let num = (ox: 1, hay: 2)\n\
+        #show ref: it => if it.element == none { context { let k = str(it.target); [[#link(label(\"w:\" + k))[#num.at(k)]]] } } else { it }\n\
+        = Hills\nOxen @ox eat hay @hay. Both [#link(label(\"w:ox\"))[1], #link(label(\"w:hay\"))[2]] do.\n\
+        #heading(numbering: none)[References]\n\
+        #for (i, k) in num.keys().enumerate() [#grid(columns: (1em, 1fr), [[#(i + 1)]], [A. Roe. 1962. Oxen and #k on the hill. Hill Press.])#label(\"w:\" + k)]";
+    let text = latex("lncs", source);
+    has(
+        &text,
+        &[
+            "\\bibitem{ref1}",
+            "\\bibitem{ref2}",
+            "Oxen~\\cite{ref1} eat hay~\\cite{ref2}. Both~\\cite{ref1,ref2} do.",
+        ],
+    );
+    assert_eq!(
+        text.matches("\\begin{thebibliography}").count(),
+        1,
+        "{text}"
+    );
+}
