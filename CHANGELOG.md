@@ -13,6 +13,9 @@ Notable changes to ByeTex. Format loosely follows
   Rust 1.92; `--no-default-features` leaves it out. See `docs/export.md`.
 
 ### Fixed
+- **Text that disappeared without a warning when converting LaTeX:** a table cell in
+  braces after a rule or a row end, number columns (`S`, `D`) and own column types, a
+  caption whose algorithm holds a reference, and a `\label` inside a title or caption.
 - **Beamer decks rendered at roughly twice their real physical size.** touying's
   `aspect-ratio:` only selects a Typst presentation *preset* —
   `presentation-4-3` is 280x210mm and `presentation-16-9` is 297x167mm, against
