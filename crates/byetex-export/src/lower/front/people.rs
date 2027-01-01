@@ -35,6 +35,8 @@ pub struct People {
     pub notes: Vec<Vec<Inline>>,
     /// Hosts at which everybody is `first.last`.
     pub patterns: Vec<String>,
+    /// The places came as rows that each have an e-mail.
+    pub rows: bool,
     /// Affiliations that became part of another one.
     pub gone: Vec<usize>,
     /// Marks whose e-mail or note has been read.
@@ -462,7 +464,16 @@ impl People {
         let free: Vec<usize> = (0..self.persons.len())
             .filter(|&i| self.persons[i].author.affiliations.is_empty())
             .collect();
-        if !unused.is_empty() && !free.is_empty() {
+        let all_free = free.len() == self.persons.len() && unused.len() == self.affiliations.len();
+        if self.rows && all_free && unused.len() > 1 {
+            // Each row has somebody's e-mail: in order if the numbers fit, or
+            // as the marks of the page say.
+            if free.len() == unused.len() {
+                for (person, at) in self.persons.iter_mut().zip(unused.drain(..)) {
+                    person.author.affiliations.push(at);
+                }
+            }
+        } else if !unused.is_empty() && !free.is_empty() {
             let mine = if unused.len() == 1 || free.len() == 1 {
                 unused.clone()
             } else {
@@ -669,6 +680,12 @@ pub fn bracketed(line: &str) -> Option<Vec<(String, String)>> {
         _ => line,
     };
     let line = line.strip_prefix("By ").unwrap_or(line);
+    if let Some(all) = han_list(line) {
+        return all
+            .into_iter()
+            .map(|(name, place)| Some((name, place?)))
+            .collect();
+    }
     // `Ann Bee (with Cid Dee)` works nowhere yet.
     if together(&[Inline::Text(line.to_string())]).is_some() {
         return None;
@@ -711,6 +728,46 @@ pub fn bracketed(line: &str) -> Option<Vec<(String, String)>> {
     let sure = |p: &String| words::is_place(p) || words::is_firm(p);
     let place = |p: &String| sure(p) || p.contains(", ");
     (out.iter().any(|(_, p)| sure(p)) && out.iter().all(|(_, p)| place(p))).then_some(out)
+}
+
+/// `◯ 田中太郎、鈴木花子(東海大学)、佐藤次郎 (網重工株式会社)`: a circle for
+/// whoever gives the talk, and a place for all since the last one.
+pub fn han_list(line: &str) -> Option<Vec<(String, Option<String>)>> {
+    let signs = |c: char| c.is_whitespace() || "◯○〇◎●*＊∗".contains(c);
+    let line = line.replace('（', "(").replace('）', ")");
+    let han = line.chars().filter(|c| words::is_east_asian(*c)).count();
+    if han * 2 < line.chars().filter(|c| c.is_alphabetic()).count() || !line.contains('(') {
+        return None;
+    }
+    let mut depth = 0;
+    let parts = line.split(|c: char| {
+        depth += i32::from(c == '(') - i32::from(c == ')');
+        depth == 0 && matches!(c, '、' | '，' | ',' | '・' | ';')
+    });
+    let mut out: Vec<(String, Option<String>)> = Vec::new();
+    let mut open = 0;
+    for part in parts {
+        let part = part.trim_matches(signs);
+        let (name, place) = match part.split_once('(') {
+            Some((name, place)) => (name.trim(), Some(place.strip_suffix(')')?.trim())),
+            None => (part, None),
+        };
+        if name.is_empty() || name.chars().count() > 12 || name.contains(['(', ')', '@', ':']) {
+            return None;
+        }
+        out.push((name.to_string(), place.map(str::to_string)));
+        if let Some(place) = place.filter(|p| !p.is_empty()) {
+            for (_, free) in &mut out[open..] {
+                free.get_or_insert(place.to_string());
+            }
+            open = out.len();
+        }
+    }
+    let places = out.iter().filter_map(|(_, p)| p.as_ref());
+    places
+        .clone()
+        .any(|p| words::is_place(p) || words::is_firm(p) || p.contains("株"))
+        .then_some(out)
 }
 
 /// Reads names and places in running text: `By A. Bee of the Old Museum and
@@ -1405,7 +1462,7 @@ fn without_pronouns(name: &str) -> (String, Option<String>) {
 /// The marks in a superscript: `1,2`, `a, *`, `1*`.
 pub fn marks_of(text: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for part in text.split([',', ';', ' ', '\u{a0}', '(', ')']) {
+    for part in text.split([',', '，', '、', ';', ' ', '\u{a0}', '(', ')']) {
         if let Some(all) = mark_range(part) {
             out.extend(all);
             continue;
@@ -1604,6 +1661,14 @@ enum Piece {
 
 /// Reads a line of authors: names with their marks, footnotes and links.
 pub fn persons(body: &[Inline]) -> Vec<Person> {
+    if let Some(all) = han_list(&squeeze(&text::plain(body))) {
+        let person = |(name, _)| {
+            let mut person = Person::default();
+            person.author.name = name;
+            person
+        };
+        return all.into_iter().map(person).collect();
+    }
     let together = together(body);
     let body = together.as_ref().map_or(body, |(list, _)| list);
     let mut all = inverted(body).unwrap_or_else(|| listed(body));

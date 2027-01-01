@@ -337,6 +337,19 @@ pub fn keep_back(front: &mut ir::Front, shown: &Shown, hidden: &mut Hidden) {
     hidden.addresses += before - front.unplaced.len();
 }
 
+/// Of two titles in two languages, those that the page prints.
+pub fn titles(front: &mut ir::Front, shown: &Shown) {
+    let there = |line: &Inlines| !line.is_empty() && shown.text(&text::plain_no_marks(line));
+    if front.translated.is_empty() {
+        return;
+    }
+    if !there(&front.translated) {
+        front.translated.clear();
+    } else if !there(&front.title) {
+        front.title = std::mem::take(&mut front.translated);
+    }
+}
+
 /// Names from the PDF's data that the page prints as well.
 pub fn names(all: Vec<String>, shown: &Shown, hidden: &mut Hidden) -> Vec<String> {
     let before = all.len();

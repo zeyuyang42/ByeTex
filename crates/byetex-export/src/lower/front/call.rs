@@ -63,18 +63,14 @@ pub fn observe(func: &Func, args: &Args, sink: &mut TrackedMut<Sink>) {
         }
         // `metadata: (title: …, authors: …)`.
         if let (None, Value::Dict(inner)) = (words::role(&name), &arg.value.v) {
-            let title = |k: &Str| matches!(words::role(k), Some(Role::Title | Role::Authors));
-            // `event: (title: …)` is not the title of the paper.
-            let authors = |k: &Str| words::role(k) == Some(Role::Authors);
-            let event = super::data::event_field(&name).is_some();
-            if inner.iter().any(|(k, _)| title(k))
-                && (!event || inner.iter().any(|(k, _)| authors(k)))
-            {
-                nested.push(inner.clone());
+            if titled(&name, inner, &mut nested, if has_body { 0 } else { DEEP }) {
                 continue;
             }
         }
-        roles.extend(words::role(&name));
+        // `title: none` is a template that waits for its title.
+        if !matches!(arg.value.v, Value::None | Value::Auto) {
+            roles.extend(words::role(&name));
+        }
         if arg.name.is_none() {
             last = name.clone();
         }
@@ -97,6 +93,9 @@ pub fn observe(func: &Func, args: &Args, sink: &mut TrackedMut<Sink>) {
     for inner in &nested {
         let own = roles.clone();
         for (key, value) in inner.iter() {
+            if matches!(value, Value::None | Value::Auto) {
+                continue;
+            }
             let role = words::role(key);
             if role.is_none_or(|r| !own.contains(&r)) && !(role.is_none() && named.contains(key)) {
                 roles.extend(role);
@@ -119,6 +118,47 @@ pub fn observe(func: &Func, args: &Args, sink: &mut TrackedMut<Sink>) {
         array![TAG, name, has_body, named].into_value(),
         None::<Styles>,
     );
+}
+
+/// Levels of records within records that are looked into.
+const DEEP: usize = 3;
+
+/// Finds the records that hold the paper's title and its authors, however deep:
+/// `meta: (layout: (institute: …), data: (title: …, authors: …))`. What stands
+/// beside them comes after them.
+fn titled(name: &str, dict: &Dict, out: &mut Vec<Dict>, depth: usize) -> bool {
+    let role = |k: &Str| words::role(k);
+    let given = |v: &Value| !matches!(v, Value::None | Value::Auto);
+    let has = |r: Role| dict.iter().any(|(k, v)| role(k) == Some(r) && given(v));
+    let (authors, title) = (has(Role::Authors), has(Role::Title));
+    // `event: (title: …)` is not the title of the paper.
+    let event = super::data::event_field(name).is_some();
+    if authors || title && !event {
+        out.push(dict.clone());
+        return true;
+    }
+    if depth >= DEEP || event || words::is_helper(name) {
+        return false;
+    }
+    let inner = |(key, value): (&Str, &Value)| match value {
+        Value::Dict(inner) if role(key).is_none() => Some((key.to_string(), inner.clone())),
+        _ => None,
+    };
+    let all: Vec<(String, Dict)> = dict.iter().filter_map(inner).collect();
+    let holds: Vec<bool> = all
+        .iter()
+        .map(|(key, inner)| titled(key, inner, out, depth + 1))
+        .collect();
+    if !holds.contains(&true) {
+        return false;
+    }
+    for ((key, inner), holds) in all.into_iter().zip(holds) {
+        let fits = super::data::event_field(&key).is_none() && !words::is_helper(&key);
+        if !holds && fits {
+            out.push(inner);
+        }
+    }
+    true
 }
 
 /// Whether a function's name says that it prints a title page.

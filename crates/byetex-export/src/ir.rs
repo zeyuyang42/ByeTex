@@ -96,6 +96,8 @@ pub struct Front {
     /// The title once more in a second language, as the page has it.
     pub translated: Inlines,
     pub authors: Vec<Author>,
+    /// The authors once more in other letters, as the template was told them.
+    pub others: String,
     /// The page names nobody; the one author says so.
     pub anonymous: bool,
     pub affiliations: Vec<Affiliation>,

@@ -325,8 +325,66 @@ const ROLES: &[(Role, &[&str])] = &[
     ),
 ];
 
+/// Parts of argument names for those who helped or judged: they wrote nothing,
+/// and where they work is not where the authors do.
+const HELPERS: &[&str] = &[
+    "supervis",
+    "advis",
+    "betreu",
+    "prüfer",
+    "pruefer",
+    "examin",
+    "gutacht",
+    "review",
+    "refere",
+    "korrefer",
+    "relator",
+    "correlator",
+    "tutor",
+    "mentor",
+    "encadr",
+    "directeur",
+    "directrice",
+    "director",
+    "orienta",
+    "coorient",
+    "jury",
+    "committee",
+    "dozent",
+    "lecturer",
+    "instructor",
+    "professor",
+    "promotor",
+    "opponent",
+    "handledare",
+    "veileder",
+    "vejleder",
+    "begeleider",
+    "danışman",
+    "danisman",
+    "promoter",
+    "teacher",
+    "docente",
+    "profesor",
+    "vedouc",
+    "školitel",
+    "opiekun",
+    "recenzent",
+    "рецензент",
+    "руководитель",
+];
+
+/// `supervisor-company`, `second-examiner`
+pub fn is_helper(name: &str) -> bool {
+    let name = name.to_lowercase();
+    HELPERS.iter().any(|h| name.contains(h))
+}
+
 /// The role that a template argument plays, by its name.
 pub fn role(name: &str) -> Option<Role> {
+    if is_helper(name) {
+        return None;
+    }
     let key: String = name
         .to_lowercase()
         .chars()
@@ -340,6 +398,11 @@ pub fn role(name: &str) -> Option<Role> {
     };
     let name = base_name(name);
     direct(&key).or_else(|| {
+        // `student-name`, `university-name`
+        let named = name.to_lowercase();
+        if let Some(who) = named.strip_suffix("-name").or(named.strip_suffix("_name")) {
+            return direct(who).filter(|r| matches!(r, Role::Authors | Role::Affiliations));
+        }
         // `paper-authors`, `abstract-content`, `title_en`.
         let parts: Vec<&str> = name
             .split(['-', '_'])
@@ -348,9 +411,16 @@ pub fn role(name: &str) -> Option<Role> {
         if parts.is_empty() || parts.iter().any(|p| CHROME.contains(p)) {
             return None;
         }
+        // `company-department`, `university-logo`: not the house itself.
+        let other = |p: &&str| PARTS_OF_HOUSE.contains(&p.to_lowercase().as_str());
+        if parts.iter().any(other) {
+            return None;
+        }
         let mut roles = parts.iter().filter_map(|p| direct(&p.to_lowercase()));
         match (roles.next(), roles.next()) {
             (Some(role), None) => Some(role),
+            // `authors-affiliation`, `author-email`
+            (Some(Role::Authors), Some(role @ (Role::Affiliations | Role::Email))) => Some(role),
             // `kivonat: […]`, in the language of the paper
             _ => match lead(&parts.join(" ")) {
                 Some(Lead::Abstract) => Some(Role::Abstract),
@@ -394,6 +464,25 @@ const LANGUAGES: &[&str] = &[
     "pl",
     "cz",
     "cs",
+    "ko",
+    "kr",
+    "sv",
+    "tr",
+    "uk",
+    "ca",
+    "el",
+    "hu",
+    "ro",
+    "sk",
+    "lv",
+    "lt",
+    "eng",
+    "ger",
+    "deu",
+    "fra",
+    "spa",
+    "ita",
+    "por",
     "english",
     "german",
     "french",
@@ -411,10 +500,19 @@ const LANGUAGES: &[&str] = &[
     "foreign",
 ];
 
-/// The name of an argument without its language, as in `title-en`.
+/// Whether the keys of a record are languages: `(zh: …, en: …)`.
+pub fn is_language(key: &str) -> bool {
+    LANGUAGES.contains(&key.to_lowercase().as_str())
+}
+
+/// The name of an argument without its language, as in `title-en` or
+/// `foreign-title`.
 fn base_name(name: &str) -> &str {
-    match name.rsplit_once(['-', '_']) {
-        Some((base, last)) if LANGUAGES.contains(&last.to_lowercase().as_str()) => base,
+    if let Some((base, _)) = name.rsplit_once(['-', '_']).filter(|(_, l)| is_language(l)) {
+        return base;
+    }
+    match name.split_once(['-', '_']) {
+        Some((first, base)) if is_language(first) => base,
         _ => name,
     }
 }
@@ -463,6 +561,32 @@ const CHROME: &[&str] = &[
     "label",
     "heading",
     "name",
+];
+
+const PARTS_OF_HOUSE: &[&str] = &[
+    "logo",
+    "image",
+    "picture",
+    "department",
+    "dept",
+    "faculty",
+    "location",
+    "city",
+    "town",
+    "place",
+    "ort",
+    "address",
+    "street",
+    "country",
+    "url",
+    "link",
+    "website",
+    "signature",
+    "count",
+    "number",
+    "numbers",
+    "type",
+    "degree",
 ];
 
 /// What a run-in heading on the title page announces.
@@ -622,6 +746,8 @@ const LEADS: &[(Lead, &[&str])] = &[
             "additional keywords",
             "additional key words",
             "mots clé",
+            "mots clef",
+            "mots-clef",
             "palavras chave",
             "schlüsselbegriffe",
             "ključne riječi",
@@ -3049,6 +3175,26 @@ pub fn is_kind_of_text(line: &str) -> bool {
         "論文",
         "论文",
         "연구논문",
+        "學士論文",
+        "学士論文",
+        "学士论文",
+        "卒業論文",
+        "畢業論文",
+        "毕业论文",
+        "本科毕业论文",
+        "碩士論文",
+        "修士論文",
+        "硕士论文",
+        "碩士學位論文",
+        "硕士学位论文",
+        "博士論文",
+        "博士论文",
+        "博士學位論文",
+        "博士学位论文",
+        "课程论文",
+        "課程論文",
+        "석사학위논문",
+        "박사학위논문",
         "wetenschappelijk artikel",
         "originalartikel",
         "vitenskapelig artikkel",
@@ -7559,6 +7705,12 @@ pub fn affiliation(text: &str) -> Affiliation {
         return whole;
     }
     let mut parts: Vec<&str> = text.split(", ").map(str::trim).collect();
+    // `Dee Widgets, Inc.` is one name.
+    while let Some(at) = (1..parts.len()).find(|&i| is_firm_end(parts[i])) {
+        let from = parts[at - 1].as_ptr() as usize - text.as_ptr() as usize;
+        let to = parts[at].as_ptr() as usize - text.as_ptr() as usize + parts[at].len();
+        parts.splice(at - 1..=at, [&text[from..to]]);
+    }
     let mut out = Affiliation::default();
     // `University of Lorne, 2024` under a thesis: the year is no town.
     let year = |p: &&str| {
@@ -7605,6 +7757,35 @@ pub fn affiliation(text: &str) -> Affiliation {
     }
     place(&rest, &mut out);
     out
+}
+
+/// `Inc.` behind a comma
+fn is_firm_end(part: &str) -> bool {
+    const ENDS: &[&str] = &[
+        "inc",
+        "incorporated",
+        "ltd",
+        "limited",
+        "llc",
+        "llp",
+        "gmbh",
+        "corp",
+        "co ltd",
+        "pty ltd",
+        "plc",
+        "s r l",
+        "srl",
+        "s a",
+        "s l",
+        "b v",
+        "bv",
+        "l l c",
+        "l p",
+        "lp",
+        "p c",
+    ];
+    let part = tokens(part).join(" ");
+    ENDS.contains(&part.as_str())
 }
 
 /// Takes `J. Doe and A. Roe are with the X Institute (e-mail:` apart.
@@ -8533,6 +8714,12 @@ pub fn is_supervision(text: &str) -> bool {
         "指導教員",
         "指导教师",
         "指導教授",
+        "指導老師",
+        "指导老师",
+        "导师",
+        "導師",
+        "口試委員",
+        "지도교수",
     ];
     /// Which work it is about.
     const OF: &[&str] = &[
@@ -8567,8 +8754,12 @@ pub fn is_supervision(text: &str) -> bool {
     let titled = |t: &str| without_title(t.trim()) != t.trim();
     // `Advisor: E. Fox`, `Supervisor Prof. E. Fox`; `Mentor Graphics` is a house.
     if let Some((label, name)) = text.split_once([':', '：']) {
+        // `Supervisor at the company: …`, not `PhD student (supervisor: …)`
+        let whole = !label.contains(['(', ',']);
         let label = tokens(label).join(" ");
-        let role = |w: &&str| label == **w || label.ends_with(&format!(" {w}"));
+        let few = whole && label.split(' ').count() <= 7;
+        let label = format!(" {label} ");
+        let role = |w: &&str| few && label.contains(&format!(" {w} "));
         if !name.trim().is_empty() && WHO.iter().any(role) {
             return true;
         }
@@ -8901,6 +9092,58 @@ fn is_done(text: &str) -> bool {
     let words = tokens(text);
     matches!(&words[..], [done, how, _, ..]
         if DONE.contains(&done.as_str()) && HOW.contains(&how.as_str()))
+}
+
+/// A line of a thesis' or a report's cover that names neither its authors nor
+/// where they are: `Projektarbeit 1 (T3_2000)`, `Training Company: Corp SE`.
+pub fn is_cover_line(text: &str) -> bool {
+    const WORKS: &[&str] = &[
+        "projektarbeit",
+        "studienarbeit",
+        "bachelorarbeit",
+        "masterarbeit",
+        "diplomarbeit",
+        "hausarbeit",
+        "seminararbeit",
+        "abschlussarbeit",
+        "facharbeit",
+        "belegarbeit",
+        "praxisbericht",
+        "praktikumsbericht",
+        "projektbericht",
+        "laborbericht",
+        "übungsblatt",
+        "bachelorthesis",
+        "masterthesis",
+        "abgabedatum",
+        "matrikelnummer",
+        "matrikelnummern",
+        "studiengang",
+        "studiengangs",
+        "kandidatnummer",
+    ];
+    const FIRMS: &[&str] = &[
+        "company",
+        "ausbildungsfirma",
+        "ausbildungsbetrieb",
+        "ausbildungsstätte",
+        "firma",
+        "partnerunternehmen",
+        "unternehmen",
+        "entreprise",
+        "empresa",
+        "azienda",
+        "bedrijf",
+    ];
+    let words = tokens(text);
+    if words.is_empty() || words.len() > 12 || text.contains('@') || is_sentence(text) {
+        return false;
+    }
+    if WORKS.contains(&words[0].as_str()) {
+        return true;
+    }
+    let label = text.split_once([':', '：']).map(|(label, _)| tokens(label));
+    label.is_some_and(|l| l.len() <= 4 && l.iter().any(|w| FIRMS.contains(&w.as_str())))
 }
 
 /// `Group 4`, `Section 3, Group B`, `Class 7b`: who sits in which class.

@@ -1,0 +1,388 @@
+//! What a template is told under names of its own: the page shows it, and the
+//! title page has to agree.
+
+use byetex_export::ir::{Inline, Paper};
+use byetex_export::journals::find;
+use byetex_export::{read, Options};
+
+const TEXT: &str = "= Introduction\nThe town lies by the sea, and nine of its streets were lit when we came.\n\n= Data\nThe data come from two sources, which are described at length below.\n";
+
+fn whole(text: &str) -> Paper {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("paper.typ");
+    std::fs::write(&path, text).unwrap();
+    read(&path, &Options::default()).unwrap()
+}
+
+/// A paper whose template has these parameters and prints this page.
+fn paper(language: &str, params: &str, page: &str, args: &str) -> Paper {
+    whole(&format!(
+        "#let tpl({params}, body) = {{\n{page}\n  body\n}}\n#set text(lang: \"{language}\")\n#show: tpl.with({args})\n\n{TEXT}"
+    ))
+}
+
+fn plain(body: &[Inline]) -> String {
+    let mut out = String::new();
+    for inline in body {
+        match inline {
+            Inline::Text(t) => out.push_str(t),
+            Inline::Break | Inline::NoBreakSpace => out.push(' '),
+            Inline::Strong(b) | Inline::Emph(b) | Inline::SmallCaps(b) | Inline::Super(b) => {
+                out.push_str(&plain(b));
+            }
+            Inline::Link { body, .. } => out.push_str(&plain(body)),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn people(p: &Paper) -> Vec<String> {
+    let place = |i: &usize| {
+        let a = &p.front.affiliations[*i];
+        let first = a.department.iter().chain([&a.institution]);
+        let rest = [&a.address, &a.city, &a.region, &a.country];
+        let parts: Vec<String> = first.chain(rest.into_iter().flatten()).cloned().collect();
+        parts.join(", ")
+    };
+    let line = |a: &byetex_export::ir::Author| {
+        let places: Vec<String> = a.affiliations.iter().map(place).collect();
+        format!("{} @ {}", a.name, places.join(" | "))
+    };
+    p.front.authors.iter().map(line).collect()
+}
+
+fn tex(p: &Paper, journal: &str) -> String {
+    byetex_export::write::write(p, find(journal).unwrap()).tex
+}
+
+/// What is set, without the comments above it.
+fn set(p: &Paper, journal: &str) -> String {
+    let all = tex(p, journal);
+    let lines = all.lines().filter(|l| !l.starts_with('%'));
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn the_data_of_a_thesis_lie_deep() {
+    let page = "  let d = meta.data\n  align(center)[#text(20pt)[#d.title] \\ #v(1cm) submitted by #d.authors.at(0).Name \\ Student ID #d.authors.at(0).Id]\n  v(1cm)\n  align(center)[at #meta.layout.Institute \\ on 04.05.2026]\n  v(1fr)\n  grid(columns: 2, column-gutter: 1cm, row-gutter: 8pt, [First Supervisor], [#d.supervisors.first.Name], [Second Supervisor], [#d.supervisors.second.Name])\n  pagebreak()";
+    let args = "(layout: (Type: \"master\", Institute: \"Lorne College of Design\"), data: (title: \"Quiet Harbours\", authors: ((Name: \"Mina Holloway\", Id: \"00042\"),), supervisors: (first: (Name: \"Prof. Dr. Otto Brenn\"), second: (Name: \"Dr. Signe Aalto\"))))";
+    let p = paper("en", "meta", page, args);
+    assert_eq!(people(&p), ["Mina Holloway @ Lorne College of Design"]);
+}
+
+#[test]
+fn a_call_is_not_lost_among_empty_ones() {
+    // A slide package asks itself for its defaults again and again.
+    let empty = "#let config-info(title: none, author: none, institution: none) = (title, author)\n#for i in range(12) { let _ = config-info(title: none, author: none, institution: none) }\n";
+    let p = whole(&format!("{empty}#let thesis(title: none, author: none, supervisor: none, body) = {{\n  align(center)[#text(20pt, upper(title)) \\ #v(1cm) Tesi di: \\ #author \\ Matr. 998877 \\ Relatore: #supervisor]\n  pagebreak()\n  align(right)[_Ai miei gatti._ \\ --- Anonimo]\n  pagebreak()\n  body\n}}\n#show: thesis.with(title: \"Le reti della sera\", author: \"Livia Montecorvo\", supervisor: \"Prof. Primo Bellandi\")\n\n{TEXT}"));
+    assert_eq!(people(&p), ["Livia Montecorvo @ "]);
+}
+
+#[test]
+fn whoever_helped_is_no_author_and_no_place() {
+    let page = "  align(center)[#text(20pt)[#title] \\ #v(1cm) at the #university \\ by \\ #for a in authors [#a.firstname #a.lastname \\ ]]\n  grid(columns: 2, column-gutter: 1cm, [Supervisor at the Company], [#supervisor-company], [Supervisor at the University], [#supervisor-university])\n  pagebreak()";
+    let args = "title: [Ropes at Night], authors: ((firstname: \"Ola\", lastname: \"Nordskov\"), (firstname: \"Pilar\", lastname: \"Quintanilla\")), university: [Harbour University], supervisor-company: \"Max Brandvold\", supervisor-university: \"Heinrich Aalto\"";
+    let p = paper("en", "title: none, authors: (), supervisor-company: none, supervisor-university: none, university: none", page, args);
+    assert_eq!(
+        people(&p),
+        [
+            "Ola Nordskov @ Harbour University",
+            "Pilar Quintanilla @ Harbour University"
+        ]
+    );
+}
+
+#[test]
+fn one_author_in_two_languages() {
+    let page = "  align(center)[#text(20pt)[#title.zh] \\ #text(14pt)[#title.en] \\ #v(1cm) #university.zh \\ 碩士論文 \\ #university.en \\ Master Thesis \\ #v(1cm) #author.zh \\ #author.en \\ 指導教授：#advisor.zh \\ Advisor: #advisor.en]\n  pagebreak()";
+    let args = "title: (zh: \"冬季漁網的排列方法\", en: \"How Nets Are Laid in Winter\"), author: (zh: \"林美華\", en: \"Mei-Hua Lin\"), advisor: (zh: \"張志強 博士\", en: \"Chih-Chiang Chang, Ph.D.\"), university: (zh: \"國立東海大學\", en: \"National Tarn University\")";
+    let p = paper(
+        "zh",
+        "title: (:), author: (:), advisor: (:), university: (:)",
+        page,
+        args,
+    );
+    assert_eq!(p.front.authors.len(), 1, "{:?}", people(&p));
+    let out = set(&p, "ieee");
+    for word in [
+        "林美華",
+        "Mei-Hua Lin",
+        "National Tarn University",
+        "How Nets Are Laid in Winter",
+    ] {
+        assert_eq!(out.matches(word).count(), 1, "{word}: {out}");
+    }
+    assert!(!out.contains("指導教授"), "{out}");
+}
+
+#[test]
+fn a_name_in_two_halves() {
+    let page = "  align(center)[#text(17pt)[#title] \\ #authors.map(a => [#a.name.join(\" \")#super[#a.marks]]).join(\", \") \\ #for (k, v) in places.enumerate() [#super[#(k + 1)]#v \\ ]]";
+    let args = "title: [Tarred Ropes], authors: ((name: (\"Ola\", \"Nordskov\"), marks: \"1，2\"), (name: (\"Pilar\", \"Quintanilla\"), marks: \"2\")), places: ([Harbour University], [Kestrel Labs])";
+    let p = paper("en", "title: none, authors: (), places: ()", page, args);
+    assert_eq!(
+        people(&p),
+        [
+            "Ola Nordskov @ Harbour University | Kestrel Labs",
+            "Pilar Quintanilla @ Kestrel Labs"
+        ]
+    );
+}
+
+#[test]
+fn the_title_once_more_in_another_language() {
+    let page = "  align(center)[*#title*]\n  align(center)[_#(foreign-title)_]\n  align(right)[#author]\n  [*Resumo* \\ Este artigo trata de uma pequena questão.]\n  parbreak()";
+    let args = "title: [Guia de cordas: artigo de teste], foreign-title: [Guide to ropes: test paper], author: [Joana Teixeira]";
+    let p = paper(
+        "pt",
+        "title: none, foreign-title: none, author: none",
+        page,
+        args,
+    );
+    assert_eq!(plain(&p.front.title), "Guia de cordas: artigo de teste");
+    for journal in ["ieee", "prl", "lncs", "elsevier", "acm-sigconf"] {
+        let out = set(&p, journal);
+        let found = out.matches("Guide to ropes: test paper").count();
+        assert_eq!(found, 1, "{journal}: {out}");
+    }
+}
+
+#[test]
+fn lines_of_a_cover_are_told() {
+    let page = "  align(center)[#text(20pt)[#title] \\ #v(1cm) Projektarbeit 1 (T3\\_2000) \\ #v(1cm) at the #university \\ by \\ #text(14pt)[#author]]\n  v(1fr)\n  grid(columns: 2, column-gutter: 1cm, row-gutter: 8pt, [*Training Company:*], [Corp SE \\ Berlin], [*Supervisor at Training Company:*], [Max Brandvold], [*Supervisor at University:*], [Heinrich Aalto])\n  pagebreak()";
+    let args =
+        "title: [Ropes at Night], author: \"Ola Nordskov\", university: [Harbour University]";
+    let p = paper(
+        "en",
+        "title: none, author: none, university: none",
+        page,
+        args,
+    );
+    assert_eq!(people(&p), ["Ola Nordskov @ Harbour University"]);
+    let out = set(&p, "ieee");
+    for word in ["Brandvold", "Aalto", "Corp", "Projektarbeit"] {
+        assert!(!out.contains(word), "{word}: {out}");
+        assert!(tex(&p, "ieee").contains(word), "{word}");
+    }
+}
+
+fn below(lines: &str) -> Paper {
+    whole(&format!(
+        "#align(center)[#text(18pt)[*Slow Snails*]\n\n{lines}\n]\n\n{TEXT}"
+    ))
+}
+
+#[test]
+fn a_date_on_the_line_of_the_name() {
+    for (lines, date) in [
+        ("12 March 2026, Ola Nordskov", "12 March 2026"),
+        (
+            "January 01, 2027, Aaron P. Brandvold-Lind",
+            "January 01, 2027",
+        ),
+        ("Ola Nordskov -- March 12, 2026", "March 12, 2026"),
+        ("Ola Nordskov, 12.03.2026", "12.03.2026"),
+    ] {
+        let p = below(lines);
+        assert_eq!(p.front.authors.len(), 1, "{lines}: {:?}", people(&p));
+        assert!(!p.front.authors[0].name.contains("20"), "{:?}", people(&p));
+        assert_eq!(plain(&p.front.date), date, "{lines}");
+    }
+    // `12 March` may be anything; a title stays whole.
+    let p = below("Ola Nordskov -- March 12, 2026 \\ Chair of Net Design");
+    assert_eq!(people(&p), ["Ola Nordskov @ Chair of Net Design"]);
+}
+
+#[test]
+fn what_was_given_as_the_date_is_no_place() {
+    let params = "title: none, author: none, date: none, chair: none";
+    let page = "  text(18pt, weight: \"bold\", title)\n  linebreak()\n  [#author -- #date]\n  linebreak()\n  [Chair of #chair]\n  parbreak()";
+    let args = "title: [Thin Ropes], author: \"Ola Nordskov\", date: \"Febuary 29, 2025\", chair: \"Net Design\"";
+    let p = paper("en", params, page, args);
+    assert_eq!(people(&p), ["Ola Nordskov @ Chair of Net Design"]);
+    assert_eq!(plain(&p.front.date), "Febuary 29, 2025");
+    let page = "  align(center)[#text(17pt)[#title] \\ #text(12pt)[#author] \\ #text(12pt)[#date]]";
+    let args =
+        "title: [Sizing a Net], author: [Tarn Methods Group], date: [Worked example], chair: none";
+    let p = paper("en", params, page, args);
+    assert_eq!(people(&p), ["Tarn Methods Group @ "]);
+}
+
+#[test]
+fn the_date_as_the_page_writes_it() {
+    for (language, show, line) in [
+        (
+            "es",
+            "#date.day() de Junio de #date.year()",
+            "30 de Junio de 2025",
+        ),
+        (
+            "en",
+            "Last updated: #date.display(\"[day] / [month] / [year]\")",
+            "Last updated: 30 / 06 / 2025",
+        ),
+        (
+            "ja",
+            "#date.display(\"[year]年[month padding:none]月[day padding:none]日\")",
+            "2025年6月30日",
+        ),
+    ] {
+        let page = format!(
+            "  align(center)[#text(20pt, title) \\ #v(1cm) #author \\ #text(11pt)[{show}]]"
+        );
+        let args = "title: [Slow Snails], author: \"Ola Nordskov\", date: datetime(year: 2025, month: 6, day: 30)";
+        let p = paper(
+            language,
+            "title: none, author: none, date: none",
+            &page,
+            args,
+        );
+        assert_eq!(plain(&p.front.date), line);
+        let out = tex(&p, "ieee");
+        assert!(!out.contains("June 30"), "{out}");
+    }
+}
+
+#[test]
+fn a_firm_has_its_end() {
+    let page = "  align(center)[#text(17pt)[#title] \\ #authors.map(a => a.name).join(\", \", last: \" and \")]\n  place(bottom, float: true, text(8pt)[#for a in authors [- #a.name is with #a.organization. E-mail: #a.email. \\ ]])\n  [_Abstract_ -- This paper treats a small question in some detail and gives an answer.]\n  parbreak()";
+    let args = "title: [Firm Ropes], authors: ((name: \"Ola Nordskov\", organization: [Harbour University], email: \"ola@example.org\"), (name: \"Pilar Quintanilla\", organization: [Quintanilla Widgets, Inc.], email: \"pq@example.org\"), (name: \"Kwame Asantewaa\", organization: [Asantewaa Ropes at Kestrel Research], email: \"ka@example.org\"))";
+    let p = paper("en", "title: none, authors: ()", page, args);
+    assert_eq!(
+        p.front.affiliations[1].institution,
+        "Quintanilla Widgets, Inc."
+    );
+    let out = set(&p, "ieee");
+    for place in ["Quintanilla Widgets, Inc", "Asantewaa Ropes at"] {
+        assert_eq!(out.matches(place).count(), 1, "{place}: {out}");
+    }
+}
+
+#[test]
+fn lines_with_a_country_each_are_two_addresses() {
+    let page = "  text(17pt)[*#title*]\n  for a in authors {\n    parbreak()\n    text(13pt)[*#a.name*]\n    linebreak()\n    a.affiliations\n  }\n  parbreak()";
+    let args = "title: [Loose Ropes], authors: ((name: [Ola Nordskov], affiliations: [Tarn University Boat Laboratory, 4 Quay Road, Norway \\ My second school, Norway]), (name: [Pilar Quintanilla], affiliations: [Department of Nets \\ Old College, Spain]))";
+    let p = paper("en", "title: none, authors: ()", page, args);
+    assert_eq!(
+        people(&p),
+        [
+            "Ola Nordskov @ Tarn University Boat Laboratory, 4 Quay Road, Norway | My second school, Norway",
+            "Pilar Quintanilla @ Department of Nets, Old College, Spain"
+        ]
+    );
+}
+
+#[test]
+fn two_titles_over_two_abstracts() {
+    let p = whole(&format!("#set text(lang: \"pt\")\n#align(center)[*Guia de cordas: artigo de teste*]\n\n#align(center)[_Rope guide_: _a paper on knots_]\n\n#align(right)[Joana Teixeira]\n\n*Resumo*\n\nEste artigo apresenta o uso de cordas e de redes no porto.\n\n*Palavras-chave*: cordas; redes.\n\n*Abstract*\n\nThis paper presents the use of ropes and of nets in the harbour.\n\n*Keywords*: ropes; nets.\n\n{TEXT}"));
+    assert_eq!(plain(&p.front.title), "Guia de cordas: artigo de teste");
+    let out = set(&p, "ieee");
+    assert_eq!(
+        out.matches("Rope guide: a paper on knots").count(),
+        1,
+        "{out}"
+    );
+}
+
+#[test]
+fn authors_in_one_line_of_han() {
+    let page = "  align(center)[#text(16pt, title) \\ #text(12pt, authors) \\ #text(12pt, title-en) \\ #text(12pt, authors-en)]\n  [*Abstract--* This paper treats a small question in some detail and gives an answer.]\n  parbreak()";
+    let args = "title: [網に関する学会論文の書き方], authors: [◯ 田中太郎、鈴木花子(東海大学)、佐藤次郎 (網重工株式会社)], title-en: [How to Write about Nets], authors-en: [\\*T. Tanaka, H. Suzuki (Tokai Univ.), and J. Sato (Net Corp.)]";
+    let params = "title: none, title-en: none, authors: none, authors-en: none";
+    let p = paper("ja", params, page, args);
+    assert_eq!(
+        people(&p),
+        [
+            "田中太郎 @ 東海大学",
+            "鈴木花子 @ 東海大学",
+            "佐藤次郎 @ 網重工株式会社"
+        ]
+    );
+    assert_eq!(plain(&p.front.title), "網に関する学会論文の書き方");
+    let out = set(&p, "ieee");
+    for line in [
+        "How to Write about Nets",
+        "T. Tanaka, H. Suzuki (Tokai Univ.)",
+    ] {
+        assert_eq!(out.matches(line).count(), 1, "{line}: {out}");
+    }
+}
+
+#[test]
+fn a_table_of_addresses_by_number() {
+    let page = "  align(center)[#text(16pt)[#title] \\ #authors.enumerate().map(((i, a)) => [#a#super[#(i + 1))]]).join(\"，\")]\n  align(center, block(width: 90%)[#text(9pt, grid(columns: 4, column-gutter: 6pt, row-gutter: 4pt, ..authors-affiliation.enumerate().map(((i, r)) => ([#(i + 1)) #r.at(0)], [(〒#r.at(1)], [#r.at(2),], [E-mail: #r.at(3))])).flatten()))\n  #text(9pt)[This paper treats a small question in some detail and gives an answer that nobody expected from it.]])\n  parbreak()";
+    let args = "title: [網の逆解析による同定], authors: ([田中 太郎], [鈴木 花子]), authors-affiliation: ((\"東海大学工学部漁網工学科\", \"543-0001\", \"東海市中央町1-2\", \"taro@example.org\"), (\"網重工（株）\", \"380-0002\", \"網市西町3-4\", \"hana@example.org\"))";
+    let p = paper(
+        "ja",
+        "title: none, authors: (), authors-affiliation: ()",
+        page,
+        args,
+    );
+    let all = people(&p);
+    assert_eq!(all.len(), 2);
+    assert!(
+        all[0].starts_with("田中 太郎 @ 東海大学工学部漁網工学科"),
+        "{all:?}"
+    );
+    assert!(all[1].starts_with("鈴木 花子 @ 網重工（株）"), "{all:?}");
+    let mails: Vec<_> = p.front.authors.iter().map(|a| a.email.clone()).collect();
+    assert_eq!(
+        mails,
+        [
+            Some("taro@example.org".into()),
+            Some("hana@example.org".into())
+        ]
+    );
+    let out = set(&p, "ieee");
+    assert!(!out.contains("tabular"), "{out}");
+    assert!(
+        out.contains("543-0001") && out.contains("東海市中央町1-2"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_typed_line_of_han_names() {
+    let text = format!("#set text(lang: \"ja\")\n#align(center)[#text(16pt)[網に関する学会論文の書き方] \\ ○田中太郎，鈴木花子（東海大学），佐藤次郎（網重工株式会社）]\n\n#align(center)[*概要*]\n\nこの論文では小さな問題を詳しく扱い、予想とは異なる答えを与える。\n\n{TEXT}");
+    let p = whole(&text);
+    assert_eq!(
+        people(&p),
+        [
+            "田中太郎 @ 東海大学",
+            "鈴木花子 @ 東海大学",
+            "佐藤次郎 @ 網重工株式会社"
+        ]
+    );
+}
+
+#[test]
+fn a_title_that_speaks_of_anonymous_papers() {
+    let page = "  align(center)[#text(16pt, title) \\ Anonymous submission]\n  [*Abstract* This paper treats a small question in some detail and gives an answer.]\n  parbreak()";
+    let args = "title: [Rope Press Anonymous Submission \\ Instructions for Authors of Nets], authors: ((name: \"Ann Bee\"),)";
+    let p = paper("en", "title: none, authors: ()", page, args);
+    let names: Vec<_> = p.front.authors.iter().map(|a| a.name.clone()).collect();
+    assert_eq!(names, ["Anonymous submission"]);
+}
+
+#[test]
+fn abstracts_by_language() {
+    let page = "  align(center)[#text(18pt)[#title] \\ #author]\n  for (code, name, content) in abstracts { text(lang: code)[#heading(numbering: none, outlined: false)[#if code == \"de\" [Kurzfassung] else [Abstract]] #content] }\n  [*Klíčová slova* \\ #words.join(\", \")]\n  parbreak()";
+    let args = "title: [Nets in Two Tongues], author: \"Ola Nordskov\", words: (\"sítě\", \"lana\"), abstracts: ((\"en\", \"English\", [This paper treats a small question in some detail and gives an answer.]), (\"de\", \"Deutsch\", [Diese Arbeit behandelt eine kleine Frage und gibt eine Antwort.]))";
+    let params = "title: none, author: none, words: (), abstracts: ()";
+    let out = set(&paper("en", params, page, args), "ieee");
+    for word in ["English", "Deutsch", "\nen\n", "\nde\n"] {
+        assert!(!out.contains(word), "{word}: {out}");
+    }
+    let args = args.replace("words:", "keywords:");
+    let out = set(
+        &paper(
+            "cs",
+            &params.replace("words:", "keywords:"),
+            &page.replace("words.", "keywords."),
+            &args,
+        ),
+        "ieee",
+    );
+    assert_eq!(out.matches("sítě, lana").count(), 1, "{out}");
+}

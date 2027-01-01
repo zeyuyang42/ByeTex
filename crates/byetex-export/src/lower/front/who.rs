@@ -2,6 +2,7 @@
 //! `Bee: North College (email: bee@x.org). Dee: …`, `A. Bee arbeitet am
 //! Institut für Wasserbau`. No such sentence is itself an address.
 
+use super::layout::letters;
 use super::text::{self, plain, squeeze, tokens};
 use super::{guard, people, words};
 use crate::ir::{self, Inline};
@@ -344,6 +345,21 @@ pub fn tells(front: &ir::Front, line: &str) -> bool {
         .any(|s| reads(front, s).is_some_and(|s| s.place.is_some()))
 }
 
+/// `Cid Dee is with Dee Widgets, Inc.` of an author who has that address.
+fn said_before(front: &ir::Front, part: &str) -> bool {
+    let Some((names, place)) = words::is_with(part) else {
+        return false;
+    };
+    let place = place.trim();
+    let bare = letters(place.strip_prefix("the ").unwrap_or(place));
+    let same = |&i: &usize| letters(&people::describe(&front.affiliations[i])) == bare;
+    let has = |a: &&ir::Author| a.affiliations.iter().any(same);
+    let mut named = (front.authors.iter())
+        .filter(|a| words::mentions(names, &a.name))
+        .peekable();
+    !bare.is_empty() && named.peek().is_some() && named.all(|a| has(&a))
+}
+
 /// Gives the authors what the sentences of one text say, and returns those
 /// that hold more than that.
 fn take(front: &mut ir::Front, line: &str) -> String {
@@ -356,7 +372,7 @@ fn take(front: &mut ir::Front, line: &str) -> String {
     for part in parts {
         let done = match reads(front, &part) {
             Some(says) => give(front, says),
-            None => false,
+            None => said_before(front, &part),
         };
         if !done {
             left.push(part.trim().trim_end_matches('.').to_string());
@@ -442,10 +458,20 @@ pub fn read(front: &mut ir::Front) {
         }
     }
     for at in 0..front.authors.len() {
-        let Some(note) = front.authors[at].note.take() else {
+        let Some(mut note) = front.authors[at].note.take() else {
             continue;
         };
-        let line = squeeze(&plain(&text::one_line(note.clone())));
+        let mut line = squeeze(&plain(&text::one_line(note.clone())));
+        let all = sentences(front, &line);
+        let (old, new): (Vec<&str>, Vec<&str>) =
+            all.into_iter().partition(|s| said_before(front, s));
+        if !old.is_empty() {
+            line = squeeze(&new.join(" "));
+            if line.is_empty() {
+                continue;
+            }
+            note = vec![Inline::Text(line.clone())];
+        }
         if !homeless(front) || !tells(front, &line) {
             front.authors[at].note = Some(note);
             continue;

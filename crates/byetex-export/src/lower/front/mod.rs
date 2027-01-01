@@ -291,13 +291,16 @@ pub fn resolve(
     let mut authors = split_names(&info.author);
     if !trusted {
         shown::keep_back(&mut front, &shown, &mut hidden);
+        shown::titles(&mut front, &shown);
         authors = shown::names(authors, &shown, &mut hidden);
     }
 
+    let translated = std::mem::take(&mut front.translated);
     let given = proof::Given::of(&front, info);
     let layout = captured.pages.layout();
     let usual = Some(layout.usual).filter(|u| *u > 0.0);
     let known = Known {
+        date: squeeze(&plain(&front.date)),
         told: front.authors.iter().map(|a| a.name.clone()).collect(),
         title: info.title.as_deref().unwrap_or_default().to_string(),
         authors,
@@ -360,6 +363,25 @@ pub fn resolve(
     front.signs = signs::read(&mut items);
     rows::columns(&mut items);
     rows::split(&mut items, usual.unwrap_or(10.0));
+    reader::beside_a_date(&mut items, &known);
+    // `date: [Worked example]`: a date only because the template says so.
+    if words::date(&known.date).is_none() && !known.date.is_empty() {
+        items.retain(|i| i.from_body || i.text().trim() != known.date);
+    }
+    // `T. Tanaka, H. Suzuki and J. Sato` below the names in their own letters
+    let words_of = |t: &str| -> Vec<String> {
+        let mut words = tokens(t);
+        words.retain(|w| !people::AND.contains(&w.as_str()));
+        words
+    };
+    let others = words_of(&std::mem::take(&mut front.others));
+    let again = items.iter().position(|i| {
+        !i.from_body && !others.is_empty() && i.line().is_some() && words_of(&i.text()) == others
+    });
+    let others = again.and_then(|at| match items.remove(at).what {
+        What::Line(line) => Some(text::one_line(line.body)),
+        _ => None,
+    });
     let mut owned = owned::take(&mut items, &mut body);
     owned.extend(owned::notes(&mut items));
     let raw: Vec<Vec<Inlines>> = items.iter().map(with_notes).collect();
@@ -500,9 +522,13 @@ pub fn resolve(
         }
     }
     owned::give(&mut front, owned);
+    front.thanks.extend(others);
     name_as_subtitle(&mut front);
     contacts(&mut front, &mut items[..start]);
     page::translations(&mut front, &mut items[..start], &reading);
+    if !translated.is_empty() {
+        page::second_title(&mut front, &mut items[..start], translated);
+    }
     front.abstract_.extend(heading::as_text(foreign));
     count_out(&mut front);
     let titled = !front.title.is_empty();
@@ -1422,9 +1448,13 @@ fn once(front: &mut ir::Front) {
         // `Ann Bee in Graz`, who works at the University of Graz
         let homes = author.affiliations.iter();
         let homes = homes.filter_map(|&a| front.affiliations.get(a));
-        let homes = tokens(&homes.map(people::describe).collect::<Vec<_>>().join(" "));
+        let lines: Vec<String> = homes.map(people::describe).collect();
+        let homes = tokens(&lines.join(" "));
         let known = |n: &Inlines| {
             let words = text::words(n);
+            if lines.iter().any(|l| tokens(l) == words) {
+                return true;
+            }
             words.iter().all(|w| name.contains(w))
                 || matches!(words.as_slice(), [word, town] if word == "in" && homes.contains(town))
         };
@@ -1472,8 +1502,13 @@ fn once(front: &mut ir::Front) {
                 continue;
             };
             let last = |n: &&String| {
-                let last = tokens(n).pop();
-                last.is_some_and(|l| tokens(who).contains(&l)) && people::refers(who, n)
+                let own = tokens(n);
+                // `Bee Widgets, Inc.` of Ann Bee is a house.
+                let all = tokens(who);
+                let only = all.iter().all(|w| w.chars().count() < 3 || own.contains(w));
+                let ends = own.last().is_some_and(|l| all.last() == Some(l));
+                let named = only && own.last().is_some_and(|l| all.contains(l));
+                (ends || named) && people::refers(who, n)
             };
             if !words::is_place(who) && names.iter().any(|n| last(&n)) {
                 *line = rest.to_string();
@@ -1694,11 +1729,27 @@ fn date_as_printed(front: &mut ir::Front, items: &[Item], tags: &[Tag]) {
     let Some(year) = words::date(&given) else {
         return;
     };
+    // `30 de Junio de 2025`, `Last updated: 30 / 06 / 2025` for a date that the
+    // template wrote itself
+    let digits = |t: &str| -> Vec<u32> {
+        let parts = t.split(|c: char| !c.is_ascii_digit());
+        parts.filter_map(|p| p.parse().ok()).collect()
+    };
+    let numbers = digits(&given);
+    let typed = items.iter().any(|i| i.text().contains(given.trim()));
+    let same_day = |text: &str| {
+        let there = digits(text);
+        !typed
+            && numbers.len() == 2
+            && text.chars().count() <= 80
+            && numbers.iter().all(|n| there.contains(n))
+    };
     let line = |(item, tag): (&Item, &Tag)| {
         let body = &item.line().filter(|_| *tag == Tag::Date)?.body;
         let text = squeeze(&plain(body));
         let same = words::date(&text) == Some(year) && words::history(&text).is_none();
-        (same && tokens(&text).len() <= tokens(&given).len()).then(|| body.clone())
+        let short = tokens(&text).len() <= tokens(&given).len();
+        (same && short || same_day(&text)).then(|| body.clone())
     };
     let all: Vec<Inlines> = items.iter().zip(tags).filter_map(line).collect();
     let said = |l: &Inlines| tokens(&plain(l)) == tokens(&given);
@@ -2446,6 +2497,15 @@ fn leftovers(
             .is_some_and(|i| i.used && reading.tags.get(end) == Some(&tag));
         if below && (words::lead(&line).is_some() || words::head(&line).is_some()) {
             continue;
+        }
+        // `Klíčová slova` and the words that the template was given
+        let rest = item.line().and_then(page::lead).map(|(_, rest)| rest);
+        if let Some(rest) = rest.filter(|_| tag == Tag::Keywords) {
+            let mut words = text::words(&rest);
+            words.extend(run.iter().skip(1).flat_map(|i| tokens(&i.text())));
+            if coverage(&words, &printed) >= words.len() {
+                continue;
+            }
         }
         printed.push(words.clone());
         if let Some(note) = hidden_link(&body).filter(|_| tag != Tag::Codes) {

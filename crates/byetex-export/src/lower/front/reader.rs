@@ -21,6 +21,8 @@ use crate::ir::{self, Block, Inline, Inlines};
 /// What we already know about the paper.
 #[derive(Default)]
 pub struct Known {
+    /// What the template was told as the date.
+    pub date: String,
     /// From `set document`.
     pub title: String,
     pub authors: Vec<String>,
@@ -754,6 +756,12 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
         judge::read(items, &looks, known, sure.clone(), above, &mut tags);
     }
     for (tag, look) in tags.iter_mut().zip(&looks) {
+        // `指導教授：張志強 博士`
+        let helper = matches!(*tag, Tag::Place | Tag::Names | Tag::Note) && !look.mail;
+        let about = || words::is_supervision(&look.text) || words::is_cover_line(&look.text);
+        if helper && !look.known_names && about() {
+            *tag = Tag::Label;
+        }
         if *tag != Tag::Place {
             continue;
         }
@@ -951,6 +959,18 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
             }
         }
     }
+    // The line below the title that speaks the language of the second abstract
+    let below = tags[..start].iter().rposition(|t| *t == Tag::Title);
+    let below = below.and_then(|t| (t + 1..start).find(|&i| items[i].line().is_some()));
+    let below = below.filter(|&i| {
+        let line = items[i].line().map(|l| text::unstyled(l.body.clone()));
+        let (own, other) = in_abstracts(items, start, &line.unwrap_or_default());
+        tags[i] == Tag::Label && own == 0 && other > 0 && !words::is_kind_of_text(&looks[i].text)
+    });
+    let mut second = below.is_some();
+    if let Some(at) = below {
+        tags[at] = Tag::Subtitle;
+    }
     let above = titles_above(items, &mut tags, start);
     let mut other_title = Inlines::new();
     let title: Vec<usize> = first_run(&tags, items, Tag::Title);
@@ -974,7 +994,9 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
     let mut subtitle: Vec<usize> = first_run(&tags, items, Tag::Subtitle);
     let mut title = title;
     if subtitle.is_empty() && front.title.is_empty() && front.subtitle.is_empty() {
-        if let Some(from) = second_half(items, &title) {
+        let other = second_language(items, &title, start);
+        second |= other.is_some();
+        if let Some(from) = other.or_else(|| second_half(items, &title)) {
             subtitle = title.split_off(from);
         }
     }
@@ -998,7 +1020,7 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
         let mut text = text.filter(|t| tokens(t).len() > 14);
         let text = text.find_map(|t| words::language(&t));
         let foreign = known.foreign || text.is_some_and(|l| l != "en");
-        let english = foreign && english(&line) && !english(&front.title);
+        let english = foreign && english(&line) && !english(&front.title) || second;
         let other = english
             || match (language(&front.title), language(&line)) {
                 (Some(a), Some(b)) => a != b && heads > 1,
@@ -1007,7 +1029,7 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
                 _ => heads > 1 && of_second(items, start, &line),
             };
         if other {
-            other_title = line;
+            other_title = page::upright(&line);
         } else {
             front.subtitle = line;
         }
@@ -1144,9 +1166,16 @@ fn has_note(body: &[Inline]) -> bool {
 /// Whether a line speaks of the same as the second abstract, in its words,
 /// and shares none with the first.
 fn of_second(items: &[Item], start: usize, line: &Inlines) -> bool {
+    let (first, second) = in_abstracts(items, start, line);
+    second > 1 && first == 0
+}
+
+/// How many of the longer words of a line the first and the second abstract
+/// have.
+fn in_abstracts(items: &[Item], start: usize, line: &Inlines) -> (usize, usize) {
     let heads: Vec<usize> = (0..start).filter(|&i| opens(&items[i])).collect();
     let [first, second, ..] = heads.as_slice() else {
-        return false;
+        return (0, 0);
     };
     let text = |from: usize, to: usize| -> Vec<String> {
         let lines = items[from..to].iter().map(Item::text);
@@ -1156,7 +1185,7 @@ fn of_second(items: &[Item], start: usize, line: &Inlines) -> bool {
     let words = tokens(&text::plain_no_marks(line));
     let words: Vec<&String> = words.iter().filter(|w| w.chars().count() > 4).collect();
     let shared = |all: &[String]| words.iter().filter(|w| all.contains(w)).count();
-    shared(&second) > 1 && shared(&first) == 0
+    (shared(&first), shared(&second))
 }
 
 /// The names on the lines that are nothing but names.
@@ -1270,6 +1299,24 @@ fn second_half(items: &[Item], title: &[usize]) -> Option<usize> {
     let open = above.trim_end().ends_with([':', ',', '–', '—', '-']) || proof::is_small_word(&last);
     let new = text.starts_with(|c: char| c.is_uppercase() || !c.is_alphabetic());
     (same && below && !open && new && tokens(&text).len() > 1).then_some(from)
+}
+
+/// The title once more, in the language of the second abstract and in a
+/// paragraph or a style of its own.
+fn second_language(items: &[Item], title: &[usize], start: usize) -> Option<usize> {
+    let apart = |n: &usize| {
+        let (above, below) = (&items[title[*n - 1]], &items[title[*n]]);
+        above.par != below.par || !set_alike(above, below)
+    };
+    let from = (1..title.len()).find(apart)?;
+    let line = |all: &[usize]| text::unstyled(joined(items, all));
+    let (first, second) = (line(&title[..from]), line(&title[from..]));
+    let language = |body: &Inlines| words::language(&text::plain_no_marks(body));
+    let other = matches!((language(&first), language(&second)), (Some(a), Some(b)) if a != b);
+    let heads = (0..start).filter(|&i| opens(&items[i])).count() > 1;
+    let (own, english) = in_abstracts(items, start, &second);
+    let shared = own == 0 && english > 0 && in_abstracts(items, start, &first).1 == 0;
+    (heads && (other || shared)).then_some(from)
 }
 
 /// Lines from the first with this role to the end of its run.
@@ -2580,6 +2627,43 @@ fn with_years(items: &mut Vec<Item>) {
             }
             at += 1;
         }
+    }
+}
+
+/// `12 March 2026, Ann Bee`, `Ann Bee – March 12, 2026`: who and when are two
+/// lines. What the template was told as the date is one, whatever it says.
+pub fn beside_a_date(items: &mut Vec<Item>, known: &Known) {
+    const SIGNS: &[char] = &['·', '|', '—', '–', '-', ',', ' '];
+    let when = |t: &str| {
+        let t = t.trim();
+        t == known.date && !t.is_empty()
+            || tokens(t).len() > 1 && tokens(t).len() <= 5 && words::date(t).is_some()
+    };
+    let who = |t: &str| {
+        let t = t.trim();
+        let told = known.told.iter().chain(&known.authors).any(|n| n == t);
+        told || t.contains(' ') && words::is_name(t) && !words::is_place(t)
+    };
+    let mut at = 0;
+    while at < items.len().min(24) {
+        let line = items[at].line().filter(|l| l.heading.is_none());
+        let line = line.map(|l| plain(&l.body)).unwrap_or_default();
+        at += 1;
+        if line.chars().count() > 120 || !line.contains(|c: char| c.is_ascii_digit()) {
+            continue;
+        }
+        let cuts = [" – ", " — ", " - ", " · ", " | ", ", "];
+        let mut cuts = cuts.iter().flat_map(|s| line.match_indices(s));
+        let found = cuts.find(|(from, sign)| {
+            let (first, second) = (&line[..*from], &line[from + sign.len()..]);
+            when(first) && who(second) || who(first) && when(second)
+        });
+        let Some((from, sign)) = found else { continue };
+        part_item(items, at - 1, from + sign.len());
+        if let What::Line(line) = &mut items[at - 1].what {
+            text::trim_end(&mut line.body, SIGNS);
+        }
+        at += 1;
     }
 }
 
@@ -4263,6 +4347,42 @@ fn merge(front: &mut ir::Front, mut people: People, linked: bool) {
         });
     if !same {
         return;
+    }
+    // As many addresses as authors, and the page numbers them: `田中 太郎1)`.
+    let free = front.authors.iter().all(|a| a.affiliations.is_empty());
+    let count = front.affiliations.len();
+    let nth = |p: &people::Person| -> Vec<usize> {
+        let marks = p
+            .marks
+            .iter()
+            .filter_map(|m| m.trim_end_matches(')').parse().ok());
+        marks
+            .filter(|n| (1..=count).contains(n))
+            .map(|n: usize| n - 1)
+            .collect()
+    };
+    if free && count > 0 && people.persons.iter().all(|p| !nth(p).is_empty()) {
+        for (author, person) in front.authors.iter_mut().zip(&people.persons) {
+            author.affiliations = nth(person);
+        }
+        // One e-mail on each of the rows
+        let only = |l: &Inlines| Some(plain(l)).filter(|t| words::emails(t).0 == [t.trim()]);
+        let mails: Vec<String> = front.unplaced.iter().filter_map(only).collect();
+        if mails.len() == count && front.authors.iter().all(|a| a.email.is_none()) {
+            for (at, mail) in mails.iter().enumerate() {
+                let mut all = front.authors.iter_mut().filter(|a| a.affiliations == [at]);
+                if let (Some(one), None) = (all.next(), all.next()) {
+                    one.email = Some(mail.clone());
+                }
+            }
+            let known: Vec<String> = front
+                .authors
+                .iter()
+                .filter_map(|a| a.email.clone())
+                .collect();
+            front.unplaced.retain(|l| !known.contains(&plain(l)));
+        }
+        people.affiliations.clear();
     }
     // Several fields for the lines of one address, as the page shows.
     let lines = |list: &[ir::Affiliation], ids: &[usize]| -> Vec<String> {
