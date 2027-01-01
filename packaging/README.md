@@ -6,7 +6,7 @@ on PATH.
 
 > Not published to crates.io, and there is no Homebrew tap. `cargo install byetex`
 > and `brew install …` do **not** work — use the install script below, or
-> `cargo install --git https://github.com/zeyuyang42/ByeTex byetex` from source.
+> `cargo install --locked --git https://github.com/zeyuyang42/ByeTex byetex` from source.
 
 ## 1. Install script (prebuilt binary)
 

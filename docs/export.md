@@ -92,8 +92,8 @@ have not been tried.
 ## Building without it
 
 The exporter needs Rust 1.92 and brings the Typst compiler along. For a small
-binary that only converts LaTeX to Typst, Rust 1.84 is enough:
+binary that only converts LaTeX to Typst, Rust 1.85 is enough:
 
 ```bash
-cargo install --git https://github.com/zeyuyang42/ByeTex byetex --no-default-features
+cargo install --locked --git https://github.com/zeyuyang42/ByeTex byetex --no-default-features
 ```

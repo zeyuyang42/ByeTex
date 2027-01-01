@@ -187,8 +187,8 @@ claude plugin install byetex@byetex
 # Install script — prebuilt binary → ~/.local/bin.
 curl -fsSL https://raw.githubusercontent.com/zeyuyang42/ByeTex/main/install.sh | sh
 
-# From source via cargo (needs Rust 1.92+; 1.84 with --no-default-features).
-cargo install --git https://github.com/zeyuyang42/ByeTex byetex
+# From source via cargo (needs Rust 1.92+; 1.85 with --no-default-features).
+cargo install --locked --git https://github.com/zeyuyang42/ByeTex byetex
 ```
 
 Self-contained binaries are attached to each

@@ -7,7 +7,7 @@ converter, LaTeX → Typst), `byetex-export` (Typst → journal LaTeX) and `byet
 ## Setup
 
 - Rust 1.92+ (`rust-toolchain.toml` pins stable). Build with `cargo build --workspace`.
-  The converter alone builds with 1.84: `cargo build -p byetex --no-default-features`.
+  The converter alone builds with 1.85: `cargo build -p byetex --no-default-features`.
 - `typst` and `tectonic` on PATH enable the compile / visual tests; they skip
   gracefully when absent.
 

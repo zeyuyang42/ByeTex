@@ -80,8 +80,10 @@ ByeTex/
 │   │   ├── vendor/tree-sitter-latex/       ← the 42 MB grammar (vendored)
 │   │   └── tests/                          ← unit + integration tests
 │   │
+│   ├── byetex-export/                     ← the other direction: Typst → journal LaTeX
+│   │
 │   └── byetex-cli/                        ← the `byetex` command-line tool
-│       └── src/main.rs                     ← subcommands: convert, diagnose, doctor,
+│       └── src/main.rs                     ← subcommands: convert, export, diagnose, doctor,
 │                                              compile, render, review, explain, skills, corpus
 │
 ├── skills/                                 ← markdown how-to files for humans/AIs
@@ -109,10 +111,10 @@ ByeTex/
 │
 └── .github/workflows/                      ← CI pipelines on GitHub
     ├── ci.yml                              ← test on every push
-    └── release.yml                         ← build binaries when you tag a version
+    └── release.yml                         ← build binaries by hand (fallback)
 ```
 
-**The mental model**: two Rust crates (libraries) in one workspace. `core` does the conversion. `cli` is what users (and AI agents) run. The `skills/` folder has human-readable repair instructions; `tests/fixtures/` has small targeted snippets; `corpus/manifest.json` lists real arXiv papers for regression testing (payloads gitignored, fetched by `scripts/corpus_harvest.py`).
+**The mental model**: three Rust crates in one workspace. `core` does the conversion. `export` does the way back, to a journal's LaTeX. `cli` is what users (and AI agents) run. The `skills/` folder has human-readable repair instructions; `tests/fixtures/` has small targeted snippets; `corpus/manifest.json` lists real arXiv papers for regression testing (payloads gitignored, fetched by `scripts/corpus_harvest.py`).
 
 ---
 
