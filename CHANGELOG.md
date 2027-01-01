@@ -34,6 +34,9 @@ Notable changes to ByeTex. Format loosely follows
 - **A quote, a centred line or a box begins its own paragraph**; its text was glued to
   the sentence in front (`One.Two`).
 - **`minted`** is code, also with options and with LaTeX in it.
+- **`\bigl(` without its `\bigr)`**, `\left…\right` spread over a macro's argument, and
+  `$a$$b$` no longer spoil the formulas, tables and headings around them.
+- **`\crefrange{a}{b}`** prints both references.
 - **Files read with `\input` are treated like the main file:** theorems there had no
   "Theorem 1" in front, and the lines of an `align` no numbers of their own.
 - **Labels keep their numbers:** `\ref` to a list item, an algorithm line or a second

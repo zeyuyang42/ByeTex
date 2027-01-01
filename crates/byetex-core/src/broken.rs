@@ -14,7 +14,7 @@ pub(crate) struct Broken {
     pub notes: Vec<String>,
 }
 
-const VERBATIM: &[&str] = &[
+pub(crate) const VERBATIM: &[&str] = &[
     "verbatim",
     "verbatim*",
     "Verbatim",
@@ -29,7 +29,7 @@ const VERBATIM: &[&str] = &[
     "alltt",
 ];
 
-const DEFINITIONS: &[&str] = &[
+pub(crate) const DEFINITIONS: &[&str] = &[
     "newcommand",
     "renewcommand",
     "providecommand",
@@ -182,7 +182,7 @@ fn line_of(text: &str, at: usize) -> usize {
 }
 
 /// Behind the argument of a command in which `%`, `\` and braces are text.
-fn verbatim_argument(text: &str, name: &str, mut at: usize) -> Option<usize> {
+pub(crate) fn verbatim_argument(text: &str, name: &str, mut at: usize) -> Option<usize> {
     let bytes = text.as_bytes();
     if matches!(name, "url" | "nolinkurl" | "href" | "path") && bytes.get(at) == Some(&b'{') {
         return brace_balanced_end(bytes, at);
@@ -210,7 +210,7 @@ fn verbatim_argument(text: &str, name: &str, mut at: usize) -> Option<usize> {
 
 /// Behind a definition: the name, options and parameters, and all groups.
 /// Stays in front of a group that is never closed.
-fn definition(text: &str, mut at: usize) -> usize {
+pub(crate) fn definition(text: &str, mut at: usize) -> usize {
     let bytes = text.as_bytes();
     loop {
         let rest = text[at..].trim_start();
