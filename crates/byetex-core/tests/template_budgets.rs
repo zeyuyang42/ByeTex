@@ -79,6 +79,11 @@ fn check_paper(arxiv_id: &str, primary_tex: &str, budget: usize) {
 //     22507:32→30. (22159's ~7 operators alone accounted for ~348 warnings.)
 //     22776:134→14 tightened to current actual (prior fixes). All budgets
 //     below set to the measured current counts.
+//   2027-01-01  22820:11→7 — `\newcolumntype` is read (its `\raggedright` and
+//     `\arraybackslash` warned on their own) and `\urlstyle{tt}` is url.sty's
+//     default. What is left tells the reader something: two math alphabets,
+//     threeparttable, `\tikzset`, two dropped `\tag`s, and `\iclrfinaltrue`,
+//     which in the stock style also prints the line in the page header.
 
 #[test]
 fn arxiv_2605_22507_within_budget() {
@@ -109,5 +114,5 @@ fn arxiv_2605_22820_within_budget() {
     // cs.LG — exercises PDF download path (main.tex); 7 tabularx tables
     // rendered, path.sty `\path|...|` cells as #raw, minipage width arg
     // skipped (see snapshot).
-    check_paper("2605.22820", "main.tex", 10);
+    check_paper("2605.22820", "main.tex", 7);
 }

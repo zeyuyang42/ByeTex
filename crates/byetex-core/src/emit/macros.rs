@@ -551,6 +551,7 @@ impl<'a> Emitter<'a> {
         // when they appear in a later sibling include (e.g. sections/04_…tex).
         sub.theorem_kinds = self.theorem_kinds.clone();
         sub.env_arg_counts = self.env_arg_counts.clone();
+        sub.column_types = self.column_types.clone();
         // Inherit project-wide referenced labels so a `\section` with multiple
         // `\label`s in this included file attaches the alias that some other
         // file `\ref`s (see pick_label_to_attach).
@@ -709,6 +710,7 @@ impl<'a> Emitter<'a> {
             self.macros.entry(k).or_insert(v);
         }
         // Same for theorem-kind declarations (`\newtheorem` et al.).
+        self.column_types.extend(sub.column_types.drain());
         for (k, v) in sub.theorem_kinds.drain() {
             self.theorem_kinds.entry(k).or_insert(v);
         }

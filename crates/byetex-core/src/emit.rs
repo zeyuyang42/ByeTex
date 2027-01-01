@@ -410,6 +410,8 @@ pub(crate) struct Emitter<'a> {
     /// state in document order; `\ifX ... \else ... \fi` emits only the taken
     /// branch. TeX's `\if`-family is otherwise out of scope.
     newif_flags: HashMap<String, bool>,
+    /// The letters that `\newcolumntype` made columns, in document order.
+    column_types: HashMap<char, tables::ColumnType>,
     /// Sanitized label keys referenced anywhere by `\ref`/`\cref`/`\eqref`/
     /// `\autoref`/`\pageref`. Populated before emit (prepass on the main tree
     /// plus a project-wide pre-scan). When a section/figure carries multiple
@@ -1216,6 +1218,7 @@ impl<'a> Emitter<'a> {
             visited_includes: visited,
             macros: preseeded_macros,
             newif_flags: HashMap::new(),
+            column_types: HashMap::new(),
             referenced_labels: HashSet::new(),
             emitted_labels: HashSet::new(),
             saw_document_class: false,
@@ -2105,6 +2108,7 @@ impl<'a> Emitter<'a> {
         // while a bare `\ref` in the same table works.
         sub.in_table_cell = self.in_table_cell;
         sub.newif_flags = self.newif_flags.clone();
+        sub.column_types = self.column_types.clone();
         sub.referenced_labels = self.referenced_labels.clone();
         if increment_depth {
             sub.macro_depth = self.macro_depth + 1;
@@ -2150,6 +2154,7 @@ impl<'a> Emitter<'a> {
         for (k, v) in sub.macros.drain() {
             self.macros.entry(k).or_insert(v);
         }
+        self.column_types.extend(sub.column_types.drain());
         // Bibitems discovered inside the sub-emitter (e.g. when an
         // inlined `.bbl` runs through here and emits `\bibitem`
         // calls) need to flow back so the parent's citations resolve.
@@ -3142,6 +3147,10 @@ impl<'a> Emitter<'a> {
 
         if let Some(end) = self.try_newif_command(node, name.as_deref()) {
             return end;
+        }
+
+        if name.as_deref() == Some("\\newcolumntype") {
+            return self.define_column_type(node);
         }
 
         // `\ensuremath{X}` — mode-aware inline math guard.
@@ -4150,6 +4159,15 @@ impl<'a> Emitter<'a> {
                 self.harvest_beamer_color(node, cmd);
                 node.end_byte()
             }
+            // url.sty's default is `tt`, and a link comes out in the font of the
+            // text around it, which is `same`. The other styles warn.
+            Some("\\urlstyle")
+                if first_curly_group(node).is_some_and(|g| {
+                    matches!(self.curly_group_inner_trimmed(g), "tt" | "same")
+                }) =>
+            {
+                node.end_byte()
+            }
             Some("\\typeout")
             | Some("\\theoremstyle")
             | Some("\\crefname")
@@ -4163,6 +4181,9 @@ impl<'a> Emitter<'a> {
             | Some("\\addlinespace")
             | Some("\\AddToHook")
             | Some("\\FloatBarrier")
+            // Gives `\\` its meaning back after `\raggedright` in a cell; the
+            // rows are read without it.
+            | Some("\\arraybackslash")
             | Some("\\colorlet")
             | Some("\\ifthenelse")
             | Some("\\fi")
