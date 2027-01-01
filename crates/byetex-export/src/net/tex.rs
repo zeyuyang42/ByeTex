@@ -316,7 +316,10 @@ fn command<'t>(rest: &'t str, out: &mut Words) -> &'t str {
             }
             // A short form for heads of pages: `\section[One]{One}`
             let short = after.strip_prefix('[').and_then(|a| a.split_once("]{"));
-            if let Some((short, long)) = short.filter(|(s, l)| !s.is_empty() && l.starts_with(s)) {
+            let same = |(s, l): &(&str, &str)| {
+                !s.is_empty() && l.starts_with(s.trim_end_matches("\\ldots").trim_end())
+            };
+            if let Some((short, long)) = short.filter(same) {
                 out.aside.push_str(short);
                 out.aside.push('\n');
                 out.text.push(' ');

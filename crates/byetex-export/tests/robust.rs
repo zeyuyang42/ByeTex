@@ -528,3 +528,19 @@ One #cite(<k>, form: \"full\") #cite(<k>, form: none). End of it.
 ";
     has(body(&done(source, "ieee")), &["Kay, A. (2020). On Keys"]);
 }
+
+#[test]
+fn a_title_that_is_shortened_for_the_heads_is_not_doubled() {
+    let source = "#align(center)[#text(17pt)[*Old harbour gates that close and open too late and the people who mend all of their hinges*]
+
+Ann Author, Bob Beta \\ University of X]
+
+*Abstract.* We study many things.
+
+= Intro
+Text.
+";
+    let out = done(source, "acm-sigconf");
+    has(&out.tex, &["\\title[Old harbour", "\\ldots]{"]);
+    lacks(&out.warnings.join("\n"), &["stands twice"]);
+}
