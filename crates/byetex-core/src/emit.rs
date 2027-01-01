@@ -3200,22 +3200,35 @@ impl<'a> Emitter<'a> {
             return node.end_byte();
         }
 
-        // `\path|...|` (path.sty) is verb-like: it typesets its
-        // delimiter-bounded argument verbatim (allowing line breaks), so it is
-        // rendered the same way as `\verb` — `#raw(...)`. Only the delimited
-        // form is handled; tikz's `\path (a) -- (b);` form (whitespace, `(`, or
-        // `{` immediately after the command) is left to warn rather than be
-        // mis-read as verbatim. tikzpicture bodies are dropped elsewhere, so in
-        // practice only path.sty's form reaches here.
-        if name.as_deref() == Some("\\path") || name.as_deref() == Some("\\path*") {
-            if let Some((delim, cs, ce, after)) = scan_verb_delimited(self.src, node.end_byte()) {
-                if is_verb_delimiter(delim) {
-                    let content = &self.src[cs..ce];
-                    let escaped = content.replace('\\', "\\\\").replace('"', "\\\"");
-                    let _ = write!(self.out, "#raw(\"{}\")", escaped);
-                    self.skip_until = after;
-                    return after;
+        // `\path|...|` (path.sty) and `\path{...}` (url.sty) are verb-like: they
+        // typeset their argument verbatim (allowing line breaks), so it is
+        // rendered the same way as `\verb` — `#raw(...)`. tikz's
+        // `\path (a) -- (b);` form (whitespace, `(` or `[` after the command) is
+        // left to warn rather than be mis-read as verbatim. tikzpicture bodies
+        // are dropped elsewhere, so in practice only the other two reach here.
+        //
+        // Read from behind the NAME: a `{...}` is a child of the node, and from
+        // `node.end_byte()` the text between two `\path{...}` was taken for the
+        // argument, with the comma as the delimiter (2605.22800).
+        if let Some(cmd @ ("\\path" | "\\path*")) = name.as_deref() {
+            let start = node.start_byte() + cmd.len();
+            let group = start + self.src[start..].len() - self.src[start..].trim_start().len();
+            let braced = brace_balanced_end(self.src.as_bytes(), group);
+            let found = match braced {
+                // url.sty prints no white space.
+                Some(end) => {
+                    let content = self.src[group + 1..end - 1].split_whitespace();
+                    Some((content.collect::<String>(), end))
                 }
+                None => scan_verb_delimited(self.src, start)
+                    .filter(|(delim, ..)| is_verb_delimiter(*delim))
+                    .map(|(_, cs, ce, after)| (self.src[cs..ce].to_string(), after)),
+            };
+            if let Some((content, after)) = found {
+                let escaped = content.replace('\\', "\\\\").replace('"', "\\\"");
+                let _ = write!(self.out, "#raw(\"{}\")", escaped);
+                self.skip_until = self.skip_until.max(after);
+                return after;
             }
             self.warn_unsupported_command(node);
             return node.end_byte();
