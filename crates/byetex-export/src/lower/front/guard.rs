@@ -10,9 +10,9 @@ use crate::ir;
 
 /// What stands behind a mark at the beginning of a line.
 #[derive(Debug)]
-struct Said {
-    mark: String,
-    text: String,
+pub struct Said {
+    pub mark: String,
+    pub text: String,
 }
 
 pub fn check(front: &mut ir::Front, layout: &Layout, marks: &[Vec<String>]) {
@@ -37,7 +37,7 @@ pub fn check(front: &mut ir::Front, layout: &Layout, marks: &[Vec<String>]) {
 
 /// `Ann Bee²˒¹`, where the source has only the `2`: the other number is that of
 /// a footnote, which counts on its own and leads to no address.
-fn without_numbers_of_notes(carried: &mut [Vec<String>], marks: &[Vec<String>]) {
+pub fn without_numbers_of_notes(carried: &mut [Vec<String>], marks: &[Vec<String>]) {
     if carried.len() != marks.len() {
         return;
     }
@@ -778,6 +778,37 @@ fn places(front: &mut ir::Front, carried: &[Vec<String>], said: &[Said]) {
     }
 }
 
+/// The one author whose name carries the mark that the page has before a note.
+pub fn owner_of(front: &ir::Front, note: &str, layout: &Layout) -> Option<usize> {
+    let start: String = letters(note).into_iter().take(14).collect();
+    let marks = layout.lines().iter().find_map(|line| {
+        let (first, _) = line.char_indices().find(|&(at, c)| {
+            let here = || {
+                letters(&line[at..])
+                    .into_iter()
+                    .take(14)
+                    .collect::<String>()
+            };
+            c.is_alphanumeric() && here() == start
+        })?;
+        let mark = line[..first].trim();
+        let mut marks = Vec::new();
+        split(mark, &mut marks);
+        (mark.chars().count() <= 3 && !marks.is_empty()).then_some(marks)
+    })?;
+    let carries = |a: &ir::Author| {
+        behind(layout, &a.name).is_some_and(|own| marks.iter().all(|m| own.contains(m)))
+    };
+    // The title may have the same star.
+    let title = behind(layout, &text::plain(&front.title)).unwrap_or_default();
+    if marks.iter().any(|m| title.contains(m)) {
+        return None;
+    }
+    let mut whose = (0..front.authors.len()).filter(|&i| carries(&front.authors[i]));
+    let one = whose.next().filter(|_| whose.next().is_none());
+    one.filter(|_| start.chars().count() > 4)
+}
+
 /// Whether a line begins with a mark that stands behind the name, too.
 pub fn is_marked_for(layout: &Layout, name: &str, line: &str) -> bool {
     let marks = behind(layout, name).unwrap_or_default();
@@ -793,7 +824,7 @@ pub fn is_marked_for(layout: &Layout, name: &str, line: &str) -> bool {
 }
 
 /// The marks behind a name on the first pages; nothing if it is not there.
-fn behind(layout: &Layout, name: &str) -> Option<Vec<String>> {
+pub fn behind(layout: &Layout, name: &str) -> Option<Vec<String>> {
     let name = letters(name.split(',').next().unwrap_or(name));
     let mut best: Option<Vec<String>> = None;
     for found in layout.all(&name) {
@@ -920,7 +951,7 @@ fn plain(c: char) -> char {
 /// Whether a mark is the first one of its kind, or the one after `last`.
 /// `3 Independent, Greece ¶ Corresponding author`: a sign that somebody
 /// carries begins a note of its own.
-fn parted(said: Vec<Said>, carried: &[Vec<String>]) -> Vec<Said> {
+pub fn parted(said: Vec<Said>, carried: &[Vec<String>]) -> Vec<Said> {
     let marks: Vec<&String> = carried.iter().flatten().collect();
     // The mark that starts here and how long it is.
     let mark_at = |rest: &str| -> Option<(String, usize)> {
@@ -1015,7 +1046,7 @@ fn row_of(layout: &Layout, at: usize) -> String {
 }
 
 /// The lines of the first pages that begin with a mark, and all other words.
-fn notes(layout: &Layout) -> (Vec<Said>, String) {
+pub fn notes(layout: &Layout) -> (Vec<Said>, String) {
     let mut said: Vec<Said> = Vec::new();
     let mut bare = String::new();
     let mut open = false;

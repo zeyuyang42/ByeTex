@@ -115,6 +115,7 @@ fn front(w: &mut Writer) -> String {
     let (subtitle, notes) = without_notes(parts::plain(&front.subtitle));
     let subtitle = w.inlines(&subtitle);
     let subtitle = w.keep_case(subtitle);
+    let subtitle = parts::below_title(w, subtitle);
     if !subtitle.is_empty() {
         out.push_str(&format!("\\subtitle{{{subtitle}}}\n"));
         for note in notes {
@@ -272,9 +273,16 @@ fn creative_commons(line: &str) -> Option<String> {
     Some(kind)
 }
 
-/// Splits `CHI '25, Conference on …` into the acronym and the name.
+/// Splits `CHI '25, Conference on …` into the acronym and the name, and so
+/// `19th Workshop on Scheduling (WAS 2025)`.
 fn acronym(name: &str) -> Option<(String, String)> {
-    let (short, rest) = name.split_once(", ")?;
+    let behind = name.trim_end().strip_suffix(')');
+    let behind = behind.and_then(|n| n.rsplit_once(" ("));
+    let split = match behind {
+        Some((rest, short)) if rest.contains(' ') => Some((short, rest)),
+        _ => None,
+    };
+    let (short, rest) = split.or_else(|| name.split_once(", "))?;
     let (word, year) = short.trim().rsplit_once(' ')?;
     let year = year.trim_start_matches(['\'', '‘', '’']);
     let fits = !rest.is_empty()

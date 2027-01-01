@@ -378,7 +378,12 @@ fn unique(name: &str, taken: &mut HashSet<String>) -> String {
 /// Everywhere in the paper that text can stand.
 pub(super) fn everywhere(paper: &mut ir::Paper, f: &mut dyn FnMut(&mut ir::Inlines)) {
     let front = &mut paper.front;
-    for line in [&mut front.title, &mut front.subtitle, &mut front.date] {
+    for line in [
+        &mut front.title,
+        &mut front.subtitle,
+        &mut front.translated,
+        &mut front.date,
+    ] {
         text::visit_inlines(line, f);
     }
     for author in &mut front.authors {

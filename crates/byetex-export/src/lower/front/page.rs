@@ -2055,11 +2055,26 @@ pub fn translations(front: &mut ir::Front, items: &mut [Item], reading: &Reading
     }
     // Without a text in that language there is no place for its title.
     if let Some(title) = other {
-        let line = squeeze(&plain(title));
-        if !front.asides.contains(&line) {
-            front.asides.push(line);
-        }
+        front.translated = upright(title);
     }
+}
+
+/// A line that is all in italics is so only to set it off from another one.
+fn upright(line: &Inlines) -> Inlines {
+    fn leaves(line: &Inlines) -> Option<Inlines> {
+        let mut out = Inlines::new();
+        for inline in line {
+            match inline {
+                Inline::Emph(b) | Inline::Strong(b) => out.extend(b.iter().cloned()),
+                Inline::Colored(_, b) => out.extend(leaves(b)?),
+                Inline::Text(t) if !t.trim().is_empty() => return None,
+                Inline::Text(_) | Inline::Break | Inline::NoBreakSpace => out.push(inline.clone()),
+                _ => return None,
+            }
+        }
+        Some(out)
+    }
+    leaves(line).unwrap_or_else(|| line.clone())
 }
 
 /// The addresses in a line that has nothing else to say, `Contact: ann@x.org`.

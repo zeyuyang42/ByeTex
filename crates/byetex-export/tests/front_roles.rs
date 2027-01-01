@@ -537,3 +537,204 @@ fn a_line_of_authors_is_no_note_as_well() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+#[test]
+fn two_houses_on_one_line_with_marks_in_italics() {
+    let p = below(
+        "Ann Bee#super[†] #h(1.2em) Cid Dee#super[‡] #h(1.2em) Eve Fox#super[†‡]\n\n#text(style: \"italic\")[#super[†]Harbour University #h(1.5em) #super[‡]Kestrel Systems AS]",
+    );
+    assert_eq!(
+        people(&p),
+        [
+            "Ann Bee @ Harbour University",
+            "Cid Dee @ Kestrel Systems AS",
+            "Eve Fox @ Harbour University | Kestrel Systems AS"
+        ]
+    );
+}
+
+#[test]
+fn a_letter_and_the_number_of_a_note_in_one_mark() {
+    let conf = "#let conf(title: none, authors: (), places: (:), body) = {\n  text(17pt, title)\n  parbreak()\n  authors.map(((n, a)) => [#n#super[#a]]).join([, ])\n  parbreak()\n  for (k, a) in places [#super(k)#a \\ ]\n  body\n}\n#show: conf.with(title: [Slow Snails], authors: ((\"Ann Bee\", \"a,1\"), (\"Cid Dee\", \"b\")), places: (a: [Harbour University], b: [Museum of Nets]))\n#footnote(numbering: _ => \"1\")[Corresponding author.]\n\n";
+    let p = whole(&format!("{conf}{TEXT}"));
+    assert_eq!(
+        people(&p),
+        ["Ann Bee @ Harbour University", "Cid Dee @ Museum of Nets"]
+    );
+    assert!(p.front.authors[0].corresponding);
+}
+
+#[test]
+fn a_row_of_three_names_is_three_authors() {
+    let p = below(
+        "Oluwaseun Brightwater, Katarzyna Nowicka-Felt and Jin Ho Mendoza\n\nFaculty of Business, Polder University, Westzijde 4, Polder\n\noluwaseun.brightwater\\@example.org",
+    );
+    let names: Vec<&str> = p.front.authors.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "Oluwaseun Brightwater",
+            "Katarzyna Nowicka-Felt",
+            "Jin Ho Mendoza"
+        ]
+    );
+    assert!(people(&p).iter().all(|l| l.contains("Polder University")));
+}
+
+#[test]
+fn the_last_entry_of_a_list_is_no_signature() {
+    let list = "*Merrow Archive*\n\nC/9 #h(1em) Borough court, files of pleas, 1680--1735\n\nS/2/1--46 #h(1em) Salt office, quarterly ledgers, 1684--1731";
+    let p = whole(&format!(
+        "#align(center)[#text(17pt)[*Slow Snails*]\n\nAnn Bee-Holm]\n\n{TEXT}\n\n= Sources\n{list}\n"
+    ));
+    for journal in JOURNALS {
+        let tex = tex(&p, journal);
+        let (front, body) = tex.split_once("Introduction").unwrap();
+        assert!(!front.contains("Salt office"), "{front}");
+        assert!(body.contains("Salt office"), "{body}");
+    }
+}
+
+#[test]
+fn a_star_below_the_text_belongs_to_the_name_with_the_star() {
+    for (star, sign) in [("\\*", "#super[\\*]"), ("∗", "$ast$")] {
+        let p = whole(&format!(
+            "#align(center)[#text(17pt)[*Slow Snails*]\n\nAnn Bee#super[1], Cid Dee#super[2,{star}]\n\n#super[1]Harbour University \\ #super[2]Museum of Nets]\n\n{TEXT}\n\nWe thank the crew of the ferry, who were patient with us on every day of the work.\n\n{sign} #link(\"mailto:cd@x.org\")\n"
+        ));
+        assert_eq!(p.front.authors[1].email.as_deref(), Some("cd@x.org"));
+        assert_eq!(p.front.authors[0].email, None);
+        assert!(p.front.authors[1].corresponding);
+        assert_eq!(tex(&p, "prl").matches("cd@x.org").count(), 1);
+    }
+}
+
+#[test]
+fn a_title_in_a_second_language_has_a_line_of_its_own() {
+    let p = whole(&format!("#set text(lang: \"de\")\n#align(center)[\n#text(17pt)[*Die Farbe alter Brücken und ihrer Nieten*]\n\n#text(12pt)[_The colour of old bridges and of their rivets_]\n\nAnn Bee\n\nHochschule Lindach\n]\n\n{TEXT}"));
+    for journal in ["prl", "ieee", "elsevier"] {
+        let tex = tex(&p, journal);
+        let line = "Nieten \\\\ {\\large The colour of old bridges and of their rivets}";
+        assert!(tex.contains(line), "{tex}");
+    }
+    for journal in ["acm-sigconf", "lncs"] {
+        let tex = tex(&p, journal);
+        assert!(
+            tex.contains("\\subtitle{The colour of old bridges"),
+            "{tex}"
+        );
+    }
+    let lncs = tex(&p, "lncs");
+    for line in lncs.lines().filter(|l| l.contains("running")) {
+        assert!(!line.contains("colour"), "{line}");
+    }
+}
+
+#[test]
+fn a_contact_word_says_who() {
+    let p = below(
+        "Ann Bee#super[1,\\*], Cid Dee#super[2]\n\n#super[1]Harbour University \\ #super[2]Museum of Nets\n\n#super[\\*]Correspondence: ab\\@x.org",
+    );
+    let tex = |j| tex(&p, j);
+    // Nobody is a `Correspondence`.
+    assert!(tex("acm-sigconf").contains("\\authornote{Corresponding author.}"));
+    assert!(tex("elsevier").contains("\\cortext[cor1]{Corresponding author}"));
+    let p = whole(&format!(
+        "#set text(lang: \"de\")\n#align(center)[#text(17pt)[*Alte Brücken*]\n\nAnn Bee#super[1,\\*], Cid Dee#super[2]\n\n#super[1]Hochschule Lindach \\ #super[2]Museum der Netze\n\n#super[\\*]Korrespondenz: ab\\@x.org]\n\n{TEXT}"
+    ));
+    for journal in ["acm-sigconf", "elsevier", "lncs"] {
+        let tex = self::tex(&p, journal);
+        assert!(tex.contains("Korrespondenz: A. Bee"), "{tex}");
+    }
+}
+
+#[test]
+fn codes_below_the_address_at_the_end() {
+    let p = whole(&format!(
+        "#align(center)[#text(17pt)[*Slow Snails*]\n\nAnn Bee-Holm]\n\n{TEXT}\n\n_Instituut voor Netten, Hogeschool Zandwijk, Postbus 118, Zandwijk_\n\n_E-mail:_ bee\\@x.org\n\n_2020 Mathematics Subject Classification:_ 18C15, 68Q55\n"
+    ));
+    let tex = tex(&p, "ieee");
+    assert_eq!(tex.matches("Hogeschool Zandwijk").count(), 1, "{tex}");
+    assert_eq!(p.front.affiliations.len(), 1, "{:?}", people(&p));
+    assert!(people(&p)[0].contains("Hogeschool Zandwijk"));
+    assert!(tex.contains("68Q55"));
+}
+
+#[test]
+fn the_note_on_the_manuscript_behind_the_keywords() {
+    let p = whole("#align(center)[#text(17pt)[Slow Snails]\n\nAnn Bee and Cid Dee]\n\n#[\n#set text(9pt, weight: \"bold\")\n_Abstract_—We looked at thirty bridges and found that most of them were red. The method is simple.\n\n_Index Terms_—Snails, bridges.\n]\n#footnote(numbering: _ => [])[Manuscript submitted January 9, 2025. A. Bee is with Harbour University, Tarn (e-mail: ab\\@x.org). C. Dee is with the Museum of Nets, Lorne. This work was supported by the Net Fund.]\n\n= Introduction\nThe town lies by the sea, and nine of its streets were lit when we came.\n");
+    let tex = tex(&p, "ieee");
+    assert_eq!(tex.matches("Harbour University").count(), 1, "{tex}");
+    assert_eq!(tex.matches("Net Fund").count(), 1, "{tex}");
+}
+
+#[test]
+fn a_running_head_in_capitals_or_with_a_formula() {
+    let p = page(
+        "#text(17pt)[*EFFECT OF COARSE RECYCLED AGGREGATE ON STRENGTH AND SHRINKAGE OF CONCRETE*]",
+        "Ann Bee",
+    );
+    let lncs = tex(&p, "lncs");
+    let line = lncs.lines().find(|l| l.contains("\\titlerunning")).unwrap();
+    assert!(line.len() < 70, "{line}");
+    let p = page(
+        "#text(17pt)[*Cross-plane thermal conductivity of sputtered Ta#sub[2]O#sub[5] multilayers from 80 to 400 kelvin*]",
+        "Ann Bee",
+    );
+    let lncs = tex(&p, "lncs");
+    let line = lncs.lines().find(|l| l.contains("\\titlerunning")).unwrap();
+    assert!(
+        line.contains("Ta\\textsubscript{2}O\\textsubscript{5}"),
+        "{line}"
+    );
+}
+
+#[test]
+fn a_reading_that_does_not_fit_the_page_is_told_once() {
+    let told = |p: &Paper| {
+        let all = p.warnings.iter();
+        let own = all.filter(|w| w.starts_with("Check the authors: could not tell"));
+        own.cloned().collect::<Vec<_>>()
+    };
+    // Nothing on the page says who works where.
+    let p = below("Ann Bee, Cid Dee, Eve Fox\n\nHarbour University, Museum of Nets");
+    let all = told(&p);
+    assert_eq!(all.len(), 1, "{all:?} {:?}", people(&p));
+    assert!(all[0].contains("Museum of Nets"), "{all:?}");
+    // One of three has no place.
+    let p = below("Ann Bee#super[1], Cid Dee#super[3], Eve Fox#super[2]\n\n#super[1]Harbour University \\ #super[2]Museum of Nets");
+    let all = told(&p);
+    assert_eq!(all.len(), 1, "{all:?} {:?}", people(&p));
+    assert!(all[0].contains("Cid Dee"), "{all:?}");
+    for right in [
+        "Ann Bee#super[1], Cid Dee#super[1,2]\n\n#super[1]Harbour University \\ #super[2]Museum of Nets",
+        "Ann Bee and Cid Dee\n\nDepartment of Riveting, Harbour University",
+        "Ann Bee \\ _Harbour University_\n\nCid Dee \\ _Museum of Nets_",
+        "Ann Bee",
+    ] {
+        let p = below(right);
+        assert_eq!(told(&p), Vec::<String>::new(), "{:?}", people(&p));
+    }
+}
+
+#[test]
+fn the_conference_in_parts() {
+    let conf = |given: &str| {
+        whole(&format!("#let acm(title: none, authors: (), conference: none, event: none, body) = {{\n  text(17pt, title)\n  parbreak()\n  authors.join([, ])\n  parbreak()\n  body\n}}\n#show: acm.with(title: [Slow Snails], authors: (\"Ann Bee\",), {given})\n\n{TEXT}"))
+    };
+    let p = conf("conference: (short: \"DataSys ’25, June 2025, Porto, Portugal\", full: \"Proceedings of the 2025 Conference on Data Systems\", year: \"2025\")");
+    let one = tex(&p, "acm-sigconf");
+    assert!(one.contains("\\acmConference[DataSys '25]"), "{one}");
+    assert!(one.contains("{June 2025}{Porto, Portugal}"), "{one}");
+    let p = conf("event: [© Ann Bee; licensed under Creative Commons License CC-BY 4.0. 19th Workshop on Scheduling (WAS 2025).]");
+    let two = tex(&p, "acm-sigconf");
+    let line = "\\acmConference[WAS 2025]{19th Workshop on Scheduling}";
+    assert!(two.contains(line), "{two}");
+    // The licence is not lost, whether the class has a conference or not.
+    for journal in ["acm-sigconf", "prl", "ieee"] {
+        let out = tex(&p, journal);
+        assert!(
+            out.contains("CC-BY 4.0") || out.contains("\\setcctype"),
+            "{journal}: {out}"
+        );
+    }
+}

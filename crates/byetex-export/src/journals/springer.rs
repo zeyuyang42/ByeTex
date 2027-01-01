@@ -56,6 +56,7 @@ fn llncs(w: &mut Writer) -> String {
     let funding = funding.join(between);
     out.push_str(&format!("\\title{{{title}{funding}}}\n"));
     let subtitle = w.inlines(&parts::plain(&front.subtitle));
+    let subtitle = parts::below_title(w, subtitle);
     if !subtitle.is_empty() {
         out.push_str(&format!("\\subtitle{{{subtitle}}}\n"));
     }
