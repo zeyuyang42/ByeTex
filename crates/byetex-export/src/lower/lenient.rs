@@ -7,7 +7,7 @@
 
 use typst::diag::{SourceDiagnostic, SourceResult};
 use typst::foundations::{Content, SequenceElem, StyleChain, StyledElem};
-use typst::introspection::SplitLocator;
+use typst::introspection::{SplitLocator, TagElem};
 use typst::math::EquationElem;
 use typst::model::StrongElem;
 use typst::model::{CiteElem, CiteGroup, EmphElem, HeadingElem, ParElem, ParbreakElem, RefElem};
@@ -38,7 +38,7 @@ impl Ctx<'_, '_> {
             Ok(out) => return Some(out),
             Err(errors) => errors,
         };
-        let text = content.plain_text();
+        let text = body_of(content).as_ref().unwrap_or(content).plain_text();
         let words: Vec<&str> = text.split_whitespace().take(8).collect();
         let near = format!("{NEAR}{}", words.join(" "));
         let named = |error: SourceDiagnostic| match words.is_empty() {
@@ -201,14 +201,33 @@ impl Ctx<'_, '_> {
         locator: &mut SplitLocator,
         out: &mut Inlines,
     ) {
-        if content.is::<typst::text::SpaceElem>() {
-            out.push(Inline::Text(" ".into()));
-            return;
-        }
-        match self.reversible(|ctx| ctx.inlines(content, locator, styles)) {
-            Ok(line) => out.extend(line),
-            Err(_) => self.pieces(content, styles, locator, out),
-        }
+        let line = self.reversible(|ctx| ctx.inlines(content, locator, styles));
+        let Ok(line) = line else {
+            return self.pieces(content, styles, locator, out);
+        };
+        // By itself a piece has no blanks at its ends.
+        let blank = || Inline::Text(" ".into());
+        let (before, after) = (is_blank(content, false), is_blank(content, true));
+        out.extend(before.then(blank));
+        let whole = !line.is_empty();
+        out.extend(line);
+        out.extend((after && whole).then(blank));
+    }
+}
+
+/// Whether some text begins or ends with a blank.
+fn is_blank(content: &Content, end: bool) -> bool {
+    if let Some(sequence) = content.to_packed::<SequenceElem>() {
+        let mut seen = sequence.children.iter().filter(|c| !c.is::<TagElem>());
+        let edge = match end {
+            true => seen.next_back(),
+            false => seen.next(),
+        };
+        return edge.is_some_and(|c| is_blank(c, end));
+    }
+    match content.to_packed::<StyledElem>() {
+        Some(styled) => is_blank(&styled.child, end),
+        None => content.is::<typst::text::SpaceElem>(),
     }
 }
 

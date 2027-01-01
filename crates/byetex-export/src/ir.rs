@@ -102,6 +102,8 @@ pub struct Front {
     pub authors: Vec<Author>,
     /// The page names nobody; the one author says so.
     pub anonymous: bool,
+    /// The names that the page keeps to itself.
+    pub hidden: Vec<String>,
     pub affiliations: Vec<Affiliation>,
     pub abstract_: Vec<Block>,
     pub keywords: Vec<Inlines>,

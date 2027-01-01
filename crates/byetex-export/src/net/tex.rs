@@ -174,6 +174,11 @@ fn argument(mut rest: &str) -> (&str, &str) {
     braced(rest).unwrap_or(("", rest))
 }
 
+/// Whether a command cites. `\acmcite` and `\IEEEcompsocitemizethanks` have text.
+fn is_cite(name: &str) -> bool {
+    name.contains("cite") && name != "acmcite" && !name.contains("itemize")
+}
+
 /// Reads a command; `rest` is what follows the backslash.
 fn command<'t>(rest: &'t str, out: &mut Words) -> &'t str {
     let len = rest
@@ -288,12 +293,12 @@ fn command<'t>(rest: &'t str, out: &mut Words) -> &'t str {
                 None => after,
             }
         }
-        _ if SILENT.contains(&name) || name.contains("cite") && name != "acmcite" => {
+        _ if SILENT.contains(&name) || is_cite(name) => {
             // Words before and after a citation: `\cite[see][p. 3]{key}`.
             let mut more = after;
             while let Some((note, rest)) = more
                 .strip_prefix('[')
-                .filter(|_| name.contains("cite"))
+                .filter(|_| is_cite(name))
                 .and_then(|m| m.split_once(']'))
             {
                 out.aside.push_str(&words(note).text);

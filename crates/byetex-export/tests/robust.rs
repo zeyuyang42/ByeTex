@@ -126,13 +126,10 @@ Before it we see @a and $x^2$.
 
 #[test]
 fn what_surrounds_a_part_that_fails_keeps_its_formulas_and_references() {
-    // A page has another height than what we give to `layout`.
+    // The rule only appears when the paragraph is read.
     let source = format!(
         "{TITLE}= First <a>
-#block[We cite @k, see @a and have $z^2$ here#footnote[my note].
-  #layout(size => if size.height == 700pt {{ panic(\"odd\") }} else [Word])
-
-  Then *bold* words with @k.]
+We cite @k, see @a and have $z^2$ here#footnote[my note]. #context {{ set page(columns: 2); [Then *bold* words with @k and `code`.] }}
 #bibliography(\"refs.bib\")"
     );
     let out = done(&source, "ieee");
@@ -144,7 +141,7 @@ fn what_surrounds_a_part_that_fails_keeps_its_formulas_and_references() {
             "\\ref{a}",
             "$z^2$",
             "\\footnote{my note}",
-            "Then \\textbf{bold} words with~\\cite{k}.",
+            "Then \\textbf{bold} words with~\\cite{k} and \\texttt{code}.",
         ],
     );
     let said: Vec<&String> = out
@@ -405,11 +402,11 @@ See @größe, @grösse and @grosse.
 fn a_table_of_thousands_of_rows_has_room_to_wait() {
     let source = "#set heading(numbering: \"1.\")
 = Data
-#figure(table(columns: 3, ..range(3000).map(i => [#i, #(i + 1), #(i + 2)])), caption: [Big]) <t>
+#figure(table(columns: 3, ..range(9000).map(i => [#i])), caption: [Big]) <t>
 See @t.
 ";
     has(&done(source, "ieee").tex, &["\\maxdeadcycles="]);
-    let short = source.replace("3000", "40");
+    let short = source.replace("9000", "40");
     lacks(&done(&short, "ieee").tex, &["\\maxdeadcycles"]);
 }
 
@@ -459,7 +456,7 @@ fn an_export_knows_what_it_has_read() {
 #[test]
 fn running_heads_and_backgrounds_are_told() {
     let source = format!(
-        "#set page(header: [Draft of the harbour group], footer: context [Page #counter(page).display()], background: [CONFIDENTIAL])
+        "#set page(header: context if counter(page).get().first() > 1 [Notes of the harbour group], footer: context [Page #counter(page).display()], background: [CONFIDENTIAL])
 {TITLE}*Abstract.* We study many things.\n\n= Intro\nText.\n#pagebreak()\nMore text.\n"
     );
     let out = done(&source, "elsevier");
