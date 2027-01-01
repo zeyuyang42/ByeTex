@@ -358,9 +358,12 @@ fn event(front: &mut ir::Front, field: &str, data: Data) {
         ("name", data) => super::venue::named(slot, &data.plain()),
         _ => {}
     }
-    super::venue::apart(slot);
+    let licence = super::venue::apart(slot);
     if *slot == ir::Event::default() {
         front.event = None;
+    }
+    if let Some(line) = licence.filter(|l| !l.is_empty()) {
+        front.asides.push(line);
     }
 }
 

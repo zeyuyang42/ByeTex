@@ -430,7 +430,7 @@ pub fn named(event: &mut Event, text: &str) {
 
 /// `DataSys '25, June 2025, Porto, Portugal` where only the short name belongs,
 /// and a line on the licence before the name.
-pub fn apart(event: &mut Event) {
+pub fn apart(event: &mut Event) -> Option<String> {
     let line = event.short.replace(['‘', '’'], "'");
     if let Some((short, rest)) = line.split_once(", ").filter(|(s, _)| is_short(s)) {
         let parts: Vec<&str> = rest.split(", ").map(str::trim).collect();
@@ -446,6 +446,7 @@ pub fn apart(event: &mut Event) {
             event.short = short.to_string();
         }
     }
+    let mut told = None;
     for name in [&mut event.name, &mut event.short] {
         let licence = name.contains('©') || name.to_lowercase().contains("licensed under");
         if !licence {
@@ -457,9 +458,13 @@ pub fn apart(event: &mut Event) {
             MEETS.iter().any(|m| s.contains(m)) && !s.contains('©') && !s.contains("licensed")
         };
         let own = list.iter().find(meets);
+        let other = list.iter().filter(|s| Some(*s) != own);
+        let other: Vec<&str> = other.map(|s| s.trim()).collect();
+        told = Some(other.join(" "));
         let own = own.map(|s| s.trim().trim_end_matches('.').to_string());
         *name = own.unwrap_or_default();
     }
+    told
 }
 
 /// `CHI '25`

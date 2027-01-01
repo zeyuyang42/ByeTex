@@ -729,4 +729,12 @@ fn the_conference_in_parts() {
     let two = tex(&p, "acm-sigconf");
     let line = "\\acmConference[WAS 2025]{19th Workshop on Scheduling}";
     assert!(two.contains(line), "{two}");
+    // The licence is not lost, whether the class has a conference or not.
+    for journal in ["acm-sigconf", "prl", "ieee"] {
+        let out = tex(&p, journal);
+        assert!(
+            out.contains("CC-BY 4.0") || out.contains("\\setcctype"),
+            "{journal}: {out}"
+        );
+    }
 }
