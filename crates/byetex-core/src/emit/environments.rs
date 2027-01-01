@@ -803,6 +803,19 @@ impl<'a> Emitter<'a> {
                     .to_string()
             })
             .filter(|n| !n.is_empty());
+        if let Some(number) = number_by_hand(self.src, env.start_byte()).filter(|_| label.is_none())
+        {
+            let number = self.render_in_sub_emitter(number, false, true);
+            let note = note.map(|n| format!(" ({n})")).unwrap_or_default();
+            let _ = write!(
+                self.out,
+                "*{} {}{note}.* {}\n\n",
+                converted_name.trim(),
+                number.trim(),
+                inner.trim()
+            );
+            return env.end_byte();
+        }
         self.used_theorem_kinds.insert(kind.clone());
         let _ = write!(
             self.out,
@@ -1357,4 +1370,49 @@ fn theorem_note(env: Node<'_>, src: &str) -> Option<String> {
     } else {
         Some(note.to_string())
     }
+}
+
+/// The `3` of `\renewcommand{\thetheorem}{3}` right in front of a theorem: one
+/// that is stated once more, or has the number it has elsewhere.
+fn number_by_hand(src: &str, theorem: usize) -> Option<&str> {
+    use crate::front::{command, group};
+    let front = &src[..theorem];
+    let mut at = front.rfind("\\renewcommand")? + "\\renewcommand".len();
+    at += usize::from(front[at..].starts_with('*'));
+    let name = if front[at..].starts_with('\\') {
+        let name = command(front, at);
+        at += 1 + name.len();
+        name
+    } else {
+        group(front, &mut at).and_then(|r| front[r].strip_prefix('\\'))?
+    };
+    let number = group(front, &mut at).map(|r| &front[r])?;
+    // One that counts is a format, and holds for all.
+    let counts = number.is_empty()
+        || [
+            "\\the", "\\arabic", "\\alph", "\\Alph", "\\roman", "\\Roman", "\\value",
+        ]
+        .iter()
+        .any(|c| number.contains(c));
+    let counter = name.strip_prefix("the")?;
+    if counts || ["section", "page", "equation", "figure", "table"].contains(&counter) {
+        return None;
+    }
+    // Nothing but counters and comments in between.
+    while at < theorem {
+        let rest = &front[at..];
+        let blank = rest.len() - rest.trim_start().len();
+        if rest.starts_with('%') {
+            at += rest.find('\n')?;
+        } else if blank > 0 {
+            at += blank;
+        } else if matches!(command(front, at), "addtocounter" | "setcounter") {
+            at += 1 + command(front, at).len();
+            group(front, &mut at)?;
+            group(front, &mut at)?;
+        } else {
+            return None;
+        }
+    }
+    Some(number)
 }

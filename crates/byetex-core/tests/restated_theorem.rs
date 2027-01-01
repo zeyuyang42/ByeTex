@@ -40,3 +40,34 @@ fn it_comes_again_with_the_same_number() {
     assert_eq!(t.matches("<q1>").count(), 1, "{t}");
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
 }
+
+/// Without `thm-restate` papers give the theorem its number by hand, and so
+/// does `byetex export`.
+#[test]
+fn a_number_given_by_hand_is_printed() {
+    let out = convert_str(
+        r"\documentclass{article}
+\newtheorem{theorem}{Theorem}
+\renewcommand{\thetheorem}{\Alph{theorem}}
+\begin{document}
+\begin{theorem}\label{t}One.\end{theorem}
+{\renewcommand{\thetheorem}{\ref{t}}%
+\begin{theorem}[again]
+Two.
+\end{theorem}
+}
+\begingroup
+\renewcommand\thetheorem{4.2}
+\addtocounter{theorem}{-1}
+\begin{theorem}
+Three.
+\end{theorem}
+\endgroup
+\begin{theorem}Four.\end{theorem}
+\end{document}",
+    );
+    let t = &out.typst;
+    assert!(t.contains("*Theorem @t[] (again).* Two."), "{t}");
+    assert!(t.contains("*Theorem 4.2.* Three."), "{t}");
+    assert_eq!(t.matches("#figure(kind: \"theorem\"").count(), 2, "{t}");
+}
