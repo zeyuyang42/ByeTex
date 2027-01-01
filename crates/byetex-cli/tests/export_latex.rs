@@ -481,3 +481,49 @@ Text.
     assert!(!tex.contains("nocountry"), "{tex}");
     assert_eq!(said, "");
 }
+
+#[test]
+fn pictures_beside_the_papers_folder_come_along() {
+    let dir = project(PAPER);
+    let at = |name: &str| dir.path().join(name);
+    fs::create_dir(at("main")).unwrap();
+    fs::write(at("main/p.tex"), PAPER.replace("{img/", "{../img/")).unwrap();
+    fs::copy(at("more.tex"), at("main/more.tex")).unwrap();
+    fs::copy(at("refs.bib"), at("main/refs.bib")).unwrap();
+    for (out, root) in [("a", &[][..]), ("b", &["--root", "."][..])] {
+        let run = export(dir.path(), &[&["main/p.tex", "-o", out], root].concat());
+        assert!(run.status.success(), "{}", errors(&run));
+        assert!(at(out).join("figures/dot.png").exists());
+    }
+}
+
+#[test]
+fn a_latin_1_paper_moves() {
+    let dir = project(PAPER);
+    let paper = PAPER.replace("Ada Lovelace", "Kurt G?del").into_bytes();
+    let paper: Vec<u8> = paper
+        .into_iter()
+        .map(|b| if b == b'?' { 0xF6 } else { b })
+        .collect();
+    fs::write(dir.path().join("paper.tex"), paper).unwrap();
+    let run = export(dir.path(), &["paper.tex", "-j", "elsevier", "-o", "out"]);
+    assert!(run.status.success(), "{}", errors(&run));
+    assert!(
+        errors(&run).contains("note: paper.tex: the file is not in UTF-8 and was read as Latin-1")
+    );
+    let tex = fs::read_to_string(dir.path().join("out/paper.tex")).unwrap();
+    assert!(tex.contains("Kurt Gödel"), "{tex}");
+}
+
+#[test]
+fn latex_that_latex_cannot_read_stops_with_its_line() {
+    let dir = project(&PAPER.replace("\\section{Introduction}", "\\section{Introduction"));
+    let run = export(dir.path(), &["paper.tex", "-o", "out"]);
+    assert!(!run.status.success());
+    assert!(
+        errors(&run).contains("line 11 of paper.tex: the brace behind \\section is never closed"),
+        "{}",
+        errors(&run)
+    );
+    assert!(!dir.path().join("out").exists());
+}

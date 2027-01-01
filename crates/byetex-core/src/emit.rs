@@ -36,7 +36,8 @@ mod typography;
 pub(in crate::emit) use bibliography::{extract_bbl_bibitem_keys, harvest_bib_keys_from_dir};
 pub(crate) use braceless::{consume_braceless_arg, try_consume_math_arg, BracelessArg};
 pub(in crate::emit) use braceless::{
-    consume_trailing_arg_groups, consume_trailing_brace_groups, substitute_macro_args,
+    consume_trailing_arg_groups, consume_trailing_brace_groups, skip_options,
+    substitute_macro_args,
 };
 pub(crate) use escape::{
     escape_paren_semicolons, escape_text_cell, escape_text_for_typst_content,
@@ -5222,9 +5223,10 @@ impl<'a> Emitter<'a> {
             }
             // `\mbox{X}` (and `\hbox{X}`, `\fbox{X}`, `\framebox{X}`) — boxing
             // primitives that just render their content; emit X as-is.
-            Some("\\mbox") | Some("\\hbox") | Some("\\fbox") | Some("\\framebox") => {
-                self.emit_inline_unwrap(node)
-            }
+            Some("\\mbox") | Some("\\hbox") | Some("\\fbox") => self.emit_inline_unwrap(node),
+            // The same with options and sizes before the text.
+            Some("\\makebox" | "\\framebox" | "\\hyperref") => self.emit_argument(node, 0),
+            Some("\\raisebox" | "\\parbox" | "\\rotatebox") => self.emit_argument(node, 1),
             // `\fcolorbox{frame}{bg}{X}` (tree-sitter parses this as a generic
             // command, not a `color_reference`, so without a handler the whole
             // node — content included — was warned-and-dropped). Emit a filled,
@@ -5259,7 +5261,7 @@ impl<'a> Emitter<'a> {
                 }
                 node.end_byte()
             }
-            // `\resizebox{w}{h}{X}` / `\scalebox{f}{X}` / `\rotatebox{a}{X}` /
+            // `\resizebox{w}{h}{X}` / `\scalebox{f}{X}` /
             // `\reflectbox{X}` (graphicx) scale/transform their LAST argument.
             // ByeTex can't reproduce the scaling, but the wrapped content —
             // frequently a wide `tabular` — MUST survive rather than be dropped
@@ -5296,9 +5298,9 @@ impl<'a> Emitter<'a> {
                 node.end_byte()
             }
             // `\scalebox{f}{X}` takes a FACTOR rather than a width, and the
-            // rotate/reflect pair are transforms — none has a target width to fit
+            // `\reflectbox` is a transform — neither has a target width to fit
             // to, so their content passes through unscaled as before.
-            Some("\\scalebox") | Some("\\rotatebox") | Some("\\reflectbox") => {
+            Some("\\scalebox") | Some("\\reflectbox") => {
                 let mut cursor = node.walk();
                 let content = node
                     .children(&mut cursor)
@@ -5521,17 +5523,51 @@ impl<'a> Emitter<'a> {
                     }
                 }
                 self.warn_unsupported_command(node);
-                // The grammar leaves `[t]{x}` in `\unk[t]{x}` beside the command;
-                // it goes with it. Behind a space it could be text.
+                // The grammar leaves `[t]{x}` in `\unk[t]{x}` beside the command.
+                // The option goes with it, one argument may be text, and several
+                // are a definition. Behind a space it could all be text.
                 let end = node.end_byte();
-                if self.src[end..].starts_with('[') {
-                    let end = consume_trailing_arg_groups(self.src, end, true);
-                    self.skip_until = self.skip_until.max(end);
+                if !self.src[end..].starts_with('[') {
                     return end;
                 }
+                let first = skip_options(self.src, end);
+                let all = consume_trailing_arg_groups(self.src, first, true);
+                let one = brace_balanced_end(self.src.as_bytes(), first).is_none_or(|one| one >= all);
+                let end = if one { first } else { all };
+                self.skip_until = self.skip_until.max(end);
                 end
             }
         }
+    }
+
+    /// Prints the argument behind `before` others: the text of a box whose size
+    /// and place come first, as in `\raisebox{1ex}[0pt][0pt]{text}`.
+    fn emit_argument(&mut self, node: Node<'_>, before: usize) -> usize {
+        let behind = |at: usize| {
+            let at = skip_options(self.src, at);
+            let gap = self.src[at..].len() - self.src[at..].trim_start_matches([' ', '\n']).len();
+            skip_options(self.src, at + gap)
+        };
+        let command = command_name_of(&self.src[node.start_byte()..node.end_byte()]);
+        let mut at = behind(node.start_byte() + command.len());
+        for _ in 0..before {
+            match brace_balanced_end(self.src.as_bytes(), at) {
+                Some(end) => at = behind(end),
+                None => return node.end_byte(),
+            }
+        }
+        if at >= node.end_byte() {
+            // The grammar put it beside the command.
+            self.skip_until = self.skip_until.max(at);
+            return at;
+        }
+        let mut cursor = node.walk();
+        let argument = node.children(&mut cursor).find(|c| c.start_byte() == at);
+        if let Some(argument) = argument {
+            let text = self.render_curly_group_content(argument);
+            self.out.push_str(&text);
+        }
+        node.end_byte()
     }
 
     // ─── Environment dispatch & lists ─────────────────────────────────────────

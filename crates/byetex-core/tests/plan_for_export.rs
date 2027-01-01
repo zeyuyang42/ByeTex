@@ -110,7 +110,10 @@ fn a_latin_1_paper_is_read() {
         "{}",
         p.plan.main_typst
     );
-    assert_eq!(p.notes, ["the file is not in UTF-8 and was read as Latin-1"]);
+    assert_eq!(
+        p.notes,
+        ["the file is not in UTF-8 and was read as Latin-1"]
+    );
 
     // One stray byte in a UTF-8 file.
     tex = "\\documentclass{article}\n\\begin{document}\nŁódź ".into();
@@ -168,11 +171,7 @@ fn a_picture_in_a_sibling_folder_comes_into_the_project() {
         "\\documentclass{article}\n\\begin{document}\n\\includegraphics{../figs/a.png}\n\\includegraphics{figs/a.png}\n\\end{document}",
     );
     let p = plan_for_export(&dir.path().join("main/p.tex"), false).unwrap();
-    assert!(
-        !p.plan.main_typst.contains(".."),
-        "{}",
-        p.plan.main_typst
-    );
+    assert!(!p.plan.main_typst.contains(".."), "{}", p.plan.main_typst);
     let mut dests = Vec::new();
     for asset in &p.plan.assets {
         let dest = asset.rel_dest.to_str().unwrap();
@@ -193,4 +192,28 @@ fn a_tikz_picture_is_told_in_terms_of_latex() {
     let said = format!("{} {:?}", p.plan.main_typst, p.plan.warnings[0].message);
     assert!(!said.contains("cetz"), "{said}");
     assert!(said.contains("copy it from"), "{said}");
+}
+
+/// One line has no lines to hang a label on: it was lost, and so was every
+/// reference to it.
+#[test]
+fn the_label_of_an_align_of_one_line_is_that_of_the_equation() {
+    let p = plan(
+        r"\documentclass{article}
+\begin{document}
+See \eqref{a}, \eqref{b} and \eqref{c}.
+\begin{align}\label{a}
+ x &= y
+\end{align}
+\begin{align}
+ x &= y \label{b} \\ z &= w \label{c}
+\end{align}
+\end{document}",
+    );
+    let typst = &p.plan.main_typst;
+    assert!(typst.contains("x &= y $ <a>"), "{typst}");
+    assert_eq!(typst.matches("<a>").count(), 1, "{typst}");
+    for row in ["#<b>", "#<c>"] {
+        assert!(typst.contains(row), "{typst}");
+    }
 }

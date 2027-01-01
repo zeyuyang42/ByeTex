@@ -10,9 +10,38 @@ fn run(src: &str) -> ConvertOutput {
 
 #[test]
 fn the_option_goes_with_the_command() {
-    let out = run(r"Before \unk[t]{x} after.");
+    let out = run(r"Before \unk[t] after.");
     assert_eq!(out.typst.trim(), "Before  after.");
     assert_eq!(out.warnings.len(), 1, "{:#?}", out.warnings);
+}
+
+/// One argument may be the author's text, several are a definition.
+#[test]
+fn text_behind_an_option_stays() {
+    let out = run(r"Before \unk[t]{some text} after.");
+    assert_eq!(out.typst.trim(), "Before some text after.");
+    let out = run(r"Before \unk[sections]{l}{1}{} after.");
+    assert_eq!(out.typst.trim(), "Before  after.");
+}
+
+/// These lost their text, or printed the options.
+#[test]
+fn boxes_print_what_is_in_them() {
+    for (tex, typst) in [
+        (r"\hyperref[par:case]{Case 1}", "Case 1"),
+        (r"\makebox{in $x$}", "in $x$"),
+        (r"\makebox[\dimexpr\textwidth-4em\relax][c]{in $x$}", "in $x$"),
+        (r"\framebox[2em][c]{f}", "f"),
+        (r"\raisebox{1ex}{up}", "up"),
+        (r"\raisebox{1ex}[0pt][0pt]{up}", "up"),
+        (r"\parbox[t]{4em}{par}", "par"),
+        (r"\parbox{4em}{par}", "par"),
+        (r"\rotatebox[origin=c]{90}{turned}", "turned"),
+    ] {
+        let out = run(&format!("A {tex} b."));
+        assert_eq!(out.typst.trim(), format!("A {typst} b."), "{tex}");
+        assert!(out.warnings.is_empty(), "{tex} {:#?}", out.warnings);
+    }
 }
 
 /// Only what stands right behind the command is its own.
@@ -37,9 +66,8 @@ def f(x): return x % 2  # {odd
   \\foo & \"bar\"
 \\end{Verbatim}\nAfter.");
     assert!(
-        out.typst.contains(
-            r#"#raw("def f(x): return x % 2  # {odd\n  \\foo & \"bar\"", block: true)"#
-        ),
+        out.typst
+            .contains(r#"#raw("def f(x): return x % 2  # {odd\n  \\foo & \"bar\"", block: true)"#),
         "{}",
         out.typst
     );

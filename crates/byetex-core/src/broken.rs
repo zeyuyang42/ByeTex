@@ -79,7 +79,9 @@ pub(crate) fn find(text: &str) -> Broken {
                 let end = command_end(text, at);
                 let name = &text[at + 1..end];
                 at = end;
-                last = name.starts_with(|c: char| c.is_ascii_alphabetic()).then(|| name.into());
+                last = name
+                    .starts_with(|c: char| c.is_ascii_alphabetic())
+                    .then(|| name.into());
                 if let Some(end) = verbatim_argument(text, name, at) {
                     at = end;
                 } else if DEFINITIONS.contains(&name) {
@@ -97,7 +99,9 @@ pub(crate) fn find(text: &str) -> Broken {
                     if name == "begin" {
                         let close = format!("\\end{{{env}}}");
                         if VERBATIM.contains(&env) {
-                            at = text[at..].find(&close).map_or(at, |len| at + len + close.len());
+                            at = text[at..]
+                                .find(&close)
+                                .map_or(at, |len| at + len + close.len());
                         } else {
                             environments.push((end, env.into()));
                         }
@@ -132,7 +136,8 @@ pub(crate) fn find(text: &str) -> Broken {
     }
     if let Some(at) = extra {
         let line = line_of(text, at);
-        let note = format!("line {line}: this brace closes nothing; the text around it may be damaged");
+        let note =
+            format!("line {line}: this brace closes nothing; the text around it may be damaged");
         broken.notes.insert(0, note);
     }
     if let Some((at, command)) = braces.into_iter().next() {

@@ -420,6 +420,9 @@ impl<'a> Emitter<'a> {
         // rendered `\` breaks rather than guessing from the source.
         let multi_line = split_math_rows(&self.out[body_start..]).len() > 1;
         if self.for_export {
+            if per_line_numbered && !multi_line {
+                self.labels_to_equation(body_start);
+            }
             if env_name.starts_with("eqnarray") {
                 let body = with_one_point(&self.out[body_start..]);
                 self.out.truncate(body_start);
@@ -495,7 +498,17 @@ impl<'a> Emitter<'a> {
         node.end_byte()
     }
 
-    /// Tells the exporter which lines of a display have numbers.
+    /// An `align` of one line is an equation, and its label belongs to that.
+    fn labels_to_equation(&mut self, body_start: usize) {
+        for key in std::mem::take(&mut self.row_labels) {
+            let body = self.out[body_start..].replacen(&format!("#<{key}> "), "", 1);
+            self.out.truncate(body_start);
+            self.out.push_str(&body);
+            self.emitted_labels.remove(&key);
+            self.pending_math_labels.push(key);
+        }
+    }
+
     /// The text of a `\tag`, when it is only text.
     pub(in crate::emit) fn tag_of(&self, node: Node<'_>) -> Option<String> {
         let text = self.src.get(node.start_byte()..node.end_byte())?;
@@ -506,6 +519,7 @@ impl<'a> Emitter<'a> {
         plain.then_some(text)
     }
 
+    /// Tells the exporter which lines of a display have numbers.
     fn mark_rows(&mut self, env_name: &str, body_start: usize, per_line: bool) {
         if env_name.ends_with('*') {
             return;
