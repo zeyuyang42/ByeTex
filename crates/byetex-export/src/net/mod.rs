@@ -911,9 +911,9 @@ pub fn line_with(paper: &Paper, tex: &str, name: &str) -> Option<String> {
 
 /// What the heads, feet and backgrounds of the pages say and the LaTeX does not.
 pub fn lost_edges(paper: &Paper, tex: &str) -> Vec<String> {
-    // Around the number of a page.
-    const COUNTS: &[&str] = &[
-        "page", "pages", "of", "seite", "von", "sur", "página", "pagina",
+    // Around the number of a page, and behind the first author's name.
+    const SMALL: &[&str] = &[
+        "page", "pages", "of", "seite", "von", "sur", "página", "pagina", "et", "al",
     ];
     let all = tex::words(tex);
     let mut there = Text::default();
@@ -936,8 +936,9 @@ pub fn lost_edges(paper: &Paper, tex: &str) -> Vec<String> {
         let letters: Vec<char> = letters.copied().filter(|c| !c.is_numeric()).collect();
         let lost = line.iter().any(|word| {
             let shown = word.shown.to_lowercase();
+            let bare = shown.trim_matches(|c: char| !c.is_alphanumeric());
             weight(&shown) > 0
-                && !COUNTS.contains(&shown.as_str())
+                && !SMALL.contains(&bare)
                 && !known.contains(&text.letters[word.at.clone()])
         });
         if lost && met.insert(letters) {

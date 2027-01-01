@@ -479,6 +479,15 @@ fn running_heads_and_backgrounds_are_told() {
         &done(&source, "elsevier").warnings.join("\n"),
         &["running head"],
     );
+    // Nor is the short form of names that are there.
+    let source = format!(
+        "#set page(header: context if counter(page).get().first() > 1 [#counter(page).display() #h(1fr) A. Author et al.])
+{TITLE}*Abstract.* We study many things.\n\n= Intro\nText.\n#pagebreak()\nMore text.\n"
+    );
+    lacks(
+        &done(&source, "elsevier").warnings.join("\n"),
+        &["running head"],
+    );
 }
 
 #[test]
