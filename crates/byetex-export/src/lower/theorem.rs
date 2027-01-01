@@ -492,7 +492,10 @@ fn plain_styled_name(chars: &[(char, bool)], start: usize) -> Option<usize> {
     let sentence = words
         .windows(2)
         .any(|w| matches!(w[0].0, '.' | '!' | '?' | '。') && w[1].0.is_whitespace());
-    (!words.is_empty() && words.len() <= 80 && !sentence && start + run < chars.len())
+    // `#smallcaps[Contract]$(e)$` goes on.
+    let next = chars.get(start + run).map(|(c, _)| *c);
+    let closed = end < start + run || next.is_some_and(is_separator);
+    (!words.is_empty() && words.len() <= 80 && !sentence && closed && next.is_some())
         .then_some(end)
 }
 

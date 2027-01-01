@@ -2219,7 +2219,10 @@ fn around(printed: &str, title: &str, number: Option<&str>) -> (String, String) 
     let [before, after] = parts.as_slice() else {
         return Default::default();
     };
-    let own = number.and_then(|n| before.trim_start().strip_prefix(n.trim()));
+    // Not the `A` of `Appendix A`.
+    let own = number
+        .and_then(|n| before.trim_start().strip_prefix(n.trim()))
+        .filter(|rest| !rest.starts_with(char::is_alphanumeric));
     let before = own.unwrap_or(before);
     let mut words: Vec<&str> = before.split_whitespace().collect();
     // `Chapter 2 |`

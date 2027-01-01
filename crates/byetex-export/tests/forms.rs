@@ -1396,3 +1396,28 @@ fn a_chapter_number_in_chinese_is_not_put_back() {
         = 山\nx\n= 田\ny";
     lacks(&tex("ieee", source), &["第一章", "第二章"]);
 }
+
+#[test]
+fn a_word_that_begins_like_the_number_stays_whole() {
+    let source = "#set heading(numbering: \"1\")\n\
+        #show heading: it => block[#if it.supplement == [Appendix] [Appendix #counter(heading).display() ] #it.body]\n\
+        = Hills\nx\n#counter(heading).update(0)\n#set heading(numbering: \"A\", supplement: [Appendix])\n= Maps\ny";
+    has(&tex("ieee", source), &["\\section{Maps}"]);
+}
+
+#[test]
+fn the_caption_of_a_long_table_stands_once() {
+    let source = "#show figure: set block(breakable: true)\n= Hills\nSee @t.\n\
+        #figure(caption: [Weights.], table(columns: 2, table.header([No], [Weight]), ..range(90).map(i => ([#i], [#(i * 3)])).flatten())) <t>";
+    let text = tex("elsevier", source);
+    let head = text.split("\\endhead").next().unwrap();
+    assert_eq!(head.matches("Weight").count(), 3, "{text}");
+    has(&text, &["\\endfirsthead"]);
+    assert_eq!(text.matches("\\caption").count(), 1, "{text}");
+}
+
+#[test]
+fn a_styled_word_that_goes_on_is_no_name_of_its_own() {
+    let source = "= Hills\n#figure(kind: \"algorithm\", supplement: [Algorithm], block[\n*Algorithm 1* #smallcaps[Graze]$(e)$\n+ Take an ox.\n+ Feed it hay.\n+ Return the ox.\n])";
+    has(&tex("ieee", source), &["\\textsc{Graze}$(e)$"]);
+}
