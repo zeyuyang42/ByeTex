@@ -200,9 +200,9 @@ pub fn short_title(w: &mut Writer, max: usize) -> Option<String> {
     let mut plain = String::new();
     words(&with_indices(&w.paper.front.title), &mut plain);
     let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
-    // Capitals are about a third wider.
+    // Capitals are about a third wider, and this class has one narrow line.
     let large = plain.chars().filter(|c| c.is_uppercase()).count();
-    let max = match large * 2 > plain.chars().count() {
+    let max = match large * 2 > plain.chars().count() && w.journal.class == "llncs" {
         true => max * 3 / 4,
         false => max,
     };
@@ -1427,8 +1427,16 @@ pub fn old_text(w: &mut Writer, printed: &str) -> String {
     }
     if let Some(event) = &front.event {
         let before = lines.clone();
-        let mut missing =
-            |t: &&String| !t.is_empty() && !printed.contains(&w.text(t)) && !told(&before, t);
+        let mut missing = |t: &&String| {
+            // `Workshop on Scheduling (WAS 2025)` may be in two fields.
+            let parts = t.trim_end().strip_suffix(')');
+            let parts = parts.and_then(|t| t.rsplit_once(" ("));
+            let parted = parts.is_some_and(|(name, short)| {
+                let short = short.replace(['‘', '’'], "'");
+                printed.contains(&w.text(name)) && printed.contains(&w.text(&short))
+            });
+            !t.is_empty() && !parted && !printed.contains(&w.text(t)) && !told(&before, t)
+        };
         let place = [&event.name, &event.short, &event.date, &event.place];
         let left: Vec<&String> = place.into_iter().filter(&mut missing).collect();
         // Half a line would be hard to read, unless the page's own is told.

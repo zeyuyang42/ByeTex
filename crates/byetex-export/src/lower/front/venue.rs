@@ -460,20 +460,6 @@ pub fn apart(event: &mut Event) {
         let own = own.map(|s| s.trim().trim_end_matches('.').to_string());
         *name = own.unwrap_or_default();
     }
-    // `19th Workshop on Scheduling (WAS 2025)`
-    let inner = event
-        .name
-        .strip_suffix(')')
-        .and_then(|n| n.rsplit_once(" ("));
-    let short = inner.filter(|(_, s)| {
-        s.len() <= 20
-            && s.split(' ').count() <= 2
-            && s.contains(|c: char| c.is_ascii_digit())
-            && s.starts_with(char::is_uppercase)
-    });
-    if let Some((_, short)) = short.filter(|_| event.short.is_empty()) {
-        event.short = short.to_string();
-    }
 }
 
 /// `CHI '25`
