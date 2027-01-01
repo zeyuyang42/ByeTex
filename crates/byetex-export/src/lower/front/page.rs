@@ -2055,9 +2055,16 @@ pub fn translations(front: &mut ir::Front, items: &mut [Item], reading: &Reading
     }
     // Without a text in that language there is no place for its title.
     if let Some(title) = other {
-        let line = squeeze(&plain(title));
-        if !front.asides.contains(&line) {
-            front.asides.push(line);
+        // All of it in italics only sets it off from the title.
+        let all = title.iter().all(|i| match i {
+            Inline::Text(t) => t.trim().is_empty(),
+            other => matches!(other, Inline::Emph(_) | Inline::Strong(_)),
+        });
+        for inline in title.iter().cloned() {
+            match inline {
+                Inline::Emph(b) | Inline::Strong(b) if all => front.translated.extend(b),
+                other => front.translated.push(other),
+            }
         }
     }
 }

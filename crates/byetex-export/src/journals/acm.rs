@@ -115,6 +115,7 @@ fn front(w: &mut Writer) -> String {
     let (subtitle, notes) = without_notes(parts::plain(&front.subtitle));
     let subtitle = w.inlines(&subtitle);
     let subtitle = w.keep_case(subtitle);
+    let subtitle = parts::below_title(w, subtitle);
     if !subtitle.is_empty() {
         out.push_str(&format!("\\subtitle{{{subtitle}}}\n"));
         for note in notes {

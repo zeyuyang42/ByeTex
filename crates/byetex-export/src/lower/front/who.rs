@@ -338,7 +338,7 @@ fn give(front: &mut ir::Front, says: Says) -> bool {
 
 /// Whether a line is made of sentences about authors, at least one of which
 /// says where somebody works.
-fn tells(front: &ir::Front, line: &str) -> bool {
+pub fn tells(front: &ir::Front, line: &str) -> bool {
     let all = sentences(front, line);
     all.iter()
         .any(|s| reads(front, s).is_some_and(|s| s.place.is_some()))

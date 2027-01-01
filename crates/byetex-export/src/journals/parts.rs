@@ -57,7 +57,31 @@ pub fn title(w: &mut Writer) -> String {
         _ if title.ends_with([':', '?', '!', '.']) => format!("{title} {subtitle}"),
         _ => format!("{title}: {subtitle}"),
     };
-    w.keep_case(title)
+    let title = w.keep_case(title);
+    // A title of its own, and not the second half of this one.
+    // These classes break at a second line of the title; it is told instead.
+    let one_line = ["israel", "quantum", "smf", "philosophers-imprint"].contains(&w.journal.id);
+    match translated(w).filter(|_| !one_line) {
+        Some(other) if !title.is_empty() => format!("{title} \\\\ {{\\large {other}}}"),
+        _ => title,
+    }
+}
+
+/// The title in the second language of the paper.
+pub fn translated(w: &mut Writer) -> Option<String> {
+    let line = plain(&w.paper.front.translated);
+    let line = w.inlines(&line);
+    (!line.is_empty()).then(|| w.keep_case(line))
+}
+
+/// What `\subtitle` prints: the subtitle, and below it the title in the second
+/// language.
+pub fn below_title(w: &mut Writer, subtitle: String) -> String {
+    match translated(w) {
+        Some(other) if subtitle.is_empty() => other,
+        Some(other) => format!("{subtitle} \\\\ {other}"),
+        None => subtitle,
+    }
 }
 
 /// Most classes have the subtitle in the title, and many lose a `\footnote`
@@ -174,13 +198,29 @@ pub fn short_title(w: &mut Writer, max: usize) -> Option<String> {
         return Some(w.keep_case(own));
     }
     let mut plain = String::new();
-    words(&w.paper.front.title, &mut plain);
+    words(&with_indices(&w.paper.front.title), &mut plain);
     let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Capitals are about a third wider.
+    let large = plain.chars().filter(|c| c.is_uppercase()).count();
+    let max = match large * 2 > plain.chars().count() {
+        true => max * 3 / 4,
+        false => max,
+    };
     if plain.chars().count() <= max {
         // acmart keeps the subtitle out of the running head.
         let mut sub = String::new();
         words(&w.paper.front.subtitle, &mut sub);
         let whole = plain.chars().count() + 2 + sub.trim().chars().count();
+        if !w.paper.front.translated.is_empty() && w.journal.class != "acmart" {
+            // The class would take both titles.
+            let sub = sub.split_whitespace().collect::<Vec<_>>().join(" ");
+            let own = match sub.is_empty() || whole > max {
+                true => plain,
+                false => format!("{}: {sub}", plain.trim_end_matches(':')),
+            };
+            let own = w.text(&own);
+            return Some(w.keep_case(own));
+        }
         if sub.trim().is_empty() || whole <= max || w.journal.class == "acmart" {
             return None;
         }
@@ -258,6 +298,32 @@ pub fn emphasised(line: &Inlines, out: &mut String) {
             _ => {}
         }
     }
+}
+
+/// `Ta₂O₅`: the figures of a formula stay in a line that is only text.
+fn with_indices(body: &Inlines) -> Inlines {
+    let low = |t: &str| -> Option<String> {
+        let digit = |c: char| c.to_digit(10).and_then(|d| char::from_u32(0x2080 + d));
+        t.chars().map(digit).collect()
+    };
+    let text = |b: &Inlines| match b.as_slice() {
+        [Inline::Text(t)] => Some(t.trim().to_string()),
+        _ => None,
+    };
+    let mut out = Inlines::new();
+    for inline in body {
+        out.push(match inline {
+            Inline::Sub(b) => match text(b).as_deref().and_then(low) {
+                Some(t) => Inline::Text(t),
+                None => inline.clone(),
+            },
+            Inline::Strong(b) | Inline::Emph(b) | Inline::SmallCaps(b) => {
+                Inline::Strong(with_indices(b))
+            }
+            other => other.clone(),
+        });
+    }
+    out
 }
 
 fn words(body: &Inlines, out: &mut String) {
@@ -659,8 +725,13 @@ fn phrase(w: &Writer, words: &[(&str, &'static str)]) -> Option<&'static str> {
 
 /// What the paper calls its corresponding author.
 pub fn corresponding(w: &mut Writer) -> String {
-    let paper = w.paper;
-    let ours = phrase(
+    let own = w.paper.front.wording.corresponding.as_deref();
+    let word = own.or(our_corresponding(w)).unwrap_or("E-mail");
+    w.text(word)
+}
+
+fn our_corresponding(w: &Writer) -> Option<&'static str> {
+    phrase(
         w,
         &[
             ("en", "Corresponding author"),
@@ -682,16 +753,35 @@ pub fn corresponding(w: &mut Writer) -> String {
             ("zh", "通讯作者"),
             ("ja", "責任著者"),
         ],
-    );
-    let own = paper.front.wording.corresponding.as_deref();
-    w.text(own.or(ours).unwrap_or("E-mail"))
+    )
+}
+
+/// `Correspondence` and `Korrespondenz` say of nobody that it is him.
+fn is_correspondence(word: &str) -> bool {
+    let word = word.trim().to_lowercase();
+    let noun = ["corresp", "korresp", "koresp", "corrisp"];
+    noun.iter().any(|s| word.starts_with(s))
+        && !word.contains(' ')
+        && !["aut", "verf", "förf", "forf"]
+            .iter()
+            .any(|s| word.contains(s))
 }
 
 /// The same for a note: `Kontakt` of the paper needs the address behind it, or
-/// the name where the class prints the address; `Korrespondenz` tells enough.
+/// the name where the class prints the address, and so does `Korrespondenz`.
 pub fn contact(w: &mut Writer, author: &Author, address: bool) -> String {
-    let word = corresponding(w);
     let own = w.paper.front.wording.corresponding.as_deref();
+    let ours = our_corresponding(w);
+    if is_correspondence(own.or(ours).unwrap_or_default()) {
+        return match ours.filter(|o| !is_correspondence(o)) {
+            Some(ours) => w.text(ours),
+            None => {
+                let word = corresponding(w);
+                format!("{word}{} {}", colon(w), short_name(w, author))
+            }
+        };
+    }
+    let word = corresponding(w);
     let bare = own.is_some_and(|o| {
         words::head(o) == Some(words::Head::Contact) && !words::says_corresponding(o)
     });

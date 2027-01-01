@@ -358,6 +358,7 @@ fn event(front: &mut ir::Front, field: &str, data: Data) {
         ("name", data) => super::venue::named(slot, &data.plain()),
         _ => {}
     }
+    super::venue::apart(slot);
     if *slot == ir::Event::default() {
         front.event = None;
     }
@@ -1465,6 +1466,13 @@ fn resolve(people: &mut People, data: Data, who: &mut Person) -> Vec<usize> {
             {
                 who.marks
                     .extend(marks.into_iter().filter(|m| people::is_symbol(m)));
+                return known;
+            }
+            // `a,1`: a place, and the number of a note.
+            let short = |m: &String| m.trim_end_matches(')').chars().count() <= 2;
+            if marks.len() > known.len() && !known.is_empty() && marks.iter().all(short) {
+                let others = marks.into_iter().filter(|m| people.find(m).is_none());
+                who.marks.extend(others);
                 return known;
             }
             // `1☯*`, or `delta-kran` for two keys.

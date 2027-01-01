@@ -581,6 +581,8 @@ fn numbered(body: Inlines, number: &dyn Fn(char) -> Option<usize>) -> Inlines {
                 }
             }
             Inline::Super(b) => {
+                // A line in italics has its marks in italics too.
+                let b = text::unstyled(b);
                 let sign = |c: char| number(c).map_or(c.to_string(), |n| n.to_string());
                 let text = |i: &Inline| matches!(i, Inline::Text(_));
                 let b = if b.iter().all(text) && b.iter().any(|_| true) {
@@ -1962,6 +1964,16 @@ fn authors(
                 && !words::is_place(name)
                 && !words::is_firm(name)
                 && !words::is_house(name);
+            // `Ann Bee, Cid Dee and Eve Fox`: three persons, and none of them
+            // is where the first one works.
+            let row = names_in_row(name);
+            let lodged = |n: &String| {
+                let inside = |h: &String| h.split([',', ';']).any(|p| p.contains(n.as_str()));
+                homes.iter().any(inside)
+            };
+            if tags[i] == Tag::Names && row.iter().skip(1).any(lodged) {
+                return 6.0;
+            }
             let named = tags[i] == Tag::Names && looks[i].names > 0.9 && name.contains(' ');
             let named = named && homes.iter().any(|h| h.split(", ").any(|p| p == name));
             match (alike, housed) {
@@ -2199,6 +2211,27 @@ fn in_row(line: &str) -> Option<(&'static str, Vec<String>)> {
         .find(|s| line.contains(s))?;
     let parts: Vec<String> = line.split(sign).map(|p| p.trim().to_string()).collect();
     (parts.len() > 1).then_some((sign, parts))
+}
+
+/// The names of `Ann Bee, Cid Dee and Eve Fox`, if every part is one.
+fn names_in_row(line: &str) -> Vec<String> {
+    let joint = people::AND
+        .iter()
+        .find_map(|w| line.rsplit_once(&format!(" {w} ")));
+    let Some((before, last)) = joint else {
+        return Vec::new();
+    };
+    let names = before
+        .trim_end_matches([',', ' '])
+        .split(", ")
+        .chain([last]);
+    let names: Vec<String> = names.map(|n| n.trim().to_string()).collect();
+    let fits = names.len() > 2 && names.iter().all(|n| is_full_name(n));
+    if fits {
+        names
+    } else {
+        Vec::new()
+    }
 }
 
 fn is_full_name(part: &str) -> bool {

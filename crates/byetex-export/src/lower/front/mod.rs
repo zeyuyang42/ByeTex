@@ -9,6 +9,7 @@
 mod block;
 pub mod call;
 mod data;
+mod doubts;
 mod guard;
 mod heading;
 mod judge;
@@ -426,6 +427,30 @@ pub fn resolve(
         front.thanks.extend(notes);
         item.used = true;
     }
+    // `Index Terms--Lamps, fog.` with the note on the manuscript right behind it
+    if let Some(mut last) = front.keywords.pop() {
+        let about = |note: &Inlines| {
+            let text = plain(note);
+            words::history(&text).is_some() || who::tells(&front, &text)
+        };
+        let mut notes = Vec::new();
+        while let Some(Inline::Footnote { body, label, .. }) = last.last() {
+            let note = text::footnote_text(body);
+            if label.is_some() || !about(&note) {
+                break;
+            }
+            last.pop();
+            notes.push(note);
+        }
+        front.keywords.push(last);
+        front.thanks.extend(notes);
+    }
+    for note in std::mem::take(&mut front.thanks) {
+        match guard::owner_of(&front, &plain(&note), layout) {
+            Some(_) => hanging(&mut front, note, layout),
+            None => front.thanks.push(note),
+        }
+    }
     if front.abstract_.is_empty() {
         let here = items.get(start).filter(|i| i.from_body);
         let from = here.map_or(end, |i| i.top);
@@ -467,6 +492,7 @@ pub fn resolve(
             }
         }
     }
+    sign_at_end(&mut front, &mut body, &reading.marks);
     if front.affiliations.is_empty() && !above.is_empty() {
         front.affiliations = above;
         for (author, ids) in front.authors.iter_mut().zip(whose) {
@@ -731,6 +757,9 @@ pub fn resolve(
     if let Some(last) = front.keywords.last_mut() {
         half_bracket(last);
     }
+    if let Some(warning) = doubts::warning(&front, captured.pages.layout(), &reading.marks) {
+        ctx.warn(warning);
+    }
     short::read(&mut front.authors, &captured.pages.layout().print);
     Ok((front, body))
 }
@@ -858,6 +887,20 @@ fn marks_in_maths(blocks: &mut [Block], parts: &[Inlines]) {
 fn hanging(front: &mut ir::Front, note: Inlines, layout: &layout::Layout) {
     let text = squeeze(&plain(&note));
     let lines = layout.lines();
+    // `#footnote(numbering: _ => "1")[…]`: the page has the mark of the note
+    // behind one of the names.
+    if let Some(author) = guard::owner_of(front, &text, layout) {
+        let author = &mut front.authors[author];
+        if words::says_corresponding(&text) {
+            author.corresponding = true;
+            author.email = author.email.take().or(words::emails(&text).0.pop());
+            return;
+        }
+        if author.note.is_none() {
+            author.note = Some(note);
+            return;
+        }
+    }
     let mark = |name: &str| {
         lines.iter().find_map(|line| {
             let line = squeeze(line);
@@ -2216,7 +2259,12 @@ fn plain_heading(block: &Block) -> String {
 /// Every text in the front matter, as words.
 fn front_texts(front: &ir::Front) -> Vec<Vec<String>> {
     let mut out: Vec<Vec<String>> = Vec::new();
-    for line in [&front.title, &front.subtitle, &front.date] {
+    for line in [
+        &front.title,
+        &front.subtitle,
+        &front.translated,
+        &front.date,
+    ] {
         out.push(text::words(line));
     }
     for a in &front.authors {
@@ -2778,6 +2826,63 @@ fn below_text(
     true
 }
 
+/// `∗ ann@x.org` as the last line, and one author above has the star: it is
+/// hers, as it would be on the title page.
+fn sign_at_end(front: &mut ir::Front, body: &mut Vec<Block>, marks: &[Vec<String>]) {
+    let is_end = |b: &Block| match b {
+        Block::Bibliography { .. } | Block::Rule => true,
+        Block::Par(p) => p.is_empty() || matches!(p.as_slice(), [Inline::Anchor(_)]),
+        _ => false,
+    };
+    let Some(last) = body.iter().rposition(|b| !is_end(b)) else {
+        return;
+    };
+    let Block::Par(line) = &body[last] else {
+        return;
+    };
+    if marks.len() != front.authors.len() || text::count(&plain(line)) > 24 {
+        return;
+    }
+    let mut line = line.clone();
+    // `$ast$ ann@x.org`
+    if let Some(Inline::Math(tex)) = line.first() {
+        let sign = people::math_mark(tex);
+        if people::is_symbol(&sign) {
+            line[0] = Inline::Super(vec![Inline::Text(sign)]);
+        }
+    }
+    let mut parts = page::marked_parts(&line);
+    let Some((Some(mark), part)) = parts.pop().filter(|_| parts.is_empty()) else {
+        return;
+    };
+    let mut whose = (0..marks.len()).filter(|&i| marks[i].contains(&mark));
+    let (Some(at), None) = (whose.next(), whose.next()) else {
+        return;
+    };
+    if !people::is_symbol(&mark) {
+        return;
+    }
+    let author = &mut front.authors[at];
+    let (mails, rest) = words::emails(&plain(&part));
+    let contact = words::says_corresponding(&rest)
+        || rest.trim().is_empty()
+        || words::head(rest.trim().trim_end_matches([':', ' '])) == Some(words::Head::Contact);
+    match mails.as_slice() {
+        [mail] if contact && author.email.as_ref().is_none_or(|m| m == mail) => {
+            author.email = Some(mail.clone());
+            author.corresponding = true;
+        }
+        [] if !rest.trim().is_empty() && author.note.is_none() => author.note = Some(part),
+        _ => return,
+    }
+    front.page.push(squeeze(&all_text(&body[last])));
+    body.remove(last);
+    // The line that set it apart
+    if last > 0 && last == body.len() && matches!(body[last - 1], Block::Rule) {
+        body.pop();
+    }
+}
+
 /// Names, addresses and dates below the text, as letters and the AMS have
 /// them.
 fn signature(
@@ -2800,6 +2905,21 @@ fn signature(
     else {
         return;
     };
+    // `2020 Mathematics Subject Classification: 18C15` below the address
+    let codes = |b: &Block| match b {
+        Block::Par(p) => {
+            let text = plain(p);
+            words::lead_prefix(text.trim()).is_some_and(|(_, at)| {
+                let rest = text.trim()[at..].trim_matches([':', '.', ' ']);
+                rest.contains(|c: char| c.is_ascii_digit()) && !rest.contains('@')
+            })
+        }
+        _ => false,
+    };
+    let last = (from + 1..=last)
+        .rev()
+        .find(|&at| !is_end(&body[at]) && !codes(&body[at]));
+    let Some(last) = last else { return };
     // The whole block has to be about people.
     let mut found: Option<(Vec<Item>, usize)> = None;
     for first in (from + 1..=last).rev().take(6) {
@@ -2843,9 +2963,50 @@ fn signature(
             found = Some((items, first));
         }
     }
-    let Some((mut items, mut first)) = found else {
+    let Some((_, mut first)) = found else {
         return;
     };
+    // `S/2/1  Salt office, quarterly ledgers` below other lines of its kind is
+    // the last entry of a list, and nobody works there.
+    let of_people = |blocks: &[Block]| {
+        blocks.iter().map(all_text).any(|text| {
+            let whose = |a: &ir::Author| text.contains(a.name.as_str());
+            text.contains('@') || front.authors.iter().any(whose)
+        })
+    };
+    let listed = |b: &Block| match b {
+        Block::Par(line) => {
+            let text = plain(line);
+            let text = text.trim();
+            let short = (1..=16).contains(&tokens(text).len());
+            short && !text.ends_with(['.', '!', '?', ':', ',']) && !is_bow(text)
+        }
+        _ => false,
+    };
+    let housed = |from: usize| {
+        let mut rest = body[from..=last].iter().map(all_text);
+        from <= last && rest.any(|t| words::is_place(&t)) && of_people(&body[from..=last])
+    };
+    while first <= last {
+        let before = body[..first].iter().rev();
+        let before = before.skip_while(|b| matches!(b, Block::Par(p) if p.is_empty()));
+        let entry = before.take(1).any(|b| {
+            // What follows may be somebody's address without this line.
+            let own = of_people(&body[first..=first]);
+            listed(b) && !own && (!of_people(&body[first..=last]) || housed(first + 1))
+        });
+        if !entry {
+            break;
+        }
+        first += 1;
+    }
+    if !of_people(&body[first..=last]) && body[first..=last].iter().all(is_end) {
+        return;
+    }
+    let mut lines = Lines::default();
+    lines.add(&body[first..=last], true, runs);
+    let mut items = lines.items;
+    reader::locate(&mut items, layout, None);
     let mut label = None;
     // `About the authors` says nothing without them.
     let over = body[..first].iter().rposition(|b| !is_end(b));
@@ -3503,7 +3664,12 @@ fn clean(front: &mut ir::Front, body: &mut Vec<Block>) {
     }
     text::visit(body, &mut sweep);
     text::visit(&mut front.abstract_, &mut sweep);
-    for line in [&mut front.title, &mut front.subtitle, &mut front.date] {
+    for line in [
+        &mut front.title,
+        &mut front.subtitle,
+        &mut front.translated,
+        &mut front.date,
+    ] {
         text::visit_inlines(line, &mut sweep);
     }
     for line in front

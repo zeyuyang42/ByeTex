@@ -57,7 +57,7 @@ enum Proof {
 }
 
 /// `Masonry Before the Machine`: no name of a person or a house has one.
-fn has_link(text: &str) -> bool {
+pub fn has_link(text: &str) -> bool {
     const LINKS: &[&str] = &[
         "before", "after", "without", "between", "against", "during", "beyond", "under", "when",
         "how", "why", "into", "through", "toward", "towards", "versus", "vs", "its", "their", "is",

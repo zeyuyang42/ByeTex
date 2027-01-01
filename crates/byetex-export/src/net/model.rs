@@ -90,6 +90,7 @@ impl Walk<'_> {
     fn front(&mut self, front: &ir::Front) {
         self.line(&front.title, false);
         self.line(&front.subtitle, false);
+        self.line(&front.translated, false);
         for author in &front.authors {
             self.push(author.name.clone(), true);
             for more in [&author.email, &author.orcid, &author.url] {

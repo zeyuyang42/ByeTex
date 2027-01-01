@@ -89,6 +89,8 @@ pub struct BibFile {
 pub struct Front {
     pub title: Inlines,
     pub subtitle: Inlines,
+    /// The title once more in a second language, as the page has it.
+    pub translated: Inlines,
     pub authors: Vec<Author>,
     /// The page names nobody; the one author says so.
     pub anonymous: bool,
