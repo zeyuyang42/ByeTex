@@ -158,7 +158,10 @@ fn moved(source: &str, journal: &str) -> (String, String) {
     let run = export(dir.path(), &["paper.tex", "-j", journal, "-o", "out"]);
     assert!(run.status.success(), "{}", errors(&run));
     let tex = fs::read_to_string(dir.path().join("out/paper.tex")).unwrap();
-    (tex, errors(&run))
+    // Without the line on what to do next.
+    let said = errors(&run);
+    let notes = said.split_inclusive('\n').filter(|l| !l.starts_with("next: "));
+    (tex, notes.collect())
 }
 
 #[track_caller]
