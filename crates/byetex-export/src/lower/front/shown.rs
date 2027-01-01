@@ -215,6 +215,7 @@ pub struct Hidden {
     places: usize,
     addresses: usize,
     pub notes: usize,
+    pub names: Vec<String>,
 }
 
 impl Hidden {
@@ -259,7 +260,10 @@ pub fn keep_back(front: &mut ir::Front, shown: &Shown, hidden: &mut Hidden) {
     front.thanks.retain(|t| shown.text(&plain(t)));
     hidden.notes += before - front.thanks.len();
     let before = front.authors.len();
-    front.authors.retain(|a| shown.name(&a.name));
+    let kept = |a: &ir::Author| shown.name(&a.name);
+    let gone = front.authors.iter().filter(|a| !kept(a));
+    hidden.names.extend(gone.map(|a| a.name.clone()));
+    front.authors.retain(kept);
     hidden.authors += before - front.authors.len();
     if before > 0 && front.authors.is_empty() {
         front.affiliations.clear();
@@ -340,9 +344,10 @@ pub fn keep_back(front: &mut ir::Front, shown: &Shown, hidden: &mut Hidden) {
 /// Names from the PDF's data that the page prints as well.
 pub fn names(all: Vec<String>, shown: &Shown, hidden: &mut Hidden) -> Vec<String> {
     let before = all.len();
-    let kept: Vec<String> = all.into_iter().filter(|n| shown.name(n)).collect();
+    let (kept, gone): (Vec<String>, Vec<String>) = all.into_iter().partition(|n| shown.name(n));
     if hidden.authors == 0 {
         hidden.authors = before - kept.len();
+        hidden.names.extend(gone);
     }
     kept
 }

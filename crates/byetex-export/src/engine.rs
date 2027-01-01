@@ -16,25 +16,28 @@ use std::sync::LazyLock;
 
 use comemo::{Constraint, Track};
 use ecow::{EcoString, EcoVec};
-use typst::diag::{FileResult, SourceDiagnostic, SourceResult, StrResult};
+use typst::diag::{FileError, FileResult, SourceDiagnostic, SourceResult, StrResult};
 use typst::engine::{Engine, Route, Sink, Traced};
 use typst::foundations::{
-    Bytes, Content, Datetime, Duration, Label, NativeElement, NativeRuleMap, Selector, ShowFn,
-    StyleChain, Target, TargetElem,
+    Bytes, Content, Datetime, Duration, Label, NativeElement, NativeRuleMap, Selector,
+    SequenceElem, ShowFn, StyleChain, StyledElem, Target, TargetElem,
 };
 use typst::introspection::{
     CounterUpdateElem, DocumentPosition, EmptyIntrospector, Introspector, Location, PagedPosition,
     StateUpdateElem, MAX_ITERS,
 };
-use typst::layout::{BlockElem, GridCell, LayoutElem};
+use typst::layout::{BlockElem, GridCell, LayoutElem, PageElem};
 use typst::math::EquationElem;
 use typst::model::{
     CiteGroup, DirectLinkElem, EmphElem, FigureElem, FootnoteElem, HeadingElem, LinkElem,
-    Numbering, QuoteElem, RefElem, StrongElem, TableCell,
+    Numbering, ParbreakElem, QuoteElem, RefElem, StrongElem, TableCell,
 };
 use typst::routines::Routines;
 use typst::syntax::ast;
-use typst::syntax::{FileId, LinkedNode, RootedPath, Source, SyntaxKind, VirtualPath};
+use typst::syntax::package::PackageSpec;
+use typst::syntax::{
+    DiagSpan, FileId, LinkedNode, RootedPath, Source, SyntaxKind, VirtualPath, VirtualRoot,
+};
 use typst::text::{
     Font, FontBook, HighlightElem, OverlineElem, RawElem, SmallcapsElem, StrikeElem, SubElem,
     SuperElem, UnderlineElem,
@@ -190,6 +193,10 @@ impl World for MarkedWorld<'_> {
 fn mark_body(source: &Source) -> Option<Source> {
     let text = source.text();
     let root = LinkedNode::new(source.root());
+    // What is not closed has no end to put a marker at.
+    if !source.root().errors_and_warnings().0.is_empty() {
+        return None;
+    }
     let start = format!("#metadata(\"{BODY_START}\")#parbreak()");
     let end = format!("#parbreak()#metadata(\"{BODY_END}\")");
     let mut inserts: Vec<(usize, String)> = Vec::new();
@@ -316,17 +323,64 @@ fn mark(world: &ExportWorld, main: &Source) -> Option<Source> {
     None
 }
 
-/// Compiles the paper and lowers it to the neutral model.
-pub fn evaluate(world: &ExportWorld) -> Result<ir::Paper, Error> {
-    let main = world
-        .source(world.main())
-        .map_err(|e| Error::Typst(vec![format!("{e}")]))?;
+/// Ends the paragraph at every `set page`, as the new page does in Typst. For
+/// our target the compiler passes over such rules, and the text before and
+/// after one would become one paragraph. `None` if there are none.
+fn with_page_ends(content: &Content) -> Option<Content> {
+    if let Some(sequence) = content.to_packed::<SequenceElem>() {
+        let changed: Vec<Option<Content>> = sequence.children.iter().map(with_page_ends).collect();
+        if changed.iter().all(Option::is_none) {
+            return None;
+        }
+        let old = sequence.children.iter().cloned();
+        let new = changed
+            .into_iter()
+            .zip(old)
+            .map(|(new, old)| new.unwrap_or(old));
+        let new: Vec<Content> = new.collect();
+        let mut sequence = content.clone();
+        sequence.to_packed_mut::<SequenceElem>()?.children = new;
+        return Some(sequence);
+    }
+    let styled = content.to_packed::<StyledElem>()?;
+    let inner = with_page_ends(&styled.child);
+    let page = styled
+        .styles
+        .iter()
+        .any(|s| s.element() == Some(PageElem::ELEM));
+    if inner.is_none() && !page {
+        return None;
+    }
+    let mut new = content.clone();
+    if let Some(inner) = inner {
+        new.to_packed_mut::<StyledElem>()?.child = inner;
+    }
+    let end = || ParbreakElem::shared().clone();
+    Some(match page {
+        true => Content::sequence([end(), new, end()]),
+        false => new,
+    })
+}
+
+/// Compiles the paper and lowers it to the neutral model. `forgiving` when it
+/// may go on without the pages.
+pub fn evaluate(world: &ExportWorld, forgiving: bool) -> Result<ir::Paper, Error> {
+    let main = world.source(world.main()).map_err(|e| {
+        let name = world.main().get().vpath().get_without_slash();
+        Error::Typst(vec![match e {
+            FileError::InvalidUtf8 => format!(
+                "{name} is not stored as UTF-8 text; open it in your editor and save it with \
+                 the encoding UTF-8"
+            ),
+            e => format!("{name}: {e}"),
+        }])
+    })?;
     let marked = mark(world, &main).map(|changed| {
         let inner = world;
-        compile(&MarkedWorld { inner, changed })
+        compile(&MarkedWorld { inner, changed }, forgiving)
     });
     let marked = match marked {
-        Some(Ok(done)) if done.errors.is_empty() => return Ok(done.paper),
+        Some(Ok(done)) if done.errors.is_empty() && done.prints => return Ok(done.paper),
         other => other.and_then(Result::ok),
     };
     // A template may trip over the markers; or the paper has an error, which is
@@ -336,8 +390,18 @@ pub fn evaluate(world: &ExportWorld) -> Result<ir::Paper, Error> {
         lines.dedup();
         lines
     };
-    let (plain, errors) = match compile(world) {
-        Ok(done) if done.errors.is_empty() => return Ok(done.paper),
+    let (plain, errors) = match compile(world, forgiving) {
+        Ok(done) if done.errors.is_empty() => {
+            let mut paper = done.paper;
+            if let Some(error) = done.rejected.first() {
+                paper.warnings.push(format!(
+                    "Typst cannot print this paper ({}), so the words of its pages could not be \
+                     compared with the LaTeX; please read it through.",
+                    error.message.trim_end_matches('.')
+                ));
+            }
+            return Ok(paper);
+        }
         Ok(mut done) => {
             let errors = std::mem::take(&mut done.errors);
             (Some(done), errors)
@@ -346,29 +410,45 @@ pub fn evaluate(world: &ExportWorld) -> Result<ir::Paper, Error> {
     };
     // Only the author's own file knows the lines, so its errors are told unless
     // the marked one has fewer.
-    let (best, lines) = match (marked, plain) {
-        (Some(a), Some(b)) if a.errors.len() > errors.len() => (b, report(&errors)),
+    let (best, errors) = match (marked, plain) {
+        (Some(a), Some(b)) if a.errors.len() > errors.len() => (b, errors),
         (Some(a), _) if a.errors.len() < errors.len() && a.prints => {
-            let lines = report(&a.errors);
-            (a, lines)
+            let errors = a.errors.clone();
+            (a, errors)
         }
-        (Some(a), _) => (a, report(&errors)),
-        (None, Some(b)) => (b, report(&errors)),
+        (Some(a), _) => (a, errors),
+        (None, Some(b)) => (b, errors),
         (None, None) => return Err(Error::Typst(report(&errors))),
     };
     if !best.prints {
-        return Err(Error::Typst(lines));
+        return Err(Error::Typst(report(&errors)));
     }
     // Typst prints the paper, so what fails here is ours to live with.
     let mut paper = best.paper;
-    for line in lines {
+    let mut told = Vec::new();
+    for error in &errors {
+        let line = placed(world, error);
+        if told.contains(&line) {
+            continue;
+        }
+        // One mistake may come from several places that read the same part.
+        let same = errors.iter().filter(|e| placed(world, e) == line);
+        let mut hints = same.flat_map(|e| &e.hints);
+        let words = hints.find_map(|h| h.v.strip_prefix(NEAR));
+        let near = words.map(|w| format!(" The part starts with “{w}”."));
         paper.warnings.push(format!(
             "A part of the paper asks Typst for something that is only known on its own pages \
-             ({line}); please compare that part with your PDF."
+             ({line}); please compare that part with your PDF.{}",
+            near.unwrap_or_default()
         ));
+        told.push(line);
     }
     Ok(paper)
 }
+
+/// Starts the hint of an error that has the first words of the part that
+/// failed.
+pub const NEAR: &str = "near: ";
 
 /// What one reading of the paper gives.
 struct Compiled {
@@ -377,20 +457,65 @@ struct Compiled {
     errors: EcoVec<SourceDiagnostic>,
     /// Typst itself has no errors.
     prints: bool,
+    /// Those that it has.
+    rejected: EcoVec<SourceDiagnostic>,
 }
 
-fn describe(world: &dyn World, diag: &SourceDiagnostic) -> String {
+/// File and line of a place in the paper or in a package.
+fn place(world: &dyn World, span: DiagSpan) -> Option<String> {
     use typst::WorldExt;
-    let place = diag.span.id().and_then(|id| {
-        let range = world.range(diag.span)?;
-        let source = world.source(id).ok()?;
-        let line = source.lines().byte_to_line(range.start)? + 1;
-        Some(format!("{}:{line}: ", id.get().vpath().get_without_slash()))
-    });
-    format!("{}{}", place.unwrap_or_default(), diag.message)
+    let id = span.id()?;
+    let range = world.range(span)?;
+    let source = world.source(id).ok()?;
+    let line = source.lines().byte_to_line(range.start)? + 1;
+    let file = id.get().vpath().get_without_slash();
+    Some(match id.get().root() {
+        VirtualRoot::Project => format!("{file}:{line}"),
+        VirtualRoot::Package(package) => format!("{package}/{file}:{line}"),
+    })
 }
 
-fn compile(world: &dyn World) -> SourceResult<Compiled> {
+fn placed(world: &dyn World, diag: &SourceDiagnostic) -> String {
+    let message: Vec<&str> = diag.message.lines().map(str::trim).collect();
+    let message = message.join(" ");
+    match place(world, diag.span) {
+        Some(place) => format!("{place}: {message}"),
+        None => message,
+    }
+}
+
+/// An error as Typst tells it, with its hints below it.
+fn describe(world: &ExportWorld, diag: &SourceDiagnostic) -> String {
+    let mut out = placed(world, diag);
+    // An error in a package comes from a place in the paper.
+    let inside = |span: DiagSpan| {
+        span.id()
+            .is_some_and(|id| *id.get().root() == VirtualRoot::Project)
+    };
+    if !inside(diag.span) {
+        let mut trace = diag.trace.iter().map(|t| DiagSpan::from(t.span));
+        if let Some(at) = trace.find(|s| inside(*s)).and_then(|s| place(world, s)) {
+            out.push_str(&format!("\n  hint: it comes from {at}"));
+        }
+    }
+    let missing = diag
+        .message
+        .strip_prefix("package not found (searched for ");
+    let missing = missing.and_then(|m| m.trim_end_matches(')').parse::<PackageSpec>().ok());
+    if let Some(package) = missing {
+        out = out.replace(
+            diag.message.as_str(),
+            &format!("the package {package} is not on this computer"),
+        );
+        out.push_str(&format!("\n  hint: {}", world.advice(&package)));
+    }
+    for hint in diag.hints.iter().filter(|h| !h.v.starts_with(NEAR)) {
+        out.push_str(&format!("\n  hint: {}", hint.v));
+    }
+    out
+}
+
+fn compile(world: &dyn World, forgiving: bool) -> SourceResult<Compiled> {
     let library = world.library();
     let base = StyleChain::new(&library.styles);
     let target = TargetElem::target.set(TARGET).wrap();
@@ -410,6 +535,7 @@ fn compile(world: &dyn World) -> SourceResult<Compiled> {
         &main,
     )?
     .content();
+    let content = with_page_ends(&content).unwrap_or(content);
     let captured = Captured {
         calls: lower::front::call::found(sink.values()),
         pages: lower::front::layout::Pages::new(whole),
@@ -418,7 +544,11 @@ fn compile(world: &dyn World) -> SourceResult<Compiled> {
     let empty = EmptyIntrospector;
     let untraced = Traced::default();
     let mut previous: Option<PaperIntrospector> = None;
-    let prints = captured.pages.layout().pages > 0;
+    let rejected = captured.pages.layout().errors.clone();
+    let prints = rejected.is_empty();
+    if !prints && !forgiving {
+        return Err(rejected);
+    }
     let pages = NonZeroUsize::new(captured.pages.layout().pages).unwrap_or(NonZeroUsize::MIN);
     // What Typst remembers of the pages is of little use below, and a paper that
     // measures nested boxes fills gigabytes with it.
@@ -458,11 +588,17 @@ fn compile(world: &dyn World) -> SourceResult<Compiled> {
     }
     // Some papers never settle; Typst prints those with a warning, and so do we.
     let (mut paper, errors) = last.unwrap_or_default();
+    let labelled = previous.map(|p| p.query_labelled()).unwrap_or_default();
+    paper.labels = labelled
+        .iter()
+        .filter_map(|e| Some(lower::label_name(e.label()?)))
+        .collect();
     print(&mut paper, captured.pages);
     Ok(Compiled {
         paper,
         errors,
         prints,
+        rejected,
     })
 }
 

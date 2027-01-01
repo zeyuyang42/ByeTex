@@ -41,14 +41,30 @@ enum Root {
 
 impl ExportWorld {
     pub fn new(input: &Path, options: &Options) -> Result<Self, Error> {
-        let io = |e: std::io::Error| Error::Io(input.to_path_buf(), e.to_string());
-        let input = input.canonicalize().map_err(io)?;
+        let io = |path: &Path, option: &'static str| {
+            let path = path.to_path_buf();
+            move |e: std::io::Error| Error::Io(path, format!("{e}{option}"))
+        };
+        let given = input;
+        let input = input.canonicalize().map_err(io(input, ""))?;
         let root = match &options.root {
-            Some(root) => root.canonicalize().map_err(io)?,
+            Some(root) => root
+                .canonicalize()
+                .map_err(io(root, " (it was given as --root)"))?,
             None => input.parent().unwrap_or(Path::new("/")).to_path_buf(),
         };
-        let path = VirtualPath::virtualize(&root, &input)
-            .map_err(|e| Error::Io(input.clone(), format!("{e:?}")))?;
+        if let Some(dir) = options.package_path.as_ref().filter(|d| !d.is_dir()) {
+            let why = "there is no such folder (it was given as --package-path)";
+            return Err(Error::Io(dir.clone(), why.into()));
+        }
+        let path = VirtualPath::virtualize(&root, &input).map_err(|_| {
+            let why = format!(
+                "it is not inside the project folder {}; --root has to name a folder that holds \
+                 the paper",
+                root.display()
+            );
+            Error::Io(given.to_path_buf(), why)
+        })?;
         let packages = package_dirs(options, &root);
         let files = Files {
             project: Root::Disk(root),
@@ -110,6 +126,45 @@ impl ExportWorld {
             files: FileStore::new(files),
             main: RootedPath::new(VirtualRoot::Project, main).intern(),
             today,
+        }
+    }
+}
+
+impl ExportWorld {
+    /// The files on disk that were read for the paper.
+    pub fn inputs(&mut self) -> Vec<PathBuf> {
+        let (files, read) = self.files.dependencies();
+        let path = |id: FileId| {
+            let root = match id.root() {
+                VirtualRoot::Project => files.project.clone(),
+                VirtualRoot::Package(spec) => files.package(spec).ok()?,
+            };
+            match root {
+                Root::Disk(dir) => FsRoot::new(dir).resolve(id.vpath()).ok(),
+                Root::Memory(..) => None,
+            }
+        };
+        let mut out: Vec<PathBuf> = read.filter_map(path).collect();
+        out.sort();
+        out
+    }
+
+    /// What to do about a package that is not here.
+    pub fn advice(&self, spec: &PackageSpec) -> String {
+        let place = format!("{}/{}/{}", spec.namespace, spec.name, spec.version);
+        match &self.files.loader().project {
+            Root::Memory(..) => format!("put its files into packages/{place}/ of the project"),
+            Root::Disk(_) if spec.namespace == "preview" => format!(
+                "run `typst compile {}` once, which downloads it, or name the folder that has \
+                 {place} with --package-path",
+                Path::new(self.main.get().vpath().get_without_slash())
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+            ),
+            Root::Disk(_) => {
+                format!("name the folder that has {place} with --package-path")
+            }
         }
     }
 }

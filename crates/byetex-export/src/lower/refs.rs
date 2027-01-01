@@ -373,7 +373,7 @@ pub fn cites(
     locator: &mut SplitLocator,
     out: &mut Inlines,
 ) -> SourceResult<()> {
-    let mut group: Option<ir::Cite> = None;
+    let mut groups: Vec<ir::Cite> = Vec::new();
     for child in children {
         let Some(cite) = child.to_packed::<CiteElem>() else {
             continue;
@@ -395,19 +395,18 @@ pub fn cites(
             supplement,
             shown: Vec::new(),
         };
-        match &mut group {
+        match groups.last_mut() {
             Some(group) if group.form == form => group.items.push(item),
-            _ => {
-                out.extend(group.take().map(Inline::Cite));
-                group = Some(ir::Cite {
-                    items: vec![item],
-                    form,
-                });
-            }
+            _ => groups.push(ir::Cite {
+                items: vec![item],
+                form,
+            }),
         }
     }
-    if let (Some(cite), Some(elem)) = (&mut group, group_elem) {
-        let spelled = !matches!(cite.form, ir::CiteForm::Normal | ir::CiteForm::Hidden);
+    // What is only listed prints nothing; the words are of what is before it.
+    let printed = |c: &&mut ir::Cite| c.form != ir::CiteForm::Hidden;
+    if let (Some(cite), Some(elem)) = (groups.iter_mut().rev().find(printed), group_elem) {
+        let spelled = cite.form != ir::CiteForm::Normal;
         if spelled && elem.location().is_some() {
             // Fails until the compiler has seen the bibliography once.
             let content = elem.realize(ctx.engine).unwrap_or_default();
@@ -420,7 +419,7 @@ pub fn cites(
             }
         }
     }
-    out.extend(group.map(Inline::Cite));
+    out.extend(groups.into_iter().map(Inline::Cite));
     Ok(())
 }
 
