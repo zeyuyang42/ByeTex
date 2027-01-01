@@ -12,15 +12,23 @@ byetex export --list                          # all journals
 ```
 
 The output folder holds the `.tex`, the bibliography and every picture. Things
-worth a look are printed as notes. Nothing is downloaded: packages come from the
-usual Typst folders, from `packages/` in the project, or from `--package-path`.
+worth a look are printed as notes, and the last line says how to build the PDF. A
+paper that Typst itself rejects is not exported; you get Typst's own errors.
+
+Nothing is downloaded: packages come from the usual Typst folders, from
+`packages/` in the project, or from `--package-path`. If one is missing, run
+`typst compile paper.typ` once, which fetches it.
+
+`--force` writes into a folder that is not empty. Changes you made there by hand
+are lost, but a file that belongs to the paper itself is never overwritten.
 
 ## What comes out
 
 - **Title page.** Title, authors, affiliations, e-mails, ORCIDs, notes, abstract
   and keywords go into the commands the class has for them, whether they came
   from a template call or were typed by hand. What the page does not print stays
-  out: the names behind an anonymous submission are never written. A line the
+  out: the names behind an anonymous submission stay out of the title page, and a
+  note tells where else one is left, such as in the description of a picture. A line the
   new class has no place for (the old journal's name, "Received …") is kept word
   for word in a `% From the original title page:` comment, and a note says so.
 - **Equations** are native LaTeX, numbered, labelled and broken as in the paper.
@@ -28,9 +36,10 @@ usual Typst folders, from `packages/` in the project, or from `--package-path`.
   bibliography is a `.bib` file in the journal's style.
 - **Figures, tables, theorems, algorithms and code** use the class's own
   environments where it has them. Drawings made in Typst become vector PDFs.
-- **Nothing leaves quietly.** The words on the paper's printed pages are compared
+- **No passage leaves quietly.** The words on the paper's printed pages are compared
   with the LaTeX. A passage that is missing is put back, or kept in a
-  `% On the paper's pages, but not in this file:` comment with a note.
+  `% On the paper's pages, but not in this file:` comment with a note. Running
+  heads, backgrounds and attached files are left out with a note.
 - **Languages.** German, French, Spanish, Russian, Greek, Chinese, Japanese and
   others load `babel` or `CJKutf8` only when the paper has such text.
 
@@ -75,6 +84,11 @@ have not been tried.
 
 ## Limits
 
+- One or two words that a show rule prints in the middle of a line can be missing
+  without a note. So can looks: rotation, scaling, gradients and hidden content.
+- Fields of your `.bib` file and its `@preamble` go to BibTeX as they are, as they
+  would in any LaTeX paper: commands in them run. Look into a `.bib` file from
+  somebody else before you build.
 - Text in Korean and right-to-left scripts becomes small pictures under
   pdfLaTeX; a note says so.
 - What a journal asks for and the paper does not say (ACM concepts, MSC codes)
