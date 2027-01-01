@@ -542,7 +542,12 @@ pub fn block(
                 ctx.in_appendix = true;
                 ctx.series = None;
                 // Some papers count on and only print letters.
-                ctx.before_appendix = count.first().map_or(0, |n| n.saturating_sub(1));
+                let first = count.first().copied().unwrap_or(1);
+                let printed = whole_number(ctx, elem, styles);
+                let letter = printed.and_then(|p| series_of(&p, first));
+                let letter = letter.filter(|(s, _)| s.numerals == ir::Numerals::Letters);
+                let number = letter.map_or(1, |(_, number)| number);
+                ctx.before_appendix = first.saturating_sub(number);
                 out.push(Block::AppendixStart);
             }
         }
@@ -1884,6 +1889,7 @@ fn new_series(
     let first = *count.first()?;
     let (series, number) = series_of(&whole_number(ctx, elem, styles)?, first)?;
     let plain = series.prefix.is_empty();
+    ctx.roman_sections |= series.numerals == ir::Numerals::Roman && number > 1;
     // Back to letters or to the numbers of the paper, or an appendix that is
     // numbered like the sections before it.
     let starts = if ctx.series.as_ref() == Some(&series) {
@@ -1934,7 +1940,8 @@ fn series_of(printed: &str, count: u64) -> Option<(ir::Series, u64)> {
         return own.then_some((ir::Series { prefix, numerals }, n));
     }
     let numerals = match count_of(number).as_slice() {
-        [n] if *n == count && number.chars().all(|c| "IVXLC".contains(c)) => Numerals::Roman,
+        // `C` is the third letter, not a hundred and not the third number.
+        [n] if *n == count && number == crate::write::roman(count) => Numerals::Roman,
         [_] if number.len() == 1 => {
             let letter = number.bytes().next()?;
             let n = u64::from(letter.wrapping_sub(b'A')) + 1;

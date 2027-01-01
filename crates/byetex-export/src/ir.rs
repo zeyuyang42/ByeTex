@@ -25,6 +25,10 @@ pub struct Paper {
     /// The chapter whose number the author's numbering prints before each
     /// heading's own: 3 in `(..n) => "3." + …`.
     pub chapter: Option<u64>,
+    /// The sections are numbered I, II, III on the author's pages.
+    pub roman_sections: bool,
+    /// The text names sections by numbers that were typed.
+    pub names_sections: bool,
     /// Text-level content inside formulas. LaTeX maths in this model refers to
     /// entry `n` as [`MATH_PART`]` n `[`MATH_PART_END`].
     pub math_parts: Vec<Inlines>,

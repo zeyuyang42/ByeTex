@@ -1,7 +1,7 @@
 //! Headings that the author numbered by hand, or made of bold lines, and the
 //! places in the text that name them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::bib::everywhere;
 use super::block::count_of;
@@ -29,7 +29,96 @@ pub fn finish(paper: &mut ir::Paper) {
     if !above.is_empty() {
         tell_unknown(paper, chapters, &above);
     }
+    paper.names_sections = names_parts(paper);
 }
+
+/// Whether the text speaks of its parts by number, as in "Part II", "(II.)" or
+/// "see III". Nothing is linked for that; but the headings have to show their
+/// numbers, also where the class would leave them out.
+fn names_parts(paper: &mut ir::Paper) -> bool {
+    let tops: HashSet<u64> = paper
+        .body
+        .iter()
+        .filter_map(|b| match b {
+            Block::Heading {
+                numbered: true,
+                count,
+                ..
+            } if count.len() == 1 => Some(count[0]),
+            _ => None,
+        })
+        .collect();
+    if tops.len() < 2 {
+        return false;
+    }
+    let roman = paper.roman_sections;
+    // Roman numbers that no word explains: more than one, or it is a name.
+    let mut bare: HashSet<u64> = HashSet::new();
+    let mut named = false;
+    text::visit_lines(&mut paper.body, &mut |line| {
+        let words = text::plain(line);
+        let tokens: Vec<&str> = words.split_whitespace().collect();
+        for (at, token) in tokens.iter().enumerate() {
+            let core = token.trim_matches(|c: char| !c.is_alphanumeric());
+            let number = match core.parse::<u64>() {
+                Ok(n) => n,
+                Err(_) if roman && !core.is_empty() && core.chars().all(|c| "IVX".contains(c)) => {
+                    count_of(core).first().copied().unwrap_or(0)
+                }
+                Err(_) => continue,
+            };
+            let is_digit = core.starts_with(|c: char| c.is_ascii_digit());
+            if !tops.contains(&number) {
+                continue;
+            }
+            let before = at.checked_sub(1).map_or("", |b| tokens[b]);
+            let word = before.trim_start_matches(['(', '[', '„', '"']);
+            let part = PART_WORDS.contains(&word.to_lowercase().as_str())
+                && (!is_digit || word.starts_with(char::is_uppercase));
+            let ahead = tokens[..at].join(" ");
+            // "Part II of the book": a part of something else.
+            let next = |n: usize| tokens.get(at + n).copied().unwrap_or_default();
+            let of = core.len() == token.len()
+                && ["of", "von", "de", "der"].contains(&next(1))
+                && !["this", "our", "dieser", "dieses", "este", "cet"].contains(&next(2));
+            // `Batteries: Part 2. Models` is the title of a book or paper.
+            let title = at > 1 && tokens[at - 2].ends_with(':');
+            if part && !of && !title && !in_other_work(&ahead) {
+                named = true;
+            } else if !is_digit && number > 1 {
+                // `Type II errors`, `iron (II)`: a word takes the number.
+                let bracket = token.starts_with('(') && token.contains(".)");
+                let joined = [
+                    "see", "and", "in", "As", "as", "siehe", "und", "s.", "cf.", "vgl.",
+                ];
+                if bracket || joined.contains(&before) {
+                    bare.insert(number);
+                }
+            }
+        }
+    });
+    named || bare.len() > 1
+}
+
+/// Words for a part of the paper that [`WORDS`] does not link.
+const PART_WORDS: &[&str] = &[
+    "part",
+    "parts",
+    "teil",
+    "teile",
+    "teilen",
+    "partie",
+    "parties",
+    "parte",
+    "partes",
+    "parti",
+    "часть",
+    "части",
+    "section",
+    "sections",
+    "abschnitt",
+    "kapitel",
+];
 
 /// The numbers of sections that the text names and that are left as typed.
 fn typed_places(paper: &mut ir::Paper, chapters: bool) -> Vec<Vec<u64>> {
@@ -589,6 +678,7 @@ fn typed_numbers(paper: &mut ir::Paper) {
     let mut top = None;
     let mut letters = false;
     let mut appendices = None;
+    let mut lettered_top = false;
     for (at, block) in paper.body.iter().enumerate() {
         let Block::Heading {
             level: level @ 1..,
@@ -629,7 +719,19 @@ fn typed_numbers(paper: &mut ir::Paper) {
             count.splice(0..0, now[..depth - 1].to_vec());
             letters = true;
         }
+        // `I.` behind `H.` is the ninth letter.
+        if let ([_], Some(last)) = (count.as_slice(), now.first().filter(|_| now.len() == 1)) {
+            let letter = text::plain(body).trim_start().chars().next();
+            let letter = letter.filter(|c| c.is_ascii_uppercase() && depth == 1);
+            let nth = letter.map(|c| u64::from(c) - 64).filter(|n| *n == last + 1);
+            if let (Some(n), true) = (nth, lettered_top) {
+                count = vec![n];
+            }
+        }
         let size = count.len();
+        if found.is_empty() {
+            lettered_top = text::plain(body).trim_start().starts_with("A.");
+        }
         let goes_on = size > 0
             && size <= now.len() + 1
             && count[..size - 1] == now[..size - 1]
@@ -648,6 +750,16 @@ fn typed_numbers(paper: &mut ir::Paper) {
         return;
     }
     let top = top.unwrap_or(1);
+    paper.roman_sections |= found.iter().any(|(at, count)| {
+        let Block::Heading { body, .. } = &paper.body[*at] else {
+            return false;
+        };
+        let words = text::plain(body);
+        let number = words.split_whitespace().next().unwrap_or_default();
+        count.len() == 1
+            && count[0] > 1
+            && number.trim_end_matches('.') == crate::write::roman(count[0])
+    });
     let mut stripped = paper.body.clone();
     for (at, own) in found {
         if let Block::Heading {

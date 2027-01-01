@@ -214,11 +214,20 @@ fn is_picture(
     }
     let mark = Mark::set(ctx);
     ctx.figures += 1;
-    let body = ctx.blocks(&elem.body, locator, styles);
+    let body = body_or_drawing(ctx, &elem.body, styles, locator);
     ctx.figures -= 1;
     mark.undo(ctx);
     let body = body?;
-    Ok(crate::write::has_graphic(&body) && words(&body) <= 20)
+    let things = body.iter().filter(|b| !is_blank(b));
+    let drawn = things.clone().count() > 0
+        && things.clone().all(|b| match b {
+            Block::Graphic(_) | Block::Table(_) => true,
+            Block::Align(_, inner) => {
+                matches!(inner.as_slice(), [Block::Graphic(_) | Block::Table(_)])
+            }
+            _ => false,
+        });
+    Ok(drawn || crate::write::has_graphic(&body) && words(&body) <= 20)
 }
 
 /// Whether a figure with nothing in it stays empty on the page, too: a show
@@ -637,7 +646,13 @@ fn statement(
             ..inner.clone()
         };
     }
-    let head = theorem::take_head(&mut body, Some(&word)).unwrap_or_default();
+    let head = match theorem::take_bar(Some(&word), &mut body) {
+        Some((head, _)) => {
+            body = theorem::unbox(body);
+            head
+        }
+        None => theorem::take_head(&mut body, Some(&word)).unwrap_or_default(),
+    };
     let italic = kind != "proof" && theorem::upright(&mut body);
     if kind == "proof" {
         theorem::strip_qed(&mut body);
@@ -645,7 +660,7 @@ fn statement(
     ir::Theorem {
         kind,
         word: if word.is_empty() { head.word } else { word },
-        name: head.name,
+        name: head.name.map(theorem::inked),
         label: None,
         numbered: true,
         // What the reader sees counts; packages keep counters of their own.

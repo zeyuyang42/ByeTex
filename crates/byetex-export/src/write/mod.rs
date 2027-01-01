@@ -1,7 +1,7 @@
 //! Prints the neutral model as LaTeX.
 
 mod block;
-pub(crate) use block::has_graphic;
+pub(crate) use block::{has_graphic, roman};
 mod class;
 mod code;
 mod float;
@@ -525,7 +525,7 @@ impl<'a> Writer<'a> {
         for option in self.theorem_plan.options.clone() {
             self.option(option);
         }
-        self.refers_to_sections |= self.theorem_plan.by_section();
+        self.refers_to_sections |= self.theorem_plan.by_section() || self.paper.names_sections;
         // Titles and abstracts are copied into forms: no fine tuning there.
         let clean = |text: String| text.replace("-\\hspace{0pt}", "-");
         // Most of it goes into the arguments of commands.

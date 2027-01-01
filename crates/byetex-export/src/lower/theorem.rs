@@ -534,6 +534,59 @@ pub fn with_labels(blocks: Vec<Block>) -> Vec<Block> {
     out
 }
 
+/// Where "Example 1" and "Example 3" are figures with captions, "Example 2"
+/// with a text in it and a caption is one, too.
+pub fn as_their_kind(
+    paper: &mut crate::ir::Paper,
+    numbers: &std::collections::HashMap<String, String>,
+) {
+    use crate::ir::{Figure, FigureKind};
+    let floats: std::collections::HashSet<String> = paper
+        .body
+        .iter()
+        .filter_map(|b| match b {
+            Block::Figure(Figure {
+                kind: FigureKind::Other(_),
+                caption: Some(_),
+                numbered: true,
+                word,
+                ..
+            }) => Some(word.to_lowercase()),
+            _ => None,
+        })
+        .collect();
+    if floats.is_empty() {
+        return;
+    }
+    for block in &mut paper.body {
+        let Block::Theorem(t) = block else { continue };
+        let caption = t.name.as_ref().map(|n| super::front::text::plain(n));
+        let printed = caption.and_then(|c| numbers.get(&c));
+        if !floats.contains(&t.word.to_lowercase())
+            || printed.is_none()
+            || printed != t.number.as_ref()
+        {
+            continue;
+        }
+        *block = Block::Figure(Figure {
+            kind: FigureKind::Other(t.word.clone()),
+            word: std::mem::take(&mut t.word),
+            body: std::mem::take(&mut t.body),
+            caption: t.name.take(),
+            label: t.label.take(),
+            numbered: true,
+            number: t.number.take(),
+            wide: false,
+            placement: crate::ir::Placement::Here,
+            panels: Vec::new(),
+            panel_columns: 0,
+            sided: false,
+            letters: crate::ir::Letters::Lower,
+            room: 0.0,
+        });
+    }
+}
+
 /// The label of an empty figure that no statement took: `\ref` has nothing to
 /// count there, so the words of the page stand in the reference.
 pub fn place_empty(
@@ -704,6 +757,12 @@ pub fn from_block(mut blocks: Vec<Block>) -> Result<Theorem, Vec<Block>> {
         strip_qed(&mut blocks);
         return Ok(proof(name, blocks));
     }
+    if let Some((head, label)) = take_bar(None, &mut blocks) {
+        return Ok(Theorem {
+            label,
+            ..statement(head, unbox(blocks))
+        });
+    }
     // A box with a title bar: the bar holds the heading.
     if has_title_bar(&blocks) {
         let mut flat = unbox(blocks.clone());
@@ -718,6 +777,57 @@ pub fn from_block(mut blocks: Vec<Block>) -> Result<Theorem, Vec<Block>> {
         Some(head) => Ok(statement(head, blocks)),
         None => Err(blocks),
     }
+}
+
+/// The bar of a box that was read as a statement of its own: "**Definition 1:
+/// Quantifier rank**" above the text. Returns its number and the name.
+pub fn take_bar(word: Option<&str>, blocks: &mut Vec<Block>) -> Option<(Head, Option<String>)> {
+    let filled = |b: &&Block| !super::figure::is_blank(b);
+    let at = blocks.iter().position(|b| filled(&b))?;
+    let mut bar = &blocks[at];
+    while let Block::Boxed(inner) = bar {
+        let [one] = inner.as_slice() else { return None };
+        bar = one;
+    }
+    let Block::Theorem(t) = bar else { return None };
+    let same = word.is_none_or(|w| w.trim_end_matches('.').eq_ignore_ascii_case(&t.word));
+    if !same || t.number.is_none() || !blocks[at + 1..].iter().any(|b| filled(&b)) {
+        return None;
+    }
+    let name = match (&t.name, t.body.as_slice()) {
+        (name, []) => name.clone(),
+        // A title is short, set off as a whole and no sentence.
+        (None, [Block::Par(title)]) => {
+            let words = super::front::text::plain(title);
+            let bold = title.iter().all(|i| match i {
+                Inline::Strong(_) | Inline::Math(_) | Inline::Colored(..) => true,
+                Inline::Text(t) => t.trim().is_empty(),
+                _ => false,
+            });
+            let short = super::figure::words_inline(title) <= 15;
+            if !bold || !short || words.trim_end().ends_with('.') {
+                return None;
+            }
+            Some(set_off(title.clone()))
+        }
+        _ => return None,
+    };
+    let head = Head {
+        word: t.word.clone(),
+        number: t.number.clone(),
+        name,
+    };
+    let label = t.label.clone();
+    blocks.drain(..=at);
+    // The space between the frame and the text makes no quotation.
+    if let [Block::Quote {
+        body,
+        attribution: None,
+    }] = blocks.as_mut_slice()
+    {
+        *blocks = std::mem::take(body);
+    }
+    Some((head, label))
 }
 
 /// Statements that follow each other in one block: each runs to the next.
@@ -781,7 +891,7 @@ fn statement(head: Head, mut body: Vec<Block>) -> Theorem {
     Theorem {
         kind,
         word: head.word,
-        name: head.name,
+        name: head.name.map(inked),
         label: None,
         numbered: head.number.is_some(),
         number: head.number,
@@ -1468,6 +1578,57 @@ fn plain_name(name: Inlines) -> Inlines {
         }
         _ => name,
     }
+}
+
+/// A title without the bold letters of its bar.
+fn set_off(title: Inlines) -> Inlines {
+    let mut out = Vec::new();
+    for inline in title {
+        match inline {
+            Inline::Strong(b) | Inline::Colored(_, b) => out.extend(set_off(b)),
+            other => out.push(other),
+        }
+    }
+    super::inline::tidy(out)
+}
+
+/// White letters are for a dark bar; on the page nobody would see them.
+pub fn inked(name: Inlines) -> Inlines {
+    const COLOR: &str = "\\textcolor[HTML]{";
+    let light = |c: &str| {
+        let part = |at: usize| u8::from_str_radix(c.get(at..at + 2)?, 16).ok();
+        [0, 2, 4]
+            .iter()
+            .all(|at| part(*at).is_some_and(|v| v >= 0xd0))
+    };
+    let mut out = Vec::new();
+    for inline in name {
+        match inline {
+            Inline::Colored(c, b) if c.r.min(c.g).min(c.b) >= 0xd0 => out.extend(inked(b)),
+            Inline::Colored(c, b) => out.push(Inline::Colored(c, inked(b))),
+            Inline::Strong(b) => out.push(Inline::Strong(inked(b))),
+            Inline::Emph(b) => out.push(Inline::Emph(inked(b))),
+            Inline::Math(mut tex) => {
+                let mut from = 0;
+                while let Some(at) = tex[from..].find(COLOR).map(|at| at + from) {
+                    let color = at + COLOR.len();
+                    if tex
+                        .get(color..color + 7)
+                        .is_some_and(|c| c.ends_with('}') && light(c))
+                    {
+                        // The braces of what is coloured stay.
+                        tex.replace_range(at..color + 7, "");
+                        from = at;
+                    } else {
+                        from = color;
+                    }
+                }
+                out.push(Inline::Math(tex));
+            }
+            other => out.push(other),
+        }
+    }
+    super::inline::tidy(out)
 }
 
 /// Takes the outer style off a heading.

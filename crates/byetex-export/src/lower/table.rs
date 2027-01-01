@@ -237,7 +237,10 @@ fn cells(
                     text.insert(0, Inline::Text(gap));
                 }
             }
-            let body = numbered_line(body);
+            let body = match ctx.pseudocode {
+                true => numbered_line(body),
+                false => lines_of_lists(numbered_line(body)),
+            };
             row.cells.push(ir::Cell {
                 x,
                 colspan: cell.colspan.get(),
@@ -1171,6 +1174,63 @@ fn is_mark(body: &[Block]) -> Option<String> {
     };
     let named = text.starts_with('(') && text.ends_with(')') && core.chars().count() <= 4;
     (fits || named && !core.is_empty() && part(core)).then_some(text)
+}
+
+/// Short items of a list in a cell as lines of text: the space that a list
+/// has around it makes a row three lines high.
+fn lines_of_lists(body: Vec<Block>) -> Vec<Block> {
+    let short = |list: &ir::List| {
+        list.items.iter().all(|i| {
+            let one = match i.body.as_slice() {
+                [Block::Par(p)] => p,
+                _ => return false,
+            };
+            let plain = !one
+                .iter()
+                .any(|i| matches!(i, Inline::Break | Inline::Graphic(_)));
+            plain
+                && i.label.is_none()
+                && super::figure::words_inline(one) <= 8
+                && crate::write::text_width(one) <= 18.0
+        }) && (!list.ordered || list.look.is_none() && list.items.iter().all(|i| i.mark.is_some()))
+    };
+    let lists = body.iter().filter(|b| matches!(b, Block::List(_))).count();
+    let fits = |b: &Block| match b {
+        Block::List(list) => short(list),
+        Block::Par(_) => true,
+        _ => false,
+    };
+    if lists == 0 || !body.iter().all(fits) {
+        return body;
+    }
+    let mut out = Inlines::new();
+    for block in body {
+        let lines: Vec<Inlines> = match block {
+            Block::Par(line) => vec![line],
+            Block::List(list) => list
+                .items
+                .into_iter()
+                .map(|item| {
+                    let mark = item.mark.filter(|_| list.ordered);
+                    let mark = mark.unwrap_or_else(|| "•".into());
+                    let mut line = vec![Inline::Text(mark), Inline::NoBreakSpace];
+                    line.extend(item.body.into_iter().flat_map(|b| match b {
+                        Block::Par(p) => p,
+                        _ => Vec::new(),
+                    }));
+                    line
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        for line in lines {
+            if !out.is_empty() {
+                out.push(Inline::Break);
+            }
+            out.extend(line);
+        }
+    }
+    vec![Block::Par(out)]
 }
 
 /// Whether lines are drawn between its cells.
