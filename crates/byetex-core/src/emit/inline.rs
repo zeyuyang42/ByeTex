@@ -5,8 +5,8 @@ use std::fmt::Write;
 use crate::ir::Node;
 
 use super::{
-    color_command_parts, color_from_model_spec, consume_trailing_inline_space, first_curly_group,
-    named_color, Emitter,
+    color_command_parts, color_from_model_spec, consume_trailing_inline_space, environment_name,
+    first_curly_group, named_color, typst_string_escape, Emitter,
 };
 
 /// True if `s` (ignoring trailing whitespace) ends with an *unterminated* Typst
@@ -216,6 +216,16 @@ impl<'a> Emitter<'a> {
             // `\textit{X}` string. Peel the wrappers, render monospace, and apply
             // the style via `#text(...)`.
             let (plain, italic, bold) = peel_mono_font_styles(content);
+            let Some(plain) = plain_characters(plain) else {
+                // Macros, formulas, colours: read it as LaTeX.
+                let content = self.render_curly_group_content(arg);
+                let _ = write!(
+                    self.out,
+                    "#text(font: \"DejaVu Sans Mono\")[{}]",
+                    content.trim()
+                );
+                return node.end_byte();
+            };
             // Escape only the characters Typst's string literal must
             // escape; everything else (including `_`, `*`, `#`) stays
             // literal because `#raw(...)` doesn't reparse the content.
@@ -253,40 +263,71 @@ impl<'a> Emitter<'a> {
             None => return node.end_byte(),
         };
 
-        // The source_code span may begin with [key=val,...] (the optional
-        // lstlisting argument that the grammar does not parse as a field).
-        // Strip it and extract `language=` if present.
-        let rest = raw.trim_start_matches('\n');
-        let (lang, code) = if rest.starts_with('[') {
-            let end_bracket = rest.find(']').unwrap_or(rest.len().saturating_sub(1));
-            let options = &rest[1..end_bracket];
-            let lang = options.split(',').find_map(|kv| {
-                let kv = kv.trim();
-                kv.strip_prefix("language")
-                    .map(|r| r.trim().strip_prefix('=').unwrap_or("").trim())
-                    .filter(|v| !v.is_empty())
-                    .map(|v| v.trim_matches('{').trim_matches('}').to_lowercase())
-            });
-            let code = rest[end_bracket + 1..].trim_start_matches('\n');
-            (lang, code.to_string())
-        } else {
-            (None, rest.to_string())
-        };
-
-        let escaped = code
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"")
-            .replace('\n', "\\n");
-
-        let _ = match lang.as_deref() {
-            Some(l) => write!(
-                self.out,
-                "\n#raw(\"{}\", block: true, lang: \"{}\")\n",
-                escaped, l
-            ),
-            None => write!(self.out, "\n#raw(\"{}\", block: true)\n", escaped),
-        };
+        // The source_code span begins with the `[key=val,…]` that the grammar
+        // does not parse as a field.
+        let mut at = 0;
+        let options = crate::front::optional(&raw, &mut at).map(|r| raw[r].to_string());
+        let options = options.unwrap_or_default();
+        let lang = code_option(&options, "language")
+            .map(|v| v.trim_matches(['{', '}']).to_lowercase())
+            .filter(|v| !v.is_empty());
+        self.push_code(
+            raw[at..].trim_start_matches('\n'),
+            &options,
+            lang.as_deref(),
+        );
         node.end_byte()
+    }
+
+    /// `\begin{minted}[options]{python}…\end{minted}`, which the parser takes for text.
+    pub(in crate::emit) fn emit_minted_environment(&mut self, node: Node<'_>) -> usize {
+        let source = &self.src[node.start_byte()..node.end_byte()];
+        let mut at = "\\begin{minted}".len();
+        let options = crate::front::optional(source, &mut at).map(|r| source[r].to_string());
+        let lang = crate::front::group(source, &mut at).map(|r| source[r].to_lowercase());
+        let end = source
+            .rfind("\\end{")
+            .map_or(source.len(), |end| end.max(at));
+        let code = source[at..end].trim_matches('\n').to_string();
+        self.push_code(&code, &options.unwrap_or_default(), lang.as_deref());
+        node.end_byte()
+    }
+
+    fn push_code(&mut self, code: &str, options: &str, lang: Option<&str>) {
+        let code = match code_option(options, "escapeinside") {
+            Some(signs) => self.without_escapes(code, &signs),
+            None => code.to_string(),
+        };
+        let _ = write!(
+            self.out,
+            "\n#raw(\"{}\", block: true",
+            typst_string_escape(&code).replace('\n', "\\n")
+        );
+        if let Some(lang) = lang.filter(|lang| !lang.is_empty()) {
+            let _ = write!(self.out, ", lang: \"{}\"", typst_string_escape(lang));
+        }
+        self.out.push_str(")\n");
+    }
+
+    /// `escapeinside=@@` lets LaTeX into the code: `@$\size$@` prints what it says.
+    fn without_escapes(&mut self, code: &str, signs: &str) -> String {
+        let signs = signs.trim();
+        let (open, close) = match signs.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+            Some(both) => both.split_once("}{").unwrap_or_else(|| halves(both)),
+            None => halves(signs),
+        };
+        let (mut out, mut rest) = (String::new(), code);
+        while let Some((before, (tex, after))) = rest
+            .split_once(open)
+            .filter(|_| !open.is_empty())
+            .and_then(|(before, from)| Some((before, from.split_once(close)?)))
+        {
+            let text = self.render_in_sub_emitter(tex, false, true);
+            out.push_str(before);
+            out.push_str(&text.trim().replace(['$', '\\'], ""));
+            rest = after;
+        }
+        out + rest
     }
 
     /// Emit a `\begin{verbatim}…\end{verbatim}` environment as a `#raw` block.
@@ -304,11 +345,14 @@ impl<'a> Emitter<'a> {
                 _ => {}
             }
         }
-        let code = self
-            .src
-            .get(start..end_pos)
-            .unwrap_or("")
-            .trim_matches('\n');
+        let mut code = self.src.get(start..end_pos).unwrap_or("");
+        // fancyvrb's options stand behind the name.
+        if environment_name(node, self.src).is_some_and(|env| env.contains("Verbatim")) {
+            if let Some(options) = code.trim_start_matches([' ', '\t']).strip_prefix('[') {
+                code = options.find(']').map_or(code, |len| &options[len + 1..]);
+            }
+        }
+        let code = code.trim_matches('\n');
         let escaped = code
             .replace('\\', "\\\\")
             .replace('"', "\\\"")
@@ -411,13 +455,15 @@ impl<'a> Emitter<'a> {
         if head.trim_start().starts_with("\\color")
             && !head.trim_start().starts_with("\\colorbox")
         {
-            return node.end_byte();
+            return self.emit_groups_from(node, 1);
         }
-        // Content is the LAST `{…}` group; render via the AST for nested markup.
+        // The content is the second `{…}` group; render via the AST for nested
+        // markup.
         let mut cursor = node.walk();
         let content_node = node
             .children(&mut cursor)
             .filter(|c| c.kind().starts_with("curly_group"))
+            .take(2)
             .last();
         let content = match content_node {
             Some(c) => self.render_curly_group_content(c),
@@ -445,7 +491,17 @@ impl<'a> Emitter<'a> {
             }
             None => self.out.push_str(&content),
         }
-        node.end_byte()
+        self.emit_groups_from(node, 2)
+    }
+
+    /// Writes the groups behind the first `takes`, which are no arguments.
+    fn emit_groups_from(&mut self, node: Node<'_>, takes: usize) -> usize {
+        let mut cursor = node.walk();
+        let groups = node
+            .children(&mut cursor)
+            .filter(|c| c.kind().starts_with("curly_group"));
+        let surplus: Vec<Node<'_>> = groups.skip(takes).collect();
+        self.emit_neighbours(&surplus, node.end_byte())
     }
 
     /// Resolve a colour arg to a Typst colour expression: an inline `[model]`
@@ -527,6 +583,63 @@ fn peel_mono_font_styles(s: &str) -> (&str, bool, bool) {
     }
 }
 
+/// The characters that `s` prints in a typewriter font: `a\_b` is `a_b`. `None`
+/// when there is more to it than characters.
+fn plain_characters(s: &str) -> Option<String> {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(c) = rest.chars().next() {
+        rest = &rest[c.len_utf8()..];
+        match c {
+            '{' | '}' => {}
+            '$' => return None,
+            '~' => out.push(' '),
+            '%' => {
+                let line = rest.find('\n').map_or(rest.len(), |len| len + 1);
+                rest = rest[line..].trim_start();
+            }
+            c if c.is_whitespace() => {
+                rest = rest.trim_start();
+                out.push(' ');
+            }
+            '\\' => {
+                let len = rest
+                    .find(|c: char| !c.is_ascii_alphabetic())
+                    .unwrap_or(rest.len());
+                let len = len.max(rest.chars().next().map_or(0, char::len_utf8));
+                let name = &rest[..len];
+                rest = &rest[len..];
+                out.push_str(match name {
+                    "_" | "%" | "&" | "#" | "$" | "{" | "}" | " " => name,
+                    "textunderscore" => "_",
+                    "textbackslash" => "\\",
+                    "textasciitilde" => "~",
+                    "textasciicircum" => "^",
+                    "textless" => "<",
+                    "textgreater" => ">",
+                    "textbar" => "|",
+                    "textquotesingle" => "'",
+                    "textquotedbl" => "\"",
+                    "textasciigrave" => "`",
+                    "textbraceleft" | "lbrace" => "{",
+                    "textbraceright" | "rbrace" => "}",
+                    "textdollar" => "$",
+                    "slash" => "/",
+                    "-" | "/" | "allowbreak" | "protect" | "relax" => "",
+                    // An accent on nothing is the character.
+                    "~" | "^" if rest.starts_with("{}") => name,
+                    _ => return None,
+                });
+                if name.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                    rest = rest.trim_start();
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    Some(out)
+}
+
 /// True if every `{` in `s` has a matching `}` (escaped `\{`/`\}` ignored) — used
 /// to confirm a leading `\cmd{` wrapper's closing brace is the final char.
 fn braces_balanced(s: &str) -> bool {
@@ -551,4 +664,22 @@ fn braces_balanced(s: &str) -> bool {
         }
     }
     depth == 0
+}
+
+/// The value of `key=…` among the options of a listing.
+fn code_option(options: &str, key: &str) -> Option<String> {
+    crate::front::list(options, &[","]).iter().find_map(|o| {
+        Some(
+            o.strip_prefix(key)?
+                .trim_start()
+                .strip_prefix('=')?
+                .trim()
+                .to_string(),
+        )
+    })
+}
+
+fn halves(signs: &str) -> (&str, &str) {
+    let middle = signs.char_indices().nth(signs.chars().count() / 2).map_or(0, |(at, _)| at);
+    signs.split_at(middle)
 }

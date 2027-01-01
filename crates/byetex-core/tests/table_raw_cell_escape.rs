@@ -75,3 +75,10 @@ fn raw_with_escaped_quote_then_markup() {
         "markup after the #raw(...) call must still be escaped;\noutput:\n{t}"
     );
 }
+
+/// An `&` inside `#raw("...")` is text, not the border of a cell.
+#[test]
+fn ampersand_in_raw_does_not_split_the_cell() {
+    let t = typst("\\begin{tabular}{ll}\n\\verb|c & d\"| & two \\\\\n\\end{tabular}");
+    assert!(t.contains(r#"[#raw("c & d\"")], [two]"#), "output:\n{t}");
+}

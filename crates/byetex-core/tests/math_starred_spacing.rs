@@ -40,8 +40,12 @@ fn hspace_star_in_math_does_not_leak() {
         "ambiguous_math for \\hspace*: {:?}",
         ambiguous_reasons(&o)
     );
-    // Matches the non-starred behaviour: a thin space.
-    assert!(o.typst.contains("thin"), "expected `thin`:\n{}", o.typst);
+    // Matches the non-starred behaviour: that space.
+    assert!(
+        o.typst.contains("#h(2mm)"),
+        "expected `#h(2mm)`:\n{}",
+        o.typst
+    );
 }
 
 #[test]

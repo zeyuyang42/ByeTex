@@ -114,7 +114,7 @@ fn parent_or_dot(input: &Path) -> PathBuf {
 /// Typst compiles — the signal that separates `input_broken` from `byetex_bug`.
 fn byetex_output_compiles(input: &Path, typst_bin: &str) -> Result<bool> {
     let source =
-        std::fs::read_to_string(input).with_context(|| format!("read {}", input.display()))?;
+        crate::read::read_source(input).with_context(|| format!("read {}", input.display()))?;
     let result = convert(
         &source,
         &ConvertOptions {

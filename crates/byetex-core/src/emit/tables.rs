@@ -1,12 +1,13 @@
 //! Tabular emission + column-spec parsing, extracted from emit.rs (pure code motion).
 
+use std::collections::HashMap;
 use std::fmt::Write;
 
 use crate::ir::Node;
 
 use super::{
-    environment_name, escape_text_cell, extract_latex_include_path, resolve_input_path,
-    skip_balanced_braces, split_math_rows, Emitter,
+    brace_balanced_end, environment_name, escape_text_cell, extract_latex_include_path,
+    resolve_input_path, skip_balanced_braces, split_math_rows, Emitter,
 };
 
 /// Sentinels the rule commands drop into the RENDERED tabular body so
@@ -153,7 +154,7 @@ impl<'a> Emitter<'a> {
         let Some(resolved) = resolved else {
             return Vec::new();
         };
-        let Ok(source) = std::fs::read_to_string(&resolved) else {
+        let Ok(source) = crate::read::read_source(&resolved) else {
             return Vec::new();
         };
         let mut out = Vec::new();
@@ -192,7 +193,7 @@ impl<'a> Emitter<'a> {
                 .filter(|r| *r != base_dir.as_path())
                 .and_then(|r| resolve_input_path(r, &raw_path))
         })?;
-        let source = std::fs::read_to_string(&resolved).ok()?;
+        let source = crate::read::read_source(&resolved).ok()?;
         // Cheap pre-check: only parse when a tabular-family env is present.
         if !source.contains("\\begin{tabular")
             && !source.contains("\\begin{array")
@@ -233,6 +234,7 @@ impl<'a> Emitter<'a> {
         let mut sub =
             Emitter::with_includes(&source, self.source_name, self.base_dir.clone(), visited);
         sub.macros = macros;
+        sub.column_types = self.column_types.clone();
         sub.referenced_labels = self.referenced_labels.clone();
         let rendered = sub.with_sub_buffer(|e| {
             e.emit_tabular(tabular);
@@ -270,6 +272,7 @@ impl<'a> Emitter<'a> {
         let col_spec = spec_node
             .map(|g| self.src.get(g.start_byte() + 1..g.end_byte() - 1).unwrap_or_default().to_string())
             .unwrap_or_default();
+        let col_spec = expand_column_types(&col_spec, &self.column_types);
         let (count, aligns, widths, col_styles) = parse_column_spec(&col_spec);
 
         // Collect body children (everything between begin and end). Skip only
@@ -535,6 +538,154 @@ impl<'a> Emitter<'a> {
     }
 }
 
+/// The body of a `\newcolumntype{X}[n]{…}`.
+#[derive(Debug, Clone)]
+pub(in crate::emit) struct ColumnType {
+    params: usize,
+    body: String,
+}
+
+impl Emitter<'_> {
+    /// `\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}`: note what the
+    /// letter stands for and print nothing. Warns when the body asks for more
+    /// than `parse_column_spec` honours.
+    pub(in crate::emit) fn define_column_type(&mut self, node: Node<'_>) -> usize {
+        let start = node.start_byte() + "\\newcolumntype".len();
+        let Some((letter, def, end)) = read_column_type(self.src, start) else {
+            self.warn_unsupported_command(node);
+            return node.end_byte();
+        };
+        if !is_plain_column_body(&def.body) {
+            self.warn_unsupported_command(node);
+        }
+        self.column_types.insert(letter, def);
+        self.skip_until = self.skip_until.max(end);
+        end
+    }
+}
+
+/// Read `{X}[n]{body}` from `start`. Returns the letter, its definition and the
+/// byte behind the body.
+fn read_column_type(src: &str, start: usize) -> Option<(char, ColumnType, usize)> {
+    let blank = |from: usize| src.len() - src[from..].trim_start().len();
+    let group = |from: usize| {
+        let open = blank(from);
+        let end = brace_balanced_end(src.as_bytes(), open)?;
+        Some((&src[open + 1..end - 1], end))
+    };
+    let (letter, mut i) = group(start)?;
+    let mut letters = letter.trim().chars();
+    let (Some(letter), None) = (letters.next(), letters.next()) else {
+        return None;
+    };
+    let mut params = 0;
+    if src[blank(i)..].starts_with('[') {
+        let open = blank(i) + 1;
+        let close = open + src[open..].find(']')?;
+        params = src[open..close].trim().parse().ok()?;
+        i = close + 1;
+    }
+    let (body, end) = group(i)?;
+    let body = body.to_string();
+    Some((letter, ColumnType { params, body }, end))
+}
+
+/// True when `parse_column_spec` honours all of a column type's body: columns,
+/// and in front of them one alignment and one font.
+fn is_plain_column_body(body: &str) -> bool {
+    let mut rest = body.trim_start();
+    while let Some(c) = rest.chars().next() {
+        rest = &rest[c.len_utf8()..];
+        let group_end = brace_balanced_end(rest.as_bytes(), 0);
+        let group = group_end.map(|end| &rest[1..end - 1]);
+        let plain = match c {
+            '>' => group.is_some_and(is_plain_decorator),
+            '<' | '@' | '!' => group.is_some_and(|g| g.trim().is_empty()),
+            '|' => true,
+            c => c.is_ascii_alphabetic(),
+        };
+        if !plain {
+            return false;
+        }
+        rest = rest[group_end.unwrap_or(0)..].trim_start();
+    }
+    true
+}
+
+/// A `>{…}` made of nothing but the switches `decorator_align` and
+/// `decorator_style` know.
+fn is_plain_decorator(content: &str) -> bool {
+    let mut names = content.split('\\').map(str::trim);
+    let mut fonts = 0;
+    names.next().is_some_and(str::is_empty)
+        && names.all(|name| match name {
+            "arraybackslash" | "centering" | "raggedright" | "raggedleft" | "Centering"
+            | "RaggedRight" | "RaggedLeft" => true,
+            "bfseries" | "bf" | "itshape" | "em" => {
+                fonts += 1;
+                fonts == 1
+            }
+            _ => false,
+        })
+}
+
+/// Replace the letters that `\newcolumntype` defined by what they stand for.
+fn expand_column_types(spec: &str, types: &HashMap<char, ColumnType>) -> String {
+    if types.is_empty() {
+        return spec.to_string();
+    }
+    let mut out = String::with_capacity(spec.len());
+    let mut i = 0;
+    while let Some(c) = spec[i..].chars().next() {
+        // What stands in braces or brackets belongs to the column before it.
+        let arg_end = match c {
+            '{' => brace_balanced_end(spec.as_bytes(), i),
+            '[' => spec[i..].find(']').map(|len| i + len + 1),
+            _ => None,
+        };
+        if let Some(end) = arg_end {
+            out.push_str(&spec[i..end]);
+            i = end;
+            continue;
+        }
+        i += c.len_utf8();
+        if let Some(def) = types.get(&c) {
+            let mut body = def.body.clone();
+            for n in 1..=def.params {
+                let open = spec.len() - spec[i..].trim_start().len();
+                let Some(end) = brace_balanced_end(spec.as_bytes(), open) else {
+                    break;
+                };
+                body = body.replace(&format!("#{n}"), &spec[open + 1..end - 1]);
+                i = end;
+            }
+            // Without the letter itself: a type can be built on the one it
+            // replaces, but not go on forever.
+            let mut others = types.clone();
+            others.remove(&c);
+            out.push_str(&expand_column_types(&body, &others));
+            continue;
+        }
+        out.push(c);
+        // `*{3}{L}`: the second group holds columns.
+        if c == '*' {
+            let open = spec.len() - spec[i..].trim_start().len();
+            if let Some(end) = brace_balanced_end(spec.as_bytes(), open) {
+                out.push_str(&spec[open..end]);
+                i = end;
+                let open = spec.len() - spec[i..].trim_start().len();
+                if let Some(end) = brace_balanced_end(spec.as_bytes(), open) {
+                    out.push('{');
+                    out.push_str(&expand_column_types(&spec[open + 1..end - 1], types));
+                    out.push('}');
+                    i = end;
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The actual number of columns the rows occupy — the max, over all rows, of
 /// the columns a row fills (summing `\multicolumn` colspans and counting
 /// `\multirow` carry-over). Used to clamp an over-declared column spec to what
@@ -544,13 +695,18 @@ impl<'a> Emitter<'a> {
 /// Split a rendered table row into cells on the column separator `&`, skipping
 /// an escaped `\&` (a literal ampersand rendered by the `\&` text command, e.g.
 /// `\multicolumn{3}{c}{Document \& Diagram}` — corpus 2605.31604). Cells are
-/// trimmed. A `\\` escape (literal backslash) before `&` still separates.
+/// trimmed. A `\\` escape (literal backslash) before `&` still separates. An `&`
+/// in the string of a `#raw("…")` is text.
 fn split_cells_on_unescaped_amp(row: &str) -> Vec<String> {
     let mut cells = Vec::new();
     let mut cur = String::new();
     let mut prev_backslash = false;
+    let mut in_raw = false;
     for ch in row.chars() {
-        if ch == '&' && !prev_backslash {
+        if ch == '"' && !prev_backslash {
+            in_raw = !in_raw && cur.ends_with("#raw(");
+        }
+        if ch == '&' && !prev_backslash && !in_raw {
             cells.push(cur.trim().to_string());
             cur.clear();
             prev_backslash = false;
@@ -692,6 +848,7 @@ fn parse_column_spec(spec: &str) -> (usize, Vec<String>, Vec<String>, Vec<Option
             'X' => {
                 aligns.push(resolve_col_align("left", &mut pending_align));
                 widths.push("auto".to_string());
+                styles.push(pending_style.take());
                 i += 1;
             }
             // array-package repeat: `*{N}{cols}` expands `cols` N times.
@@ -716,14 +873,20 @@ fn parse_column_spec(spec: &str) -> (usize, Vec<String>, Vec<String>, Vec<Option
                     let close = skip_balanced_braces(spec, i);
                     let inner = &spec[i + 1..close.saturating_sub(1)];
                     i = close;
-                    let (_, inner_aligns, inner_widths, _) = parse_column_spec(inner);
+                    let (_, inner_aligns, inner_widths, inner_styles) = parse_column_spec(inner);
                     let first_idx = aligns.len();
                     for _ in 0..count {
                         aligns.extend(inner_aligns.iter().cloned());
                         widths.extend(inner_widths.iter().cloned());
+                        styles.extend(inner_styles.iter().copied());
                     }
                     // A `>{…}` decorator just before `*{N}{…}` applies to the
                     // first expanded column only.
+                    if let Some(st) = pending_style.take() {
+                        if let Some(slot) = styles.get_mut(first_idx) {
+                            *slot = Some(st);
+                        }
+                    }
                     if let Some(a) = pending_align.take() {
                         if let Some(slot) = aligns.get_mut(first_idx) {
                             *slot = a;

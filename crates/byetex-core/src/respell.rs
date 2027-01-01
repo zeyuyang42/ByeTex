@@ -15,6 +15,12 @@ use crate::front::{command, group, optional, skip_space, without_comments};
 pub(crate) struct Names {
     /// `\newproof{pf}{Proof}`.
     proofs: Vec<String>,
+    /// `\newlist{steps}{enumerate}{2}` with what `\setlist` says about it.
+    lists: Vec<(String, String, String)>,
+    /// `\newtcblisting{box}[2][]{…}` and how many `{…}` its `\begin` takes.
+    listings: Vec<(String, usize)>,
+    /// The end of the listing that has just begun.
+    code_until: Option<String>,
     /// The class hides the authors, and what else acmart would hide.
     pub(crate) anonymous: bool,
 }
@@ -55,6 +61,9 @@ pub(crate) fn respell(source: &str, names: &mut Names) -> String {
         out.extend(std::iter::repeat_n('\n', lost.saturating_sub(kept)));
         done = end;
         at = end;
+        if let Some(close) = names.code_until.take() {
+            at += text[at..].find(&close).unwrap_or(0);
+        }
     }
     out.push_str(&source[done..]);
     out
@@ -129,6 +138,8 @@ fn plain(text: &str, name: &str, at: &mut usize, names: &mut Names) -> Option<St
             *at = before;
             return None;
         }
+        // In a definition, `\scantokens{#1\endinput}`, it ends no file.
+        "endinput" if text[*at..].trim_start().starts_with('}') => return Some(String::new()),
         "endinput" => {
             *at = text.len();
             return Some(String::new());
@@ -166,6 +177,55 @@ fn plain(text: &str, name: &str, at: &mut usize, names: &mut Names) -> Option<St
         "newproof" => {
             if let (Some(env), Some(_)) = (arg(at), arg(at)) {
                 names.proofs.push(env);
+                return Some(String::new());
+            }
+        }
+        "citepalias" => return Some("\\citep".into()),
+        "citetalias" => return Some("\\citet".into()),
+        "defcitealias" => {
+            let _ = (arg(at), arg(at));
+            return Some(String::new());
+        }
+        // In the body; on the title page `front` has the say.
+        "ack" | "funding"
+            if !text.contains("\\documentclass")
+                || text[..before].contains("\\begin{document}") =>
+        {
+            let words = arg(at).unwrap_or_default();
+            return Some(match name {
+                "ack" => format!("\\section*{{Acknowledgments}} {words}"),
+                _ => format!("\\par\\textbf{{Funding.}} {words}"),
+            });
+        }
+        "newtcblisting" | "lstnewenvironment" | "DefineVerbatimEnvironment" => {
+            let env = arg(at)?;
+            let count = optional(text, at).and_then(|r| text[r].trim().parse::<usize>().ok());
+            let default = optional(text, at).is_some();
+            let _ = arg(at)?;
+            if name != "newtcblisting" {
+                let _ = arg(at);
+            }
+            let takes = count.unwrap_or(0).saturating_sub(usize::from(default));
+            names.listings.push((env, takes));
+            return Some(String::new());
+        }
+        "newlist" => {
+            if let (Some(env), Some(kind), Some(_)) = (arg(at), arg(at), arg(at)) {
+                let kind = kind.trim_end_matches('*').to_string();
+                names.lists.push((env, kind, String::new()));
+                return Some(String::new());
+            }
+        }
+        "setlist" => {
+            let of = optional(text, at).map(|r| crate::front::list(&text[r], &[","]));
+            let (of, options) = (of?, arg(at)?);
+            let inner = of.iter().any(|level| level.trim() == "2");
+            let list = names
+                .lists
+                .iter_mut()
+                .find(|(env, ..)| of.iter().any(|o| o.trim() == env));
+            if let Some((_, _, label)) = list.filter(|_| !inner) {
+                *label = list_label(&options).unwrap_or_default();
                 return Some(String::new());
             }
         }
@@ -208,7 +268,7 @@ fn plain(text: &str, name: &str, at: &mut usize, names: &mut Names) -> Option<St
 }
 
 /// How long the glue at the start of `text` is, `1em plus 0.5em minus 0.4em\relax`.
-fn glue(text: &str) -> usize {
+pub(crate) fn glue(text: &str) -> usize {
     let mut rest = text.trim_start_matches(['=', ' ']);
     let mut end = 0;
     loop {
@@ -216,7 +276,11 @@ fn glue(text: &str) -> usize {
         let unit = number.trim_start_matches('\\');
         let letters = unit.len() - unit.trim_start_matches(|c: char| c.is_ascii_alphabetic()).len();
         // A register is a whole word, a unit has two letters.
-        let letters = if unit.len() < number.len() { letters } else { letters.min(2) };
+        let letters = match unit.strip_prefix("fil") {
+            _ if unit.len() < number.len() => letters,
+            Some(more) => 3 + more.len() - more.trim_start_matches('l').len(),
+            None => letters.min(2),
+        };
         if letters == 0 {
             return end;
         }
@@ -277,7 +341,7 @@ fn environment(
     env: &str,
     begins: bool,
     at: &mut usize,
-    names: &Names,
+    names: &mut Names,
 ) -> Option<String> {
     let side = if begins { "begin" } else { "end" };
     match env {
@@ -320,9 +384,49 @@ fn environment(
             }
             Some(format!("\\{side}{{aligned}}"))
         }
+        env if names.listings.iter().any(|(own, _)| own == env) => {
+            let mut title = String::new();
+            if begins {
+                names.code_until = Some(format!("\\end{{{env}}}"));
+                let (_, takes) = names.listings.iter().find(|(own, _)| own == env)?;
+                let _ = optional(text, at);
+                let args: Vec<&str> = (0..*takes)
+                    .filter_map(|_| group(text, at))
+                    .map(|r| text[r].trim())
+                    .collect();
+                if let Some(first) = args.first().filter(|first| !first.is_empty()) {
+                    title = format!("\\par\\textbf{{{first}}}\\par ");
+                }
+            }
+            Some(format!("{title}\\{side}{{verbatim}}"))
+        }
+        env if names.lists.iter().any(|(list, ..)| list == env) => {
+            let (_, kind, label) = names.lists.iter().find(|(list, ..)| list == env)?;
+            let own = if begins { optional(text, at) } else { None };
+            let own = own
+                .map(|r| text[r].to_string())
+                .filter(|o| o.contains("label="));
+            let options = own.unwrap_or_else(|| label.clone());
+            let options = if options.is_empty() || !begins {
+                String::new()
+            } else {
+                format!("[{options}]")
+            };
+            Some(format!("\\{side}{{{kind}}}{options}"))
+        }
         env if names.proofs.iter().any(|p| p == env) => Some(format!("\\{side}{{proof}}")),
         _ => None,
     }
+}
+
+/// `label=(\alph*)` from the options of a list; braces may be around the value.
+fn list_label(options: &str) -> Option<String> {
+    let options = crate::front::list(options, &[","]);
+    let label = options
+        .iter()
+        .find_map(|o| o.trim().strip_prefix("label="))?;
+    let label = label.trim().trim_start_matches('{').trim_end_matches('}');
+    Some(format!("label={label}"))
 }
 
 /// `\subfloat[Caption]{\includegraphics[width=…]{…}\label{…}}` as the
@@ -426,7 +530,7 @@ pub(crate) fn with_title_page(source: &str, base: &Path) -> String {
         };
         let file = clean[file].trim();
         let path = base.join(file);
-        let read = |p: &Path| std::fs::read_to_string(p).ok();
+        let read = |p: &Path| crate::read::read_source(p).ok();
         let content = read(&path.with_file_name(format!(
             "{}.tex",
             path.file_name().unwrap_or_default().to_string_lossy()
@@ -440,13 +544,69 @@ pub(crate) fn with_title_page(source: &str, base: &Path) -> String {
             continue;
         }
         out.push_str(&source[done..start]);
-        let paragraphs: Vec<String> = content
-            .replace("\r\n", "\n")
-            .split("\n\n")
-            .map(|p| p.replace('\n', " "))
-            .collect();
-        out.push_str(&paragraphs.join("\\par "));
+        out.push_str(&on_one_line(&content));
         done = end;
+        at = end;
+    }
+    out.push_str(&source[done..]);
+    out
+}
+
+/// An included file, without its comments, for the middle of another one.
+fn on_one_line(content: &str) -> String {
+    // It ends this file, not the paper.
+    let content = content.split("\\endinput").next().unwrap_or_default();
+    let content = content.replace("\r\n", "\n");
+    let paragraphs: Vec<String> = content
+        .split("\n\n")
+        .map(|p| p.replace('\n', " "))
+        .collect();
+    paragraphs.join("\\par ")
+}
+
+/// Puts the files a float takes its body from in their place, on one line.
+/// `roots` are the folders a path may start from.
+pub(crate) fn with_float_bodies(source: &str, roots: &[&Path]) -> String {
+    const FLOATS: [&str; 5] = ["figure", "table", "algorithm", "wrapfigure", "wraptable"];
+    let clean = without_comments(source);
+    let mut out = String::with_capacity(source.len());
+    let mut done = 0;
+    let mut at = 0;
+    while let Some(found) = clean[at..].find("\\begin") {
+        at += found + "\\begin".len();
+        let Some(env) = group(&clean, &mut at).map(|r| clean[r].to_string()) else {
+            continue;
+        };
+        if !FLOATS.contains(&env.trim_end_matches('*')) {
+            continue;
+        }
+        let Some(len) = clean[at..].find(&format!("\\end{{{env}}}")) else {
+            continue;
+        };
+        let end = at + len;
+        while let Some(found) = clean[at..end].find("\\input") {
+            let start = at + found;
+            at = start + "\\input".len();
+            let mut behind = at;
+            let Some(file) = group(&clean, &mut behind).filter(|_| behind <= end) else {
+                continue;
+            };
+            let resolve =
+                |root: &&Path| crate::emit::resolve_include_path(root, &clean[file.clone()]);
+            let content = roots.iter().find_map(resolve);
+            let content = content.and_then(|path| crate::read::read_source(&path).ok());
+            // Code has its lines.
+            let code = ["verbatim", "lstlisting", "minted", "Verbatim"];
+            let Some(content) = content.filter(|c| !code.iter().any(|word| c.contains(word)))
+            else {
+                continue;
+            };
+            out.push_str(&source[done..start]);
+            out.push_str(&on_one_line(&without_comments(&content)));
+            out.extend(clean[start..behind].matches('\n').map(|_| '\n'));
+            done = behind;
+            at = behind;
+        }
         at = end;
     }
     out.push_str(&source[done..]);
@@ -482,6 +642,46 @@ mod tests {
         );
     }
 
+    /// What is in them is code, whatever they are called.
+    #[test]
+    fn listings_with_a_name_of_their_own_are_code() {
+        assert_eq!(
+            spelled("\\newtcblisting{box}[2][]{listing only, #1}\n\\begin{box}[x]{A title}\n50% {\n\\end{box}"),
+            "\n\\par\\textbf{A title}\\par \\begin{verbatim}\n50% {\n\\end{verbatim}"
+        );
+        assert_eq!(
+            spelled("\\DefineVerbatimEnvironment{code}{Verbatim}{fontsize=\\small}\\begin{code}\n$x_\\end{code}"),
+            "\\begin{verbatim}\n$x_\\end{verbatim}"
+        );
+        assert_eq!(
+            spelled("\\lstnewenvironment{py}[1][]{\\lstset{#1}}{}\\begin{py}\na\n\\end{py}"),
+            "\\begin{verbatim}\na\n\\end{verbatim}"
+        );
+    }
+
+    #[test]
+    fn names_for_citations_and_thanks_stay() {
+        assert_eq!(
+            spelled(r"\defcitealias{a}{A et al.}As \citepalias{a}."),
+            r"As \citep{a}."
+        );
+        assert_eq!(spelled(r"\citetalias[p. 2]{a}"), r"\citet[p. 2]{a}");
+        assert_eq!(
+            spelled(r"\ack{We thank.}"),
+            r"\section*{Acknowledgments} We thank."
+        );
+        assert_eq!(
+            spelled(r"\ack We thank."),
+            r"\section*{Acknowledgments}  We thank."
+        );
+        assert_eq!(
+            spelled(r"\funding{A grant.}"),
+            r"\par\textbf{Funding.} A grant."
+        );
+        let front = r"\documentclass{a}\funding{A grant.}\begin{document}";
+        assert_eq!(spelled(front), front);
+    }
+
     #[test]
     fn what_only_the_old_class_needs_goes() {
         assert_eq!(spelled("a\\hskip 1em plus\n 0.5em minus 0.4em\\relax b"), "a \n b");
@@ -491,6 +691,7 @@ mod tests {
             " y w"
         );
         assert_eq!(spelled("\\hyphenation{op-tical}a\\endinput b"), "a");
+        assert_eq!(spelled("\\scantokens{#1\\endinput}b"), "\\scantokens{#1}b");
         assert_eq!(
             spelled("\\onlinecite{[][{, and more}]wit,*[See ]bire}, \\cite[p.~2]{a}"),
             "\\cite{wit,bire}, \\cite[p.~2]{a}"

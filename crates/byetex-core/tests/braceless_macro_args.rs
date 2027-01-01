@@ -101,8 +101,8 @@ $\mat{XY}$ and $\mat{Z}$
     // chars together (regression guard: brace-less fallback must not
     // override an explicit curly_group).
     assert!(
-        out.typst.contains("bold(X Y)") || out.typst.contains("bold(XY)"),
-        "expected `bold(XY)` from explicit curly, got:\n{}",
+        out.typst.contains("bold(\"XY\")"),
+        "expected `bold(\"XY\")` from explicit curly, got:\n{}",
         out.typst
     );
 }

@@ -226,6 +226,7 @@ pub(crate) fn lookup_math_symbol(name: &str) -> Option<&'static str> {
         "\\Pr" => "Pr",
         "\\lg" => "lg",
         // Other small bits
+        // With its argument it is `emit_math_around`.
         "\\pmod" => "mod",
         "\\bmod" => "mod",
         "\\gcd" => "gcd",
@@ -315,6 +316,8 @@ pub(crate) fn lookup_math_symbol(name: &str) -> Option<&'static str> {
         "\\lll" | "\\llless" => "lt.triple",
         "\\ggg" | "\\gggtr" => "gt.triple",
         "\\doteq" => "eq.dots",
+        "\\triangleq" => "eq.delta",
+        "\\S" => "section",
         "\\nsim" => "tilde.not",
         "\\nequiv" => "equiv.not",
         // === AMS turnstile / logic (Phase 1a) ===
