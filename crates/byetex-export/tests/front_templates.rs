@@ -444,6 +444,22 @@ fn contact_information_once() {
     let out = set(&p, "ieee");
     assert!(!out.contains("Contact Information"), "{out}");
     assert!(out.contains("Oslo") && out.contains("Bergen"), "{out}");
+    // The same at the foot of the page
+    let foot = page
+        .replace(
+            "#footnote(numbering: _ => \"\")[",
+            "#place(bottom, float: true)[#set text(8pt); ",
+        )
+        .replace(", orcid: #a.orcid", "");
+    let out = tex(
+        &paper("en", "title: none, authors: ()", &foot, args),
+        "acm-sigconf",
+    );
+    assert!(!out.contains("Contact Information"), "{out}");
+    assert!(
+        out.contains("city{Oslo}") && out.contains("city{Bergen}"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -538,4 +554,37 @@ fn a_cover_the_template_fills() {
     for who in people(&p) {
         assert!(who.contains("Lornes Universitāte"), "{who}");
     }
+}
+
+#[test]
+fn a_date_in_parts() {
+    let page =
+        "  align(center)[#text(18pt)[#title] \\ #author \\ #date.day #date.month #date.year]";
+    let args = "title: [Nets for Two], author: \"Ola Falk\", date: (year: \"2024\", month: \"May\", day: 7)";
+    let p = paper("en", "title: none, author: none, date: none", page, args);
+    assert_eq!(plain(&p.front.date), "7 May 2024");
+}
+
+#[test]
+fn a_second_address_of_one_author() {
+    let page = "  align(center)[#text(16pt)[#title] \\ #authors.map(a => a.name).join(\", \") \\ North College \\ #email]\n  [*Abstract.* This paper treats a small question in some detail and gives an answer.]\n  parbreak()";
+    let args = "title: [Nets for Two], authors: ((name: \"Nora Falk\"), (name: \"Ann Bee\")), email: [{nora,ann}\\@north.edu, ann\\@nets.com]";
+    let p = paper("en", "title: none, authors: (), email: none", page, args);
+    let mails: Vec<_> = (p.front.authors.iter()).map(|a| a.email.clone()).collect();
+    let [nora, ann] = ["nora@north.edu", "ann@north.edu"].map(|m| Some(m.to_string()));
+    assert_eq!(mails, [nora, ann]);
+    let note = p.front.authors[1].note.clone().unwrap_or_default();
+    assert!(
+        plain(&note).contains("ann@nets.com"),
+        "{}",
+        tex(&p, "elsevier")
+    );
+}
+
+#[test]
+fn a_catalogue_card_is_no_address() {
+    let text = format!("#set text(lang: \"pt\")\n#align(center)[NORTH COLLEGE \\ OLA FALK \\ #v(3cm) #text(18pt)[*Nets for Two*] \\ #v(8cm) Lorne, 2024]\n#pagebreak()\n#v(1fr)\n#align(center, box(width: 12cm, stroke: 1pt, inset: 10pt, align(left)[Ola Falk\n\nNets for Two / Ola Falk. -- 2024\n\n42 p.\n\nOrientador: Ann Bee\n\nDissertação (mestrado) -- North College, Centre for Nets, Lorne, 2024.\n\n1. Nets. 2. Ropes. I. Bee, Ann. II. North College, Centre for Nets. III. Title.]))\n#pagebreak()\n*Abstract.* This paper treats a small question in some detail and gives an answer.\n\n{TEXT}");
+    let out = set(&whole(&text), "acm-sigconf");
+    assert!(!out.contains("42 p.") && !out.contains("III"), "{out}");
+    assert_eq!(out.matches("\\affiliation").count(), 1, "{out}");
 }

@@ -7708,6 +7708,23 @@ pub fn affiliation(text: &str) -> Affiliation {
         return whole;
     }
     let mut parts: Vec<&str> = text.split(", ").map(str::trim).collect();
+    // `Boulder, CO 80305 USA`
+    let code = |last: &str| {
+        last.match_indices(' ').map(|(at, _)| at).find(|&at| {
+            let before = &last[..at];
+            let digit = before.contains(|c: char| c.is_ascii_digit());
+            digit && is_country(last[at..].trim()) && (is_region(before) || is_postcode(before))
+        })
+    };
+    if let Some(at) = parts
+        .last()
+        .filter(|_| parts.len() > 2)
+        .and_then(|l| code(l))
+    {
+        let (before, country) = parts[parts.len() - 1].split_at(at);
+        parts.pop();
+        parts.extend([before, country.trim()]);
+    }
     // `Dee Widgets, Inc.` is one name.
     while let Some(at) = (1..parts.len()).find(|&i| is_firm_end(parts[i])) {
         let from = parts[at - 1].as_ptr() as usize - text.as_ptr() as usize;
@@ -10396,6 +10413,11 @@ mod tests {
         assert_eq!(a.country.as_deref(), Some("Norway"));
         let a = affiliation("Lakeside Research Laboratory");
         assert_eq!(a.institution, "Lakeside Research Laboratory");
+        let a = affiliation("Bureau of Nets, Boulder, CO 80305 USA");
+        assert_eq!(a.institution, "Bureau of Nets");
+        assert_eq!(a.city.as_deref(), Some("Boulder"));
+        assert_eq!(a.region.as_deref(), Some("CO 80305"));
+        assert_eq!(a.country.as_deref(), Some("USA"));
         let a = affiliation("MIT, 77 Main Street, Cambridge, MA 02139, USA");
         assert_eq!(a.address.as_deref(), Some("77 Main Street"));
         assert_eq!(a.region.as_deref(), Some("MA 02139"));

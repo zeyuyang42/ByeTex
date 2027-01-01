@@ -662,6 +662,7 @@ pub fn resolve(
         &goes_on,
     );
     front.page.extend(below);
+    addresses_again(&mut front);
     who::from_page(&mut front);
     statements(&mut front);
     let printed = front_texts(&front);
@@ -786,6 +787,7 @@ pub fn resolve(
     guard::no_people(&mut front);
     guard::one_place_each(&mut front);
     guard::loose_mails(&mut front);
+    second_mails(&mut front);
     guard::once(&mut front);
     guard::school_once(&mut front, captured.pages.layout());
     front.running = running;
@@ -1389,6 +1391,49 @@ fn contact(front: &mut ir::Front, mut mails: Vec<String>) -> bool {
     open.is_empty()
 }
 
+/// A second address of somebody who has one goes with it.
+fn second_mails(front: &mut ir::Front) {
+    let printed = front.page.iter().cloned();
+    let lines = front.unplaced.iter().chain(&front.thanks).map(|l| plain(l));
+    let mut found: Vec<String> = Vec::new();
+    for mail in printed.chain(lines).flat_map(|l| words::emails(&l).0) {
+        if !found.contains(&mail) {
+            found.push(mail);
+        }
+    }
+    let said: Vec<String> = front
+        .authors
+        .iter()
+        .flat_map(|a| a.note.iter().map(|n| plain(n)))
+        .collect();
+    found.retain(|m| {
+        let own = front.authors.iter().any(|a| a.email.as_deref() == Some(m));
+        !own && !said.iter().any(|n| n.contains(m.as_str()))
+    });
+    for mail in found {
+        let local = mail.split('@').next().unwrap_or_default();
+        let fits = |a: &&mut ir::Author| people::fits_mail(&a.name, local) > 0.6;
+        let mut owners: Vec<&mut ir::Author> = front.authors.iter_mut().filter(fits).collect();
+        let [owner] = owners.as_mut_slice() else {
+            continue;
+        };
+        if owner.email.is_none() {
+            continue;
+        }
+        let note = owner.note.get_or_insert_default();
+        if !note.is_empty() {
+            note.push(Inline::Text(" ".into()));
+        }
+        note.push(Inline::Text(format!("E-mail: {mail}.")));
+        let only = |line: &Inlines| {
+            let (all, rest) = words::emails(&plain(line));
+            all == [mail.clone()] && tokens(&rest).is_empty()
+        };
+        front.unplaced.retain(|l| !only(l));
+        front.thanks.retain(|l| !only(l));
+    }
+}
+
 /// Metadata of the PDF, for what is still missing.
 fn fall_back(front: &mut ir::Front, info: &DocumentInfo, known: &Known) {
     if front.title.is_empty() && !known.title.is_empty() {
@@ -1546,11 +1591,18 @@ fn once(front: &mut ir::Front) {
             }
         }
     }
-    // `Authors' addresses: Ann Bee, North College, ann@x.org; …`
+    addresses_again(front);
+}
+
+/// `Authors' addresses: Ann Bee, North College, ann@x.org; …` below the page
+/// that has them all.
+fn addresses_again(front: &mut ir::Front) {
+    let names: Vec<String> = front.authors.iter().map(|a| squeeze(&a.name)).collect();
     let mut thanks = std::mem::take(&mut front.thanks);
     // `North College, Oslo, Norway` there, without the town below the names
-    for line in thanks.iter().map(|n| squeeze(&plain(n))) {
-        if words::emails(&line).0.is_empty() {
+    let lines: Vec<String> = thanks.iter().map(|n| squeeze(&plain(n))).collect();
+    for line in lines.iter().chain(&front.asides).chain(&front.page) {
+        if words::emails(line).0.is_empty() {
             continue;
         }
         for place in &mut front.affiliations {
@@ -1566,16 +1618,17 @@ fn once(front: &mut ir::Front) {
         }
     }
     let printed = front_texts(front);
-    thanks.retain(|note| {
-        let line = plain(note);
-        let words: Vec<String> = tokens(&line)
+    let new = |line: &str| {
+        let words: Vec<String> = tokens(line)
             .into_iter()
             .filter(|w| !words::FILLER.contains(&w.as_str()))
             .filter(|w| !matches!(w.as_str(), "contact" | "information" | "s"))
             .collect();
         let named = names.iter().filter(|n| line.contains(n.as_str())).count();
-        named == 0 || words::emails(&line).0.is_empty() || coverage(&words, &printed) < words.len()
-    });
+        named == 0 || words::emails(line).0.is_empty() || coverage(&words, &printed) < words.len()
+    };
+    thanks.retain(|note| new(&plain(note)));
+    front.asides.retain(|line| new(line));
     front.thanks = thanks;
 }
 

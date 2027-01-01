@@ -787,6 +787,7 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
             *tag = Tag::Note;
         }
     }
+    catalogue_card(&looks, &mut tags);
     named_like_a_subtitle(items, &looks, &mut tags);
     if proof::first(items, &looks, &mut tags, known) {
         looks = tags::looks(items, known);
@@ -1568,6 +1569,47 @@ fn name_free(text: &str) -> bool {
 
 pub fn fold_words(text: &str) -> String {
     super::layout::letters(text).into_iter().collect()
+}
+
+/// `Nets for two / Ola Falk. -- 2024`, `42 p.`, `1. Nets. I. Bee, Ann. II. North
+/// College. III. Title.`: the card that a library wants in a thesis. It
+/// names the people and the school again, and is no address.
+fn catalogue_card(looks: &[tags::Look], tags: &mut [Tag]) {
+    let numbered = |text: &str| {
+        [" I. ", " II. ", " II ", " III. ", " III "]
+            .iter()
+            .filter(|n| text.contains(*n))
+            .count()
+            >= 2
+    };
+    let pages = |text: &str| {
+        let words = tokens(text);
+        words.len() <= 6
+            && words.windows(2).any(|w| {
+                w[0].parse::<u32>().is_ok() && ["p", "f", "s", "pp"].contains(&w[1].as_str())
+            })
+    };
+    let card = |text: &str| numbered(text) || pages(text) || text.contains(" -- ");
+    for at in 0..looks.len() {
+        // The title, a slash, the author, and a dash
+        let text = &looks[at].text;
+        let form = text.split_once(" / ").is_some_and(|(title, rest)| {
+            tokens(title).len() > 1
+                && [" -- ", " – ", " — "].iter().any(|d| rest.contains(d))
+                && rest.contains(|c: char| c.is_ascii_digit())
+        });
+        let end = looks.len().min(at + 8);
+        let last = (at + 1..end).rfind(|&i| card(&looks[i].text));
+        let (true, Some(last)) = (form, last) else {
+            continue;
+        };
+        // The name alone stands above it.
+        let name =
+            at > 0 && text.contains(looks[at - 1].text.trim()) && looks[at - 1].text.len() > 4;
+        for tag in &mut tags[at - usize::from(name)..=last] {
+            *tag = Tag::Label;
+        }
+    }
 }
 
 /// The abstracts: the first, then others in further languages.

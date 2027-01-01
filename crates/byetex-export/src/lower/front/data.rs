@@ -254,7 +254,7 @@ pub fn fill(
             Role::Affiliations if matches!(data, Data::Bool(_) | Data::None) => {}
             Role::Affiliations => houses.push((name.clone(), data)),
             Role::Keywords if front.keywords.is_empty() => front.keywords = keywords(data),
-            Role::Date => front.date = data.inlines(),
+            Role::Date => front.date = parts_of_date(&data).unwrap_or_else(|| data.inlines()),
             Role::Email => mails.extend(words::emails(&data.plain()).0),
             Role::Corresponding => corresponding = data,
             Role::Thanks | Role::Note => match data {
@@ -402,6 +402,29 @@ fn is_unit_key(key: &str) -> bool {
     !words::is_helper(key)
         && (field(key) == Some(Field::Department) || key.eq_ignore_ascii_case("college"))
         && !["section", "group", "unit", "division"].contains(&key.to_lowercase().as_str())
+}
+
+/// `(year: "2024", month: "May", day: 17)`, in the order of a date.
+fn parts_of_date(data: &Data) -> Option<Inlines> {
+    let Data::Map(fields) = data else { return None };
+    let part = |key: &str| {
+        let found = fields.iter().find(|(k, _)| k.eq_ignore_ascii_case(key));
+        let text = found.map(|(_, d)| d.plain()).unwrap_or_default();
+        Some(text.trim().to_string()).filter(|t| !t.is_empty())
+    };
+    let (year, month) = (part("year")?, part("month")?);
+    if fields.len() > 3 || fields.len() == 3 && part("day").is_none() {
+        return None;
+    }
+    // `2024-05-17`
+    let number = |t: &String| t.chars().all(|c| c.is_ascii_digit());
+    let text = match part("day") {
+        Some(day) if number(&month) => format!("{year}-{month:0>2}-{day:0>2}"),
+        None if number(&month) => format!("{month}/{year}"),
+        Some(day) => format!("{day} {month} {year}"),
+        None => format!("{month} {year}"),
+    };
+    Some(vec![Inline::Text(text)])
 }
 
 /// An argument with the name of a school.
