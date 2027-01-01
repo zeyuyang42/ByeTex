@@ -250,6 +250,8 @@ pub fn fill(
                     others = data.plain();
                 }
             }
+            // `at-university: false` is a switch.
+            Role::Affiliations if matches!(data, Data::Bool(_) | Data::None) => {}
             Role::Affiliations => houses.push((name.clone(), data)),
             Role::Keywords if front.keywords.is_empty() => front.keywords = keywords(data),
             Role::Date => front.date = data.inlines(),
@@ -263,6 +265,9 @@ pub fn fill(
         }
     }
 
+    if houses.iter().any(|(key, _)| is_study(key)) {
+        authors.iter_mut().for_each(students);
+    }
     let mut affiliations = one_house(houses, units);
     if let Some(authors) = authors.as_ref().filter(|_| affiliations.is_empty()) {
         // `address: (a: "North College", b: …)`, by whatever name.
@@ -368,6 +373,35 @@ fn is_unit_key(key: &str) -> bool {
         && !["section", "group", "unit", "division"].contains(&key.to_lowercase().as_str())
 }
 
+/// An argument with the name of a school.
+fn is_study(key: &str) -> bool {
+    let key = key.to_lowercase();
+    ["univ", "college", "school", "hochschule"]
+        .iter()
+        .any(|w| key.contains(w))
+}
+
+/// `(name: …, student-id: …, company: …)`: he writes as a student of the
+/// school, whoever pays him.
+fn students(data: &mut Data) {
+    match data {
+        Data::List(all) => all.iter_mut().for_each(students),
+        Data::Map(fields) => {
+            let is = |key: &str| {
+                let key = key.to_lowercase();
+                ["student", "matric", "matrik", "course", "studies"]
+                    .iter()
+                    .any(|w| key.contains(w))
+            };
+            if fields.iter().any(|(key, _)| is(key)) {
+                let firm = |key: &str| ["company", "employer", "firm"].contains(&key);
+                fields.retain(|(key, _)| !firm(&key.to_lowercase()));
+            }
+        }
+        _ => {}
+    }
+}
+
 /// `university: …, college: …, institute: …, department: …`: several arguments
 /// for the parts of one address.
 fn one_house(mut houses: Vec<(String, Data)>, mut units: Vec<(String, Data)>) -> Data {
@@ -378,12 +412,6 @@ fn one_house(mut houses: Vec<(String, Data)>, mut units: Vec<(String, Data)>) ->
     }
     let line = |d: &Data| matches!(d, Data::Text(_)) && !d.plain().contains('@');
     let tells = |d: &Data| words::is_place(&d.plain()) || words::is_unit(&d.plain());
-    let study = |key: &str| {
-        let key = key.to_lowercase();
-        ["univ", "college", "school", "hochschule"]
-            .iter()
-            .any(|w| key.contains(w))
-    };
     let all_lines = houses.iter().all(|(_, d)| line(d));
     if !all_lines || houses.len() < 2 && units.is_empty() {
         let list = houses.iter().rposition(|(_, d)| !line(d));
@@ -391,7 +419,7 @@ fn one_house(mut houses: Vec<(String, Data)>, mut units: Vec<(String, Data)>) ->
         return at.map_or(Data::None, |at| houses.swap_remove(at).1);
     }
     // Whoever works for a firm while he studies writes as a student.
-    if houses.iter().any(|(key, _)| study(key)) {
+    if houses.iter().any(|(key, _)| is_study(key)) {
         houses.retain(|(key, _)| {
             !matches!(field(key), Some(Field::Institution)) || {
                 let key = key.to_lowercase();
@@ -401,7 +429,7 @@ fn one_house(mut houses: Vec<(String, Data)>, mut units: Vec<(String, Data)>) ->
     }
     let Some(top) = houses
         .iter()
-        .position(|(key, _)| study(key))
+        .position(|(key, _)| is_study(key))
         .or((!houses.is_empty()).then_some(0))
     else {
         return Data::None;
@@ -423,6 +451,19 @@ pub fn event_field(name: &str) -> Option<&'static str> {
     let name = name.strip_prefix("acm-").unwrap_or(&name);
     match name {
         "conference" | "event" => Some("name"),
+        // `event-long-title`, `conference-location`
+        _ if name.starts_with("event-") || name.starts_with("conference-") => {
+            match name.split_once('-')?.1 {
+                "title" | "name" | "long-title" | "full-title" | "full-name" => Some("name"),
+                "short-title" | "short-name" | "short" | "acronym" | "abbreviation" => {
+                    Some("short")
+                }
+                "date" | "dates" => Some("date"),
+                "location" | "place" | "venue" | "city" => Some("place"),
+                "year" => Some("year"),
+                _ => None,
+            }
+        }
         "doi" => Some("doi"),
         "isbn" => Some("isbn"),
         "journal" | "journal-name" => Some("journal"),
@@ -453,6 +494,9 @@ fn event(front: &mut ir::Front, field: &str, data: Data) {
         ("doi", data) => slot.doi = data.plain(),
         ("isbn", data) => slot.isbn = data.plain(),
         ("year", data) if slot.year.is_empty() => slot.year = data.plain(),
+        ("short", data) if slot.short.is_empty() => slot.short = data.plain(),
+        ("date", data) => slot.date = data.plain(),
+        ("place", data) => slot.place = data.plain(),
         // `event: [Draft version, 2 May 2025]`
         ("name", data) if words::is_kind_of_text(&data.plain()) => {}
         ("name", data) => super::venue::named(slot, &data.plain()),

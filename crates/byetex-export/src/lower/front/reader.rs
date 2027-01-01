@@ -755,6 +755,7 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
     if front.authors.is_empty() && !known.anonymous {
         judge::read(items, &looks, known, sure.clone(), above, &mut tags);
     }
+    let mut firm = false;
     for (tag, look) in tags.iter_mut().zip(&looks) {
         // `指導教授：張志強 博士`
         let helper = matches!(*tag, Tag::Place | Tag::Names | Tag::Note) && !look.mail;
@@ -762,6 +763,16 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
         if helper && !look.known_names && about() {
             *tag = Tag::Label;
         }
+        // `Training Company: Corp SE` and below it `Department: Sales`
+        let unit = look.text.split_once(':').is_some_and(|(label, _)| {
+            let label = tokens(label);
+            label.len() == 1 && words::is_unit(&label[0])
+        });
+        let below = firm && unit && *tag == Tag::Place;
+        if below || words::is_declaration(&look.text) && *tag != Tag::Title {
+            *tag = Tag::Label;
+        }
+        firm = below || words::is_firm_label(&look.text);
         if *tag != Tag::Place {
             continue;
         }
@@ -1569,6 +1580,10 @@ fn abstracts(
 ) {
     let given = !front.abstract_.is_empty();
     let printed: Vec<Vec<String>> = front.abstract_.iter().map(text::block_words).collect();
+    // The last line of an abstract is no title over the next one.
+    let above: Vec<usize> = (above.iter().copied())
+        .filter(|&i| !printed.contains(&tokens(&items[i].text())))
+        .collect();
     let mut at = 0;
     while at < start {
         if tags[at] != Tag::Abstract || items[at].used || above.contains(&at) {
@@ -1601,8 +1616,20 @@ fn abstracts(
         }
         let picture = picture_of(&mut blocks);
         let words: Vec<String> = blocks.iter().flat_map(text::block_words).collect();
+        // Another abstract that the template was given, below a line that says
+        // whose thesis it is, and the name of the language as a heading
+        let inside = |p: &Vec<String>| {
+            if p.len() < 9 {
+                return false;
+            }
+            let whole = super::contains(&words, p) || super::contains(&words, &p[1..]);
+            p.len() * 2 >= words.len() && whole
+        };
+        let language = words.len() < 3 && words.iter().all(|w| words::is_language(w));
         let told = given
-            && (super::coverage(&words, &printed) * 10 >= words.len() * 8
+            && (printed.iter().any(inside)
+                || language && !words.is_empty()
+                || super::coverage(&words, &printed) * 10 >= words.len() * 8
                 || printed.iter().all(|p| super::contains(&words, p)));
         // The title over a second abstract
         let title: Vec<usize> = (0..at)

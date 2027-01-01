@@ -9094,6 +9094,100 @@ fn is_done(text: &str) -> bool {
         if DONE.contains(&done.as_str()) && HOW.contains(&how.as_str()))
 }
 
+/// `I hereby certify that I have written this thesis myself`: what a student
+/// signs, neither an abstract nor a place nor a note of the title.
+pub fn is_declaration(text: &str) -> bool {
+    const SAYS: &[&str] = &[
+        "i hereby",
+        "we hereby",
+        "i the undersigned",
+        "i agree to",
+        "i confirm that",
+        "i certify that",
+        "i declare that",
+        "i declare under",
+        "i affirm",
+        "hiermit erkläre",
+        "hiermit versichere",
+        "hiermit bestätige",
+        "hiermit bestätigen",
+        "hiermit erklären",
+        "hiermit versichern",
+        "ich erkläre",
+        "ich versichere",
+        "ich bestätige",
+        "ich bin damit einverstanden",
+        "ich bin einverstanden",
+        "ich habe die vorliegende",
+        "je soussigné",
+        "je soussignée",
+        "je déclare",
+        "je certifie",
+        "declaro que",
+        "declaro bajo",
+        "declaro para",
+        "yo declaro",
+        "eu declaro",
+        "il sottoscritto",
+        "la sottoscritta",
+        "dichiaro",
+        "hierbij verklaar",
+        "ik verklaar",
+        "hierdoor verklaar",
+        "härmed intygar",
+        "jag intygar",
+        "jeg erklærer",
+        "vakuutan",
+        "prohlašuji",
+        "vyhlasujem",
+        "oświadczam",
+        "niniejszym oświadczam",
+        "izjavljujem",
+        "alulírott",
+        "本人",
+    ];
+    let text = text.trim_start_matches(|c: char| !c.is_alphanumeric());
+    let long = tokens(text).len() > 10 || text.chars().filter(|c| is_east_asian(*c)).count() > 20;
+    let start: Vec<String> = tokens(text).into_iter().take(6).collect();
+    let start = format!("{} ", start.join(" "));
+    // `We hereby show`, `I declare no conflict`: what a paper says itself.
+    let about = [
+        "thesis",
+        "dissertation",
+        "work",
+        "report",
+        "paper",
+        "arbeit",
+        "abschlussarbeit",
+        "angaben",
+        "quellen",
+        "sources",
+        "mémoire",
+        "travail",
+        "trabajo",
+        "trabalho",
+        "tesi",
+        "tesis",
+        "elaborato",
+        "scriptie",
+        "uppsats",
+        "oppgaven",
+        "práci",
+        "pracę",
+        "praca",
+        "論文",
+        "论文",
+    ];
+    let words = tokens(text);
+    long && SAYS
+        .iter()
+        .any(|w| start.starts_with(&format!("{w} ")) || *w == "本人" && text.starts_with(w))
+        && (words.iter().any(|w| about.contains(&w.as_str()))
+            || text.contains("論文")
+            || text.contains("论文"))
+        && !start.starts_with("we hereby show")
+}
+
 /// A line of a thesis' or a report's cover that names neither its authors nor
 /// where they are: `Projektarbeit 1 (T3_2000)`, `Training Company: Corp SE`.
 pub fn is_cover_line(text: &str) -> bool {
@@ -9122,6 +9216,15 @@ pub fn is_cover_line(text: &str) -> bool {
         "studiengangs",
         "kandidatnummer",
     ];
+    let words = tokens(text);
+    if words.is_empty() || words.len() > 12 || text.contains('@') || is_sentence(text) {
+        return false;
+    }
+    WORKS.contains(&words[0].as_str()) || is_firm_label(text)
+}
+
+/// `Training Company: Corp SE Berlin`
+pub fn is_firm_label(text: &str) -> bool {
     const FIRMS: &[&str] = &[
         "company",
         "ausbildungsfirma",
@@ -9135,13 +9238,6 @@ pub fn is_cover_line(text: &str) -> bool {
         "azienda",
         "bedrijf",
     ];
-    let words = tokens(text);
-    if words.is_empty() || words.len() > 12 || text.contains('@') || is_sentence(text) {
-        return false;
-    }
-    if WORKS.contains(&words[0].as_str()) {
-        return true;
-    }
     let label = text.split_once([':', '：']).map(|(label, _)| tokens(label));
     label.is_some_and(|l| l.len() <= 4 && l.iter().any(|w| FIRMS.contains(&w.as_str())))
 }

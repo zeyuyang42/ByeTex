@@ -154,6 +154,26 @@ fn meeting(front: &Front, event: &mut Event) {
     };
     let found: Vec<&String> = front.asides.iter().filter(|l| names(l.trim())).collect();
     let [name] = found.as_slice() else {
+        // `9th Example Conference on Kites, Oslo, 2026`
+        let year = |y: &str| y.len() == 4 && y.starts_with("20") && y.parse::<u16>().is_ok();
+        let parts = front.asides.iter().filter_map(|line| {
+            let (rest, last) = line.trim().rsplit_once(", ")?;
+            let (name, place) = rest.split_once(", ")?;
+            let town = place.starts_with(char::is_uppercase)
+                && !place.contains(|c: char| c.is_ascii_digit())
+                && place.matches(", ").count() < 2;
+            (year(last) && town && names(name)).then(|| (name, place, last))
+        });
+        let parts: Vec<(&str, &str, &str)> = parts.collect();
+        if let ([], [(name, place, year)]) = (found.as_slice(), parts.as_slice()) {
+            event.name = name.to_string();
+            if event.place.is_empty() {
+                event.place = place.to_string();
+            }
+            if event.year.is_empty() {
+                event.year = year.to_string();
+            }
+        }
         return;
     };
     let date = squeeze(&plain(&front.date));
@@ -286,7 +306,10 @@ fn own_doi(text: &str) -> Option<String> {
             .or_else(|| word.strip_prefix("DOI:"))
             .or_else(|| word.strip_prefix("doi:"));
         let before = at.checked_sub(1).and_then(|b| words.get(b));
-        let named = before.is_some_and(|b| b.trim_end_matches(':').eq_ignore_ascii_case("doi"));
+        let named = before.is_some_and(|b| {
+            let word = b.trim_end_matches(':').to_lowercase();
+            word == "doi" || word == "identifier" && lower.contains("digital object identifier")
+        });
         let doi = bare.or_else(|| named.then_some(word))?;
         let doi = doi.strip_prefix("https://doi.org/").unwrap_or(doi);
         (doi.starts_with("10.") && doi.contains('/')).then(|| doi.to_string())

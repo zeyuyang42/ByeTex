@@ -386,3 +386,131 @@ fn abstracts_by_language() {
     );
     assert_eq!(out.matches("sítě, lana").count(), 1, "{out}");
 }
+
+#[test]
+fn what_a_student_signs() {
+    let page = "  align(center)[#text(14pt)[#university] \\ #v(1cm) #text(20pt)[#title] \\ #v(1cm) #authors.at(0).name]\n  pagebreak()\n  [I agree to make both versions of my thesis accessible to the public by having them added to the library of the Computer Science Department.]\n  pagebreak()\n  [I hereby certify that I have written the work myself and that I have not used any sources other than those specified.]\n  pagebreak()\n  [*Abstract* \\ This paper treats a small question in some detail and gives an answer.]\n  pagebreak()";
+    let args = "title: [Nets for Two], at-university: false, university: [Lorne University], authors: ((name: \"Nora Falk\", student-id: \"71\", company: (name: \"Rope GmbH\", city: \"Lindach\")),)";
+    let p = paper(
+        "en",
+        "title: none, at-university: true, university: none, authors: ()",
+        page,
+        args,
+    );
+    assert_eq!(people(&p), ["Nora Falk @ Lorne University"]);
+    for journal in ["ieee", "prl", "lncs"] {
+        let out = tex(&p, journal);
+        for line in ["I agree to make both", "I hereby certify that"] {
+            assert_eq!(out.matches(line).count(), 1, "{journal} {line}: {out}");
+        }
+        let front = out.split("\\maketitle").next().unwrap();
+        for line in ["I agree to make both", "I hereby certify that"] {
+            let said = front.lines().filter(|l| !l.starts_with('%'));
+            assert!(
+                !said.clone().any(|l| l.contains(line)),
+                "{journal} {line}: {out}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_firm_of_a_student_and_its_department() {
+    let text = format!("#align(center)[#text(20pt)[Nets for Two] \\ #v(1cm) at the Lorne University \\ by \\ Nora Falk]\n#grid(columns: 2, column-gutter: 1cm, row-gutter: 6pt, [Training Company:], [Corp SE Berlin], [Department:], [Human Resources])\n#pagebreak()\n\n{TEXT}");
+    assert_eq!(people(&whole(&text)), ["Nora Falk @ Lorne University"]);
+}
+
+#[test]
+fn a_record_called_metadata() {
+    let text = format!("#let metadata = (data: (title: \"Nets for Two\", authors: ((Name: \"Mia Falk\", StudentId: \"71\"),), supervisors: (first: (Name: \"Prof. Dr. John Dow\"), second: (Name: \"Dr. Jane Dow\"))))\n#let titlepage(data, date) = align(center)[#text(20pt)[#data.title] \\ submitted by #data.authors.at(0).Name Student ID #data.authors.at(0).StudentId \\ at Lorne College on #date #v(1cm) #grid(columns: 2, [First Supervisor], data.supervisors.first.Name, [Second Supervisor], data.supervisors.second.Name)]\n#let tpl(metadata, date, body) = {{ titlepage(metadata.data, date); pagebreak(); body }}\n#show: tpl.with(metadata, \"01.02.2026\")\n\n{TEXT}");
+    let p = whole(&text);
+    let names: Vec<_> = p.front.authors.iter().map(|a| a.name.clone()).collect();
+    assert_eq!(names, ["Mia Falk"]);
+}
+
+#[test]
+fn a_remark_where_the_date_would_be() {
+    let text = format!("#let maketitle(title: none, author: none, date: none) = align(center)[#text(20pt)[#title] \\ #v(5mm) #author \\ #v(2mm) #date]\n#maketitle(title: [Sizing a Rope Store], author: [Field Methods Group], date: [Worked example])\n\n*Abstract.* This paper treats a small question in some detail and gives an answer.\n\n{TEXT}");
+    let p = whole(&text);
+    assert_eq!(people(&p), ["Field Methods Group @ "]);
+    assert!(tex(&p, "ieee").contains("Worked example"));
+}
+
+#[test]
+fn contact_information_once() {
+    let page = "  align(center)[#text(16pt)[#title] \\ #authors.map(a => [#a.name \\ #a.affiliation]).join([\\ ])#footnote(numbering: _ => \"\")[Authors' Contact Information: #authors.map(a => [#a.name, orcid: #a.orcid, #a.email, #a.contact]).join(\"; \").]]\n  [*Abstract.* This paper treats a small question in some detail and gives an answer.]\n  parbreak()";
+    let args = "title: [Nets for Two], authors: ((name: \"Nora Falk\", affiliation: \"Lorne College, Norway\", contact: \"Lorne College, Oslo, Norway\", email: \"nora@lorne.edu\", orcid: \"0000-0000-0000-0001\"), (name: \"Ann Bee\", affiliation: \"Tarn Museum, Norway\", contact: \"Tarn Museum, Bergen, Norway\", email: \"bee@tarn.org\", orcid: \"0000-0000-0000-0002\"))";
+    let p = paper("en", "title: none, authors: ()", page, args);
+    let out = set(&p, "ieee");
+    assert!(!out.contains("Contact Information"), "{out}");
+    assert!(out.contains("Oslo") && out.contains("Bergen"), "{out}");
+}
+
+#[test]
+fn second_abstracts_once() {
+    let page = "  align(center)[#text(18pt)[#title] \\ #author]\n  pagebreak()\n  [*ZUSAMMENFASSUNG* \\ #author. _Netze für zwei_. Arbeit. Hochschule Lindach, 2027.\n\n  #abstract-de]\n  pagebreak()\n  [*ABSTRACT* \\ #author. _Nets for Two_. Thesis. Department of Nets, Lindach College, 2027.\n\n  #abstract-en]\n  pagebreak()";
+    let args = "title: [Netze für zwei], author: \"Ola Falk\", abstract-de: [Diese Arbeit behandelt eine kleine Frage zu den Netzen im Hafen und gibt eine unerwartete Antwort auf sie.], abstract-en: [This thesis treats a small question about the nets in the harbour and gives an answer that is not the expected one.]";
+    let p = paper(
+        "de",
+        "title: none, author: none, abstract-de: none, abstract-en: none",
+        page,
+        args,
+    );
+    for journal in ["ieee", "lncs"] {
+        let out = tex(&p, journal);
+        assert_eq!(out.matches("treats a small question").count(), 1, "{out}");
+        assert_eq!(out.matches("behandelt eine kleine").count(), 1, "{out}");
+        assert!(out.contains("Lindach College, 2027"), "{out}");
+    }
+}
+
+#[test]
+fn the_name_of_a_language_over_an_abstract() {
+    let page = "  align(center)[#text(18pt)[#title] \\ #author]\n  pagebreak()\n  for (code, text) in abstract { heading(numbering: none, outlined: false)[Abstract - #if code == \"de\" [Deutsch] else [English] -]; text; pagebreak() }";
+    let args = "title: [Nets for Two], author: \"Ola Falk\", abstract: (de: [Dies ist eine kurze Zusammenfassung der Arbeit über Netze.\n\nEs ist möglich, mehrere davon zu haben.], en: [This is a short summary of the work on nets.\n\nIt is possible to have several of them.])";
+    let out = set(
+        &paper("en", "title: none, author: none, abstract: (:)", page, args),
+        "ieee",
+    );
+    for line in [
+        "Es ist möglich",
+        "It is possible",
+        "Dies ist eine",
+        "This is a short",
+    ] {
+        assert_eq!(out.matches(line).count(), 1, "{line}: {out}");
+    }
+    assert!(
+        !out.contains("textbf{Es") && !out.contains("{English}"),
+        "{out}"
+    );
+}
+
+#[test]
+fn the_event_by_its_arguments() {
+    let page = "  align(center)[#text(16pt)[#title] \\ #author \\ North College]\n  [*Abstract.* This paper treats a small question in some detail and gives an answer.]\n  [Digital Object Identifier 10.4230/Nets.2026.23]\n  place(bottom, float: true)[#text(8pt)[#event-long-title.]]\n  parbreak()";
+    let args = "title: [Nets for Two], author: \"Ola Falk\", event-long-title: [9th Conference on Very Small Nets (NETS 2026)], event-short-title: [NETS 2026], event-date: [May 24--27, 2026], event-location: [Lorne, Norway], event-year: \"2026\"";
+    let params = "title: none, author: none, event-long-title: none, event-short-title: none, event-date: none, event-location: none, event-year: none";
+    let p = paper("en", params, page, args);
+    let out = set(&p, "acm-sigconf");
+    for part in [
+        "9th Conference on Very Small Nets",
+        "NETS 2026",
+        "Lorne, Norway",
+        "May 24",
+        "10.4230/Nets.2026.23",
+    ] {
+        assert!(out.contains(part), "{part}: {out}");
+    }
+    assert!(!set(&p, "prl").contains("date{May 24"));
+}
+
+#[test]
+fn a_conference_with_its_town_and_year() {
+    let text = format!("#align(center)[#text(16pt)[*Nets for Two*] \\ Ola Falk \\ North College \\ #v(1cm) _Ninth Nordic Conference on Small Nets, Lorne, 2026_]\n\n*Abstract.* This paper treats a small question in some detail and gives an answer.\n\n{TEXT}");
+    let out = tex(&whole(&text), "acm-sigconf");
+    assert!(
+        out.contains("{Ninth Nordic Conference on Small Nets}"),
+        "{out}"
+    );
+}

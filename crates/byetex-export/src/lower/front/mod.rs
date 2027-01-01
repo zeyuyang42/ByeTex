@@ -366,7 +366,9 @@ pub fn resolve(
     reader::beside_a_date(&mut items, &known);
     // `date: [Worked example]`: a date only because the template says so.
     if words::date(&known.date).is_none() && !known.date.is_empty() {
-        items.retain(|i| i.from_body || i.text().trim() != known.date);
+        // A title that the paper sets itself stands in its text.
+        let own = captured.calls.first().is_some_and(|c| !c.has_body);
+        items.retain(|i| i.from_body && !own || i.text().trim() != known.date);
     }
     // `T. Tanaka, H. Suzuki and J. Sato` below the names in their own letters
     let words_of = |t: &str| -> Vec<String> {
@@ -1517,12 +1519,30 @@ fn once(front: &mut ir::Front) {
     }
     // `Authors' addresses: Ann Bee, North College, ann@x.org; …`
     let mut thanks = std::mem::take(&mut front.thanks);
+    // `North College, Oslo, Norway` there, without the town below the names
+    for line in thanks.iter().map(|n| squeeze(&plain(n))) {
+        if words::emails(&line).0.is_empty() {
+            continue;
+        }
+        for place in &mut front.affiliations {
+            let (None, Some(land)) = (&place.city, &place.country) else {
+                continue;
+            };
+            let town = line
+                .split_once(&format!("{}, ", place.institution))
+                .and_then(|(_, rest)| rest.split_once(&format!(", {land}")))
+                .map(|(town, _)| town)
+                .filter(|t| tokens(t).len() <= 4 && !t.contains(['@', ';', ':', '.']));
+            place.city = town.map(str::to_string);
+        }
+    }
     let printed = front_texts(front);
     thanks.retain(|note| {
         let line = plain(note);
         let words: Vec<String> = tokens(&line)
             .into_iter()
             .filter(|w| !words::FILLER.contains(&w.as_str()))
+            .filter(|w| !matches!(w.as_str(), "contact" | "information" | "s"))
             .collect();
         let named = names.iter().filter(|n| line.contains(n.as_str())).count();
         named == 0 || words::emails(&line).0.is_empty() || coverage(&words, &printed) < words.len()

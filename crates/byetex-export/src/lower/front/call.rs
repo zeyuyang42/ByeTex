@@ -25,6 +25,8 @@ pub struct Call {
     pub name: String,
     /// Arguments by name; positional ones get the name of their parameter.
     pub args: Vec<(String, Value)>,
+    /// Whether the text of the paper was passed to it.
+    pub has_body: bool,
 }
 
 /// Notes the call if it is of interest.
@@ -62,7 +64,9 @@ pub fn observe(func: &Func, args: &Args, sink: &mut TrackedMut<Sink>) {
             continue;
         }
         // `metadata: (title: …, authors: …)`.
-        if let (None, Value::Dict(inner)) = (words::role(&name), &arg.value.v) {
+        // `data: (title: …)` is no date, whatever it says in Italian.
+        let role = words::role(&name).filter(|r| *r != Role::Date);
+        if let (None, Value::Dict(inner)) = (role, &arg.value.v) {
             if titled(&name, inner, &mut nested, if has_body { 0 } else { DEEP }) {
                 continue;
             }
@@ -230,6 +234,7 @@ pub fn found(values: EcoVec<(Value, Option<Styles>)>) -> Vec<Call> {
             Call {
                 name: name.to_string(),
                 args,
+                has_body: *has_body,
             },
         ));
     }
