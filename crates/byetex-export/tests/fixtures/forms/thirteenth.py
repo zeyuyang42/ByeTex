@@ -52,7 +52,7 @@ case("c-cell", f"= Feet\n{E}\n#figure(table(columns: 4, stroke: none, table.head
 case("c-cite-0", f"= Feet\n{E} Feet swell at noon#super[@toe], shoes shrink.@sole By dusk (see @toe) both hurt, i.e.@sole hurt.\n\n{E}{B}", [r"noon~\\cite\{toe\}, shoes", r"shrink~\\cite\{sole\}\. By", r"\(see~\\cite\{toe\}\) both", r"i\.e\.[^\n]*\\cite\{sole\} hurt"], [], ("ieee", "elsevier", "lncs"), head=EN)
 case("c-cite-1", f"= Feet\n{E} Feet swell –@toe or not – and#super[@sole]\n\n{E} It ends.@toe\n\n- One.@toe\n- Two@sole\n{B}", [r"and~\\cite\{sole\}", r"It ends~\\cite\{toe\}\.", r"One~\\cite\{toe\}\.", r"Two~\\cite\{sole\}"], [r"textsuperscript"], ("ieee", "acm-sigconf"), head=EN)
 
-case("c-on", f"= Feet\n{E} We measure\n\n$ s_1 = 26 $ <a>\n\nand then, by @a,\n\n$ s_2 = 27 $\n\nThis is all.", [r"end\{equation\*?\}\nand then", r"end\{equation\*?\}\n\nThis is all"], [], ("ieee", "lncs", "prl"), head=EN)
+case("c-on", f"= Feet\n#set math.equation(numbering: \"(1)\")\n{E} We measure\n\n$ s_1 = 26 $ <a>\n\nand then, by @a,\n\n$ s_2 = 27 $\n\nThis is all.", [r"end\{equation\*?\}\nand then", r"end\{equation\*?\}\n\nThis is all"], [], ("ieee", "lncs", "prl"), head=EN)
 case("c-box", f"= Feet\n{E}\n\n#block(stroke: 0.5pt, inset: 1em, width: 100%)[*Key point:* {E}]\n\n#figure(block(stroke: 0.5pt, inset: 1em)[{E}], caption: [A note.])", [r"\\noindent\s*\\textbf\{Key point"], [r"begin\{framed\}\nCobblers"], ALL, head=EN)
 case("c-hang", f"= Strips\n{E}\n\n#pad(left: 1em, par(hanging-indent: 1em)[*Toe, A.* size 26 \\ late payer])\n\n{E}", [r"Toe, A\."], [], ALL, head=EN)
 case("c-enum", f"= Strips\n{E}\n\n#set enum(numbering: (..n) => strong(numbering(\"R1.\", ..n)))\n+ Do feet swell?\n+ Do shoes shrink?\n\n{E}", [r"textbf\{R"], [], ALL, head=EN)
