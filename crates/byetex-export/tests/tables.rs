@@ -131,7 +131,7 @@ fn long_text_wraps() {
 #[test]
 fn paragraphs_and_lists_in_cells() {
     let out = run("#table(columns: 2, [One.\n\nTwo.], [- x\n- y], [c], [d])");
-    has(&out, &["One.\\par", "\\begin{itemize}"]);
+    has(&out, &["One.\\par", "\\makecell[l]{•~x \\\\ •~y}"]);
     lacks(&out, &["{|l|l|}"]);
 }
 
@@ -395,8 +395,9 @@ fn a_number_before_the_words_of_a_cell_is_no_list() {
 #[test]
 fn lists_and_centred_things_in_cells_have_a_box() {
     let out = run(
-        "#figure(table(columns: 3, table.cell(colspan: 2)[- one\n- two], [z], table.cell(rowspan: 2)[+ a\n+ b], [b], [c], [d], [e]), caption: [T.])\n\
-         #table(columns: 2, [x], table(columns: 2)[- l][b])\n",
+        &"#figure(table(columns: 3, table.cell(colspan: 2)[- one#L\n- two], [z], table.cell(rowspan: 2)[+ a#L\n+ b], [b], [c], [d], [e]), caption: [T.])\n\
+         #table(columns: 2, [x], table(columns: 2)[- l#L][b])\n"
+            .replace("#L", " item of them, so long that it stays a list"),
     );
     for list in ["\\item one", "\\item a", "\\item l"] {
         let at = out

@@ -11,6 +11,8 @@ pub(super) struct Fit {
     size: Option<&'static str>,
     /// Less space between columns.
     tight: bool,
+    /// Nearly as wide as the line, with formulas, whose width is a guess.
+    doubtful: bool,
     /// Scaled down, because nothing else is enough.
     scaled: bool,
     /// Per column: its share of the line when its text has to wrap.
@@ -254,6 +256,15 @@ impl Writer<'_> {
         let rows = rows.map(|r| r.cells.iter().map(lines).fold(1.0, f64::max));
         let lines: f64 = rows.sum();
         fit.height = lines * pt * 1.2 + 8.0;
+        let wraps = fit.wraps.iter().any(Option::is_some);
+        let gaps = fit.widths.len() as f64 * if fit.tight { 8.0 } else { 12.0 };
+        let whole: f64 = fit.widths.iter().sum::<f64>() + gaps;
+        let formulas = table
+            .rows
+            .iter()
+            .flat_map(|r| &r.cells)
+            .any(has_long_formula);
+        fit.doubtful = !wraps && formulas && whole > room * 0.8;
         fit.pages = lines * pt * 1.25 / 560.0;
         fit.long = fit.pages > 1.0;
         fit
@@ -342,7 +353,8 @@ impl Writer<'_> {
             out.push_str("\\setlength{\\tabcolsep}{4pt}\n");
         }
         let two_column_long = fit.long && self.journal.columns > 1;
-        if fit.scaled || two_column_long {
+        let shrinks = fit.scaled || fit.doubtful || two_column_long;
+        if shrinks {
             self.need("adjustbox");
             let height = if two_column_long {
                 ",max totalheight=0.9\\textheight"
@@ -356,7 +368,7 @@ impl Writer<'_> {
         out.push_str(&format!(
             "\\begin{{tabular}}{{{spec}}}\n{body}\\end{{tabular}}\n"
         ));
-        if fit.scaled || two_column_long {
+        if shrinks {
             out.push_str("\\end{adjustbox}\n");
         }
         // The size is for this table only.
@@ -780,6 +792,9 @@ impl Writer<'_> {
             });
         }
         self.need("makecell");
+        // The marks of a list stand below each other.
+        let marked = lines.iter().filter(|l| l.starts_with("•~")).count() > 1;
+        let align = align.filter(|_| !marked);
         let align = letter(align.unwrap_or(Align::Left));
         // The name of a row stands beside the first line of its values.
         let align = match self.in_body {
@@ -788,6 +803,14 @@ impl Writer<'_> {
         };
         format!("\\makecell[{align}]{{{}}}", lines.join(" \\\\ "))
     }
+}
+
+/// Whether it has a formula with several signs that are wider than they look.
+fn has_long_formula(cell: &Cell) -> bool {
+    only_text(cell).is_some_and(|text| {
+        let long = |i: &Inline| matches!(i, Inline::Math(tex) if measure::math(tex) > 8.0);
+        text.iter().any(long)
+    })
 }
 
 /// The text of a cell that holds nothing else.

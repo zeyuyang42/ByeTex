@@ -534,6 +534,59 @@ pub fn with_labels(blocks: Vec<Block>) -> Vec<Block> {
     out
 }
 
+/// Where "Example 1" and "Example 3" are figures with captions, "Example 2"
+/// with a text in it and a caption is one, too.
+pub fn as_their_kind(
+    paper: &mut crate::ir::Paper,
+    numbers: &std::collections::HashMap<String, String>,
+) {
+    use crate::ir::{Figure, FigureKind};
+    let floats: std::collections::HashSet<String> = paper
+        .body
+        .iter()
+        .filter_map(|b| match b {
+            Block::Figure(Figure {
+                kind: FigureKind::Other(_),
+                caption: Some(_),
+                numbered: true,
+                word,
+                ..
+            }) => Some(word.to_lowercase()),
+            _ => None,
+        })
+        .collect();
+    if floats.is_empty() {
+        return;
+    }
+    for block in &mut paper.body {
+        let Block::Theorem(t) = block else { continue };
+        let caption = t.name.as_ref().map(|n| super::front::text::plain(n));
+        let printed = caption.and_then(|c| numbers.get(&c));
+        if !floats.contains(&t.word.to_lowercase())
+            || printed.is_none()
+            || printed != t.number.as_ref()
+        {
+            continue;
+        }
+        *block = Block::Figure(Figure {
+            kind: FigureKind::Other(t.word.clone()),
+            word: std::mem::take(&mut t.word),
+            body: std::mem::take(&mut t.body),
+            caption: t.name.take(),
+            label: t.label.take(),
+            numbered: true,
+            number: t.number.take(),
+            wide: false,
+            placement: crate::ir::Placement::Here,
+            panels: Vec::new(),
+            panel_columns: 0,
+            sided: false,
+            letters: crate::ir::Letters::Lower,
+            room: 0.0,
+        });
+    }
+}
+
 /// The label of an empty figure that no statement took: `\ref` has nothing to
 /// count there, so the words of the page stand in the reference.
 pub fn place_empty(
@@ -704,6 +757,12 @@ pub fn from_block(mut blocks: Vec<Block>) -> Result<Theorem, Vec<Block>> {
         strip_qed(&mut blocks);
         return Ok(proof(name, blocks));
     }
+    if let Some((head, label)) = take_bar(None, &mut blocks) {
+        return Ok(Theorem {
+            label,
+            ..statement(head, unbox(blocks))
+        });
+    }
     // A box with a title bar: the bar holds the heading.
     if has_title_bar(&blocks) {
         let mut flat = unbox(blocks.clone());
@@ -718,6 +777,57 @@ pub fn from_block(mut blocks: Vec<Block>) -> Result<Theorem, Vec<Block>> {
         Some(head) => Ok(statement(head, blocks)),
         None => Err(blocks),
     }
+}
+
+/// The bar of a box that was read as a statement of its own: "**Definition 1:
+/// Quantifier rank**" above the text. Returns its number and the name.
+pub fn take_bar(word: Option<&str>, blocks: &mut Vec<Block>) -> Option<(Head, Option<String>)> {
+    let filled = |b: &&Block| !super::figure::is_blank(b);
+    let at = blocks.iter().position(|b| filled(&b))?;
+    let mut bar = &blocks[at];
+    while let Block::Boxed(inner) = bar {
+        let [one] = inner.as_slice() else { return None };
+        bar = one;
+    }
+    let Block::Theorem(t) = bar else { return None };
+    let same = word.is_none_or(|w| w.trim_end_matches('.').eq_ignore_ascii_case(&t.word));
+    if !same || t.number.is_none() || !blocks[at + 1..].iter().any(|b| filled(&b)) {
+        return None;
+    }
+    let name = match (&t.name, t.body.as_slice()) {
+        (name, []) => name.clone(),
+        // A title is short, set off as a whole and no sentence.
+        (None, [Block::Par(title)]) => {
+            let words = super::front::text::plain(title);
+            let bold = title.iter().all(|i| match i {
+                Inline::Strong(_) | Inline::Math(_) | Inline::Colored(..) => true,
+                Inline::Text(t) => t.trim().is_empty(),
+                _ => false,
+            });
+            let short = super::figure::words_inline(title) <= 15;
+            if !bold || !short || words.trim_end().ends_with('.') {
+                return None;
+            }
+            Some(plain_name(title.clone()))
+        }
+        _ => return None,
+    };
+    let head = Head {
+        word: t.word.clone(),
+        number: t.number.clone(),
+        name,
+    };
+    let label = t.label.clone();
+    blocks.drain(..=at);
+    // The space between the frame and the text makes no quotation.
+    if let [Block::Quote {
+        body,
+        attribution: None,
+    }] = blocks.as_mut_slice()
+    {
+        *blocks = std::mem::take(body);
+    }
+    Some((head, label))
 }
 
 /// Statements that follow each other in one block: each runs to the next.

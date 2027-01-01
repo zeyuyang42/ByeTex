@@ -126,6 +126,7 @@ pub struct Ctx<'a, 'e> {
     pub jumps: Option<std::collections::HashSet<String>>,
     /// The numbers that the paper prints for labels on nothing of its own.
     pub shown_numbers: std::collections::HashMap<String, String>,
+    pub roman_sections: bool,
     /// Labels on figures with nothing in them, and the word before the number.
     pub empty: std::collections::HashMap<String, String>,
     /// Formulas in the text, by their place in the source.
@@ -258,6 +259,7 @@ pub fn document(
         jumps: None,
         shown_numbers: Default::default(),
         empty: Default::default(),
+        roman_sections: false,
         formulas: Default::default(),
         numbers: Default::default(),
         signs: HashMap::new(),
@@ -308,10 +310,13 @@ pub fn document(
         section_sign: ctx.section_sign,
         counts_notes: false,
         chapter: ctx.chapter.filter(|n| *n > 0),
+        roman_sections: ctx.roman_sections,
+        names_sections: false,
         own: None,
         printed: Default::default(),
         formulas: std::mem::take(&mut ctx.formulas),
     };
+    theorem::as_their_kind(&mut paper, &ctx.float_numbers);
     floats::finish(&mut paper, &ctx.float_numbers);
     theorem::finish(&mut paper);
     theorem::place_empty(&mut paper, &ctx.empty, &ctx.shown_numbers);

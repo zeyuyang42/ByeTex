@@ -465,7 +465,7 @@ impl Writer<'_> {
             return;
         }
         let mut page = self.page();
-        page.line *= self.column;
+        page.line = page.line * self.column - self.list_indent();
         // Drawings do not get smaller with the letters.
         let drawing = format!("\\hbox{{{MATH_PART}");
         let drawn = eq.rows.iter().any(|r| r.tex.contains(&drawing));
@@ -521,7 +521,16 @@ impl Writer<'_> {
                     true => room - room / 50,
                     false => room,
                 };
+                // No line ends inside `cases` or a matrix, whose width is a guess.
+                let block = row.tex.contains("\\begin{") && row.width > room * 4 / 5;
                 match broken(row, lines_room) {
+                    Some(_) if block && self.in_list > 0 && row.width <= room * 5 / 4 => {
+                        (shrunk(&row.tex, room_for, line), "equation")
+                    }
+                    Some(b) if block && self.in_list > 0 => (
+                        shrunk(&surround("aligned", &b.lines), room_for, line),
+                        "equation",
+                    ),
                     // Nearly all of it stands on one line, or it breaks inside
                     // brackets: rather a little smaller.
                     Some(b)
@@ -540,7 +549,9 @@ impl Writer<'_> {
                         "equation",
                     ),
                     Some(Broken { lines, .. }) => (surround("split", &lines), "equation"),
-                    None if row.width > room => (shrunk(&row.tex, room_for, line), "equation"),
+                    None if row.width > room || block && self.in_list > 0 => {
+                        (shrunk(&row.tex, room_for, line), "equation")
+                    }
                     None => (row.tex.clone(), "equation"),
                 }
             }
@@ -595,7 +606,11 @@ impl Writer<'_> {
                 }
             }
         };
-        let body = self.math(&body);
+        let mut body = self.math(&body);
+        if self.in_list > 0 && body.starts_with("\\adjustbox{max width=") {
+            // The line of a list is shorter than the column.
+            body = body.replacen("\\columnwidth", "\\linewidth", 1);
+        }
         if head.contains("\\tag") {
             numbered = true;
         }
@@ -605,6 +620,21 @@ impl Writer<'_> {
         ));
         if eq.ends_par {
             out.push('\n');
+        }
+    }
+
+    /// How far the items of the open lists are set in, in points.
+    fn list_indent(&self) -> f64 {
+        let (first, next) = match self.journal.class {
+            "IEEEtran" => (22.0, 19.0),
+            "acmart" => (25.0, 9.0),
+            "elsarticle" => (29.0, 26.0),
+            "llncs" => (17.0, 17.0),
+            _ => (25.0, 22.0),
+        };
+        match self.in_list.min(4) {
+            0 => 0.0,
+            depth => first + next * (depth - 1) as f64,
         }
     }
 
