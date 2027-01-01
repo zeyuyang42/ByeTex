@@ -1243,3 +1243,26 @@ fn a_quotation_in_a_line_keeps_its_work() {
     let body = "He said #quote(attribution: <a>)[oxen stand] so.\n#bibliography(bytes(\"@book{a, title={T}, author={B, C}, year=2001}\"))";
     has(&tex("ieee", body), &["``oxen stand''~\\cite{a} so."]);
 }
+
+#[test]
+fn inner_numbers_leave_the_other_steps_where_they_are() {
+    let body = "- *fun* hay *is*\n  - Look\n  - *if* $x$ *then*\n    + Go\n  - *else if* $y$ *then*\n    + Stay\n  - *return* hay";
+    has(
+        &steps("ieee", body),
+        &["{1.5em}Look", "{1.5em}\\textbf{if}", "\\hspace{3em}Go"],
+    );
+}
+
+#[test]
+fn a_numbering_that_places_its_numbers_draws_nothing() {
+    let body = "#set enum(numbering: n => place(dx: -3mm)[#n.])\n#block(stroke: 1pt, inset: 4pt)[\n+ Look at the ox.\n+ Go home.]";
+    let out = steps("ieee", body);
+    has(&out, &["\\State Look at the ox.\n\\State Go home."]);
+}
+
+#[test]
+fn a_table_of_contents_beside_the_text_goes_with_all_others() {
+    let body = "#box(place(dx: 9cm, block(width: 4cm, outline())))\n\n= Hay\nMore.";
+    let out = tex("ieee", body);
+    assert!(!out.contains("includegraphics"), "{out}");
+}

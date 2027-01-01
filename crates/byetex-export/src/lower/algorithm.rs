@@ -106,9 +106,12 @@ pub fn read(blocks: &[Block]) -> Option<(Vec<AlgorithmLine>, bool)> {
 
     // Indents come in all sizes; what counts is their order.
     let mut steps: Vec<f64> = Vec::new();
+    let counted = lines.iter().filter(|l| l.number.is_some()).count();
+    // Numbers in a few inner lists only say nothing about the others.
+    let few = counted * 2 < lines.len();
     let mut sorted: Vec<f64> = lines
         .iter()
-        .filter(|l| l.number.is_some() == numbers)
+        .filter(|l| few || l.number.is_some() == numbers)
         .map(|l| l.indent)
         .collect();
     sorted.sort_by(f64::total_cmp);

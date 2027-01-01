@@ -5,7 +5,7 @@ use typst::diag::SourceResult;
 use typst::foundations::{Content, SequenceElem, StyleChain, StyledElem};
 use typst::introspection::{MetadataElem, SplitLocator};
 use typst::layout::{BoxElem, HElem, PlaceElem};
-use typst::model::{FigureElem, ParbreakElem, TableElem};
+use typst::model::{CiteElem, FigureElem, OutlineElem, ParbreakElem, RefElem, TableElem};
 use typst::text::{RawElem, SpaceElem};
 use typst::visualize::ImageElem;
 
@@ -36,7 +36,8 @@ fn placed(body: &Content, styles: StyleChain, out: &mut Vec<Content>) -> bool {
     if let Some(elem) = body.to_packed::<PlaceElem>() {
         let dx = elem.dx.resolve(styles);
         let far = dx.abs.to_pt().abs() + dx.rel.get().abs() * 100.0 > BEYOND;
-        let words = elem.body.plain_text().chars().any(char::is_alphabetic);
+        let words =
+            elem.body.plain_text().chars().any(char::is_alphabetic) || is_made_words(&elem.body);
         if words && far {
             out.push(elem.body.clone());
         }
@@ -51,6 +52,18 @@ fn placed(body: &Content, styles: StyleChain, out: &mut Vec<Content>) -> bool {
 fn is_bare(elem: &BoxElem, styles: StyleChain) -> bool {
     let sides = elem.stroke.get_cloned(styles);
     elem.fill.get_ref(styles).is_none() && !sides.iter().any(|s| matches!(s, Some(Some(_))))
+}
+
+/// Whether the compiler makes words of it: a work, a table of contents.
+fn is_made_words(body: &Content) -> bool {
+    body.traverse(&mut |c: Content| match c.is::<CiteElem>()
+        || c.is::<RefElem>()
+        || c.is::<OutlineElem>()
+    {
+        true => std::ops::ControlFlow::Break(()),
+        false => std::ops::ControlFlow::Continue(()),
+    })
+    .is_break()
 }
 
 /// Whether it is all words, which a note at the foot of the page can hold.
