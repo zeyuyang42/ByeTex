@@ -1379,3 +1379,20 @@ fn annexes_behind_appendices_keep_their_word() {
     let text = tex("elsevier", source);
     has(&text, &["Ver \\ref{b} e \\ref{c}."]);
 }
+
+#[test]
+fn rules_for_what_is_in_a_figure_count_there() {
+    let source = "#show figure: it => { show ref: r => [(from #cite(r.target))]; it }\n= Hills\n\
+        #figure(rect[x], caption: [Oxen. @a])\n\n\
+        #bibliography(bytes(\"@book{a, title={T}, author={Roe, Ann}, year=2001}\"))";
+    has(&tex("ieee", source), &["Oxen. (from~\\cite{a})"]);
+}
+
+#[test]
+fn a_chapter_number_in_chinese_is_not_put_back() {
+    let source =
+        "#set text(lang: \"zh\")\n#set heading(numbering: n => [第#numbering(\"一\", n)章])\n\
+        #show heading: it => align(center)[#counter(heading).display(it.numbering) #it.body]\n\
+        = 山\nx\n= 田\ny";
+    lacks(&tex("ieee", source), &["第一章", "第二章"]);
+}

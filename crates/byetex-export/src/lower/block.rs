@@ -219,6 +219,15 @@ pub fn blocks(
                             let own = inside.find(|(c, _)| !c.is::<TagElem>());
                             let own = own.filter(|_| elem.is::<TableElem>());
                             let styles = own.map_or(styles, |(_, inner)| *inner);
+                            // `show figure: it => { show ref: …; it }`
+                            let inner = (elem.is::<FigureElem>())
+                                .then(|| {
+                                    let mut inside = pairs[i + 1..end].iter();
+                                    inside.find(|(c, _)| c.is::<FigureElem>())
+                                })
+                                .flatten()
+                                .filter(|(_, s)| s.recipes().count() > styles.recipes().count());
+                            let styles = inner.map_or(styles, |(_, inner)| *inner);
                             ctx.lenient_blocks(elem, styles, &mut out, |ctx, out| {
                                 block(ctx, elem, styles, locator, out)
                             });

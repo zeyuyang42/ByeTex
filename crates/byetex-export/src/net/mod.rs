@@ -267,13 +267,26 @@ fn weight(shown: &str) -> usize {
         let letters = word.chars().filter(|c| c.is_alphabetic()).count();
         // `III` counts something.
         let roman = word.len() <= 5 && word.chars().all(|c| "ivxlc".contains(c));
-        if letters >= 2 && !roman && !MADE.contains(&word.as_str()) {
+        if letters >= 2 && !roman && !is_chapter_number(&word) && !MADE.contains(&word.as_str()) {
             // Chinese has no spaces between words.
             let signs = word.chars().filter(|c| *c >= '\u{3040}').count();
             out += 1.max(signs / 2);
         }
     }
     out
+}
+
+/// `第二章`, `附录a`: the class counts in its own way.
+fn is_chapter_number(word: &str) -> bool {
+    let appendix = ["附录", "附錄", "付録"];
+    if let Some(rest) = appendix.iter().find_map(|w| word.strip_prefix(w)) {
+        return rest.chars().count() <= 1;
+    }
+    let number = word
+        .strip_prefix('第')
+        .and_then(|w| w.strip_suffix(['章', '節', '节', '部', '编', '編', '篇', '回']));
+    let counts = |c: char| c.is_ascii_digit() || "〇零一二三四五六七八九十百".contains(c);
+    number.is_some_and(|n| !n.is_empty() && n.chars().all(counts))
 }
 
 /// Whether this is a number as tables have them, not one that counts something
