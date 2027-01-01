@@ -720,6 +720,30 @@ struct Token {
     infix: Option<BreakKind>,
 }
 
+/// For each piece whether nothing follows that it could join to what is before.
+/// A sign between two things is an ordinary symbol for TeX then.
+fn lone(raw: &[Raw]) -> Vec<bool> {
+    let mut lone = vec![true; raw.len()];
+    let mut end = true;
+    for (i, piece) in raw.iter().enumerate().rev() {
+        lone[i] = end;
+        match piece {
+            Raw::Space | Raw::Skip { .. } => {}
+            Raw::Item(item) => {
+                end = matches!(
+                    item.class,
+                    MathClass::Relation
+                        | MathClass::Binary
+                        | MathClass::Closing
+                        | MathClass::Punctuation
+                );
+            }
+            _ => end = true,
+        }
+    }
+    lone
+}
+
 /// Works out the spacing the way Typst does.
 fn tokens(raw: Vec<Raw>) -> Vec<Token> {
     let mut out: Vec<Token> = Vec::with_capacity(raw.len());
@@ -727,8 +751,9 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
     let mut space = false;
     // After a space of zero.
     let mut tight = false;
-    let mut raw = raw.into_iter().peekable();
-    while let Some(piece) = raw.next() {
+    let lone = lone(&raw);
+    let mut raw = raw.into_iter().enumerate().peekable();
+    while let Some((at, piece)) = raw.next() {
         match piece {
             Raw::Space => space = last.is_some() && !tight,
             Raw::Skip { em: 0.0, .. } => {
@@ -798,7 +823,7 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
             Raw::Item(mut item) => {
                 let unit = is_unit(&item);
                 if let Body::Text { prose, .. } = &mut item.body {
-                    let called = raw.peek().and_then(Raw::item).is_some_and(|next| {
+                    let called = raw.peek().and_then(|(_, r)| r.item()).is_some_and(|next| {
                         next.class == MathClass::Opening || next.class == MathClass::Fence
                     });
                     // `CH_3 "COOH"` goes on with the same word.
@@ -812,7 +837,7 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                 let prev = last.and_then(|i| out[i].raw.item());
                 let called = raw
                     .peek()
-                    .and_then(Raw::item)
+                    .and_then(|(_, r)| r.item())
                     .is_some_and(|next| next.class == MathClass::Opening);
                 if called && (space || prev.is_none_or(|p| starts_anew(p.rclass))) {
                     function(&mut item);
@@ -847,6 +872,11 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                 let gap = match prev {
                     _ if std::mem::take(&mut tight) => 0.0,
                     None => 0.0,
+                    // `"and" star in.not S`: TeX leaves no gap here.
+                    Some(Item {
+                        body: Body::Text { .. },
+                        ..
+                    }) if item.class == MathClass::Binary && lone[at] => 0.0,
                     Some(p) => gap(p.rclass, item.class) * f32::from(u8::from(!script)),
                 };
                 let mut wide = prev.is_some_and(|p| p.spaced) || item.spaced;
@@ -863,7 +893,7 @@ fn tokens(raw: Vec<Raw>) -> Vec<Token> {
                 // So does a bar between two things: `⟨"fs" | ρ⟩`.
                 let sign = match item.class {
                     MathClass::Relation | MathClass::Binary => script,
-                    _ => item.symbol == Some('|') && matches!(raw.peek(), Some(Raw::Space)),
+                    _ => item.symbol == Some('|') && matches!(raw.peek(), Some((_, Raw::Space))),
                 };
                 let close = close || sign && prev.is_some_and(is_unit);
                 wide = wide && space && gap == 0.0 && !close && !inside;

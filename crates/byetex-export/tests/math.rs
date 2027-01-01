@@ -2656,3 +2656,22 @@ From @two and @one."#,
         "{tex}"
     );
 }
+
+#[test]
+fn a_word_keeps_its_space_before_a_sign_that_joins_nothing() {
+    // TeX leaves no gap around a sign without something on both sides.
+    check(
+        "lone-signs",
+        &[
+            (
+                "ell in S \"and\" star in.not S",
+                "\\ell \\in S \\text{ and } \\star \\notin S",
+            ),
+            ("x \"or\" star", "x \\text{ or } \\star"),
+            ("f \"with\" dot, g", "f \\text{ with } \\cdot, g"),
+            ("x \"or\"star", "x \\text{ or} \\star"),
+            // Between two things TeX makes the gap.
+            ("x \"and\" star y", "x \\text{ and} \\star y"),
+        ],
+    );
+}
