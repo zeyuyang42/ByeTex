@@ -6812,6 +6812,9 @@ const PLACES: &[&str] = &[
     "scuola",
     "wydział",
     "katedra",
+    "nodaļa",
+    "institūt",
+    "skyrius",
     "högskol",
     "høgskol",
     "háskól",
@@ -8197,6 +8200,7 @@ pub fn is_part_of_house(text: &str) -> bool {
         "professur",
         "dipartimento",
         "facoltà",
+        "nodaļa",
         "wydziału",
         "fachbereich",
         "fachgebiet",
@@ -9220,7 +9224,74 @@ pub fn is_cover_line(text: &str) -> bool {
     if words.is_empty() || words.len() > 12 || text.contains('@') || is_sentence(text) {
         return false;
     }
-    WORKS.contains(&words[0].as_str()) || is_firm_label(text)
+    WORKS.contains(&words[0].as_str()) || is_kind_of_thesis(&words) || is_firm_label(text)
+}
+
+/// `Bakalářská práce`, `TRABAJO DE FIN DE GRADO`: nothing but what kind of work.
+fn is_kind_of_thesis(words: &[String]) -> bool {
+    const KINDS: &[&str] = &[
+        "bachelor thesis",
+        "bachelor s thesis",
+        "master thesis",
+        "master s thesis",
+        "diploma thesis",
+        "bakalářská práce",
+        "diplomová práce",
+        "disertační práce",
+        "bakalárska práca",
+        "diplomová práca",
+        "bakalaura darbs",
+        "maģistra darbs",
+        "kursa darbs",
+        "bakalauro darbas",
+        "magistro darbas",
+        "praca licencjacka",
+        "praca inżynierska",
+        "praca magisterska",
+        "praca dyplomowa",
+        "bakalaureusetöö",
+        "magistritöö",
+        "lõputöö",
+        "trabajo de fin de grado",
+        "trabajo fin de grado",
+        "trabajo de fin de máster",
+        "trabajo fin de máster",
+        "treball de fi de grau",
+        "treball de fi de màster",
+        "trabalho de conclusão de curso",
+        "tesi di laurea",
+        "tesi di laurea magistrale",
+        "mémoire de master",
+        "mémoire de fin d études",
+        "rapport de stage",
+        "bachelorproef",
+        "masterproef",
+        "bachelorscriptie",
+        "masterscriptie",
+        "kandidatuppsats",
+        "examensarbete",
+        "masteruppsats",
+        "bacheloroppgave",
+        "masteroppgave",
+        "bachelorprojekt",
+        "kandidatspeciale",
+        "kandidaatintutkielma",
+        "diplomsko delo",
+        "magistrsko delo",
+        "završni rad",
+        "diplomski rad",
+        "szakdolgozat",
+        "diplomamunka",
+        "diplomaterv",
+        "lisans tezi",
+        "yüksek lisans tezi",
+        "курсовая работа",
+        "дипломная работа",
+        "выпускная квалификационная работа",
+        "магистерская диссертация",
+    ];
+    let line = words.join(" ");
+    KINDS.contains(&line.replace(['’', '\''], " ").as_str())
 }
 
 /// `Training Company: Corp SE Berlin`

@@ -265,7 +265,8 @@ pub fn fill(
         }
     }
 
-    if houses.iter().any(|(key, _)| is_study(key)) {
+    let study = houses.iter().any(|(key, _)| is_study(key));
+    if study {
         authors.iter_mut().for_each(students);
     }
     let mut affiliations = one_house(houses, units);
@@ -311,6 +312,10 @@ pub fn fill(
         }
     }
     table(&mut people, affiliations);
+    let school = match people.affiliations.as_slice() {
+        [house] if study => Some(house.clone()),
+        _ => None,
+    };
     // What is laid out by hand is read as it stands on the page.
     let lines = |d: &Data| matches!(d, Data::Text(t) if text::split(t, &|_| false, true).len() > 1);
     if let Some(authors) = authors.filter(|a| !lines(a)) {
@@ -348,6 +353,9 @@ pub fn fill(
         }
         people.remove(at);
     }
+    if let Some(school) = school {
+        in_town(&mut people, &school);
+    }
     people.share();
     notes(&mut people);
     for line in std::mem::take(&mut people.later) {
@@ -364,6 +372,29 @@ pub fn fill(
         .unplaced
         .extend(open.into_iter().map(|m| vec![Inline::Text(m)]));
     Ok((thanks, sure))
+}
+
+/// `(name: …, location: [Lorne, Norway])` beside `university: …`: the town is
+/// where the school of these authors stands.
+fn in_town(people: &mut People, school: &ir::Affiliation) {
+    for at in 1..people.affiliations.len() {
+        let own = &people.affiliations[at];
+        let said = people::describe(own);
+        let town = own.department.is_none()
+            && !words::is_place(&said)
+            && !words::is_firm(&said)
+            && !said.contains(|c: char| c.is_ascii_digit())
+            && (own.country.is_some() || words::is_country(&said));
+        if !town || school.city.is_some() {
+            continue;
+        }
+        let city = own.city.clone().or(Some(own.institution.clone()));
+        people.affiliations[at] = ir::Affiliation {
+            city: city.filter(|c| !c.is_empty()),
+            country: own.country.clone().or(school.country.clone()),
+            ..school.clone()
+        };
+    }
 }
 
 /// `department: …`, `faculty: …` beside the university.

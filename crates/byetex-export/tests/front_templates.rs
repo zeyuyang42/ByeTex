@@ -514,3 +514,28 @@ fn a_conference_with_its_town_and_year() {
         "{out}"
     );
 }
+
+#[test]
+fn a_page_of_drawings_is_no_title_page() {
+    let card = |n: usize| {
+        format!("box(stroke: 1pt, inset: 4pt, width: 5cm, height: 3.4cm)[#place(top)[#circle(radius: 8pt)[#text(5pt)[Knot {n}a]]] #place(bottom)[#rect[#text(6pt)[Mesh {n}b]]]]")
+    };
+    let cards: Vec<String> = (0..12).map(card).collect();
+    let text = format!(
+        "#set page(width: 21.6cm, height: 15cm, margin: 0.4cm)\n#grid(columns: 4, gutter: 4pt, {})\n#pagebreak()\n#set page(width: 21cm, height: 29.7cm, margin: 2.5cm)\n{TEXT}",
+        cards.join(", ")
+    );
+    let out = tex(&whole(&text), "ieee");
+    assert!(!out.contains("From the original title page"), "{out}");
+}
+
+#[test]
+fn a_cover_the_template_fills() {
+    let inner = "#let cover(title: none, authors: (), university: none, faculty: none) = {\n  align(center)[#text(14pt)[#university \\ #upper(faculty)] \\ DATORIKAS NODAĻA]\n  v(2cm)\n  align(center)[#text(18pt, upper(title)) \\ #v(5mm) #text(16pt)[BAKALAURA DARBS]]\n  v(1cm)\n  [Autori: #authors.map(a => a.name).join(\", \")]\n  pagebreak()\n}\n";
+    let text = format!("{inner}#let tpl(title: none, authors: (), body) = {{\n  cover(title: title, authors: authors, university: \"Lornes Universitāte\", faculty: \"Tīklu fakultāte\")\n  body\n}}\n#set text(lang: \"lv\")\n#show: tpl.with(title: \"Klusas ostas\", authors: ((name: \"Ola Falks\", location: [Lorne, Latvia]), (name: \"Ilze Krasta\", location: [Lorne, Latvia])))\n\n{TEXT}");
+    let p = whole(&text);
+    assert_eq!(plain(&p.front.title), "Klusas ostas");
+    for who in people(&p) {
+        assert!(who.contains("Lornes Universitāte"), "{who}");
+    }
+}

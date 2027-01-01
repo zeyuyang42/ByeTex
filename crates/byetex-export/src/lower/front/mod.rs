@@ -149,6 +149,10 @@ pub fn resolve(
                 front.authors = old.authors;
                 front.affiliations = old.affiliations;
             }
+        } else if better_houses(&front, &next) {
+            // The template knows the university, the paper only gives a town.
+            front.authors = next.authors;
+            front.affiliations = next.affiliations;
         }
     }
     let mut running = None;
@@ -662,7 +666,13 @@ pub fn resolve(
     statements(&mut front);
     let printed = front_texts(&front);
     all.extend(printed.iter().map(|words| words.concat()));
-    for line in layout.others(&all) {
+    let mut others = layout.others(&all);
+    // A page of small pages, or one big drawing: no line is of a title page, and its
+    // text reaches into what would be the margins. That is no small print.
+    if front.authors.is_empty() && front.page.is_empty() && others.len() > 8 {
+        others.clear();
+    }
+    for line in others {
         let line = furniture(&line);
         let words = tokens(&line);
         if words.is_empty() || coverage(&words, &printed) >= words.len() {
@@ -790,6 +800,25 @@ pub fn resolve(
     }
     short::read(&mut front.authors, &captured.pages.layout().print);
     Ok((front, body))
+}
+
+/// Whether a further call has the same authors, and houses for them where the
+/// first one has none.
+fn better_houses(front: &ir::Front, next: &ir::Front) -> bool {
+    let names = |f: &ir::Front| {
+        f.authors
+            .iter()
+            .map(|a| tokens(&a.name))
+            .collect::<Vec<_>>()
+    };
+    let house = |a: &ir::Affiliation| {
+        a.department.is_some() || a.institution.as_str() != "" && words::is_place(&a.institution)
+    };
+    !front.authors.is_empty()
+        && names(front) == names(next)
+        && !front.affiliations.iter().any(house)
+        && next.affiliations.iter().any(house)
+        && next.authors.iter().all(|a| !a.affiliations.is_empty())
 }
 
 /// Whether a note begins with what somebody is.
