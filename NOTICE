@@ -18,21 +18,59 @@ crates/byetex-core/vendor/tree-sitter-latex/
 RUST DEPENDENCIES (cargo)
 -------------------------------------------------------------------------------
 
-This project's compiled binaries incorporate code from the following crates.
-All are distributed under permissive open-source licenses (MIT, Apache-2.0,
-Unlicense, or Zlib). The complete dependency graph and individual license texts
-can be inspected with:
+The `byetex` binary contains the compiled code of about 280 crates. Every release
+archive has their names, sources and licence texts in THIRD-PARTY-LICENSES.txt,
+written by scripts/third_party_licenses.py, which stops the release if a licence
+is not on its list. For a build of your own, run:
 
-    cargo license        # install: cargo install cargo-license
-    cargo about generate # install: cargo install cargo-about
+    scripts/third_party_licenses.py --target <triple> --out THIRD-PARTY-LICENSES.txt
 
-Key runtime dependencies and their licenses:
+All are under permissive licences (MIT, Apache-2.0, BSD, Zlib, Unicode-3.0,
+Unlicense, 0BSD), except `option-ext`, which is under the MPL-2.0 and used
+unchanged; its source is at https://github.com/soc/option-ext.
 
-  tree-sitter          MIT OR Apache-2.0
-  serde / serde_json   MIT OR Apache-2.0
-  clap                 MIT OR Apache-2.0
-  anyhow               MIT OR Apache-2.0
-  chrono               MIT OR Apache-2.0
+  Converter: tree-sitter (MIT), serde, serde_json, clap, anyhow, regex
+             (MIT OR Apache-2.0)
+  Exporter:  the Typst compiler 0.15.1, its crates and `codex`
+             Copyright the Typst Project Developers, Apache-2.0
+             https://github.com/typst/typst
+             hayagriva, citationberg, biblatex, krilla, hypher, syntect, hayro,
+             resvg (MIT and/or Apache-2.0), ICU4X (Unicode-3.0)
 
-All 150 transitive dependencies at the time of this writing are licensed under
-MIT, Apache-2.0, Unlicense, or Zlib — none require license propagation.
+Linux binaries also contain the musl C library (MIT, Copyright 2005-2020 Rich
+Felker, et al.). All contain the Rust standard library (MIT OR Apache-2.0).
+
+-------------------------------------------------------------------------------
+DATA INSIDE THE BINARY
+-------------------------------------------------------------------------------
+
+`byetex export` brings data that is not code. It is unchanged, and it is absent
+from a build with `--no-default-features`.
+
+  Libertinus Serif fonts
+      Copyright 2012-2024 The Libertinus Project Authors, with Reserved Font
+      Names "Linux Libertine", "Biolinum", "STIX Fonts". SIL Open Font License 1.1
+  New Computer Modern fonts
+      by Antonis Tsolomitis. GUST Font License 1.0; NewCM10-Regular: GPL-3.0 or
+      later with Font Exception and Distribution Exception. The second one says
+      that a program under a GPL-compatible licence, as this one is, may contain
+      the unchanged font without coming under the GPL. Font and source:
+      https://ctan.org/pkg/newcomputermodern
+  DejaVu Sans Mono fonts
+      Copyright 2003 Bitstream, Inc.; Arev glyphs Copyright 2006 Tavmjong Bah
+  Foxit fonts for reading PDF pictures
+      Copyright 2014 PDFium Authors. BSD-3-Clause
+  Citation styles and locales in `hayagriva`
+      by the contributors to the Citation Style Language project,
+      https://citationstyles.org. Creative Commons Attribution-ShareAlike 3.0,
+      https://creativecommons.org/licenses/by-sa/3.0/
+  Hyphenation patterns in `hypher`
+      several authors; MIT, BSD, LPPL, MPL and similar, see licenses/hypher.txt
+  Syntax definitions in `two-face`
+      several authors; MIT, BSD, Apache-2.0
+  Unicode and CLDR data in ICU4X
+      Copyright Unicode, Inc. Unicode License v3
+  HTML, ARIA and MathML tables in `typst-assets`
+      Copyright WHATWG (CC-BY-4.0, BSD-3-Clause) and W3C (W3C Document License)
+  Translations in Typst
+      partly from Babel, LPPL 1.3, see licenses/typst.txt
