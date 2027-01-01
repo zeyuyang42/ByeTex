@@ -1266,3 +1266,19 @@ fn a_table_of_contents_beside_the_text_goes_with_all_others() {
     let out = tex("ieee", body);
     assert!(!out.contains("includegraphics"), "{out}");
 }
+
+#[test]
+fn a_word_joiner_before_the_end_mark_goes_with_it() {
+    let body = "*Theorem 1.* _Oxen stand._\n\n_Proof._ We look.#h(1fr)#sym.wj#sym.space.nobreak$square.stroked$\n\nMore.";
+    has(&tex("ieee", body), &["We look.\n\\end{"]);
+}
+
+#[test]
+fn a_rule_that_cites_in_its_own_words_keeps_them() {
+    let bib = "#bibliography(bytes(\"@book{a, title={T}, author={Roe, Ann}, year=2001}\"))";
+    let own =
+        format!("#show ref: it => [Source: #cite(it.target, form: \"prose\")]\nOxen. @a\n\n{bib}");
+    has(&tex("ieee", &own), &["Oxen. Source: A. Roe~\\cite{a}"]);
+    let plain = format!("#show ref: set text(blue)\nOxen @a.\n\n{bib}");
+    has(&tex("ieee", &plain), &["Oxen~\\cite{a}."]);
+}

@@ -1463,8 +1463,10 @@ pub fn take_end_words(blocks: &mut Vec<Block>) -> Option<Inlines> {
 }
 
 fn strip_qed_inline(body: &mut Inlines) -> bool {
+    // Word joiners hold the mark to the last word.
+    let space = |c: char| c.is_whitespace() || c == '\u{2060}';
     let blank = |i: &Inline| match i {
-        Inline::Text(t) => t.trim().is_empty(),
+        Inline::Text(t) => t.trim_matches(space).is_empty(),
         Inline::Break | Inline::NoBreakSpace => true,
         _ => false,
     };
@@ -1507,7 +1509,7 @@ fn strip_qed_inline(body: &mut Inlines) -> bool {
             body.pop();
         }
         if let Some(Inline::Text(t)) = body.last_mut() {
-            *t = t.trim_end().to_string();
+            *t = t.trim_end_matches(space).to_string();
         }
     }
     found

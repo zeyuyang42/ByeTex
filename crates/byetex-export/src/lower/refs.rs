@@ -50,6 +50,15 @@ pub fn reference(
     let Some(target) = found.first() else {
         // Not a place in the paper, so it is a bibliography key.
         if BibliographyElem::has(ctx.engine, elem.target, elem.span()) {
+            // `show ref: it => [Source: #cite(form: "prose", it.target)]`
+            let own = shown.filter(|s| {
+                let worded = s.text.chars().any(char::is_alphabetic);
+                form_of_cite(&s.body).is_some_and(|f| worded || f != ir::CiteForm::Normal)
+            });
+            if let Some(own) = own {
+                out.extend(own.body);
+                return Ok(());
+            }
             out.push(Inline::Cite(ir::Cite {
                 items: vec![ir::CiteItem {
                     key: label_name(elem.target),
@@ -181,6 +190,16 @@ fn words_of_number(ctx: &mut Ctx, target: &Content) -> Option<String> {
 }
 
 /// The words in `Fig. 3a`, `Eq. (2.1)`, `(4)`; `None` when there is no number.
+fn form_of_cite(body: &[Inline]) -> Option<ir::CiteForm> {
+    body.iter().find_map(|inline| match inline {
+        Inline::Cite(cite) => Some(cite.form),
+        Inline::Strong(b) | Inline::Emph(b) | Inline::Super(b) | Inline::Colored(_, b) => {
+            form_of_cite(b)
+        }
+        _ => None,
+    })
+}
+
 /// `第` and `章` of `第3章`, which stand without a space. Of `2章1節` the last.
 fn signs_around(text: &str) -> (String, String) {
     let sign = |c: &char| super::front::words::is_east_asian(*c);
