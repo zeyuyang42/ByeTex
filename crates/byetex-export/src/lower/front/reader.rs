@@ -2177,12 +2177,16 @@ fn with_ids(items: &mut [Item]) {
         if !names.all(|n| n.is_empty() || n == "and" || is_full_name(n)) {
             continue;
         }
+        let stroke = words::orcid(&text).is_some() || text.matches(" / ").count() > 1;
         for inline in &mut line.body {
             if let Inline::Text(t) = inline {
                 for label in LABELS {
                     *t = t.replace(label, "");
                 }
-                *t = t.replace(" / ", "; ");
+                // One alone may stand between two scripts of a name.
+                if stroke {
+                    *t = t.replace(" / ", "; ");
+                }
             }
         }
     }

@@ -438,22 +438,29 @@ fn only_people(authors: &[ir::Author], text: &str) -> bool {
     }
     // `Dee2`: the mark of a name
     let bare = |t: &String| fold(t.trim_end_matches(|c: char| c.is_ascii_digit()));
-    let mut left: Vec<String> = tokens(&kept).iter().map(bare).collect();
+    let mut left: Vec<String> = tokens(&kept);
     let mut found = false;
     for author in authors {
         let name = author.name.split([',', '(']).next().unwrap_or_default();
         let name: Vec<String> = tokens(name).iter().map(bare).collect();
         while let Some(at) = (!name.is_empty())
-            .then(|| left.windows(name.len()).position(|w| w == name))
+            .then(|| {
+                let own = |w: &[String]| w.iter().map(bare).eq(name.iter().cloned());
+                left.windows(name.len()).position(own)
+            })
             .flatten()
         {
             left.splice(at..at + name.len(), [String::new()]);
             found = true;
         }
     }
+    // `© Ann Bee, 2025` says more.
+    let number = |t: &String| t.len() < 3 && t.bytes().all(|b| b.is_ascii_digit());
     found
+        && !text.contains('©')
         && left.iter().all(|t| {
             t.chars().count() < 2
+                || number(t)
                 || LABELS.contains(&t.as_str())
                 || people::AND.contains(&t.as_str())
                 || words::is_degree(t)
@@ -1138,6 +1145,8 @@ mod tests {
             "Ann Bee-Holm (ORCID: 0000-0000-9999-5670); Cid Dee2",
             "Ann Bee-Holm and Cid Dee contributed equally.",
             "Cid Dee took the photographs.",
+            "© Ann Bee-Holm",
+            "Ann Bee-Holm, 2025",
             "Ann Bee-Holm (bee@y.org)",
         ] {
             assert_eq!(left(line), line);
