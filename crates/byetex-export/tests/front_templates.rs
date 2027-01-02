@@ -757,3 +757,9 @@ fn names_and_titles_of_signs() {
         }
     }
 }
+
+#[test]
+fn the_university_of_a_thesis_line_is_no_place() {
+    let p = whole(&format!("#text(14pt)[Chapter 4] \\\n#text(26pt)[*Nets for Two*] \\\n#text(10pt)[Nora Falk \\ PhD thesis in Nautical Law, University of Lorne \\ Supervisors: Prof. Cid Dee and Dr. Eve Fox]\n\n*Abstract.* This paper treats a small question in some detail and gives an answer.\n\n{TEXT}"));
+    assert_eq!(people(&p), ["Nora Falk @ "]);
+}

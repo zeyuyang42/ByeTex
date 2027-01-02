@@ -1424,8 +1424,12 @@ fn school_of_cover(front: &mut ir::Front) {
     let school = front.page.iter().take(4).find(|line| {
         let words = tokens(line);
         let names = ["univers", "uniwers", "hochschul", "politecn", "politech"];
+        // `PhD thesis in Law, University of Tarn` is a remark on the work.
+        let works = ["thes", "thès", "tesi", "tese", "dissert", "arbeit"];
+        let head = tokens(line.split(',').next().unwrap_or_default());
         (2..=10).contains(&words.len())
-            && words.iter().any(|w| names.iter().any(|n| w.starts_with(n)))
+            && head.iter().any(|w| names.iter().any(|n| w.starts_with(n)))
+            && !words.iter().any(|w| works.iter().any(|n| w.starts_with(n)))
             && words::is_place(line)
             && !thesis(line)
             && !words::is_part_of_thesis(line)
