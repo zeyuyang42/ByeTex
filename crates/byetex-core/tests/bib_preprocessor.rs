@@ -344,3 +344,48 @@ fn keys_colliding_after_sanitize_are_deduped() {
         "second key colliding after sanitize must be dropped; got:\n{b}"
     );
 }
+
+#[test]
+fn normalizes_month_field_with_the_day_first() {
+    // 2605.22724 pattern: `month = {02 Jul}`. The parser reads the `02` as the
+    // month, then looks for the day's number and stops at `Jul`: "missing
+    // number", and the whole bibliography is gone. It reads `{12-2015}` the
+    // same way and takes the year for the day.
+    let cases = [
+        ("@article{a, month = {02 Jul}}", "month = {Jul}"),
+        ("@article{b, month = {2--4 July}}", "month = {July}"),
+        ("@article{c, month = \"30 nov.\"}", "month = \"nov\""),
+        ("@article{d, month = {~Jul 2}}", "month = {Jul}"),
+        ("@article{e, month = { May-June}}", "month = {May}"),
+        ("@article{f, month = {{May-June}}}", "month = {May}"),
+        ("@article{g, month = {12-2015}}", "month = {12}"),
+        ("@article{h, month = {7/8}}", "month = {7}"),
+        // Nothing to repair.
+        ("@article{i, month = {7}}", "month = {7}"),
+        ("@article{j, month = {{July}}}", "month = {{July}}"),
+        ("@article{k, month = {}}", "month = {}"),
+        ("@article{l, month = 7}", "month = 7"),
+    ];
+    for (src, expected) in &cases {
+        let out = preprocess_bib(src);
+        assert!(out.contains(expected), "expected '{expected}'; got:\n{out}");
+    }
+}
+
+/// A work cited inside an entry is printed with its name and year: nothing
+/// reads LaTeX citations there (2605.31584).
+#[test]
+fn a_citation_in_a_field_names_the_work() {
+    let out = preprocess_bib(
+        "@misc{a, title = {A}, note = {See \\citet{b}, \\citep[p.~3]{c,d_e} and \\cite{gone}}, year = 2025}\n\
+         @article{b, author = {Ada Lovelace and B. Knuth and others}, year = {2024}}\n\
+         @article{c, author = \"von Neumann, John and Godel, Kurt\", year = 1931}\n\
+         @article{d_e, editor = {{OpenAI}}, title = {T = 1}, date = {2023-05}}\n",
+    );
+    assert!(
+        out.contains(
+            "See Lovelace et al. (2024), (von Neumann and Godel, 1931; {OpenAI}, 2023) and gone}"
+        ),
+        "{out}"
+    );
+}

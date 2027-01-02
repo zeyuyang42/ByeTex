@@ -272,8 +272,40 @@ pub fn lower(ts_tree: &TsTree, src: &str) -> Tree {
     // Repair tree-sitter-latex's underscore-truncated label keys before the tree
     // is frozen (Phase C1).
     normalize_truncated_labels(&mut nodes, src);
+    free_groups_behind_line_breaks(&mut nodes, src);
 
     Tree { nodes }
+}
+
+/// Makes the `{…}` behind a `\\` a neighbour of it. To the grammar every group
+/// behind a command is its argument, but this one takes none: in `\\ {y}_2` the
+/// group is the start of the next line, and was lost with the command.
+fn free_groups_behind_line_breaks(nodes: &mut [NodeData], src: &str) {
+    for id in 0..nodes.len() {
+        let text = &src[nodes[id].start_byte..nodes[id].end_byte];
+        let breaks = text.starts_with("\\\\") || text.starts_with("\\newline");
+        if !breaks || &*nodes[id].kind != "generic_command" {
+            continue;
+        }
+        let children = nodes[id].children.clone();
+        let group = |id: &usize| nodes[*id].kind.starts_with("curly_group");
+        let (Some(parent), Some(first)) = (nodes[id].parent, children.iter().position(group))
+        else {
+            continue;
+        };
+        let (own, freed) = children.split_at(first);
+        let Some(&last) = own.last() else { continue };
+        nodes[id].end_byte = nodes[last].end_byte;
+        nodes[id].end_position = nodes[last].end_position;
+        nodes[id].children = own.to_vec();
+        for child in freed {
+            nodes[*child].parent = Some(parent);
+            nodes[*child].field_name = None;
+        }
+        let at = nodes[parent].children.iter().position(|c| *c == id);
+        let at = at.map_or(nodes[parent].children.len(), |at| at + 1);
+        nodes[parent].children.splice(at..at, freed.iter().copied());
+    }
 }
 
 /// Index one past the `}` that closes the label-key brace at `open`.
@@ -464,6 +496,154 @@ pub(crate) fn restore_refkey_underscores(s: String) -> String {
     }
 }
 
+/// Takes out `\bigl` and `\bigr` that are no pair within one group and cell, and
+/// `\left` and `\right` that are none within a group, as in
+/// `\own{a\right.\\ &\left.b}`. LaTeX sets each by itself or after it has put the
+/// macro in place; the parser wants pairs, and one alone costs it the whole
+/// document. Likewise `$a$$b$`, in which the parser sees a `$$`: it gets a `{}`. And
+/// `\crefrange{a}{b}` is spelled as `\cref{a} to \labelcref{b}`, as it prints.
+fn readable(src: &str) -> String {
+    use crate::front::{command, group};
+    if !["\\big", "\\Big", "\\left", "\\right", "$$", "refrange"]
+        .iter()
+        .any(|c| src.contains(c))
+    {
+        return src.to_string();
+    }
+    let is_size = |name: &str| {
+        let side = name.to_ascii_lowercase();
+        side.strip_prefix("big")
+            .is_some_and(|s| matches!(s, "l" | "r" | "gl" | "gr"))
+    };
+    fn close(open: &mut Vec<Vec<(usize, usize)>>, lone: &mut Vec<(usize, usize)>) {
+        lone.extend(open.pop().unwrap_or_default());
+        if open.is_empty() {
+            open.push(Vec::new());
+        }
+    }
+    let mut lone: Vec<(usize, usize)> = Vec::new();
+    // The sizes that wait for their other side, one list for each open group.
+    let mut open: Vec<Vec<(usize, usize)>> = vec![Vec::new()];
+    let mut at = 0;
+    let mut pairs: Vec<Vec<(usize, usize)>> = vec![Vec::new()];
+    // Inside `$…$`, and inside `$$…$$`.
+    let (mut inline, mut display) = (false, false);
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    while let Some(found) = src[at..].find(['\\', '{', '}', '&', '$', '%', '\n']) {
+        at += found;
+        let here = at;
+        at += 1;
+        match src.as_bytes()[here] {
+            b'{' => {
+                open.push(Vec::new());
+                pairs.push(Vec::new());
+            }
+            b'}' => {
+                close(&mut open, &mut lone);
+                close(&mut pairs, &mut lone);
+            }
+            b'&' => lone.extend(open.last_mut().map(std::mem::take).unwrap_or_default()),
+            b'$' => {
+                lone.extend(open.iter_mut().flat_map(std::mem::take));
+                let two = src[at..].starts_with('$');
+                if inline && two {
+                    edits.push((at, at, "{}".to_string()));
+                } else if two {
+                    display = !display;
+                    at += 1;
+                }
+                if inline || !two && !display {
+                    inline = !inline;
+                }
+            }
+            // No formula goes over a paragraph.
+            b'\n' => {
+                if src[at..].trim_start_matches([' ', '\t']).starts_with('\n') {
+                    (inline, display) = (false, false);
+                }
+            }
+            b'%' => at += src[at..].find('\n').unwrap_or(src.len() - at),
+            _ => {
+                let name = command(src, here);
+                at += name.len();
+                match name {
+                    "" => {
+                        let sign = src[at..].chars().next();
+                        at += sign.map_or(0, char::len_utf8);
+                        if sign == Some('\\') {
+                            lone.extend(open.last_mut().map(std::mem::take).unwrap_or_default());
+                        }
+                    }
+                    // `\bigl.` prints nothing.
+                    _ if is_size(name) && src[at..].starts_with('.') => lone.push((here, at + 1)),
+                    "begin" | "end" => {
+                        for open in [&mut open, &mut pairs] {
+                            if name == "begin" {
+                                open.push(Vec::new());
+                            } else {
+                                close(open, &mut lone);
+                            }
+                        }
+                        let env = group(src, &mut at).map(|r| &src[r]).unwrap_or_default();
+                        if name == "begin" && crate::broken::VERBATIM.contains(&env) {
+                            at += src[at..].find(&format!("\\end{{{env}}}")).unwrap_or(0);
+                        }
+                    }
+                    _ if is_size(name) && name.ends_with('l') => {
+                        open.last_mut()
+                            .expect("one is always open")
+                            .push((here, at));
+                    }
+                    _ if is_size(name) => {
+                        if open.last_mut().and_then(Vec::pop).is_none() {
+                            lone.push((here, at));
+                        }
+                    }
+                    "left" | "right" => {
+                        let null = src[at..].trim_start().starts_with('.');
+                        let end = if null {
+                            at + src[at..].find('.').unwrap_or(0) + 1
+                        } else {
+                            at
+                        };
+                        let list = pairs.last_mut().expect("one is always open");
+                        if name == "left" {
+                            list.push((here, end));
+                        } else if list.pop().is_none() {
+                            lone.push((here, end));
+                        }
+                    }
+                    "crefrange" | "Crefrange" => {
+                        let mut next = at + usize::from(src[at..].starts_with('*'));
+                        let keys = (group(src, &mut next), group(src, &mut next));
+                        if let (Some(first), Some(second)) = keys {
+                            edits.push((here, here + name.len() + 1, format!("\\{}", &name[..4])));
+                            edits.push((first.end + 1, second.start - 1, " to \\labelcref".into()));
+                            at = next;
+                        }
+                    }
+                    _ if crate::broken::DEFINITIONS.contains(&name) => {
+                        at = crate::broken::definition(src, at);
+                    }
+                    _ => at = crate::broken::verbatim_argument(src, name, at).unwrap_or(at),
+                }
+            }
+        }
+    }
+    lone.extend(open.into_iter().chain(pairs).flatten());
+    edits.extend(lone.into_iter().map(|(from, to)| {
+        // What is behind stays apart from the command in front.
+        let apart = src[to..].starts_with(|c: char| c.is_ascii_alphabetic());
+        (from, to, " ".repeat(usize::from(apart)))
+    }));
+    edits.sort_by_key(|edit| edit.0);
+    let mut out = src.to_string();
+    for (from, to, text) in edits.into_iter().rev() {
+        out.replace_range(from..to, &text);
+    }
+    out
+}
+
 /// Neutralize `_` inside cross-reference / label command keys *before* the
 /// tree-sitter parse.
 ///
@@ -500,6 +680,7 @@ pub(crate) fn neutralize_ref_key_underscores(src: &str) -> String {
         "\\label",
         "\\ref",
     ];
+    let src = &readable(src);
     if !src.contains('_') {
         return src.to_string();
     }

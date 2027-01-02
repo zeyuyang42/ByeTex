@@ -342,7 +342,12 @@ pub(crate) fn optional(text: &str, at: &mut usize) -> Option<Range<usize>> {
     delimited(text, at, '[', ']')
 }
 
-fn delimited(text: &str, at: &mut usize, open: char, close: char) -> Option<Range<usize>> {
+pub(crate) fn delimited(
+    text: &str,
+    at: &mut usize,
+    open: char,
+    close: char,
+) -> Option<Range<usize>> {
     let mut start = *at;
     skip_space(text, &mut start);
     if !text[start..].starts_with(open) {
@@ -515,7 +520,14 @@ fn key(text: &str) -> String {
 /// Mail addresses in `text`, `{a,b}@c.org` as two.
 fn emails(text: &str) -> Vec<String> {
     let text = text.replace("\\{", "{").replace("\\}", "}");
-    let text = text.replace("\\_", "_").replace("\\@", "@").replace('~', " ");
+    let text = text
+        .replace("\\_", "_")
+        .replace("\\@", "@")
+        .replace('~', " ");
+    // Places to break, which `byetex export` writes.
+    let text = text
+        .replace("\\allowbreak{}", "")
+        .replace("\\allowbreak ", "");
     let mut out = Vec::new();
     let mut from = 0;
     while let Some(at) = text[from..].find('@').map(|p| p + from) {
@@ -601,7 +613,8 @@ impl Reader<'_> {
             })
             .unwrap_or(text.len());
         let mut at = text.find("\\documentclass").unwrap_or(0);
-        while let Some(next) = text[at..end].find('\\').map(|p| p + at) {
+        // A missing brace closes at the end of the paper, behind the title page.
+        while let Some(next) = text.get(at..end).and_then(|t| t.find('\\')).map(|p| p + at) {
             let name = command(text, next);
             let mut after = next + 1 + name.len();
             if name.is_empty() {
@@ -1194,6 +1207,14 @@ impl Reader<'_> {
                 .iter()
                 .find_map(|w| sentence.split_once(w));
             let mails = emails(&sentence);
+            // In another language it is `A. Otto und U. Kern: Institut A, Ort`.
+            let is_with = is_with.or_else(|| {
+                let (who, place) = sentence.split_once(": ")?;
+                let low = place.to_lowercase();
+                let about_work = ["contribut", "equal", "gleich", "support", "author", "autor"];
+                let address = place.contains(',') && !about_work.iter().any(|w| low.contains(w));
+                address.then_some((who, place))
+            });
             if let Some((who, place)) = is_with {
                 let who = self.named(who);
                 if !who.is_empty() {
@@ -1204,12 +1225,15 @@ impl Reader<'_> {
                         .unwrap_or(place.len());
                     let place = place[..end].trim().trim_start_matches("the ");
                     let place = place.trim_end_matches(['.', ',', ';', ' ']);
-                    let index = self.place(Place {
-                        marks: Vec::new(),
-                        fields: vec![("name", unstyled(place))],
-                    });
-                    for &a in &who {
-                        self.front.authors[a].places.push(index);
+                    for place in place.split(", and also with ") {
+                        let place = place.trim_start_matches("the ");
+                        let index = self.place(Place {
+                            marks: Vec::new(),
+                            fields: vec![("name", unstyled(place))],
+                        });
+                        for &a in &who {
+                            self.front.authors[a].places.push(index);
+                        }
                     }
                     self.share_mails(mails, &who);
                     continue;
@@ -1324,7 +1348,10 @@ fn names(text: &str) -> Vec<String> {
     let flat = text.replace('~', " ").replace(['\n', '\t'], " ");
     let flat = flat.replace("\\\\", ", ");
     let mut out: Vec<String> = Vec::new();
-    for part in list(&flat, &[",", " and ", "\\and"]) {
+    for part in list(
+        &flat,
+        &[",", " and ", " und ", " et ", " y ", " e ", "\\and"],
+    ) {
         let part = part.strip_prefix("and ").unwrap_or(&part).trim();
         // `Jr.` belongs to the name before it.
         let suffix = matches!(part, "Jr." | "Jr" | "Sr." | "II" | "III");

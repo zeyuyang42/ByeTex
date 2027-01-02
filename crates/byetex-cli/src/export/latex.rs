@@ -1,10 +1,14 @@
 //! A LaTeX paper as input: converted as `byetex convert --project` does it,
 //! then exported.
 
-use std::path::Path;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
-use byetex_core::project::{materialize_project, plan_for_export, ExportPlan};
+use byetex_core::project::{
+    materialize_project, plan_for_export, ExportPlan, ProjectError, ProjectPlan,
+};
+use byetex_core::read::read_source;
 use byetex_core::{Category, Severity, Warning};
 use byetex_export::{Error, Export, Options, Own};
 
@@ -12,8 +16,12 @@ pub fn export(input: &Path, options: &mut Options) -> Result<Export> {
     if byetex_export::journals::find(&options.journal).is_none() {
         return Err(Error::UnknownJournal(options.journal.clone()).into());
     }
-    let source =
-        std::fs::read_to_string(input).with_context(|| format!("reading {}", input.display()))?;
+    let source = match read_source(input) {
+        Ok(source) => source,
+        // It names the file itself.
+        Err(e) if e.kind() == ErrorKind::InvalidData => bail!("{e}"),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", input.display())),
+    };
     let name = input.file_name().unwrap_or_default().to_string_lossy();
     if !source.contains("\\documentclass") && !source.contains("\\documentstyle") {
         bail!("{name} has no \\documentclass; pass the main file of the paper");
@@ -23,19 +31,26 @@ pub fn export(input: &Path, options: &mut Options) -> Result<Export> {
         notes,
         source,
         origin,
-    } = plan_for_export(input, false).with_context(|| format!("converting {}", input.display()))?;
-    let project = tempfile::tempdir().context("making a temporary folder")?;
-    let base = match input.parent() {
-        Some(dir) if !dir.as_os_str().is_empty() => dir,
-        _ => Path::new("."),
+    } = match plan_for_export(input, false) {
+        Err(ProjectError::Broken(what)) => bail!("{what}"),
+        plan => plan.with_context(|| format!("converting {}", input.display()))?,
     };
-    materialize_project(&plan, project.path(), base, true)
+    let project = tempfile::tempdir().context("making a temporary folder")?;
+    let base = match options.root.take() {
+        Some(root) => root,
+        None => common_folder(input, &plan),
+    };
+    materialize_project(&plan, project.path(), &base, true)
         .with_context(|| format!("converting {}", input.display()))?;
 
-    let left_out = notes.into_iter().map(|n| format!("{name}: {n}"));
-    let mut notes: Vec<String> = left_out.collect();
+    let mut notes: Vec<String> = notes
+        .into_iter()
+        .map(|n| match n.starts_with("line ") {
+            true => format!("{name}, {n}"),
+            false => format!("{name}: {n}"),
+        })
+        .collect();
     notes.extend(told(&plan.warnings, &source, &name));
-    options.root = None;
     options.own = Some(Own {
         class: origin.class,
         options: origin.options,
@@ -56,6 +71,22 @@ pub fn export(input: &Path, options: &mut Options) -> Result<Export> {
         }
         Err(e) => Err(e.into()),
     }
+}
+
+/// The smallest folder that holds the paper and its pictures: LaTeX reads
+/// `../figs/a.png` without being asked twice.
+fn common_folder(input: &Path, plan: &ProjectPlan) -> PathBuf {
+    let parent = match input.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => Path::new("."),
+    };
+    let Ok(mut base) = parent.canonicalize() else {
+        return parent.into();
+    };
+    for asset in &plan.assets {
+        while asset.source.is_absolute() && !asset.source.starts_with(&base) && base.pop() {}
+    }
+    base
 }
 
 /// One sentence with the place in the LaTeX file, if we can find it.

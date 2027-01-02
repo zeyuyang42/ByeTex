@@ -22,9 +22,11 @@ pub mod warnings;
 
 pub use diagnose::Diagnostic;
 
+mod broken;
 mod class_map;
 mod document;
 mod front;
+pub mod read;
 mod respell;
 pub(crate) mod emit;
 pub(crate) mod package_macros;

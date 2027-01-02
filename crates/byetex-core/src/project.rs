@@ -64,12 +64,15 @@ pub enum ProjectError {
     AmbiguousEntryFile {
         candidates: Vec<PathBuf>,
     },
+    /// LaTeX itself stops in this file.
+    Broken(String),
 }
 
 impl std::fmt::Display for ProjectError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ProjectError::Io(e) => write!(f, "I/O error: {}", e),
+            ProjectError::Broken(what) => f.write_str(what),
             ProjectError::NoEntryFile { searched } => write!(
                 f,
                 "no `.tex` file with a `\\documentclass` declaration was found under `{}`",
@@ -117,7 +120,7 @@ pub fn plan_project(
     no_toml: bool,
     record_source_map: bool,
 ) -> Result<ProjectPlan, ProjectError> {
-    let source = std::fs::read_to_string(main_tex)?;
+    let source = crate::read::read_source(main_tex)?;
     let base_dir = main_tex
         .parent()
         .map(|p| {
@@ -331,8 +334,65 @@ pub struct ExportPlan {
     pub origin: crate::front::Origin,
     /// The LaTeX as it was converted, line by line that of the main file.
     pub source: String,
-    /// What the title page lost on purpose, in plain words.
+    /// What the title page lost on purpose and what is wrong in the LaTeX, in
+    /// plain words. `line 3: …` is about a line of the main file.
     pub notes: Vec<String>,
+}
+
+/// The main language of babel or polyglossia, as Typst calls it.
+fn language(source: &str) -> Option<&'static str> {
+    let preamble = source.split("\\begin{document}").next()?;
+    let lines = preamble.lines().map(|l| l.trim_start());
+    let preamble: String = lines.filter(|l| !l.starts_with('%')).collect();
+    for command in ["\\setmainlanguage", "\\setdefaultlanguage"] {
+        if let Some((_, rest)) = preamble.split_once(command) {
+            return language_code(rest.split_once('{')?.1.split_once('}')?.0);
+        }
+    }
+    let (before, _) = preamble.split_once("{babel}")?;
+    let own = before.strip_suffix(']').and_then(|b| b.rsplit_once('['));
+    let class = || preamble.split_once("\\documentclass[")?.1.split_once(']');
+    let options = own.map(|o| o.1).or_else(|| class().map(|c| c.0))?;
+    let options: Vec<&str> = options.split(',').map(str::trim).collect();
+    if let Some(main) = options.iter().find_map(|o| o.strip_prefix("main=")) {
+        return language_code(main);
+    }
+    // The last one is the main one; a class has other options, too.
+    let mut names = options.iter().rev().filter(|o| !o.contains('='));
+    match own {
+        Some(_) => language_code(names.next()?),
+        None => names.find_map(|name| language_code(name)),
+    }
+}
+
+/// `None` for English, which is what Typst takes.
+fn language_code(name: &str) -> Option<&'static str> {
+    Some(match name.trim() {
+        "ngerman" | "german" | "naustrian" | "austrian" | "nswissgerman" => "de",
+        "french" | "frenchb" | "francais" | "acadian" | "canadien" => "fr",
+        "spanish" => "es",
+        "italian" => "it",
+        "portuguese" | "portuges" | "brazilian" | "brazil" => "pt",
+        "catalan" => "ca",
+        "dutch" => "nl",
+        "swedish" => "sv",
+        "danish" => "da",
+        "norsk" | "bokmal" => "nb",
+        "nynorsk" => "nn",
+        "finnish" => "fi",
+        "polish" => "pl",
+        "czech" => "cs",
+        "slovak" => "sk",
+        "slovene" | "slovenian" => "sl",
+        "croatian" => "hr",
+        "hungarian" | "magyar" => "hu",
+        "romanian" => "ro",
+        "turkish" => "tr",
+        "greek" => "el",
+        "russian" => "ru",
+        "ukrainian" => "uk",
+        _ => return None,
+    })
 }
 
 /// [`plan_project`] for a paper that goes on to another class. The Typst is
@@ -342,7 +402,7 @@ pub fn plan_for_export(
     main_tex: &Path,
     record_source_map: bool,
 ) -> Result<ExportPlan, ProjectError> {
-    let source = std::fs::read_to_string(main_tex)?;
+    let source = crate::read::read_source(main_tex)?;
     let base_dir = match main_tex.parent() {
         Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
         _ => PathBuf::from("."),
@@ -351,26 +411,50 @@ pub fn plan_for_export(
         source_name: Some(main_tex.display().to_string()),
         base_dir: Some(base_dir.clone()),
     };
+    let broken = crate::broken::find(&source);
+    if let Some((line, command)) = broken.stops {
+        let name = main_tex.file_name().unwrap_or_default().to_string_lossy();
+        return Err(ProjectError::Broken(format!(
+            "line {line} of {name}: the brace behind \\{command} is never closed, and LaTeX stops \
+             there; close it and try again"
+        )));
+    }
+    let mut notes = broken.notes;
+    if !crate::read::is_utf8(main_tex) {
+        notes.push("the file is not in UTF-8 and was read as Latin-1".into());
+    }
     let refs = harvest_referenced_labels_in_input_closure(main_tex, &base_dir);
     let macros = harvest_macros_in_input_closure(main_tex, &base_dir);
     let source = crate::respell::with_title_page(&source, &base_dir);
+    let source = crate::respell::with_float_bodies(&source, &[&base_dir]);
     let mut names = crate::respell::Names::default();
     names.anonymous = crate::front::is_anonymous(&source);
     let source = crate::respell::respell(&source, &mut names);
     let (body, front, origin) = crate::front::take(&source);
     let out = convert_as(&body, &opts, macros, refs, record_source_map, Some(names));
-    let (typst, notes) = match front {
-        Some(front) => (front.finish(&out.typst), front.notes),
-        None => (out.typst, Vec::new()),
+    let typst = match front {
+        Some(front) => {
+            let typst = front.finish(&out.typst);
+            notes.extend(front.notes);
+            typst
+        }
+        None => out.typst,
+    };
+    let typst = match language(&source) {
+        Some(lang) => format!("#set text(lang: \"{lang}\")\n{typst}"),
+        None => typst,
     };
     // An empty figure numbers one line of an equation.
     let typst = format!(
         "#show figure.where(kind: math.equation): none\n\
          #show <byetex:starred>: set math.equation(numbering: none)\n{typst}"
     );
-    let typst = typst.replace(crate::emit::FRACTION, "/");
+    let mut typst = typst.replace(crate::emit::FRACTION, "/");
     let assets = out.asset_refs.iter();
-    let assets = assets.map(|r| asset_ref_to_copy(r, &base_dir)).collect();
+    let mut assets: Vec<AssetCopy> = assets.map(|r| asset_ref_to_copy(r, &base_dir)).collect();
+    for asset in &mut assets {
+        bring_inside(asset, &mut typst);
+    }
     Ok(ExportPlan {
         plan: ProjectPlan {
             main_typst: typst,
@@ -384,6 +468,34 @@ pub fn plan_for_export(
         notes,
         source: body,
     })
+}
+
+/// Typst reads nothing outside its project. `../figs/a.png` moves to
+/// `outside/1/figs/a.png`, the number being how far up it was.
+fn bring_inside(asset: &mut AssetCopy, typst: &mut String) {
+    use std::path::Component;
+    let Some(old) = asset.rel_dest.to_str().map(str::to_string) else {
+        return;
+    };
+    let mut inside = PathBuf::new();
+    let mut up = 0;
+    for part in asset.rel_dest.components() {
+        match part {
+            Component::Normal(name) => inside.push(name),
+            Component::ParentDir if !inside.pop() => up += 1,
+            _ => {}
+        }
+    }
+    if up == 0 && !asset.rel_dest.is_absolute() {
+        return;
+    }
+    asset.rel_dest = Path::new("outside").join(up.to_string()).join(inside);
+    if let Some(new) = asset.rel_dest.to_str() {
+        *typst = typst.replace(
+            &format!("\"{old}\""),
+            &format!("\"{}\"", new.replace('\\', "/")),
+        );
+    }
 }
 
 /// Find the single `.tex` file under `dir` that declares `\documentclass`.
@@ -400,7 +512,7 @@ pub fn detect_entry_file(dir: &Path) -> Result<PathBuf, ProjectError> {
     let tex_files = walk_project_files(dir, &["tex"])?;
     let mut candidates = Vec::new();
     for path in tex_files {
-        let source = match std::fs::read_to_string(&path) {
+        let source = match crate::read::read_source(&path) {
             Ok(s) => s,
             Err(_) => continue, // unreadable files don't disqualify the search
         };
@@ -464,7 +576,7 @@ pub(crate) fn harvest_project_macros(
     let files = walk_project_files(dir, &["tex", "sty", "cls"])?;
     let mut merged: HashMap<String, MacroDef> = HashMap::new();
     for path in files {
-        let source = match std::fs::read_to_string(&path) {
+        let source = match crate::read::read_source(&path) {
             Ok(s) => s,
             Err(_) => continue,
         };
@@ -486,7 +598,7 @@ pub(crate) fn harvest_project_referenced_labels(
     let files = walk_project_files(dir, &["tex"])?;
     let mut refs: HashSet<String> = HashSet::new();
     for path in files {
-        if let Ok(source) = std::fs::read_to_string(&path) {
+        if let Ok(source) = crate::read::read_source(&path) {
             refs.extend(crate::emit::harvest_referenced_labels_from_source(&source));
         }
     }
@@ -515,7 +627,7 @@ fn harvest_macros_in_input_closure(entry: &Path, base_dir: &Path) -> HashMap<Str
         if !seen.insert(key) {
             continue;
         }
-        let Ok(source) = std::fs::read_to_string(&path) else {
+        let Ok(source) = crate::read::read_source(&path) else {
             continue;
         };
         // On a cross-file name collision the traversal order decides, which is
@@ -553,7 +665,7 @@ fn harvest_referenced_labels_in_input_closure(entry: &Path, base_dir: &Path) -> 
         if !seen.insert(key) {
             continue;
         }
-        let Ok(source) = std::fs::read_to_string(&path) else {
+        let Ok(source) = crate::read::read_source(&path) else {
             continue;
         };
         refs.extend(crate::emit::harvest_referenced_labels_from_source(&source));
@@ -579,7 +691,7 @@ pub(crate) fn harvest_project_uses_chapter(dir: &Path) -> bool {
         return false;
     };
     files.iter().any(|path| {
-        std::fs::read_to_string(path)
+        crate::read::read_source(path)
             .map(|s| crate::emit::harvest_uses_chapter_from_source(&s))
             .unwrap_or(false)
     })
@@ -607,7 +719,7 @@ pub fn plan_project_from_dir(
     let preseeded = harvest_project_macros(dir)?;
     let refs = harvest_project_referenced_labels(dir).unwrap_or_default();
 
-    let source = std::fs::read_to_string(&entry)?;
+    let source = crate::read::read_source(&entry)?;
     let opts = ConvertOptions {
         source_name: Some(entry.display().to_string()),
         base_dir: Some(dir.to_path_buf()),
@@ -771,7 +883,7 @@ pub fn materialize_project(
             .and_then(|e| e.to_str())
             .is_some_and(|e| e.eq_ignore_ascii_case("bib"));
         if is_bib {
-            let raw = std::fs::read_to_string(&asset.source)?;
+            let raw = crate::read::read_source(&asset.source)?;
             let processed = crate::bib::preprocess_bib_with_seen(&raw, &mut bib_seen_keys);
             std::fs::write(&dest, processed)?;
         } else {

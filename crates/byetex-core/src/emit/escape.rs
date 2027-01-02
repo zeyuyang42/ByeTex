@@ -195,6 +195,16 @@ pub(crate) fn escape_paren_semicolons(body: &str) -> String {
 /// `cases()` argument — `cases({a, b} & x, y)` really does split at that comma —
 /// so `{`/`}` are ignored (review finding L1).
 pub(crate) fn protect_top_level_commas(row: &str) -> String {
+    with_top_level_commas_as(row, "\",\"")
+}
+
+/// The same for the argument of a call such as `bold(…)`; `\,` is a comma with
+/// the space that one has in a formula.
+pub(crate) fn escape_top_level_commas(argument: &str) -> String {
+    with_top_level_commas_as(argument, "\\,")
+}
+
+fn with_top_level_commas_as(row: &str, comma: &str) -> String {
     let mut out = String::with_capacity(row.len());
     let mut depth = 0i32;
     let mut in_str = false;
@@ -227,7 +237,7 @@ pub(crate) fn protect_top_level_commas(row: &str) -> String {
                 depth = (depth - 1).max(0);
                 out.push(c);
             }
-            ',' if !in_str && depth == 0 => out.push_str("\",\""),
+            ',' if !in_str && depth == 0 => out.push_str(comma),
             other => out.push(other),
         }
     }
@@ -255,6 +265,17 @@ pub(crate) fn escape_unbalanced_math_brackets(body: &str) -> String {
         if bytes[i] == b'\\' && i + 1 < bytes.len() {
             i += 2;
             continue;
+        }
+        // A bracket in a string is a letter.
+        if bytes[i] == b'"' {
+            let mut end = i + 1;
+            while end < bytes.len() && bytes[end] != b'"' {
+                end += if bytes[end] == b'\\' { 2 } else { 1 };
+            }
+            if end < bytes.len() {
+                i = end + 1;
+                continue;
+            }
         }
         match bytes[i] {
             b'[' => {

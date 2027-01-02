@@ -504,6 +504,15 @@ impl<'a> Emitter<'a> {
         }
         let raw = std::mem::take(&mut self.raw_authors);
         let refs = std::mem::take(&mut self.author_affil_refs);
+        if let ([raw], true) = (raw.as_slice(), self.numbered_affils.is_empty()) {
+            if let Some((authors, places)) =
+                crate::class_map::parse_marked_authors(raw, &self.detected_class)
+            {
+                self.numbered_affils = places;
+                self.metadata.authors.extend(authors);
+                return;
+            }
+        }
         let mut parsed =
             crate::class_map::parse_authors_with_refs(&raw, &refs, &self.detected_class);
         self.metadata.authors.append(&mut parsed);
@@ -568,7 +577,7 @@ fn scan_project_sources<T>(
         files.extend(local);
     }
     for f in files {
-        if let Ok(text) = std::fs::read_to_string(&f) {
+        if let Ok(text) = crate::read::read_source(&f) {
             if let Some(hit) = probe(&text) {
                 return Some(hit);
             }
