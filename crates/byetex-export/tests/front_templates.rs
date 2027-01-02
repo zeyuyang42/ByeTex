@@ -763,3 +763,21 @@ fn the_university_of_a_thesis_line_is_no_place() {
     let p = whole(&format!("#text(14pt)[Chapter 4] \\\n#text(26pt)[*Nets for Two*] \\\n#text(10pt)[Nora Falk \\ PhD thesis in Nautical Law, University of Lorne \\ Supervisors: Prof. Cid Dee and Dr. Eve Fox]\n\n*Abstract.* This paper treats a small question in some detail and gives an answer.\n\n{TEXT}"));
     assert_eq!(people(&p), ["Nora Falk @ "]);
 }
+
+#[test]
+fn a_short_title_of_a_meeting_has_both_its_names() {
+    let page = "  align(center)[#text(17pt)[#title] \\ #author]\n  parbreak()\n  place(bottom, text(7pt)[#event-short-title. Article No. 17])";
+    let args = "title: [Nets for Two], author: \"Nora Falk\", event-short-title: [Workshop on Small Nets (WSN 2026)]";
+    let p = paper(
+        "en",
+        "title: none, author: none, event-short-title: none",
+        page,
+        args,
+    );
+    let out = tex(&p, "acm-sigconf");
+    assert!(
+        out.contains("\\acmConference[WSN 2026]{Workshop on Small Nets}")
+            && out.contains("\\acmYear{2026}"),
+        "{out}"
+    );
+}

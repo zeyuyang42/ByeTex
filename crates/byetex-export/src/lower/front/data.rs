@@ -558,7 +558,24 @@ fn event(front: &mut ir::Front, field: &str, data: Data) {
         ("doi", data) => slot.doi = data.plain(),
         ("isbn", data) => slot.isbn = data.plain(),
         ("year", data) if slot.year.is_empty() => slot.year = data.plain(),
-        ("short", data) if slot.short.is_empty() => slot.short = data.plain(),
+        ("short", data) if slot.short.is_empty() => {
+            let text = squeeze(&data.plain());
+            // `Workshop on Small Space (WSS 2026)`
+            let parts = text.strip_suffix(')').and_then(|t| t.rsplit_once(" ("));
+            let Some((name, short)) = parts.filter(|(_, s)| super::text::tokens(s).len() <= 3)
+            else {
+                slot.short = text;
+                return;
+            };
+            if slot.name.is_empty() {
+                slot.name = name.to_string();
+            }
+            let year = short.split_whitespace().last().unwrap_or_default();
+            if slot.year.is_empty() && year.len() == 4 && words::date(year).is_some() {
+                slot.year = year.to_string();
+            }
+            slot.short = short.to_string();
+        }
         ("date", data) => slot.date = data.plain(),
         ("place", data) => slot.place = data.plain(),
         // `event: [Draft version, 2 May 2025]`
