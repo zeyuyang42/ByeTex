@@ -76,11 +76,13 @@ const KNOWN: &[&str] = &[
 /// them only if nothing else brought the name.
 pub(super) fn missing(preamble: &str, text: &str, theirs: &[&str]) -> String {
     let mut names: Vec<&str> = Vec::new();
-    let mut code = false;
+    let mut code: Option<&str> = None;
     for line in text.lines() {
-        code |= line.contains("\\begin{Verbatim}");
-        if code {
-            code = !line.contains("\\end{Verbatim}");
+        let begun = line.split("\\begin{").skip(1);
+        let mut begun = begun.filter_map(|part| part.split('}').next());
+        code = code.or_else(|| begun.find(|env| env.starts_with("Verbatim")));
+        if let Some(env) = code {
+            code = code.filter(|_| !line.contains(&format!("\\end{{{env}}}")));
             continue;
         }
         for part in line.split("\\begin{").skip(1) {

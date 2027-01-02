@@ -126,7 +126,7 @@ fn last_brackets(tex: &str) -> Option<Last<'_>> {
 
 /// `a = b \quad (3)`
 pub(super) fn ends_in_number(tex: &str) -> bool {
-    last_brackets(tex).is_some_and(|last| kind(last.bare).is_some())
+    last_brackets(without_spaces(tex).0).is_some_and(|last| kind(last.bare).is_some())
 }
 
 /// `[3]` → `3`, for numbers only.
@@ -191,6 +191,7 @@ fn without_spaces(tex: &str) -> (&str, f32) {
         ("\\:", 0.2),
         ("\\,", 0.17),
         ("\\ ", 0.3),
+        ("\\!", -0.17),
         ("~", 0.3),
     ];
     let mut tex = tex.trim_end();
@@ -248,7 +249,7 @@ pub fn cut(row: &mut EquationRow, fill: bool) -> Option<String> {
         at,
         words,
         square,
-    } = last_brackets(&row.tex)?;
+    } = last_brackets(without_spaces(&row.tex).0)?;
     let kind = kind(bare)?;
     let (rest, gap) = without_spaces(&row.tex[..at]);
     let (rest, gap) = without_leaders(rest).unwrap_or((rest, gap));

@@ -31,7 +31,7 @@ K = '''#let thmkind(k, s) = (..a) => figure(kind: k, supplement: s, numbering: i
 #let proof = thmkind("proof", "%s")
 '''
 for i, (word, name, want, head) in enumerate([("Proof", "of @rise", r"Proof of Theorem~\\ref\{rise\}", EN), ("Proof", "of the first part", "Proof of the first part", EN), ("Preuve", "du théorème 1", "Preuve du théorème 1", FR), ("Proof", "by heat", r"Proof (\(by heat\)|by heat)", EN), ("Proof", "Second proof of @rise", r"Second proof of Theorem~\\ref\{rise\}", EN)]):
-    case(f"b-proof-{i}", K % word + f'= Dough\n#theorem[Dough rises.] <rise>\n\n{E}\n\n#proof[{name}][It is warm.]\n\n#proof[It is wet.]\n\n{E}', [r"[\[{]" + want + r"[\]}]", r"begin\{proof\}\n"], [r"Proof Second", r"[\[{](of|du) "], ("ieee", "lncs", "acm-sigconf"), head=head)
+    case(f"b-proof-{i}", K % word + f'= Dough\n#theorem[Dough rises.] <rise>\n\n{E}\n\n#proof[{name}][It is warm.]\n\n#proof[It is wet.]\n\n{E}', [r"[\[{]" + want + r"[\]}]", r"begin\{proof(\}\[Preuve\]|of\}\{Preuve\})\n" if word == "Preuve" else r"begin\{proof\}\n"], [r"Proof Second", r"[\[{](of|du) "], ("ieee", "lncs", "acm-sigconf"), head=head)
 
 # What belongs to a statement.
 def inside(kind, words):

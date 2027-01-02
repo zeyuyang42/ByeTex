@@ -441,6 +441,13 @@ fn finish_head(
             at = end;
         }
     }
+    // `*Proof* _the main claim_: They …`, where the word is known.
+    if name.is_none() && !separated && known.is_some() {
+        if let Some(end) = plain_styled_name(chars, start) {
+            name = Some(plain_name(slice(first, start, end)));
+            at = end;
+        }
+    }
     // ". —" takes two rounds.
     for _ in 0..2 {
         let start = skip(chars, at, char::is_whitespace);
@@ -468,6 +475,27 @@ fn finish_head(
     *first = body;
     drop_empty(blocks);
     Some(Head { word, number, name })
+}
+
+/// Where a name without brackets ends that begins here: a few words in a style
+/// of their own, in front of a full stop or of plain text.
+fn plain_styled_name(chars: &[(char, bool)], start: usize) -> Option<usize> {
+    let run = chars[start.min(chars.len())..]
+        .iter()
+        .take_while(|(c, styled)| *styled || c.is_whitespace())
+        .count();
+    let mut end = start + run;
+    while end > start && (chars[end - 1].0.is_whitespace() || is_separator(chars[end - 1].0)) {
+        end -= 1;
+    }
+    let words = &chars[start..end];
+    let sentence = words
+        .windows(2)
+        .any(|w| matches!(w[0].0, '.' | '!' | '?' | '。') && w[1].0.is_whitespace());
+    // `#smallcaps[Contract]$(e)$` goes on.
+    let next = chars.get(start + run).map(|(c, _)| *c);
+    let closed = end < start + run || next.is_some_and(is_separator);
+    (!words.is_empty() && words.len() <= 80 && !sentence && closed && next.is_some()).then_some(end)
 }
 
 /// The reference that is the character at this place.
@@ -639,7 +667,10 @@ fn call_proof(t: &mut Theorem) {
     };
     let text = super::front::text::plain(name).to_lowercase();
     let mut words = text.split(|c: char| !c.is_alphabetic());
-    if words.any(|w| family(w) == Some("proof")) || text.trim().is_empty() {
+    let said = ["証明", "证明", "證明", "증명"]
+        .iter()
+        .any(|w| text.contains(w));
+    if said || words.any(|w| family(w) == Some("proof")) || text.trim().is_empty() {
         return;
     }
     let word = if t.word.is_empty() { "Proof" } else { &t.word };
@@ -672,7 +703,7 @@ fn each(blocks: &mut [Block], f: &mut dyn FnMut(&mut Theorem)) {
 
 /// Reads "Proof." or "Proof of Theorem 3." off the front of `blocks`. Returns
 /// what to print instead of the class's own word.
-fn take_proof_head(blocks: &mut Vec<Block>) -> Option<Option<Inlines>> {
+pub(super) fn take_proof_head(blocks: &mut Vec<Block>) -> Option<Option<Inlines>> {
     let first = first_par(blocks)?;
     let chars = plain(first, false);
     let start = skip(&chars, 0, char::is_whitespace);
@@ -712,7 +743,8 @@ fn take_proof_head(blocks: &mut Vec<Block>) -> Option<Option<Inlines>> {
         stop = sep;
     }
     let mut name_end = end;
-    while name_end > start && (is_separator(chars[name_end - 1].0) || chars[name_end - 1].0 == ' ')
+    let blank = |c: char| c.is_whitespace() || c == super::front::text::GAP;
+    while name_end > start && (is_separator(chars[name_end - 1].0) || blank(chars[name_end - 1].0))
     {
         name_end -= 1;
     }
@@ -736,6 +768,13 @@ const ABOUT: &[&str] = &[
 /// " of Theorem 3", " of the main result".
 fn is_about(rest: &str) -> bool {
     let rest = rest.trim();
+    // `定理 1 の証明`
+    if ["の証明", "的证明", "的證明", "の略証", "의 증명"]
+        .iter()
+        .any(|end| rest.ends_with(end))
+    {
+        return true;
+    }
     let mut words = rest.split([' ', '\u{a0}']);
     let first = words.next().unwrap_or_default();
     let first = first.trim_end_matches(is_separator);
@@ -1426,8 +1465,10 @@ pub fn take_end_words(blocks: &mut Vec<Block>) -> Option<Inlines> {
 }
 
 fn strip_qed_inline(body: &mut Inlines) -> bool {
+    // Word joiners hold the mark to the last word.
+    let space = |c: char| c.is_whitespace() || c == '\u{2060}';
     let blank = |i: &Inline| match i {
-        Inline::Text(t) => t.trim().is_empty(),
+        Inline::Text(t) => t.trim_matches(space).is_empty(),
         Inline::Break | Inline::NoBreakSpace => true,
         _ => false,
     };
@@ -1470,7 +1511,7 @@ fn strip_qed_inline(body: &mut Inlines) -> bool {
             body.pop();
         }
         if let Some(Inline::Text(t)) = body.last_mut() {
-            *t = t.trim_end().to_string();
+            *t = t.trim_end_matches(space).to_string();
         }
     }
     found

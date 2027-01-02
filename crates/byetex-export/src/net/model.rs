@@ -265,7 +265,11 @@ impl Walk<'_> {
                     self.line(&item.body, false);
                 }
             }
-            Block::AppendixStart | Block::Series(_) | Block::Rule | Block::PageBreak => {}
+            Block::AppendixStart
+            | Block::AppendixWord(_)
+            | Block::Series(_)
+            | Block::Rule
+            | Block::PageBreak => {}
         }
     }
 

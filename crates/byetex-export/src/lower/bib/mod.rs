@@ -54,6 +54,8 @@ pub fn bibliography(
         Smart::Custom(Some(title)) => Some(ctx.plain_inlines(title, locator, styles)?),
         _ => None,
     };
+    // `title: ""`
+    let title = title.filter(|t| !t.is_empty());
     let mut out = Vec::new();
     if elem.full.get(styles) {
         out.push(Block::Par(vec![Inline::Cite(ir::Cite {
@@ -113,6 +115,10 @@ impl Entry {
             } else {
                 out.push_str(&format!("  {name} = {{{value}}},\n"));
             }
+        }
+        if self.kind == "article" && !self.has("journal") {
+            // REVTeX's style stops where the field is missing.
+            out.push_str("  journal = {},\n");
         }
         out.push_str("}\n");
         out

@@ -8,8 +8,9 @@ use typst::introspection::{Counter, SplitLocator, TagElem};
 use typst::layout::{BoxElem, HElem, InlineElem, Sizing, Spacing};
 use typst::math::EquationElem;
 use typst::model::{
-    CiteElem, CiteGroup, DirectLinkElem, EmphElem, FigureElem, FootnoteBody, FootnoteElem,
-    HeadingElem, LinkElem, Numbering, ParElem, ParbreakElem, QuoteElem, RefElem, StrongElem,
+    Attribution, CiteElem, CiteGroup, DirectLinkElem, EmphElem, FigureElem, FootnoteBody,
+    FootnoteElem, HeadingElem, LinkElem, Numbering, ParElem, ParbreakElem, QuoteElem, RefElem,
+    StrongElem,
 };
 use typst::routines::Pair;
 use typst::text::{
@@ -257,10 +258,11 @@ pub fn semantic(
         let numbered = heading.numbering.get_ref(styles).is_some();
         let named = |label| refs::is_jump_target(ctx, label);
         if numbered && !elem.label().is_some_and(named) {
-            let count = ctx.nodes.len();
+            let (count, counted) = (ctx.nodes.len(), ctx.counted());
             let printed = words(&inlines(ctx, inside, locator)?);
             let title = words(&ctx.inlines(&heading.body, locator, styles)?);
             ctx.forget(count);
+            ctx.recount(counted);
             let bare = |text: &str| -> String {
                 let letters = text.chars().filter(|c| c.is_alphanumeric());
                 letters.flat_map(char::to_lowercase).collect()
@@ -437,6 +439,7 @@ pub fn element(
         out.push(Inline::Text(c.into()));
     } else if let Some(rule) = rule(ctx, child, styles, locator)? {
         out.push(Inline::Math(rule));
+    } else if super::aside::read(ctx, child, styles, locator, out)? {
     } else if let Some(elem) = child.to_packed::<BoxElem>() {
         let sides = elem.stroke.get_cloned(styles);
         let outlined = sides.iter().all(|s| matches!(s, Some(Some(_))));
@@ -585,6 +588,11 @@ pub fn element(
         } else {
             out.extend(ctx.inlines(&elem.body, locator, styles)?);
         }
+        // In a line Typst prints a work, and not a name.
+        if let Some(Attribution::Label(label)) = elem.attribution.get_ref(styles) {
+            out.push(Inline::Text(" ".into()));
+            out.push(refs::cite_label(label_name(*label)));
+        }
     } else if let Some(elem) = child.to_packed::<EquationElem>() {
         if elem.block.get(styles) && ctx.hold {
             hold(ctx, child, styles, locator, out)?;
@@ -597,7 +605,16 @@ pub fn element(
             )?));
         }
     } else if child.is::<RawElem>() {
-        out.push(Inline::Code(super::raw_text(child)));
+        let text = super::raw_text(child);
+        // `raw("a\nb")` in a line or in a cell.
+        for (i, line) in text.trim_end().split('\n').enumerate() {
+            if i > 0 {
+                out.push(Inline::Break);
+            }
+            if !line.is_empty() {
+                out.push(Inline::Code(line.to_string()));
+            }
+        }
     } else if let Some(elem) = child.to_packed::<RefElem>() {
         refs::reference(ctx, elem, styles, locator, None, out)?;
     } else if let Some(elem) = child.to_packed::<CiteGroup>() {
@@ -622,6 +639,7 @@ pub fn element(
                     body,
                     label: elem.label().map(label_name),
                     number,
+                    bare: false,
                 });
             }
             FootnoteBody::Reference(label) => {
@@ -840,7 +858,9 @@ fn push_text(ctx: &mut Ctx, out: &mut Inlines, text: String, styles: StyleChain)
             return;
         }
     }
-    let mut inline = if look.mono && !base.mono {
+    // `▶` from a font for code.
+    let sign = text.chars().all(|c| !c.is_ascii() && !c.is_alphanumeric());
+    let mut inline = if look.mono && !base.mono && !sign {
         Inline::Code(text)
     } else {
         Inline::Text(text)

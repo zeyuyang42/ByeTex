@@ -546,6 +546,20 @@ fn simulate(events: &[Event], groups: &[usize], counted: &[usize], within: usize
 }
 
 impl Writer<'_> {
+    /// What the class writes over a proof, in small letters.
+    fn word_of_proof(&self) -> Option<&'static str> {
+        let lang = if self.translates() { self.lang() } else { "en" };
+        Some(match lang {
+            "en" => "proof",
+            "fr" => "démonstration",
+            "de" => "beweis",
+            "es" => "demostración",
+            "it" => "dimostrazione",
+            "pt" => "demonstração",
+            _ => return None,
+        })
+    }
+
     /// `\newtheorem` lines for everything in use.
     pub(super) fn theorem_definitions(&mut self) -> String {
         let plan = &self.theorem_plan;
@@ -698,7 +712,17 @@ impl Writer<'_> {
         if ams && self.journal.columns > 1 && theorem.name.as_ref().is_some_and(long) {
             self.define("\\setlength{\\emergencystretch}{3em} % for lines with long words");
         }
-        let name = match &theorem.name {
+        // "Preuve", where the class says "Démonstration".
+        let word = Some(theorem.word.trim()).filter(|w| {
+            theorem.kind == "proof"
+                && crate::lower::theorem::family(w) == Some("proof")
+                && !w.starts_with(char::is_lowercase)
+                && self
+                    .word_of_proof()
+                    .is_some_and(|own| own != w.to_lowercase())
+        });
+        let own = word.map(|w| vec![Inline::Text(w.to_string())]);
+        let name = match theorem.name.as_ref().or(own.as_ref()) {
             Some(name) => {
                 let one = std::mem::replace(&mut self.one_paragraph, true);
                 let name = self.inlines(name);
