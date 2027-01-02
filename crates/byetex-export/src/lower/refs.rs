@@ -4,6 +4,7 @@ use typst::diag::SourceResult;
 use typst::foundations::Packed;
 use typst::foundations::{Content, ContextElem, NativeElement, Selector, Smart, StyleChain, Value};
 use typst::introspection::{QueryIntrospection, SplitLocator, TagElem};
+use typst::layout::PageElem;
 use typst::math::EquationElem;
 use typst::model::{
     BibliographyElem, CitationForm, CiteElem, CiteGroup, Destination, FigureElem, FigureKind,
@@ -11,6 +12,7 @@ use typst::model::{
 };
 
 use typst::routines::Pair;
+use typst::text::LocalName;
 
 use super::{label_name, Ctx};
 use crate::ir::{self, Inline, Inlines, RefTarget};
@@ -48,6 +50,15 @@ pub fn reference(
     let Some(target) = found.first() else {
         // Not a place in the paper, so it is a bibliography key.
         if BibliographyElem::has(ctx.engine, elem.target, elem.span()) {
+            // `show ref: it => [Source: #cite(form: "prose", it.target)]`
+            let own = shown.filter(|s| {
+                let worded = s.text.chars().any(char::is_alphabetic);
+                form_of_cite(&s.body).is_some_and(|f| worded || f != ir::CiteForm::Normal)
+            });
+            if let Some(own) = own {
+                out.extend(own.body);
+                return Ok(());
+            }
             out.push(Inline::Cite(ir::Cite {
                 items: vec![ir::CiteItem {
                     key: label_name(elem.target),
@@ -57,7 +68,11 @@ pub fn reference(
                 form: ir::CiteForm::Normal,
             }));
         }
-        // Otherwise this is the first pass and the target is not known yet.
+        // A rule of the paper makes its own citations of such keys. Without one
+        // this is the first pass and the target is not known yet.
+        else if let Some(shown) = shown {
+            out.extend(shown.body);
+        }
         return Ok(());
     };
     let page = elem.form.get(styles) == RefForm::Page;
@@ -79,6 +94,7 @@ pub fn reference(
                 let word = word.resolve(ctx.engine, styles, [target.clone()])?;
                 ctx.inlines(&word, locator, styles)?
             }
+            None if page => page_word(ctx, styles, locator)?,
             None => default_supplement(ctx, target, styles, locator)?,
         },
     };
@@ -97,6 +113,10 @@ pub fn reference(
                 .insert(label_name(elem.target), number.to_string());
         }
     }
+    let (before, after) = match &shown {
+        Some(shown) if !is_custom => signs_around(&shown.text),
+        _ => Default::default(),
+    };
     if let Some(shown) = shown {
         match words_before_number(&shown.text) {
             // The paper's own rule prints other words, or none.
@@ -123,6 +143,9 @@ pub fn reference(
             None => {}
         }
     }
+    if !before.is_empty() {
+        out.push(Inline::Text(before));
+    }
     out.push(Inline::Ref(ir::Ref {
         label: label_name(elem.target),
         target: kind,
@@ -131,6 +154,9 @@ pub fn reference(
         page,
         part: false,
     }));
+    if !after.is_empty() {
+        out.push(Inline::Text(after));
+    }
     Ok(())
 }
 
@@ -164,6 +190,31 @@ fn words_of_number(ctx: &mut Ctx, target: &Content) -> Option<String> {
 }
 
 /// The words in `Fig. 3a`, `Eq. (2.1)`, `(4)`; `None` when there is no number.
+fn form_of_cite(body: &[Inline]) -> Option<ir::CiteForm> {
+    body.iter().find_map(|inline| match inline {
+        Inline::Cite(cite) => Some(cite.form),
+        Inline::Strong(b) | Inline::Emph(b) | Inline::Super(b) | Inline::Colored(_, b) => {
+            form_of_cite(b)
+        }
+        _ => None,
+    })
+}
+
+/// `第` and `章` of `第3章`, which stand without a space. Of `2章1節` the last.
+fn signs_around(text: &str) -> (String, String) {
+    let sign = |c: &char| super::front::words::is_east_asian(*c);
+    let Some(word) = text.split_whitespace().last() else {
+        return Default::default();
+    };
+    let inner = word.trim_matches(|c| sign(&c));
+    if !inner.contains(|c: char| c.is_ascii_digit()) {
+        return Default::default();
+    }
+    let before = word.chars().take_while(sign).collect();
+    let after: String = word.chars().rev().take_while(sign).collect();
+    (before, after.chars().rev().collect())
+}
+
 fn words_before_number(text: &str) -> Option<String> {
     let text = text.replace('§', "§ ");
     let text = text.trim();
@@ -345,6 +396,19 @@ pub fn page_number(
 }
 
 /// The word Typst puts before the number: `Section`, `Fig.`, …
+/// `page` in front of the number of a page.
+fn page_word(
+    ctx: &mut Ctx,
+    styles: StyleChain,
+    locator: &mut SplitLocator,
+) -> SourceResult<Inlines> {
+    match styles.get_ref(PageElem::supplement) {
+        Smart::Custom(Some(word)) => ctx.inlines(word, locator, styles),
+        Smart::Custom(None) => Ok(Vec::new()),
+        Smart::Auto => Ok(vec![Inline::Text(PageElem::local_name_in(styles).into())]),
+    }
+}
+
 fn default_supplement(
     ctx: &mut Ctx,
     target: &Content,

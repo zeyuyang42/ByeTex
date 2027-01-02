@@ -217,6 +217,10 @@ impl Writer<'_> {
                 out.truncate(out.trim_end().len());
                 out.push_str("\n\n");
             }
+            Block::AppendixWord(word) => {
+                let word = crate::tex::escape(word);
+                out.push_str(&format!("\\renewcommand{{\\appendixname}}{{{word}}}\n"));
+            }
             Block::Series(series) => self.start_series_of_sections(series),
             Block::Par(body) if crate::lower::math::rules::are_rules(body) => {
                 let rules = self.rules(body);
@@ -428,7 +432,8 @@ impl Writer<'_> {
         if crate::lower::bib::is_reference_word(words.trim().trim_end_matches([':', '.'])) {
             return String::new();
         }
-        format!("\\section*{{{}}}\n", self.inlines(title).trim())
+        let words = self.inlines(title);
+        format!("\\section*{{{}}}\n", self.keep_case(words).trim())
     }
 
     /// Sets the section counters where the author's numbers jump.

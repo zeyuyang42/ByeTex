@@ -220,6 +220,9 @@ pub enum Block {
     },
     /// Everything after this is an appendix.
     AppendixStart,
+    /// What the appendices from here on are called, where the class has
+    /// another word: `Anexo` after those called `Apêndice`.
+    AppendixWord(String),
     /// Sections count from here in a way that no class has: `S1`, `S2`.
     Series(Series),
     Par(Inlines),
@@ -673,6 +676,8 @@ pub enum Inline {
         label: Option<String>,
         /// As the author's PDF counts it.
         number: Option<u64>,
+        /// Nothing in the text leads to it.
+        bare: bool,
     },
     /// A second mark for an earlier footnote.
     FootnoteRef(String),

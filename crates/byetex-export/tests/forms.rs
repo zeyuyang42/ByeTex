@@ -1125,3 +1125,320 @@ fn numbered_code_in_an_algorithm_keeps_its_numbers() {
         &["[1]\n\\State \\texttt{ox", "\n\\State \\texttt{home"],
     );
 }
+
+#[test]
+fn notes_beside_the_text_go_to_the_foot() {
+    let beside = "#box(place(dx: 9cm, text(7pt)[Ask the farmer]))";
+    let out = tex("ieee", &format!("The oxen{beside} stood there."));
+    has(&out, &["The oxen\\asidenote{Ask the farmer} stood there."]);
+    // With a mark of its own it is a footnote.
+    let mark = "#super[1]#box(place(dx: 9cm, text(7pt)[#super[1] Ask the farmer]))";
+    let out = tex("ieee", &format!("The oxen{mark} stood there."));
+    has(&out, &["The oxen\\footnote{Ask the farmer} stood there."]);
+    // Over the text it is something else.
+    let over = "#box(place(dx: 2pt, text(7pt)[Ask]))";
+    assert!(!tex("ieee", &format!("The oxen{over} stood.")).contains("asidenote"));
+}
+
+#[test]
+fn the_colour_of_all_text_is_no_colour() {
+    let gray = |body: &str| format!("#set text(fill: luma(40%))\n{HEAD}{body}");
+    let long = format!("{SAID} {SAID} #text(red)[Red ox.] {SAID}");
+    let out = bare("ieee", &gray(&long));
+    assert_eq!(out.matches("\\textcolor").count(), 1, "{out}");
+}
+
+#[test]
+fn a_framed_text_with_its_title_on_the_frame_stays_text() {
+    let body = format!("#block(stroke: 1pt, inset: 8pt, width: 100%)[#place(top + left, dy: -14pt, box(fill: white)[*Rule*])\n{SAID} {SAID}]");
+    let out = tex("ieee", &body);
+    has(&out, &["The oxen were standing", "Rule"]);
+    assert!(!out.contains("\\includegraphics"), "{out}");
+}
+
+#[test]
+fn rows_that_only_make_room_are_no_rows() {
+    let body = "#table(columns: 2, stroke: none, table.hline(), table.cell(colspan: 2)[], table.hline(), [Ox], [Hay], table.hline(), [1], [2], table.hline())";
+    let out = tex("ieee", body);
+    assert!(!out.contains("\\multicolumn"), "{out}");
+}
+
+#[test]
+fn a_list_of_figures_takes_its_heading_along() {
+    let body = "#heading(numbering: none)[Pictures]\n#outline(title: none, target: figure)\n\n= Hay\nMore.";
+    let out = tex("ieee", body);
+    assert!(!out.contains("Pictures}"), "{out}");
+}
+
+#[test]
+fn proofs_with_a_gap_or_a_name_lose_their_typed_head() {
+    let proof = |fmt: &str, args: &str| {
+        format!(
+            "#let proof(name: none, body) = figure(kind: \"thmenv\", supplement: [Proof], numbering: none, block(width: 100%, {fmt}))\n\
+             #show figure.where(kind: \"thmenv\"): it => align(left, it.body)\n#proof{args}[They stand there.]\n\nMore."
+        )
+    };
+    let gap = "[*Proof* #h(0.9em) #body #h(1fr) $square$]";
+    for journal in ["ieee", "lncs", "acm-sigconf"] {
+        let out = tex(journal, &proof(gap, ""));
+        has(&out, &["\\begin{proof}\nThey stand there."]);
+    }
+    let named = "[_Proof_ #emph(name): #body #h(1fr) $square$]";
+    let out = tex("ieee", &proof(named, "(name: [the main claim])"));
+    has(&out, &["Proof (the main claim)", "]\nThey stand there."]);
+    let out = tex("ieee", &proof(named, "(name: [定理 1 の証明])"));
+    assert_eq!(out.matches("の証明").count(), 1, "{out}");
+}
+
+#[test]
+fn a_sign_from_a_font_for_code_is_no_code() {
+    let mono = "text(font: \"DejaVu Sans Mono\")";
+    let body =
+        format!("#block[#{mono}[▶] *Theorem 1.* _{SAID}_]\n\n#block[_Proof._ We look. #{mono}[◀]]");
+    let out = tex("ieee", &body);
+    has(&out, &["\\begin{theorem}"]);
+    assert!(!out.contains("triangle"), "{out}");
+}
+
+#[test]
+fn code_in_a_line_keeps_its_line_breaks() {
+    let body = "Say #raw(\"do f(x)\\n    hay\") now.";
+    has(
+        &tex("ieee", body),
+        &["\\texttt{do f(x)} \\\\\n\\hspace*{2.1em}\\texttt{hay} now."],
+    );
+}
+
+#[test]
+fn references_keep_the_signs_around_the_number() {
+    let body = "#set heading(numbering: \"1.\")\n\
+        #show ref: it => link(it.target)[第#counter(heading).at(it.target).first()章]\n\
+        = Hay <hay>\n@hay に書く。";
+    has(
+        &tex("lncs", body),
+        &["第\\end{CJK}\\ref{hay}\\begin{CJK}{UTF8}{min}章"],
+    );
+}
+
+#[test]
+fn a_word_for_sections_in_another_language_stays() {
+    let body = "#set heading(numbering: \"1.\", supplement: [Sekcia])\n= Hay <hay>\nSee @hay.";
+    has(&tex("ieee", body), &["Sekcia~\\ref{hay}"]);
+}
+
+#[test]
+fn citations_made_by_a_rule_keep_their_text() {
+    let body = "#show ref: it => if it.element == none [(Smith 1999)] else { it }\nSee @smith.";
+    has(&tex("ieee", body), &["See (Smith 1999)."]);
+}
+
+#[test]
+fn a_reference_to_a_page_says_page() {
+    let body = "#set page(numbering: \"1\")\n#set heading(numbering: \"1.\")\n= Hay <hay>\nSee #ref(<hay>, form: \"page\").";
+    has(&tex("lncs", body), &["See page~\\pageref{hay}."]);
+}
+
+#[test]
+fn a_quotation_in_a_line_keeps_its_work() {
+    let body = "He said #quote(attribution: <a>)[oxen stand] so.\n#bibliography(bytes(\"@book{a, title={T}, author={B, C}, year=2001}\"))";
+    has(&tex("ieee", body), &["``oxen stand''~\\cite{a} so."]);
+}
+
+#[test]
+fn inner_numbers_leave_the_other_steps_where_they_are() {
+    let body = "- *fun* hay *is*\n  - Look\n  - *if* $x$ *then*\n    + Go\n  - *else if* $y$ *then*\n    + Stay\n  - *return* hay";
+    has(
+        &steps("ieee", body),
+        &["{1.5em}Look", "{1.5em}\\textbf{if}", "\\hspace{3em}Go"],
+    );
+}
+
+#[test]
+fn a_numbering_that_places_its_numbers_draws_nothing() {
+    let body = "#set enum(numbering: n => place(dx: -3mm)[#n.])\n#block(stroke: 1pt, inset: 4pt)[\n+ Look at the ox.\n+ Go home.]";
+    let out = steps("ieee", body);
+    has(&out, &["\\State Look at the ox.\n\\State Go home."]);
+}
+
+#[test]
+fn a_table_of_contents_beside_the_text_goes_with_all_others() {
+    let body = "#box(place(dx: 9cm, block(width: 4cm, outline())))\n\n= Hay\nMore.";
+    let out = tex("ieee", body);
+    assert!(!out.contains("includegraphics"), "{out}");
+}
+
+#[test]
+fn a_word_joiner_before_the_end_mark_goes_with_it() {
+    let body = "*Theorem 1.* _Oxen stand._\n\n_Proof._ We look.#h(1fr)#sym.wj#sym.space.nobreak$square.stroked$\n\nMore.";
+    has(&tex("ieee", body), &["We look.\n\\end{"]);
+}
+
+#[test]
+fn a_rule_that_cites_in_its_own_words_keeps_them() {
+    let bib = "#bibliography(bytes(\"@book{a, title={T}, author={Roe, Ann}, year=2001}\"))";
+    let own =
+        format!("#show ref: it => [Source: #cite(it.target, form: \"prose\")]\nOxen. @a\n\n{bib}");
+    has(&tex("ieee", &own), &["Oxen. Source: A. Roe~\\cite{a}"]);
+    let plain = format!("#show ref: set text(blue)\nOxen @a.\n\n{bib}");
+    has(&tex("ieee", &plain), &["Oxen~\\cite{a}."]);
+}
+
+/// A rule like `smallcaps` makes us read a heading twice; the first look
+/// must not already start the appendix.
+#[test]
+fn an_appendix_under_a_rule_for_headings_starts_once() {
+    let source = "#show heading.where(level: 1): smallcaps\n\
+        #let appendix(body) = { set heading(numbering: \"A\", supplement: [Appendix]); counter(heading).update(0); body }\n\
+        = Hills\nx\n= Rivers\ny\n#appendix[\n= Maps\nz\n= Lists\nz\n]";
+    let text = tex(
+        "ieee",
+        &format!("#set heading(numbering: \"1.1\")\n{source}"),
+    );
+    has(&text, &["\\appendices", "\\section{Maps}"]);
+    assert_eq!(text.matches("\\appendices").count(), 1, "{text}");
+    lacks(&text, &["\\setcounter{section}"]);
+}
+
+#[test]
+fn a_chinese_number_before_a_heading_is_its_number() {
+    let source = "#set text(lang: \"zh\")\n\
+        #let top(..n) = { let n = n.pos(); if n.len() == 1 [第#numbering(\"一\", n.first())章] else { numbering(\"1.1\", ..n) } }\n\
+        #set heading(numbering: top)\n\
+        #show heading.where(level: 1): it => align(center)[#if it.numbering != none { counter(heading).display(it.numbering) } #it.body]\n\
+        = 山丘\nx\n= 河流\ny\n\
+        #counter(heading).update(0)\n\
+        #set heading(numbering: (..n) => context [附錄#numbering(\"A.1\", ..n)])\n\
+        = 地圖\nz\n= 清單\nz";
+    let text = tex("lncs", source);
+    has(
+        &text,
+        &[
+            "\\section{山丘}",
+            "\\section{河流}",
+            "\\appendix",
+            "\\section{地圖}",
+            "\\section{清單}",
+        ],
+    );
+}
+
+/// Packages keep their own name for a statement in the supplement.
+#[test]
+fn a_statement_is_called_what_its_rule_prints() {
+    let source = "#set text(lang: \"fr\")\n\
+        #let say = (theorem: \"Théorème\", lemma: \"Lemme\", proof: \"Preuve\")\n\
+        #let make(kind, body, ..n) = figure(body, kind: \"group\", supplement: [#kind], numbering: \"1\", caption: none)\n\
+        #show figure.where(kind: \"group\"): it => block(width: 100%)[#{ set align(left); strong[#say.at(it.supplement.text) #if it.supplement != [proof] { it.counter.display() }] + \". \" + it.body }]\n\
+        = Collines\n#make(\"theorem\")[Les bœufs paissent.]\n#make(\"lemma\")[Le foin sèche.]\n#make(\"proof\")[On le voit.]";
+    let text = tex("ieee", source);
+    has(&text, &["{Théorème}", "{Lemme}", "\\begin{proof}[Preuve]"]);
+}
+
+#[test]
+fn a_statement_without_a_number_on_the_page_has_none() {
+    let source = "#show figure.where(kind: \"remark\"): it => block(width: 100%, align(left)[*Remark.* #it.body])\n\
+        #show figure.where(kind: \"theorem\"): it => block(width: 100%, align(left)[*Theorem #it.counter.display().* #it.body])\n\
+        #let remark(body) = figure(body, kind: \"remark\", supplement: [Remark], numbering: \"1\")\n\
+        #let theorem(body) = figure(body, kind: \"theorem\", supplement: [Theorem], numbering: \"1\")\n\
+        = Hills\n#theorem[Oxen graze.]\n#remark[Hay dries.]\n#theorem[Cows graze.]";
+    let text = tex("ieee", source);
+    has(
+        &text,
+        &[
+            "\\newtheorem{theorem}{Theorem}",
+            "\\newtheorem*{remark}{Remark}",
+        ],
+    );
+}
+
+/// A show rule may print more than the figure: a source, a note.
+#[test]
+fn lines_that_a_rule_sets_under_a_figure_stay() {
+    let source = "#show figure: it => block[#it.caption #it.body #block[Source: own work.]]\n\
+        = Hills\n#figure(caption: [The hill.], rect(width: 2cm, height: 1cm, fill: red))\n\
+        #figure(caption: [The barn.], table(columns: 2, [a], [b]))";
+    let text = tex("ieee", source);
+    assert_eq!(text.matches("Source: own work.").count(), 2, "{text}");
+    let source = "#show figure: it => block[#it.body #block[*#it.supplement #it.counter.display()*: #it.caption.body]]\n\
+        = Hills\n#figure(caption: [The hill.], rect(width: 2cm, height: 1cm, fill: red))";
+    let text = tex("ieee", source);
+    assert_eq!(text.matches("The hill.").count(), 1, "{text}");
+}
+
+/// `Anexo A` comes after `Apêndice A`: two lists of letters.
+#[test]
+fn annexes_behind_appendices_keep_their_word() {
+    let source = "#set text(lang: \"pt\")\n#set heading(numbering: \"1\")\n\
+        #let more(word, body) = { set heading(numbering: \"A\", supplement: word); counter(heading).update(0); body }\n\
+        = Colinas\nVer @b e @c.\n#more([Apêndice])[= Mapas <b>\nz\n]\n#more([Anexo])[= Regras <c>\nz\n]";
+    let text = tex("ieee", source);
+    has(
+        &text,
+        &["\\renewcommand{\\appendixname}{Anexo}", "Anexo~\\ref{c}"],
+    );
+    let text = tex("elsevier", source);
+    has(&text, &["Ver \\ref{b} e \\ref{c}."]);
+}
+
+#[test]
+fn rules_for_what_is_in_a_figure_count_there() {
+    let source = "#show figure: it => { show ref: r => [(from #cite(r.target))]; it }\n= Hills\n\
+        #figure(rect[x], caption: [Oxen. @a])\n\n\
+        #bibliography(bytes(\"@book{a, title={T}, author={Roe, Ann}, year=2001}\"))";
+    has(&tex("ieee", source), &["Oxen. (from~\\cite{a})"]);
+}
+
+#[test]
+fn a_chapter_number_in_chinese_is_not_put_back() {
+    let source =
+        "#set text(lang: \"zh\")\n#set heading(numbering: n => [第#numbering(\"一\", n)章])\n\
+        #show heading: it => align(center)[#counter(heading).display(it.numbering) #it.body]\n\
+        = 山\nx\n= 田\ny";
+    lacks(&tex("ieee", source), &["第一章", "第二章"]);
+}
+
+#[test]
+fn a_word_that_begins_like_the_number_stays_whole() {
+    let source = "#set heading(numbering: \"1\")\n\
+        #show heading: it => block[#if it.supplement == [Appendix] [Appendix #counter(heading).display() ] #it.body]\n\
+        = Hills\nx\n#counter(heading).update(0)\n#set heading(numbering: \"A\", supplement: [Appendix])\n= Maps\ny";
+    has(&tex("ieee", source), &["\\section{Maps}"]);
+}
+
+#[test]
+fn the_caption_of_a_long_table_stands_once() {
+    let source = "#show figure: set block(breakable: true)\n= Hills\nSee @t.\n\
+        #figure(caption: [Weights.], table(columns: 2, table.header([No], [Weight]), ..range(90).map(i => ([#i], [#(i * 3)])).flatten())) <t>";
+    let text = tex("elsevier", source);
+    let head = text.split("\\endhead").next().unwrap();
+    assert_eq!(head.matches("Weight").count(), 3, "{text}");
+    has(&text, &["\\endfirsthead"]);
+    assert_eq!(text.matches("\\caption").count(), 1, "{text}");
+}
+
+#[test]
+fn a_styled_word_that_goes_on_is_no_name_of_its_own() {
+    let source = "= Hills\n#figure(kind: \"algorithm\", supplement: [Algorithm], block[\n*Algorithm 1* #smallcaps[Graze]$(e)$\n+ Take an ox.\n+ Feed it hay.\n+ Return the ox.\n])";
+    has(&tex("ieee", source), &["\\textsc{Graze}$(e)$"]);
+}
+
+#[test]
+fn the_colour_of_the_running_text_is_none() {
+    let words = "The weight of the grain grows with the rain. ".repeat(8);
+    let source = format!("#set text(fill: rgb(\"#102030\"))\n= Hills\n{words} #text(red)[Hay.]");
+    let text = tex("ieee", &source);
+    has(&text, &["\\textcolor{textred}{Hay.}"]);
+    assert_eq!(text.matches("\\textcolor").count(), 1, "{text}");
+}
+
+#[test]
+fn code_about_latex_ends_where_its_own_environment_ends() {
+    let code = "#raw(\"a\\n\\\\end{Verbatim}\\n漢 é\\n\\\\begin{odd}\\nfour words of more code\", block: true, lang: \"python\")";
+    let text = tex("ieee", &format!("= Hills\nWe read.\n{code}\nWe wrote."));
+    has(
+        &text,
+        &["\\end{Verbatim}\n漢 é\n\\begin{odd}", "\\CJK{UTF8}"],
+    );
+    lacks(&text, &["\\begin{CJK}", "\\ifcsname odd"]);
+    assert_eq!(text.matches("four words of more code").count(), 1, "{text}");
+}

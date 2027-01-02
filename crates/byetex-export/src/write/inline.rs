@@ -521,6 +521,15 @@ impl Writer<'_> {
                 ));
             }
             Inline::Code(code) => {
+                let inner = code.trim_start_matches(' ');
+                let deep = code.len() - inner.len();
+                let code = if deep > 0 && out.ends_with("\\\\\n") {
+                    // Plain spaces get lost there.
+                    out.push_str(&format!("\\hspace*{{{:.1}em}}", deep as f64 * 0.525));
+                    inner
+                } else {
+                    code.as_str()
+                };
                 let code = self.code_text(code);
                 out.push_str(&format!("\\texttt{{{code}}}"));
             }
@@ -596,6 +605,7 @@ impl Writer<'_> {
                 body,
                 label,
                 number,
+                bare,
             } => {
                 // Typst swallows the space before a note.
                 if out.ends_with(' ') && !out.ends_with("\\ ") {
@@ -609,6 +619,10 @@ impl Writer<'_> {
                 self.marks_only = marks_only;
                 self.held_notes = held;
                 self.in_argument = outer;
+                if *bare && (self.in_float || self.in_table || marks_only || self.in_heading) {
+                    out.push_str(&format!(" {}", body.trim()));
+                    return;
+                }
                 let body = if self.notes_take_paragraphs() && !self.one_paragraph {
                     body.trim().to_string()
                 } else {
@@ -643,6 +657,13 @@ impl Writer<'_> {
                     Some(label) => format!("\\label{{{}}}", self.label(label)),
                     None => String::new(),
                 };
+                if *bare {
+                    self.define(
+                        "\\newcommand{\\asidenote}[1]{{\\renewcommand{\\thefootnote}{}\\footnotetext{#1}}} % beside the text in the original",
+                    );
+                    out.push_str(&format!("{protect}\\asidenote{{{label}{}}}", body.trim()));
+                    return;
+                }
                 // REVTeX writes notes to a file, where these would fall apart.
                 let written = self.journal.class == "revtex4-2";
                 let body = match body.contains("\\begin{") || body.contains("\\endgraf") {
@@ -991,7 +1012,7 @@ impl Writer<'_> {
         let in_letters = *self.zones.place(&r.label) == super::zones::Zone::Letters;
         let said = crate::lower::front::text::plain(&r.supplement);
         let house = match &r.target {
-            _ if self.lang() != "en" => None,
+            _ if r.page || self.lang() != "en" => None,
             // `Derivation of (3)` alone says little.
             RefTarget::Equation if self.in_heading => None,
             // `Extended Data Fig. 1`, `Appendix S1`
@@ -1006,6 +1027,8 @@ impl Writer<'_> {
             }
             RefTarget::Figure(FigureKind::Image) => words.figure,
             RefTarget::Figure(FigureKind::Table) => words.table,
+            // `Sekcia 1`, in a paper that does not say its language.
+            RefTarget::Heading { .. } if !is_section_word(&said) => None,
             RefTarget::Heading { .. } => words.section,
             // Called a section by the paper.
             RefTarget::Appendix { .. }
@@ -1119,6 +1142,14 @@ impl Writer<'_> {
     }
 }
 
+/// Whether it is English for a part of the paper.
+fn is_section_word(word: &str) -> bool {
+    let word = word.to_lowercase();
+    let word = word.trim_matches([' ', '.', '\u{a0}']);
+    let known = ["sec", "chap", "part", "appendi", "paragraph", "§"];
+    word.is_empty() || word == "ch" || known.iter().any(|k| word.contains(k))
+}
+
 /// The formula that is all there is.
 fn lone_math(body: &[Inline]) -> Option<&str> {
     match body {
@@ -1161,6 +1192,11 @@ fn word_is_appendix(word: &str) -> bool {
         "section",
         "anhang",
         "annexe",
+        "annex",
+        "anexo",
+        "附錄",
+        "附录",
+        "付録",
         "apéndice",
         "apêndice",
         "appendice",

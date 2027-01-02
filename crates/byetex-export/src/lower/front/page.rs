@@ -1575,6 +1575,7 @@ pub fn signatures(items: &mut Vec<Item>) {
                     body: vec![Block::Par(said)],
                     label: None,
                     number: None,
+                    bare: false,
                 });
             }
             name.extend(notes);

@@ -415,7 +415,12 @@ impl Writer<'_> {
                     .next()
                     .filter(|l| l.starts_with("\\midrule") || l.starts_with("\\hline"));
                 let end = end + rule.map_or(0, |l| l.len() + 1);
-                out.push_str(&format!("{}\\endhead\n{}", &body[..end], &body[end..]));
+                let head = &body[..end];
+                // The caption stands on the first page only.
+                if !caption.is_empty() && !head.contains("\\label") {
+                    out.push_str(&format!("{head}\\endfirsthead\n"));
+                }
+                out.push_str(&format!("{head}\\endhead\n{}", &body[end..]));
                 out.push_str("\\end{longtable}}\n\n");
                 return out;
             }

@@ -325,8 +325,21 @@ const ROLES: &[(Role, &[&str])] = &[
     ),
 ];
 
-/// The role that a template argument plays, by its name.
+/// The role that a template argument plays, by its name. Every call in the
+/// paper and its packages asks, mostly for the same few names.
 pub fn role(name: &str) -> Option<Role> {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    thread_local!(static KNOWN: RefCell<HashMap<String, Option<Role>>> = RefCell::default());
+    if let Some(known) = KNOWN.with_borrow(|k| k.get(name).copied()) {
+        return known;
+    }
+    let role = read_role(name);
+    KNOWN.with_borrow_mut(|k| k.insert(name.to_string(), role));
+    role
+}
+
+fn read_role(name: &str) -> Option<Role> {
     let key: String = name
         .to_lowercase()
         .chars()

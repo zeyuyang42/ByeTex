@@ -65,7 +65,10 @@ impl Seen {
 
     /// Outside figures, only what is clearly drawn is taken for a drawing.
     fn is_loose(self, words: usize) -> bool {
+        // The title of a box of text is put into its corner.
+        let titled = self.shapes == 0 && self.places == 1 && words > 20;
         self.text == 0
+            && !titled
             && words <= 120
             && self.places > 0
             && (self.shapes + self.frames > 0 || self.places > 2)
@@ -251,20 +254,20 @@ pub fn shows_nothing(
     Ok(blocks.iter().all(is_blank))
 }
 
-/// The name and number that a show rule prints in the heading of a theorem, and
-/// whether it sets the statement in italics.
+/// What a show rule prints in the heading of a theorem, and whether it sets
+/// the statement in italics.
 /// `shown` is what the rule made of the figure.
 pub fn shown_head(
     ctx: &mut Ctx,
     elem: &Packed<FigureElem>,
     shown: &[Pair],
-) -> SourceResult<(Option<Inlines>, Option<String>, bool)> {
+) -> SourceResult<(theorem::Head, bool, bool)> {
     let own = |c: &Content| c.is::<TagElem>() || c.is::<FigureElem>();
     let Some(at) = elem
         .location()
         .filter(|_| !shown.iter().all(|(c, _)| own(c)))
     else {
-        return Ok((None, None, false));
+        return Ok(Default::default());
     };
     let outer = std::mem::replace(&mut ctx.words_only, true);
     // Counters in the heading have to see where it stands.
@@ -276,12 +279,126 @@ pub fn shown_head(
     let mut blocks = blocks?;
     blocks.retain(|b| !is_blank(b));
     if let Some(Block::Theorem(t)) = blocks.first() {
-        return Ok((t.name.clone(), t.number.clone(), t.italic));
+        let (word, number) = (t.word.clone(), t.number.clone());
+        let name = t.name.clone();
+        return Ok((theorem::Head { word, number, name }, t.italic, !t.numbered));
     }
     let word = supplement_word(elem);
+    if let Some(name) = theorem::take_proof_head(&mut blocks) {
+        let word = "proof".to_string();
+        let number = None;
+        return Ok((theorem::Head { word, number, name }, false, false));
+    }
+    let start = first_words(&blocks);
     let head = theorem::take_head(&mut blocks, Some(&word)).unwrap_or_default();
+    let number = printed_number(ctx, elem, StyleChain::default());
+    let bare = is_unnumbered(&head, number.as_deref(), &start);
     let italic = !blocks.is_empty() && theorem::upright(&mut blocks);
-    Ok((head.name, head.number, italic))
+    Ok((head, italic, bare))
+}
+
+/// Lines that a show rule sets under a figure, like "Source: own work.", for
+/// its body. `shown` is what the rule made of it.
+pub fn lines_below(
+    ctx: &mut Ctx,
+    elem: &Packed<FigureElem>,
+    styles: StyleChain,
+    shown: &[Pair],
+    figure: &ir::Figure,
+) -> SourceResult<Vec<Block>> {
+    let own = |c: &Content| c.is::<TagElem>() || c.is::<FigureElem>();
+    let ours = |recipe: &typst::foundations::Recipe| {
+        let hit = recipe.selector();
+        !matches!(recipe.transform(), Transformation::Style(_))
+            && hit.is_some_and(|s| s.matches(&elem.clone().pack(), Some(styles)))
+    };
+    let Some(at) = elem.location() else {
+        return Ok(Vec::new());
+    };
+    if figure.caption.is_none() || shown.iter().all(|(c, _)| own(c)) || !styles.recipes().any(ours)
+    {
+        return Ok(Vec::new());
+    }
+    let outer = std::mem::replace(&mut ctx.words_only, true);
+    let link = typst::introspection::LocatorLink::measure(at, elem.span());
+    let read = aside(ctx, |ctx| {
+        let mut locator = Locator::link(&link).split();
+        let all = super::block::blocks(ctx, shown, &mut locator)?;
+        let body = ctx.blocks(&elem.body, &mut locator, styles)?;
+        Ok((all, body))
+    });
+    ctx.words_only = outer;
+    let (all, body) = read?;
+    let letters = |text: &str| -> String {
+        let letters = text.chars().filter(|c| c.is_alphabetic());
+        letters.flat_map(char::to_lowercase).collect()
+    };
+    let text = |blocks: &[Block]| -> String {
+        let text: String = blocks.iter().map(super::front::text::block_text).collect();
+        letters(&text)
+    };
+    let caption = figure.caption.as_deref().map(super::front::text::plain);
+    let (caption, body) = (letters(&caption.unwrap_or_default()), text(&body));
+    let word = letters(&supplement_word(elem));
+    let mut out = Vec::new();
+    // Only behind the body: what stands above it has to do with the caption.
+    let mut past = body.is_empty();
+    let mut flat = Vec::new();
+    flatten(all, &mut flat);
+    for block in flat {
+        let Block::Par(line) = &block else {
+            (past, out) = (true, Vec::new());
+            continue;
+        };
+        let words = letters(&super::front::text::plain(line));
+        if words.len() > 2 && body.contains(&words) {
+            past = true;
+        } else if past
+            && words.len() > 4
+            && words != word
+            && !caption.contains(&words)
+            && !(words.contains(&caption) && !caption.is_empty())
+        {
+            out.push(block);
+        }
+    }
+    Ok(out)
+}
+
+fn flatten(blocks: Vec<Block>, out: &mut Vec<Block>) {
+    for block in blocks {
+        match block {
+            Block::Align(_, inner) | Block::Boxed(inner) => flatten(inner, out),
+            Block::Par(p) if p.iter().all(|i| matches!(i, Inline::Graphic(_))) => {
+                out.push(Block::Rule);
+            }
+            other => out.push(other),
+        }
+    }
+}
+
+/// What a statement begins with on the page.
+fn first_words(blocks: &[Block]) -> String {
+    let text = blocks.first().map(super::front::text::block_text);
+    text.unwrap_or_default().chars().take(60).collect()
+}
+
+/// Whether a statement with the number `number` prints its heading without it:
+/// "Remark." A number in an odd place still counts.
+fn is_unnumbered(head: &theorem::Head, number: Option<&str>, start: &str) -> bool {
+    let number = number
+        .unwrap_or_default()
+        .trim_matches(['(', ')', '.', ' ']);
+    !head.word.is_empty() && head.number.is_none() && !number.is_empty() && !start.contains(number)
+}
+
+/// Whether the page calls a statement otherwise than its supplement, which
+/// may be a name that only the package knows: "theorem" for "Satz".
+pub fn is_called(printed: &str, supplement: &str) -> bool {
+    let small = !supplement.contains(char::is_uppercase);
+    let other = printed.to_lowercase() != supplement.to_lowercase();
+    printed.starts_with(char::is_uppercase) && (small || other)
+        || other && theorem::family(printed).is_some()
 }
 
 pub fn figure(
@@ -371,7 +488,8 @@ pub fn figure(
                 name: theorem.name.or(caption),
                 label,
                 // A number typed in the heading counts as well.
-                numbered: (numbered || theorem.number.is_some()) && theorem.kind != "proof",
+                numbered: (numbered && theorem.numbered || theorem.number.is_some())
+                    && theorem.kind != "proof",
                 ..theorem
             }));
         }
@@ -646,12 +764,36 @@ fn statement(
             ..inner.clone()
         };
     }
-    let head = match theorem::take_bar(Some(&word), &mut body) {
+    // Our marks and gaps for the title page say nothing about a statement.
+    body.retain(|b| {
+        !matches!(b, Block::Par(p) if matches!(p.as_slice(), [Inline::Anchor(n)] if n.starts_with("byetex-box")))
+    });
+    for block in &mut body {
+        if let Block::Par(p) = block {
+            for inline in p {
+                if let Inline::Text(t) = inline {
+                    *t = t.replace(super::front::text::GAP, " ");
+                }
+            }
+        }
+    }
+    let start = first_words(&body);
+    // "**Preuve.**", where the class would say "Démonstration".
+    let proof = (kind == "proof").then(|| theorem::take_proof_head(&mut body));
+    let named = proof.flatten();
+    let head = match theorem::take_bar(Some(&word), &mut body).filter(|_| named.is_none()) {
         Some((head, _)) => {
             body = theorem::unbox(body);
             head
         }
+        None if named.is_some() => Default::default(),
         None => theorem::take_head(&mut body, Some(&word)).unwrap_or_default(),
+    };
+    let bare = is_unnumbered(&head, number.as_deref(), &start);
+    // The supplement may be a name for the package only; the head is printed.
+    let word = match is_called(&head.word, &word) {
+        true => head.word.clone(),
+        false => word,
     };
     let italic = kind != "proof" && theorem::upright(&mut body);
     if kind == "proof" {
@@ -660,11 +802,11 @@ fn statement(
     ir::Theorem {
         kind,
         word: if word.is_empty() { head.word } else { word },
-        name: head.name.map(theorem::inked),
+        name: named.flatten().or(head.name).map(theorem::inked),
         label: None,
-        numbered: true,
+        numbered: !bare,
         // What the reader sees counts; packages keep counters of their own.
-        number: head.number.or(number),
+        number: head.number.or(number).filter(|_| !bare),
         italic,
         body,
     }
@@ -788,8 +930,7 @@ pub struct Mark {
     assets: usize,
     warnings: usize,
     seen: Seen,
-    appendix: bool,
-    series: (Option<ir::Series>, u64),
+    counted: super::Counted,
 }
 
 impl Mark {
@@ -799,8 +940,7 @@ impl Mark {
             assets: ctx.assets.len(),
             warnings: ctx.warnings.len(),
             seen: ctx.seen,
-            appendix: ctx.in_appendix,
-            series: (ctx.series.clone(), ctx.before_appendix),
+            counted: ctx.counted(),
         }
     }
 
@@ -810,8 +950,7 @@ impl Mark {
         ctx.warnings.truncate(self.warnings);
         ctx.drawn.retain(|_, index| *index < self.assets);
         ctx.seen = self.seen;
-        ctx.in_appendix = self.appendix;
-        (ctx.series, ctx.before_appendix) = self.series;
+        ctx.recount(self.counted);
         ctx.open.clear();
     }
 }

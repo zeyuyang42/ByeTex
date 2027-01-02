@@ -557,3 +557,102 @@ fn letters_with_marks_are_drawn_in_references() {
     );
     assert!(text.contains("{n\u{329}}}"), "{text}");
 }
+
+/// The LaTeX of a paper with one work in its file.
+fn latex(journal: &str, source: &str) -> String {
+    let dir = dir(&[
+        ("p.typ", source),
+        (
+            "r.bib",
+            "@misc{a, title={Oxen}, author={Roe, Ann}, year={2001}}",
+        ),
+    ]);
+    let options = Options {
+        journal: journal.into(),
+        ..Options::default()
+    };
+    export(&dir.path().join("p.typ"), &options).unwrap().tex
+}
+
+#[test]
+fn a_list_without_works_waits_for_the_first() {
+    let list = "#bibliography(\"r.bib\")";
+    for journal in ["ieee", "acm-sigconf", "prl", "elsevier", "lncs"] {
+        let text = latex(journal, &format!("= Hills\nOxen stand.\n\n{list}"));
+        assert!(!text.contains("\n\\bibliography"), "{text}");
+        has(&text, &["% No work is cited", "% \\bibliography{r}"]);
+        for body in [
+            "Oxen stand @a.",
+            "Oxen stand. #cite(<a>, form: none)",
+            "Oxen #footnote[See #cite(<a>, form: \"prose\").] stand.",
+        ] {
+            has(
+                &latex(journal, &format!("= Hills\n{body}\n\n{list}")),
+                &["\n\\bibliography{r}"],
+            );
+        }
+        let full = latex(
+            journal,
+            "= Hills\nOxen.\n\n#bibliography(\"r.bib\", full: true)",
+        );
+        has(&full, &["\n\\bibliography{r}"]);
+    }
+}
+
+#[test]
+fn the_heading_of_a_list_keeps_chinese_characters_from_capitals() {
+    let text = latex(
+        "prl",
+        "#set text(lang: \"zh\")\n= Hills\nOxen @a.\n\n#bibliography(\"r.bib\", title: [参#h(1em)考 Works])",
+    );
+    has(
+        &text,
+        &["\\section*{\\NoCaseChange{参}", "\\NoCaseChange{考}"],
+    );
+}
+
+#[test]
+fn an_article_without_a_journal_says_so() {
+    let out = bib("@article{a, author={Roe, A.}, title={T}, volume={3}, year={2001}}");
+    has(&out, &["@article{a", "journal = {}"]);
+    let out = bib("@article{a, author={Roe, A.}, title={T}, journal={J}, year={2001}}");
+    assert!(!out.contains("journal = {}"), "{out}");
+}
+
+#[test]
+fn one_list_is_left_of_several_in_boxes() {
+    let part = "#block(stroke: 1pt, inset: 4pt)[= Hills\nOxen @a.\n\n#bibliography(\"r.bib\", title: none)]";
+    let text = latex("lncs", &format!("{part}\n\n{part}"));
+    assert_eq!(text.matches("\\bibliography{").count(), 1, "{text}");
+}
+
+#[test]
+fn a_list_with_an_empty_title_takes_the_heading_before_it() {
+    let source = "= Hills\nOxen @a.\n\n= References\n#bibliography(\"r.bib\", title: \"\")";
+    let text = latex("lncs", source);
+    assert!(!text.contains("section*{References}"), "{text}");
+}
+
+/// Packages with a BibTeX of their own set each work as a grid with a label.
+#[test]
+fn works_in_grids_of_their_own_become_one_list() {
+    let source = "#let num = (ox: 1, hay: 2)\n\
+        #show ref: it => if it.element == none { context { let k = str(it.target); [[#link(label(\"w:\" + k))[#num.at(k)]]] } } else { it }\n\
+        = Hills\nOxen @ox eat hay @hay. Both [#link(label(\"w:ox\"))[1], #link(label(\"w:hay\"))[2]] do.\n\
+        #heading(numbering: none)[References]\n\
+        #for (i, k) in num.keys().enumerate() [#grid(columns: (1em, 1fr), [[#(i + 1)]], [A. Roe. 1962. Oxen and #k on the hill. Hill Press.])#label(\"w:\" + k)]";
+    let text = latex("lncs", source);
+    has(
+        &text,
+        &[
+            "\\bibitem{ref1}",
+            "\\bibitem{ref2}",
+            "Oxen~\\cite{ref1} eat hay~\\cite{ref2}. Both~\\cite{ref1,ref2} do.",
+        ],
+    );
+    assert_eq!(
+        text.matches("\\begin{thebibliography}").count(),
+        1,
+        "{text}"
+    );
+}

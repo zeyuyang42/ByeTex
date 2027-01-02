@@ -11,6 +11,7 @@
 //! a heading looks, not the paper's template.
 
 pub mod algorithm;
+mod aside;
 pub mod bib;
 mod blank;
 pub mod block;
@@ -69,6 +70,8 @@ pub struct Ctx<'a, 'e> {
     /// Elements whose start tag sat just before the current paragraph.
     pub open: Vec<Content>,
     pub in_appendix: bool,
+    /// What the last appendix is called in the text.
+    pub appendix_word: Option<String>,
     /// See [`ir::Paper::section_sign`].
     pub section_sign: bool,
     /// See [`ir::Paper::chapter`]; 0 when the headings disagree.
@@ -177,19 +180,6 @@ fn is_mono(font: &str) -> bool {
 
 impl Look {
     pub fn of(styles: StyleChain) -> Self {
-        let color = match styles.get_ref(TextElem::fill) {
-            Paint::Solid(color) => {
-                let c = color.to_rgb();
-                let byte = |v: f32| (v * 255.0).round() as u8;
-                let color = ir::Color {
-                    r: byte(c.red),
-                    g: byte(c.green),
-                    b: byte(c.blue),
-                };
-                (color != ir::Color { r: 0, g: 0, b: 0 }).then_some(color)
-            }
-            _ => None,
-        };
         Self {
             bold: styles.get(TextElem::weight).to_number() >= 600,
             italic: styles.get(TextElem::style) != FontStyle::Normal,
@@ -198,9 +188,20 @@ impl Look {
                 .into_iter()
                 .next()
                 .is_some_and(|f| is_mono(f.as_str())),
-            color,
+            color: ink(styles.get_ref(TextElem::fill)),
         }
     }
+}
+
+/// The colour of some text, unless a reader takes it for black.
+pub(crate) fn ink(fill: &Paint) -> Option<ir::Color> {
+    let Paint::Solid(color) = fill else {
+        return None;
+    };
+    let c = color.to_rgb();
+    let byte = |v: f32| (v * 255.0).round() as u8;
+    let (r, g, b) = (byte(c.red), byte(c.green), byte(c.blue));
+    (r.max(g).max(b) > 0x33).then_some(ir::Color { r, g, b })
 }
 
 /// What a body is realized as.
@@ -227,9 +228,13 @@ pub fn document(
         assets: Vec::new(),
         bib: Vec::new(),
         warnings: Vec::new(),
-        base: Look::default(),
+        base: Look {
+            color: captured.pages.layout().print.ink(),
+            ..Look::default()
+        },
         open: Vec::new(),
         in_appendix: false,
+        appendix_word: None,
         section_sign: false,
         chapter: None,
         before_appendix: 0,
@@ -326,7 +331,44 @@ pub fn document(
     Ok((paper, ctx.nodes, ctx.strays))
 }
 
+/// How far the headings are counted.
+pub struct Counted {
+    in_appendix: bool,
+    appendix_word: Option<String>,
+    before_appendix: u64,
+    series: Option<ir::Series>,
+    sections: usize,
+    chapter: Option<u64>,
+    printed: Vec<u64>,
+    section_sign: bool,
+}
+
 impl Ctx<'_, '_> {
+    /// To go back to after something that is only looked at.
+    pub fn counted(&self) -> Counted {
+        Counted {
+            in_appendix: self.in_appendix,
+            appendix_word: self.appendix_word.clone(),
+            before_appendix: self.before_appendix,
+            series: self.series.clone(),
+            sections: self.sections,
+            chapter: self.chapter,
+            printed: self.printed.clone(),
+            section_sign: self.section_sign,
+        }
+    }
+
+    pub fn recount(&mut self, to: Counted) {
+        self.in_appendix = to.in_appendix;
+        self.appendix_word = to.appendix_word;
+        self.before_appendix = to.before_appendix;
+        self.series = to.series;
+        self.sections = to.sections;
+        self.chapter = to.chapter;
+        self.printed = to.printed;
+        self.section_sign = to.section_sign;
+    }
+
     /// What comes now has all columns of the page.
     fn across(&mut self, styles: StyleChain) {
         let n = styles.get(typst::layout::PageElem::columns).get() as f64;

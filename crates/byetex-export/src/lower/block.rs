@@ -18,7 +18,9 @@ use typst::model::{
 };
 use typst::routines::Pair;
 use typst::text::{RawElem, SpaceElem};
-use typst::visualize::{CircleElem, EllipseElem, ImageElem, LineElem, RectElem, SquareElem};
+use typst::visualize::{
+    CircleElem, CurveElem, EllipseElem, ImageElem, LineElem, RectElem, SquareElem,
+};
 use typst_html::HtmlElem;
 
 use super::front::{BOX_CLOSE, BOX_OPEN};
@@ -223,6 +225,15 @@ pub fn blocks(
                             let own = inside.find(|(c, _)| !c.is::<TagElem>());
                             let own = own.filter(|_| elem.is::<TableElem>());
                             let styles = own.map_or(styles, |(_, inner)| *inner);
+                            // `show figure: it => { show ref: …; it }`
+                            let inner = (elem.is::<FigureElem>())
+                                .then(|| {
+                                    let mut inside = pairs[i + 1..end].iter();
+                                    inside.find(|(c, _)| c.is::<FigureElem>())
+                                })
+                                .flatten()
+                                .filter(|(_, s)| s.recipes().count() > styles.recipes().count());
+                            let styles = inner.map_or(styles, |(_, inner)| *inner);
                             ctx.lenient_blocks(
                                 elem,
                                 styles,
@@ -230,6 +241,15 @@ pub fn blocks(
                                 &mut out,
                                 |ctx, locator, out| block(ctx, elem, styles, locator, out),
                             );
+                            if let (Some(elem), Some(Block::Figure(figure))) =
+                                (elem.to_packed::<FigureElem>(), out.last_mut())
+                            {
+                                let shown = &pairs[i + 1..end];
+                                let more = ctx.lenient(|ctx| {
+                                    figure::lines_below(ctx, elem, styles, shown, figure)
+                                });
+                                figure.body.extend(more.unwrap_or_default());
+                            }
                             if let (Some(elem), Some(Block::Theorem(t))) =
                                 (elem.to_packed::<FigureElem>(), out.last_mut())
                             {
@@ -252,12 +272,21 @@ pub fn blocks(
                                 let nameless = t.name.as_ref().is_none_or(Vec::is_empty);
                                 // The rule may print `2.1` where the figure counts 1.
                                 let short = t.number.as_ref().is_some_and(|n| !n.contains('.'));
-                                if (nameless || short || !t.italic) && t.kind != "proof" {
+                                let small = !t.word.contains(char::is_uppercase);
+                                if nameless || (short || small || !t.italic) && t.kind != "proof" {
                                     let shown = &pairs[i + 1..end];
                                     let head =
                                         ctx.lenient(|ctx| figure::shown_head(ctx, elem, shown));
-                                    let (name, number, italic) = head.unwrap_or_default();
-                                    t.italic |= italic;
+                                    let (head, italic, bare) = head.unwrap_or_default();
+                                    let theorem::Head { word, number, name } = head;
+                                    let proof = t.kind == "proof";
+                                    if !proof && figure::is_called(&word, &t.word) {
+                                        t.word = word;
+                                    }
+                                    t.italic |= italic && !proof;
+                                    if bare {
+                                        (t.numbered, t.number) = (false, None);
+                                    }
                                     // One piece has one place: in the text, it is no name.
                                     let twice = |n: &Vec<_>| theorem::begins_with_name(&t.body, n);
                                     if nameless && !name.as_ref().is_some_and(twice) {
@@ -304,8 +333,10 @@ pub fn blocks(
                 } else if let Some(label) = elem.label() {
                     // A paragraph that a link leads to, or something unseen
                     // beside it that carries the label.
-                    let prose =
-                        elem.is::<ParElem>() || elem.is::<BlockElem>() || elem.is::<MetadataElem>();
+                    let prose = elem.is::<ParElem>()
+                        || elem.is::<BlockElem>()
+                        || elem.is::<GridElem>()
+                        || elem.is::<MetadataElem>();
                     let text = ctx.figures == 0 && !ctx.watch.before_headings();
                     if prose && text && super::refs::is_jump_target(ctx, label) {
                         out.push(Block::Par(vec![ir::Inline::Anchor(label_name(label))]));
@@ -560,6 +591,9 @@ pub fn block(
                 ctx.before_appendix = first.saturating_sub(number);
                 out.push(Block::AppendixStart);
             }
+        }
+        if level == 1 && ctx.in_appendix && lettered {
+            out.extend(new_word(ctx, elem, styles));
         }
         let shifted = ctx.in_appendix || ctx.series.is_some();
         if let (Some(first), true) = (count.first_mut(), shifted) {
@@ -1011,7 +1045,21 @@ pub fn block(
             };
             out.extend(inner.into_iter().filter(anchor));
         }
-    } else if child.is::<OutlineElem>()
+    } else if child.is::<OutlineElem>() {
+        // The class makes its own list, with a heading of its own.
+        let listed = |b: &Block| {
+            matches!(
+                b,
+                Block::Heading {
+                    numbered: false,
+                    ..
+                }
+            )
+        };
+        if out.last().is_some_and(listed) {
+            out.pop();
+        }
+    } else if is_unseen(child, styles)
         || child.is::<SpaceElem>()
         || child.is::<ParbreakElem>()
         || child.is::<ColbreakElem>()
@@ -1644,7 +1692,10 @@ fn enumeration(
                 let shown = numbering
                     .apply(ctx.engine, context.track(), item.span(), &numbers)?
                     .display();
+                // A number that is set with `place` makes no drawing.
+                let seen = ctx.seen;
                 let parts = ctx.inlines(&shown, locator, styles)?;
+                ctx.seen = seen;
                 let all = |set: fn(&ir::Inline) -> bool| {
                     let blank =
                         |i: &ir::Inline| matches!(i, ir::Inline::Text(t) if t.trim().is_empty());
@@ -1705,6 +1756,14 @@ fn is_rule(elem: &typst::foundations::Packed<LineElem>, styles: StyleChain) -> b
 }
 
 /// Draws whatever has no LaTeX equivalent as a vector picture.
+/// A curve that is neither drawn nor filled.
+fn is_unseen(child: &Content, styles: StyleChain) -> bool {
+    child.to_packed::<CurveElem>().is_some_and(|c| {
+        c.fill.get_ref(styles).is_none()
+            && matches!(c.stroke.get_cloned(styles), Smart::Custom(None))
+    })
+}
+
 fn draw(
     ctx: &mut Ctx,
     child: &Content,
@@ -1846,6 +1905,33 @@ fn heading_styles(styles: StyleChain) -> StyleChain {
     styles
 }
 
+/// What an appendix is called, if that is not what those before it are
+/// called, or the class.
+fn new_word(
+    ctx: &mut Ctx,
+    elem: &typst::foundations::Packed<HeadingElem>,
+    styles: StyleChain,
+) -> Option<Block> {
+    use typst::foundations::Smart;
+    if !calls_itself_appendix(elem, styles) {
+        return None;
+    }
+    let Smart::Custom(Some(typst::model::Supplement::Content(word))) =
+        elem.supplement.get_ref(styles)
+    else {
+        return None;
+    };
+    let word = word.plain_text().trim().to_string();
+    let lang = styles.get(typst::text::TextElem::lang);
+    let known = ctx.appendix_word.replace(word.clone());
+    let small = word.to_lowercase();
+    let usual = match known {
+        Some(known) => known.to_lowercase() == small,
+        None => lang.as_str() == "fr" || !small.starts_with("annex") && !small.starts_with("anexo"),
+    };
+    (!usual).then_some(Block::AppendixWord(word))
+}
+
 /// Whether references to a section say `Appendix`.
 fn calls_itself_appendix(
     elem: &typst::foundations::Packed<HeadingElem>,
@@ -1855,7 +1941,7 @@ fn calls_itself_appendix(
     match elem.supplement.get_ref(styles) {
         Smart::Custom(Some(typst::model::Supplement::Content(word))) => {
             let word = word.plain_text().to_lowercase();
-            ["append", "anhang", "annex", "apéndice", "apêndice"]
+            super::headings::APPENDIX
                 .iter()
                 .any(|w| word.starts_with(w))
         }
@@ -1880,6 +1966,7 @@ pub fn is_lettered(
         return false;
     };
     // `A.`, `Appendix A`, `ANHANG A:`
+    let text = apart(&text);
     let mut words = text
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
@@ -1926,11 +2013,29 @@ fn new_series(
     Some(Block::Series(series))
 }
 
+/// `附錄A` as `附錄 A`: Chinese and Japanese leave no space before a number.
+fn apart(number: &str) -> String {
+    let mut out = String::new();
+    for c in number.chars() {
+        let wide = |c: char| ('\u{3040}'..='\u{9fff}').contains(&c);
+        let meets = |last: char| {
+            wide(last) && c.is_ascii_alphanumeric() || wide(c) && last.is_ascii_alphanumeric()
+        };
+        if out.chars().last().is_some_and(meets) {
+            out.push(' ');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// The number of a top-level heading taken apart: `SI-2` is the second of
 /// those with `SI-`.
 fn series_of(printed: &str, count: u64) -> Option<(ir::Series, u64)> {
     use ir::Numerals;
-    let word = |w: &str| w.chars().count() > 3 && w.chars().all(char::is_alphabetic);
+    let word =
+        |w: &str| (w.chars().count() > 3 || !w.is_ascii()) && w.chars().all(char::is_alphabetic);
+    let printed = apart(printed);
     let words: Vec<&str> = printed.split_whitespace().filter(|w| !word(w)).collect();
     let [number] = words.as_slice() else {
         return None;
@@ -2038,11 +2143,9 @@ fn shown_number(
         letters.flat_map(char::to_lowercase).collect()
     };
     // Only to look at: nothing of it stays.
-    let (nodes, watch) = (ctx.nodes.len(), std::mem::take(&mut ctx.watch));
+    let (nodes, counted) = (ctx.nodes.len(), ctx.counted());
+    let watch = std::mem::take(&mut ctx.watch);
     let (seen, open) = (ctx.seen, std::mem::take(&mut ctx.open));
-    let (sections, in_appendix) = (ctx.sections, ctx.in_appendix);
-    let (last, sign) = (ctx.printed.clone(), ctx.section_sign);
-    let series = (ctx.series.clone(), ctx.before_appendix);
     // The same places as in `resets`.
     let printed = match elem.location() {
         Some(at) => {
@@ -2069,11 +2172,9 @@ fn shown_number(
     };
     let title = ctx.plain_inlines(&elem.body, locator, heading_styles(styles));
     ctx.forget(nodes);
+    ctx.recount(counted);
     ctx.watch = watch;
     (ctx.seen, ctx.open) = (seen, open);
-    (ctx.sections, ctx.in_appendix) = (sections, in_appendix);
-    (ctx.printed, ctx.section_sign) = (last, sign);
-    (ctx.series, ctx.before_appendix) = series;
     // The rule may also show the heading as it is, with something around it.
     fn is_heading(block: &Block) -> bool {
         match block {
@@ -2088,7 +2189,8 @@ fn shown_number(
         return Ok(Shown::Usual);
     }
     let printed = text(&printed);
-    ctx.around = around(&printed, &title);
+    let number = whole_number(ctx, elem, styles).filter(|_| numbered);
+    ctx.around = around(&printed, &title, number.as_deref());
     if numbered {
         let hidden = bare(&printed) == bare(&title);
         return Ok(if hidden { Shown::Hidden } else { Shown::Usual });
@@ -2121,12 +2223,17 @@ fn shown_number(
 }
 
 /// The words that are printed before and after a title, without its number.
-fn around(printed: &str, title: &str) -> (String, String) {
+fn around(printed: &str, title: &str, number: Option<&str>) -> (String, String) {
     let title = title.trim();
     let parts: Vec<&str> = printed.split(title).collect();
     let [before, after] = parts.as_slice() else {
         return Default::default();
     };
+    // Not the `A` of `Appendix A`.
+    let own = number
+        .and_then(|n| before.trim_start().strip_prefix(n.trim()))
+        .filter(|rest| !rest.starts_with(char::is_alphanumeric));
+    let before = own.unwrap_or(before);
     let mut words: Vec<&str> = before.split_whitespace().collect();
     // `Chapter 2 |`
     for n in [2, 1] {

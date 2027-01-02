@@ -371,8 +371,16 @@ fn typed(paper: &mut ir::Paper, at: usize, lists: &mut Option<(usize, usize)>) {
     let mut entries: Vec<(String, Inlines)> = Vec::new();
     let mut sure = true;
     let mut next = at + 1;
+    // The label of an entry that stands in front of it.
+    let mut names: Inlines = Vec::new();
     while next < end {
+        let known = entries.len();
         match &paper.body[next] {
+            Block::Par(body) if body.iter().all(|i| matches!(i, Inline::Anchor(_))) => {
+                names.extend(body.iter().cloned());
+                next += 1;
+                continue;
+            }
             Block::Par(body) => {
                 let lines = text::split(body, &|_| false, true);
                 let lines: Vec<_> = lines.iter().filter(|l| !l.is_empty()).collect();
@@ -406,14 +414,13 @@ fn typed(paper: &mut ir::Paper, at: usize, lists: &mut Option<(usize, usize)>) {
                     }
                 }
             }
-            Block::Table(table) if entries.is_empty() => {
+            // Packages set each entry as a grid of its own.
+            Block::Table(table) => {
                 let Some(read) = rows(table) else { break };
                 for (label, body, own) in read {
                     sure &= own;
                     entries.push((label, body));
                 }
-                next += 1;
-                break;
             }
             Block::Terms(items) | Block::Pairs(items) if entries.is_empty() => {
                 let mut read = Vec::new();
@@ -435,20 +442,35 @@ fn typed(paper: &mut ir::Paper, at: usize, lists: &mut Option<(usize, usize)>) {
                 next += 1;
                 break;
             }
-            Block::List(list) if list.ordered && entries.is_empty() => {
-                sure = list.pattern.as_deref().is_some_and(|p| p.starts_with('['));
+            Block::List(list) if list.ordered => {
+                let first = list.items.first().and_then(|i| i.mark.as_deref());
+                let bracket = |m: &str| m.trim_start().starts_with('[');
+                let own = list.pattern.as_deref().or(first).is_some_and(bracket);
+                let mut read = Vec::new();
                 for (i, item) in list.items.iter().enumerate() {
-                    let number = item.number.unwrap_or(list.start + i as u64);
+                    let marked = item.mark.as_deref().and_then(|m| {
+                        let digits = m.trim_matches(|c: char| !c.is_ascii_digit());
+                        digits.parse::<u64>().ok()
+                    });
+                    let number = item.number.or(marked).unwrap_or(list.start + i as u64);
                     let mut body = crate::lower::inline::flatten(item.body.clone());
                     if let Some(label) = &item.label {
                         body.insert(0, Inline::Anchor(label.clone()));
                     }
-                    entries.push((number.to_string(), body));
+                    read.push((number.to_string(), body));
                 }
-                next += 1;
-                break;
+                // Another list counts from one again.
+                let due = (entries.len() + 1).to_string();
+                if !entries.is_empty() && read.first().is_none_or(|(n, _)| *n != due) {
+                    break;
+                }
+                sure &= own;
+                entries.extend(read);
             }
             _ => break,
+        }
+        if let Some((_, body)) = entries.get_mut(known) {
+            body.splice(..0, names.drain(..));
         }
         next += 1;
     }
