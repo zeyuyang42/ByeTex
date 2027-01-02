@@ -1,6 +1,9 @@
 //! What title pages call things, in English, German, French, Spanish and a
 //! few neighbours; and how names, dates, affiliations and addresses look.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use super::text::{squeeze, tokens};
 use crate::ir::{Affiliation, HistoryDate, Stage};
 
@@ -80,6 +83,20 @@ const ROLES: &[(Role, &[&str])] = &[
             "candidate",
             "student",
             "students",
+            "members",
+            "teammembers",
+            "groupmembers",
+            "autorzy",
+            "szerzo",
+            "szerző",
+            "szerzők",
+            "författare",
+            "forfatter",
+            "forfattere",
+            "yazar",
+            "yazarlar",
+            "tekijä",
+            "tekijät",
         ],
     ),
     (
@@ -128,6 +145,19 @@ const ROLES: &[(Role, &[&str])] = &[
             "adresses",
             "affiliated",
             "employer",
+            "uczelnia",
+            "uniwersytet",
+            "ateneo",
+            "università",
+            "universidade",
+            "universiteit",
+            "universitet",
+            "univerzita",
+            "yliopisto",
+            "egyetem",
+            "üniversite",
+            "hochschule",
+            "hogeschool",
         ],
     ),
     (
@@ -325,21 +355,85 @@ const ROLES: &[(Role, &[&str])] = &[
     ),
 ];
 
-/// The role that a template argument plays, by its name. Every call in the
-/// paper and its packages asks, mostly for the same few names.
+/// Parts of argument names for those who helped or judged: they wrote nothing,
+/// and where they work is not where the authors do.
+const HELPERS: &[&str] = &[
+    "supervis",
+    "advis",
+    "betreu",
+    "prüfer",
+    "pruefer",
+    "examin",
+    "gutacht",
+    "review",
+    "refere",
+    "korrefer",
+    "relator",
+    "correlator",
+    "tutor",
+    "mentor",
+    "encadr",
+    "directeur",
+    "directrice",
+    "director",
+    "orienta",
+    "coorient",
+    "jury",
+    "committee",
+    "dozent",
+    "lecturer",
+    "instructor",
+    "professor",
+    "promotor",
+    "opponent",
+    "handledare",
+    "veileder",
+    "vejleder",
+    "begeleider",
+    "danışman",
+    "danisman",
+    "promoter",
+    "teacher",
+    "docente",
+    "profesor",
+    "vedouc",
+    "školitel",
+    "opiekun",
+    "recenzent",
+    "рецензент",
+    "руководитель",
+];
+
+/// `supervisor-company`, `second-examiner`
+pub fn is_helper(name: &str) -> bool {
+    let name = name.to_lowercase();
+    HELPERS.iter().any(|h| name.contains(h))
+}
+
+/// The role that a template argument plays, by its name.
 pub fn role(name: &str) -> Option<Role> {
-    use std::cell::RefCell;
-    use std::collections::HashMap;
-    thread_local!(static KNOWN: RefCell<HashMap<String, Option<Role>>> = RefCell::default());
-    if let Some(known) = KNOWN.with_borrow(|k| k.get(name).copied()) {
-        return known;
+    // Asked for every argument of every call in the paper, drawings included.
+    thread_local! {
+        static KNOWN: RefCell<HashMap<String, Option<Role>>> = RefCell::default();
     }
-    let role = read_role(name);
-    KNOWN.with_borrow_mut(|k| k.insert(name.to_string(), role));
+    if let Some(role) = KNOWN.with_borrow(|known| known.get(name).copied()) {
+        return role;
+    }
+    let role = role_of(name);
+    KNOWN.with_borrow_mut(|known| {
+        // Names may come from data: no end of them.
+        if known.len() > 10_000 {
+            known.clear();
+        }
+        known.insert(name.to_string(), role);
+    });
     role
 }
 
-fn read_role(name: &str) -> Option<Role> {
+fn role_of(name: &str) -> Option<Role> {
+    if is_helper(name) {
+        return None;
+    }
     let key: String = name
         .to_lowercase()
         .chars()
@@ -353,6 +447,11 @@ fn read_role(name: &str) -> Option<Role> {
     };
     let name = base_name(name);
     direct(&key).or_else(|| {
+        // `student-name`, `university-name`
+        let named = name.to_lowercase();
+        if let Some(who) = named.strip_suffix("-name").or(named.strip_suffix("_name")) {
+            return direct(who).filter(|r| matches!(r, Role::Authors | Role::Affiliations));
+        }
         // `paper-authors`, `abstract-content`, `title_en`.
         let parts: Vec<&str> = name
             .split(['-', '_'])
@@ -361,9 +460,16 @@ fn read_role(name: &str) -> Option<Role> {
         if parts.is_empty() || parts.iter().any(|p| CHROME.contains(p)) {
             return None;
         }
+        // `company-department`, `university-logo`: not the house itself.
+        let other = |p: &&str| PARTS_OF_HOUSE.contains(&p.to_lowercase().as_str());
+        if parts.iter().any(other) {
+            return None;
+        }
         let mut roles = parts.iter().filter_map(|p| direct(&p.to_lowercase()));
         match (roles.next(), roles.next()) {
             (Some(role), None) => Some(role),
+            // `authors-affiliation`, `author-email`
+            (Some(Role::Authors), Some(role @ (Role::Affiliations | Role::Email))) => Some(role),
             // `kivonat: […]`, in the language of the paper
             _ => match lead(&parts.join(" ")) {
                 Some(Lead::Abstract) => Some(Role::Abstract),
@@ -407,6 +513,25 @@ const LANGUAGES: &[&str] = &[
     "pl",
     "cz",
     "cs",
+    "ko",
+    "kr",
+    "sv",
+    "tr",
+    "uk",
+    "ca",
+    "el",
+    "hu",
+    "ro",
+    "sk",
+    "lv",
+    "lt",
+    "eng",
+    "ger",
+    "deu",
+    "fra",
+    "spa",
+    "ita",
+    "por",
     "english",
     "german",
     "french",
@@ -424,10 +549,19 @@ const LANGUAGES: &[&str] = &[
     "foreign",
 ];
 
-/// The name of an argument without its language, as in `title-en`.
+/// Whether the keys of a record are languages: `(zh: …, en: …)`.
+pub fn is_language(key: &str) -> bool {
+    LANGUAGES.contains(&key.to_lowercase().as_str())
+}
+
+/// The name of an argument without its language, as in `title-en` or
+/// `foreign-title`.
 fn base_name(name: &str) -> &str {
-    match name.rsplit_once(['-', '_']) {
-        Some((base, last)) if LANGUAGES.contains(&last.to_lowercase().as_str()) => base,
+    if let Some((base, _)) = name.rsplit_once(['-', '_']).filter(|(_, l)| is_language(l)) {
+        return base;
+    }
+    match name.split_once(['-', '_']) {
+        Some((first, base)) if is_language(first) => base,
         _ => name,
     }
 }
@@ -476,6 +610,32 @@ const CHROME: &[&str] = &[
     "label",
     "heading",
     "name",
+];
+
+const PARTS_OF_HOUSE: &[&str] = &[
+    "logo",
+    "image",
+    "picture",
+    "department",
+    "dept",
+    "faculty",
+    "location",
+    "city",
+    "town",
+    "place",
+    "ort",
+    "address",
+    "street",
+    "country",
+    "url",
+    "link",
+    "website",
+    "signature",
+    "count",
+    "number",
+    "numbers",
+    "type",
+    "degree",
 ];
 
 /// What a run-in heading on the title page announces.
@@ -635,6 +795,8 @@ const LEADS: &[(Lead, &[&str])] = &[
             "additional keywords",
             "additional key words",
             "mots clé",
+            "mots clef",
+            "mots-clef",
             "palavras chave",
             "schlüsselbegriffe",
             "ključne riječi",
@@ -3062,6 +3224,26 @@ pub fn is_kind_of_text(line: &str) -> bool {
         "論文",
         "论文",
         "연구논문",
+        "學士論文",
+        "学士論文",
+        "学士论文",
+        "卒業論文",
+        "畢業論文",
+        "毕业论文",
+        "本科毕业论文",
+        "碩士論文",
+        "修士論文",
+        "硕士论文",
+        "碩士學位論文",
+        "硕士学位论文",
+        "博士論文",
+        "博士论文",
+        "博士學位論文",
+        "博士学位论文",
+        "课程论文",
+        "課程論文",
+        "석사학위논문",
+        "박사학위논문",
         "wetenschappelijk artikel",
         "originalartikel",
         "vitenskapelig artikkel",
@@ -6679,6 +6861,9 @@ const PLACES: &[&str] = &[
     "scuola",
     "wydział",
     "katedra",
+    "nodaļa",
+    "institūt",
+    "skyrius",
     "högskol",
     "høgskol",
     "háskól",
@@ -7546,9 +7731,17 @@ pub fn affiliation(text: &str) -> Affiliation {
         }
     }
     // `by Ann Bee from the University of Oslo`
-    for word in ["from the ", "from ", "at the ", "of the ", "the "] {
+    for word in ["from the ", "from ", "at the ", "at ", "of the ", "the "] {
         if let Some(rest) = text.strip_prefix(word).filter(|r| is_place(r)) {
             text = rest;
+            break;
+        }
+    }
+    // `at North College on 4 May 2026`: when the thesis was handed in
+    for word in [" on ", " am ", ", on "] {
+        let split = text.rsplit_once(word);
+        if let Some((place, _)) = split.filter(|(p, d)| is_place(p) && date(d).is_some()) {
+            text = place;
             break;
         }
     }
@@ -7572,6 +7765,29 @@ pub fn affiliation(text: &str) -> Affiliation {
         return whole;
     }
     let mut parts: Vec<&str> = text.split(", ").map(str::trim).collect();
+    // `Boulder, CO 80305 USA`
+    let code = |last: &str| {
+        last.match_indices(' ').map(|(at, _)| at).find(|&at| {
+            let before = &last[..at];
+            let digit = before.contains(|c: char| c.is_ascii_digit());
+            digit && is_country(last[at..].trim()) && (is_region(before) || is_postcode(before))
+        })
+    };
+    if let Some(at) = parts
+        .last()
+        .filter(|_| parts.len() > 2)
+        .and_then(|l| code(l))
+    {
+        let (before, country) = parts[parts.len() - 1].split_at(at);
+        parts.pop();
+        parts.extend([before, country.trim()]);
+    }
+    // `Dee Widgets, Inc.` is one name.
+    while let Some(at) = (1..parts.len()).find(|&i| is_firm_end(parts[i])) {
+        let from = parts[at - 1].as_ptr() as usize - text.as_ptr() as usize;
+        let to = parts[at].as_ptr() as usize - text.as_ptr() as usize + parts[at].len();
+        parts.splice(at - 1..=at, [&text[from..to]]);
+    }
     let mut out = Affiliation::default();
     // `University of Lorne, 2024` under a thesis: the year is no town.
     let year = |p: &&str| {
@@ -7618,6 +7834,35 @@ pub fn affiliation(text: &str) -> Affiliation {
     }
     place(&rest, &mut out);
     out
+}
+
+/// `Inc.` behind a comma
+fn is_firm_end(part: &str) -> bool {
+    const ENDS: &[&str] = &[
+        "inc",
+        "incorporated",
+        "ltd",
+        "limited",
+        "llc",
+        "llp",
+        "gmbh",
+        "corp",
+        "co ltd",
+        "pty ltd",
+        "plc",
+        "s r l",
+        "srl",
+        "s a",
+        "s l",
+        "b v",
+        "bv",
+        "l l c",
+        "l p",
+        "lp",
+        "p c",
+    ];
+    let part = tokens(part).join(" ");
+    ENDS.contains(&part.as_str())
 }
 
 /// Takes `J. Doe and A. Roe are with the X Institute (e-mail:` apart.
@@ -8029,6 +8274,7 @@ pub fn is_part_of_house(text: &str) -> bool {
         "professur",
         "dipartimento",
         "facoltà",
+        "nodaļa",
         "wydziału",
         "fachbereich",
         "fachgebiet",
@@ -8495,6 +8741,11 @@ pub fn is_supervision(text: &str) -> bool {
         "adviser",
         "advisers",
         "mentor",
+        "tutor",
+        "tutors",
+        "tutor aziendale",
+        "tutor accademico",
+        "tutor académico",
         "examiner",
         "examiners",
         "betreuer",
@@ -8546,6 +8797,12 @@ pub fn is_supervision(text: &str) -> bool {
         "指導教員",
         "指导教师",
         "指導教授",
+        "指導老師",
+        "指导老师",
+        "导师",
+        "導師",
+        "口試委員",
+        "지도교수",
     ];
     /// Which work it is about.
     const OF: &[&str] = &[
@@ -8574,14 +8831,20 @@ pub fn is_supervision(text: &str) -> bool {
         let rest = start.strip_prefix(*w);
         rest.is_some_and(|r| r.starts_with(' ') && r.len() > 1)
     };
-    if BY.iter().any(begins) {
+    // `Praca napisana pod kierunkiem`, `Thesis written under the supervision of`
+    let ends = |w: &&str| w.contains(' ') && start.ends_with(&format!(" {w}"));
+    if BY.iter().any(begins) || start.split(' ').count() <= 9 && BY.iter().any(ends) {
         return true;
     }
     let titled = |t: &str| without_title(t.trim()) != t.trim();
     // `Advisor: E. Fox`, `Supervisor Prof. E. Fox`; `Mentor Graphics` is a house.
     if let Some((label, name)) = text.split_once([':', '：']) {
+        // `Supervisor at the company: …`, not `PhD student (supervisor: …)`
+        let whole = !label.contains(['(', ',']);
         let label = tokens(label).join(" ");
-        let role = |w: &&str| label == **w || label.ends_with(&format!(" {w}"));
+        let few = whole && label.split(' ').count() <= 7;
+        let label = format!(" {label} ");
+        let role = |w: &&str| few && label.contains(&format!(" {w} "));
         if !name.trim().is_empty() && WHO.iter().any(role) {
             return true;
         }
@@ -8914,6 +9177,227 @@ fn is_done(text: &str) -> bool {
     let words = tokens(text);
     matches!(&words[..], [done, how, _, ..]
         if DONE.contains(&done.as_str()) && HOW.contains(&how.as_str()))
+}
+
+/// `I hereby certify that I have written this thesis myself`: what a student
+/// signs, neither an abstract nor a place nor a note of the title.
+pub fn is_declaration(text: &str) -> bool {
+    const SAYS: &[&str] = &[
+        "i hereby",
+        "we hereby",
+        "i the undersigned",
+        "i agree to",
+        "i agree that",
+        "i confirm that",
+        "i certify that",
+        "i declare that",
+        "i declare under",
+        "i affirm",
+        "hiermit erkläre",
+        "hiermit versichere",
+        "hiermit bestätige",
+        "hiermit bestätigen",
+        "hiermit erklären",
+        "hiermit versichern",
+        "ich erkläre",
+        "ich versichere",
+        "ich bestätige",
+        "ich bin damit einverstanden",
+        "ich bin einverstanden",
+        "ich habe die vorliegende",
+        "je soussigné",
+        "je soussignée",
+        "je déclare",
+        "je certifie",
+        "declaro que",
+        "declaro bajo",
+        "declaro para",
+        "yo declaro",
+        "eu declaro",
+        "il sottoscritto",
+        "la sottoscritta",
+        "dichiaro",
+        "hierbij verklaar",
+        "ik verklaar",
+        "hierdoor verklaar",
+        "härmed intygar",
+        "jag intygar",
+        "jeg erklærer",
+        "vakuutan",
+        "prohlašuji",
+        "vyhlasujem",
+        "oświadczam",
+        "niniejszym oświadczam",
+        "izjavljujem",
+        "alulírott",
+        "本人",
+    ];
+    let text = text.trim_start_matches(|c: char| !c.is_alphanumeric());
+    let long = tokens(text).len() > 10 || text.chars().filter(|c| is_east_asian(*c)).count() > 20;
+    let start: Vec<String> = tokens(text).into_iter().take(6).collect();
+    let start = format!("{} ", start.join(" "));
+    // `We hereby show`, `I declare no conflict`: what a paper says itself.
+    let about = [
+        "thesis",
+        "plagiarism",
+        "plagiarised",
+        "plagiat",
+        "plagiate",
+        "plagio",
+        "dissertation",
+        "work",
+        "report",
+        "paper",
+        "arbeit",
+        "abschlussarbeit",
+        "angaben",
+        "quellen",
+        "sources",
+        "mémoire",
+        "travail",
+        "trabajo",
+        "trabalho",
+        "tesi",
+        "tesis",
+        "elaborato",
+        "scriptie",
+        "uppsats",
+        "oppgaven",
+        "práci",
+        "pracę",
+        "praca",
+        "論文",
+        "论文",
+    ];
+    let words = tokens(text);
+    long && SAYS
+        .iter()
+        .any(|w| start.starts_with(&format!("{w} ")) || *w == "本人" && text.starts_with(w))
+        && (words.iter().any(|w| about.contains(&w.as_str()))
+            || text.contains("論文")
+            || text.contains("论文"))
+        && !start.starts_with("we hereby show")
+}
+
+/// A line of a thesis' or a report's cover that names neither its authors nor
+/// where they are: `Projektarbeit 1 (T3_2000)`, `Training Company: Corp SE`.
+pub fn is_cover_line(text: &str) -> bool {
+    const WORKS: &[&str] = &[
+        "projektarbeit",
+        "studienarbeit",
+        "bachelorarbeit",
+        "masterarbeit",
+        "diplomarbeit",
+        "hausarbeit",
+        "seminararbeit",
+        "abschlussarbeit",
+        "facharbeit",
+        "belegarbeit",
+        "praxisbericht",
+        "praktikumsbericht",
+        "projektbericht",
+        "laborbericht",
+        "übungsblatt",
+        "bachelorthesis",
+        "masterthesis",
+        "abgabedatum",
+        "matrikelnummer",
+        "matrikelnummern",
+        "studiengang",
+        "studiengangs",
+        "kandidatnummer",
+    ];
+    let words = tokens(text);
+    if words.is_empty() || words.len() > 12 || text.contains('@') || is_sentence(text) {
+        return false;
+    }
+    WORKS.contains(&words[0].as_str()) || is_kind_of_thesis(&words) || is_firm_label(text)
+}
+
+/// `Bakalářská práce`, `TRABAJO DE FIN DE GRADO`: nothing but what kind of work.
+pub fn is_kind_of_thesis(words: &[String]) -> bool {
+    const KINDS: &[&str] = &[
+        "bachelor thesis",
+        "bachelor s thesis",
+        "master thesis",
+        "master s thesis",
+        "diploma thesis",
+        "bakalářská práce",
+        "diplomová práce",
+        "disertační práce",
+        "bakalárska práca",
+        "diplomová práca",
+        "bakalaura darbs",
+        "maģistra darbs",
+        "kursa darbs",
+        "bakalauro darbas",
+        "magistro darbas",
+        "praca licencjacka",
+        "praca inżynierska",
+        "praca magisterska",
+        "praca dyplomowa",
+        "bakalaureusetöö",
+        "magistritöö",
+        "lõputöö",
+        "trabajo de fin de grado",
+        "trabajo fin de grado",
+        "trabajo de fin de máster",
+        "trabajo fin de máster",
+        "treball de fi de grau",
+        "treball de fi de màster",
+        "trabalho de conclusão de curso",
+        "tesi di laurea",
+        "tesi di laurea magistrale",
+        "mémoire de master",
+        "mémoire de fin d études",
+        "rapport de stage",
+        "bachelorproef",
+        "masterproef",
+        "bachelorscriptie",
+        "masterscriptie",
+        "kandidatuppsats",
+        "examensarbete",
+        "masteruppsats",
+        "bacheloroppgave",
+        "masteroppgave",
+        "bachelorprojekt",
+        "kandidatspeciale",
+        "kandidaatintutkielma",
+        "diplomsko delo",
+        "magistrsko delo",
+        "završni rad",
+        "diplomski rad",
+        "szakdolgozat",
+        "diplomamunka",
+        "diplomaterv",
+        "lisans tezi",
+        "yüksek lisans tezi",
+        "курсовая работа",
+        "дипломная работа",
+        "выпускная квалификационная работа",
+        "магистерская диссертация",
+    ];
+    let line = words.join(" ");
+    KINDS.contains(&line.replace(['’', '\''], " ").as_str())
+}
+
+/// `Training Company: Corp SE Berlin`
+pub fn is_firm_label(text: &str) -> bool {
+    const FIRMS: &[&str] = &[
+        "company",
+        "ausbildungsfirma",
+        "ausbildungsbetrieb",
+        "ausbildungsstätte",
+        "firma",
+        "partnerunternehmen",
+        "unternehmen",
+        "entreprise",
+        "empresa",
+        "azienda",
+        "bedrijf",
+    ];
+    let label = text.split_once([':', '：']).map(|(label, _)| tokens(label));
+    label.is_some_and(|l| l.len() <= 4 && l.iter().any(|w| FIRMS.contains(&w.as_str())))
 }
 
 /// `Group 4`, `Section 3, Group B`, `Class 7b`: who sits in which class.
@@ -9999,6 +10483,13 @@ mod tests {
         assert_eq!(a.country.as_deref(), Some("Norway"));
         let a = affiliation("Lakeside Research Laboratory");
         assert_eq!(a.institution, "Lakeside Research Laboratory");
+        let a = affiliation("at Lorne College of Design on 04.05.2026");
+        assert_eq!(a.institution, "Lorne College of Design");
+        let a = affiliation("Bureau of Nets, Boulder, CO 80305 USA");
+        assert_eq!(a.institution, "Bureau of Nets");
+        assert_eq!(a.city.as_deref(), Some("Boulder"));
+        assert_eq!(a.region.as_deref(), Some("CO 80305"));
+        assert_eq!(a.country.as_deref(), Some("USA"));
         let a = affiliation("MIT, 77 Main Street, Cambridge, MA 02139, USA");
         assert_eq!(a.address.as_deref(), Some("77 Main Street"));
         assert_eq!(a.region.as_deref(), Some("MA 02139"));

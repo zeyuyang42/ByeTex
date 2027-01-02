@@ -65,6 +65,25 @@ impl Data {
         })
     }
 
+    /// `(zh: "王小明", en: "Xiao-Ming Wang")`: the same thing twice.
+    fn languages(&self) -> bool {
+        matches!(self, Self::Map(m) if !m.is_empty() && m.iter().all(|(k, _)| words::is_language(k)))
+    }
+
+    /// Of several languages the one in Latin letters, and the others.
+    fn latin_first(self) -> (Self, Vec<Self>) {
+        let Self::Map(parts) = self else {
+            return (self, Vec::new());
+        };
+        let mut all: Vec<Self> = parts.into_iter().map(|(_, v)| v).collect();
+        all.retain(|d| !d.is_empty());
+        let at = all.iter().position(|d| people::is_latin(&d.plain()));
+        if all.is_empty() {
+            return (Self::None, all);
+        }
+        (all.remove(at.unwrap_or(0)), all)
+    }
+
     fn text(s: &str) -> Self {
         Self::Text(vec![Inline::Text(s.to_string())])
     }
@@ -113,21 +132,22 @@ fn join(parts: impl Iterator<Item = String>) -> String {
         .join(", ")
 }
 
+pub const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
 fn long_date(date: &Datetime) -> String {
-    const MONTHS: [&str; 12] = [
-        "January",
-        "February",
-        "March",
-        "April",
-        "May",
-        "June",
-        "July",
-        "August",
-        "September",
-        "October",
-        "November",
-        "December",
-    ];
     match (date.day(), date.month(), date.year()) {
         (Some(d), Some(m), Some(y)) => {
             let month = MONTHS.get(usize::from(m).saturating_sub(1)).unwrap_or(&"");
@@ -148,7 +168,9 @@ pub fn fill(
     front: &mut ir::Front,
 ) -> SourceResult<(Vec<Inlines>, bool)> {
     let mut authors = None;
-    let mut affiliations = Data::None;
+    let mut houses: Vec<(String, Data)> = Vec::new();
+    let mut units: Vec<(String, Data)> = Vec::new();
+    let mut others = String::new();
     let mut mails = Vec::new();
     let mut corresponding = Data::None;
     let mut thanks = Vec::new();
@@ -162,6 +184,9 @@ pub fn fill(
             continue;
         }
         let Some(role) = words::role(name) else {
+            if is_unit_key(name) && matches!(value, Value::Str(_) | Value::Content(_)) {
+                units.push((name.clone(), Data::read(ctx, value, locator, styles)?));
+            }
             continue;
         };
         if role == Role::Abstract && words::is_plain_summary(name) {
@@ -185,7 +210,19 @@ pub fn fill(
             continue;
         }
         match role {
-            Role::Title if front.title.is_empty() => {
+            Role::Title if !front.title.is_empty() => {
+                if front.translated.is_empty() && words::is_translation(name) {
+                    front.translated = text::unstyled(data.inlines());
+                }
+            }
+            Role::Title if data.languages() => {
+                let Data::Map(parts) = data else { continue };
+                let parts = parts.into_iter().map(|(_, v)| v.inlines());
+                let mut parts = parts.filter(|t| !text::is_blank(t));
+                front.title = parts.next().unwrap_or_default();
+                front.translated = text::unstyled(parts.next().unwrap_or_default());
+            }
+            Role::Title => {
                 // `title: (main: …, sub: …)` or one title per language.
                 match data {
                     Data::Map(parts) => {
@@ -208,9 +245,17 @@ pub fn fill(
             }
             Role::Subtitle => front.subtitle = data.inlines(),
             Role::Authors if authors.is_none() => authors = Some(data),
-            Role::Affiliations => affiliations = data,
+            Role::Authors if words::is_translation(name) => {
+                let texts = |d: &Data| matches!(d, Data::Text(_));
+                if texts(&data) || matches!(&data, Data::List(l) if l.iter().all(texts)) {
+                    others = data.plain();
+                }
+            }
+            // `at-university: false` is a switch.
+            Role::Affiliations if matches!(data, Data::Bool(_) | Data::None) => {}
+            Role::Affiliations => houses.push((name.clone(), data)),
             Role::Keywords if front.keywords.is_empty() => front.keywords = keywords(data),
-            Role::Date => front.date = data.inlines(),
+            Role::Date => front.date = parts_of_date(&data).unwrap_or_else(|| data.inlines()),
             Role::Email => mails.extend(words::emails(&data.plain()).0),
             Role::Corresponding => corresponding = data,
             Role::Thanks | Role::Note => match data {
@@ -221,6 +266,11 @@ pub fn fill(
         }
     }
 
+    let study = houses.iter().any(|(key, _)| is_study(key));
+    if study {
+        authors.iter_mut().for_each(students);
+    }
+    let mut affiliations = one_house(houses, units);
     if let Some(authors) = authors.as_ref().filter(|_| affiliations.is_empty()) {
         // `address: (a: "North College", b: …)`, by whatever name.
         let mut keys = Vec::new();
@@ -263,6 +313,10 @@ pub fn fill(
         }
     }
     table(&mut people, affiliations);
+    let school = match people.affiliations.as_slice() {
+        [house] if study => Some(house.clone()),
+        _ => None,
+    };
     // What is laid out by hand is read as it stands on the page.
     let lines = |d: &Data| matches!(d, Data::Text(t) if text::split(t, &|_| false, true).len() > 1);
     if let Some(authors) = authors.filter(|a| !lines(a)) {
@@ -300,6 +354,9 @@ pub fn fill(
         }
         people.remove(at);
     }
+    if let Some(school) = school {
+        in_town(&mut people, &school);
+    }
     people.share();
     notes(&mut people);
     for line in std::mem::take(&mut people.later) {
@@ -311,10 +368,145 @@ pub fn fill(
     let mut open = people.mails(mails, None);
     correspondence(&mut people, corresponding, &mut open);
     let sure = people.finish(front);
+    front.others = others;
     front
         .unplaced
         .extend(open.into_iter().map(|m| vec![Inline::Text(m)]));
     Ok((thanks, sure))
+}
+
+/// `(name: …, location: [Lorne, Norway])` beside `university: …`: the town is
+/// where the school of these authors stands.
+fn in_town(people: &mut People, school: &ir::Affiliation) {
+    for at in 1..people.affiliations.len() {
+        let own = &people.affiliations[at];
+        let said = people::describe(own);
+        let town = own.department.is_none()
+            && !words::is_place(&said)
+            && !words::is_firm(&said)
+            && !said.contains(|c: char| c.is_ascii_digit())
+            && (own.country.is_some() || words::is_country(&said));
+        if !town || school.city.is_some() {
+            continue;
+        }
+        let city = own.city.clone().or(Some(own.institution.clone()));
+        people.affiliations[at] = ir::Affiliation {
+            city: city.filter(|c| !c.is_empty()),
+            country: own.country.clone().or(school.country.clone()),
+            ..school.clone()
+        };
+    }
+}
+
+/// `department: …`, `faculty: …` beside the university.
+fn is_unit_key(key: &str) -> bool {
+    !words::is_helper(key)
+        && (field(key) == Some(Field::Department) || key.eq_ignore_ascii_case("college"))
+        && !["section", "group", "unit", "division"].contains(&key.to_lowercase().as_str())
+}
+
+/// `(year: "2024", month: "May", day: 17)`, in the order of a date.
+fn parts_of_date(data: &Data) -> Option<Inlines> {
+    let Data::Map(fields) = data else { return None };
+    let part = |key: &str| {
+        let found = fields.iter().find(|(k, _)| k.eq_ignore_ascii_case(key));
+        let text = found.map(|(_, d)| d.plain()).unwrap_or_default();
+        Some(text.trim().to_string()).filter(|t| !t.is_empty())
+    };
+    let (year, month) = (part("year")?, part("month")?);
+    if fields.len() > 3 || fields.len() == 3 && part("day").is_none() {
+        return None;
+    }
+    // `2024-05-17`
+    let number = |t: &String| t.chars().all(|c| c.is_ascii_digit());
+    let text = match part("day") {
+        Some(day) if number(&month) => format!("{year}-{month:0>2}-{day:0>2}"),
+        None if number(&month) => format!("{month}/{year}"),
+        Some(day) => format!("{day} {month} {year}"),
+        None => format!("{month} {year}"),
+    };
+    Some(vec![Inline::Text(text)])
+}
+
+/// An argument with the name of a school.
+fn is_study(key: &str) -> bool {
+    let key = key.to_lowercase();
+    [
+        "univ",
+        "uniw",
+        "uczelni",
+        "college",
+        "school",
+        "hochschule",
+        "hogeschool",
+        "ateneo",
+    ]
+    .iter()
+    .any(|w| key.contains(w))
+}
+
+/// `(name: …, student-id: …, company: …)`: he writes as a student of the
+/// school, whoever pays him.
+fn students(data: &mut Data) {
+    match data {
+        Data::List(all) => all.iter_mut().for_each(students),
+        Data::Map(fields) => {
+            let is = |key: &str| {
+                let key = key.to_lowercase();
+                ["student", "matric", "matrik", "course", "studies"]
+                    .iter()
+                    .any(|w| key.contains(w))
+            };
+            if fields.iter().any(|(key, _)| is(key)) {
+                let firm = |key: &str| ["company", "employer", "firm"].contains(&key);
+                fields.retain(|(key, _)| !firm(&key.to_lowercase()));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `university: …, college: …, institute: …, department: …`: several arguments
+/// for the parts of one address.
+fn one_house(mut houses: Vec<(String, Data)>, mut units: Vec<(String, Data)>) -> Data {
+    for (_, data) in houses.iter_mut().chain(&mut units) {
+        if data.languages() {
+            *data = std::mem::replace(data, Data::None).latin_first().0;
+        }
+    }
+    let line = |d: &Data| matches!(d, Data::Text(_)) && !d.plain().contains('@');
+    let tells = |d: &Data| words::is_place(&d.plain()) || words::is_unit(&d.plain());
+    let all_lines = houses.iter().all(|(_, d)| line(d));
+    if !all_lines || houses.len() < 2 && units.is_empty() {
+        let list = houses.iter().rposition(|(_, d)| !line(d));
+        let at = list.or(houses.len().checked_sub(1));
+        return at.map_or(Data::None, |at| houses.swap_remove(at).1);
+    }
+    // Whoever works for a firm while he studies writes as a student.
+    if houses.iter().any(|(key, _)| is_study(key)) {
+        houses.retain(|(key, _)| {
+            !matches!(field(key), Some(Field::Institution)) || {
+                let key = key.to_lowercase();
+                !["company", "employer", "firm"].contains(&key.as_str())
+            }
+        });
+    }
+    let Some(top) = houses
+        .iter()
+        .position(|(key, _)| is_study(key))
+        .or((!houses.is_empty()).then_some(0))
+    else {
+        return Data::None;
+    };
+    let (_, house) = houses.remove(top);
+    units.retain(|(_, d)| line(d) && tells(d));
+    let small = houses.into_iter().chain(units).rev();
+    let mut parts: Vec<(String, Data)> = small.map(|(_, d)| ("department".into(), d)).collect();
+    if parts.is_empty() {
+        return house;
+    }
+    parts.push(("institution".into(), house));
+    Data::List(vec![Data::Map(parts)])
 }
 
 /// The conference and what belongs to it, by the name of the argument.
@@ -323,6 +515,19 @@ pub fn event_field(name: &str) -> Option<&'static str> {
     let name = name.strip_prefix("acm-").unwrap_or(&name);
     match name {
         "conference" | "event" => Some("name"),
+        // `event-long-title`, `conference-location`
+        _ if name.starts_with("event-") || name.starts_with("conference-") => {
+            match name.split_once('-')?.1 {
+                "title" | "name" | "long-title" | "full-title" | "full-name" => Some("name"),
+                "short-title" | "short-name" | "short" | "acronym" | "abbreviation" => {
+                    Some("short")
+                }
+                "date" | "dates" => Some("date"),
+                "location" | "place" | "venue" | "city" => Some("place"),
+                "year" => Some("year"),
+                _ => None,
+            }
+        }
         "doi" => Some("doi"),
         "isbn" => Some("isbn"),
         "journal" | "journal-name" => Some("journal"),
@@ -353,6 +558,26 @@ fn event(front: &mut ir::Front, field: &str, data: Data) {
         ("doi", data) => slot.doi = data.plain(),
         ("isbn", data) => slot.isbn = data.plain(),
         ("year", data) if slot.year.is_empty() => slot.year = data.plain(),
+        ("short", data) if slot.short.is_empty() => {
+            let text = squeeze(&data.plain());
+            // `Workshop on Small Space (WSS 2026)`
+            let parts = text.strip_suffix(')').and_then(|t| t.rsplit_once(" ("));
+            let Some((name, short)) = parts.filter(|(_, s)| super::text::tokens(s).len() <= 3)
+            else {
+                slot.short = text;
+                return;
+            };
+            if slot.name.is_empty() {
+                slot.name = name.to_string();
+            }
+            let year = short.split_whitespace().last().unwrap_or_default();
+            if slot.year.is_empty() && year.len() == 4 && words::date(year).is_some() {
+                slot.year = year.to_string();
+            }
+            slot.short = short.to_string();
+        }
+        ("date", data) => slot.date = data.plain(),
+        ("place", data) => slot.place = data.plain(),
         // `event: [Draft version, 2 May 2025]`
         ("name", data) if words::is_kind_of_text(&data.plain()) => {}
         ("name", data) => super::venue::named(slot, &data.plain()),
@@ -385,7 +610,14 @@ fn abstracts(
             .collect(),
         Value::Array(items) => {
             let mut out = Vec::new();
-            for item in items.iter() {
+            // `("de", "Deutsch", […])`: which language it is.
+            let name = |v: &Value| {
+                matches!(v, Value::Str(s) if s.split_whitespace().count() < 3
+                && !s.as_str().ends_with(['.', '!', '?', '…']))
+            };
+            let code = |v: &Value| matches!(v, Value::Str(s) if words::is_language(s));
+            let row = items.iter().any(code) && !items.iter().all(name);
+            for item in items.iter().filter(|v| !row || !name(v)) {
                 out.extend(abstracts(ctx, item, locator, styles)?);
             }
             out
@@ -393,6 +625,10 @@ fn abstracts(
         Value::Dict(parts) => {
             let mut out = Vec::new();
             for (key, part) in parts.iter() {
+                let code = matches!(part, Value::Str(s) if words::is_language(s));
+                if matches!(key.as_str(), "lang" | "language" | "locale" | "code") && code {
+                    continue;
+                }
                 let mut blocks = abstracts(ctx, part, locator, styles)?;
                 // `(background: …, methods: …)` keeps its headings.
                 if !matches!(key.as_str(), "body" | "content" | "text" | "title" | "lang")
@@ -424,6 +660,14 @@ pub fn capital(word: &str) -> String {
 pub fn keywords(data: Data) -> Vec<Inlines> {
     match data {
         Data::List(items) => items.into_iter().flat_map(keywords_item).collect(),
+        // The page tells those of the other languages.
+        data if data.languages() => match data {
+            Data::Map(items) => items
+                .into_iter()
+                .next()
+                .map_or(Vec::new(), |(_, v)| keywords(v)),
+            _ => Vec::new(),
+        },
         Data::Map(items) => items.into_iter().flat_map(|(_, v)| keywords(v)).collect(),
         data => keyword_line(data.inlines()),
     }
@@ -583,7 +827,8 @@ fn field(key: &str) -> Option<Field> {
         | "faculty" | "fakultät" | "abteilung" | "département" | "departamento"
         | "subdepartment" | "institut" | "unit" | "section" | "fachbereich" | "faculté"
         | "faculdade" | "facultad" | "dipartimento" | "wydział" | "katedra" | "кафедра"
-        | "факультет" | "avdeling" | "institutt" => Field::Department,
+        | "факультет" | "avdeling" | "institutt" | "wydzial" | "fakulta" | "facoltà"
+        | "facolta" | "tiedekunta" | "tanszék" | "faculteit" | "vakgroep" => Field::Department,
         "institution"
         | "organization"
         | "organisation"
@@ -621,6 +866,10 @@ fn field(key: &str) -> Option<Field> {
         | "universiteit"
         | "universitet"
         | "uniwersytet"
+        | "uczelnia"
+        | "univerzita"
+        | "yliopisto"
+        | "egyetem"
         | "istituzione"
         | "instituição"
         | "instituicao"
@@ -717,6 +966,9 @@ fn one_affiliation(people: &mut People, data: Data) -> Option<Affiliation> {
             (!people::describe(&out).is_empty()).then_some(out)
         }
         Data::List(parts) => {
+            if let Some(row) = address_row(people, &parts) {
+                return Some(row);
+            }
             let line = Data::List(parts).plain();
             (!line.is_empty()).then(|| words::affiliation(&line))
         }
@@ -778,6 +1030,20 @@ fn tidy_place(a: &mut Affiliation) {
 
 /// All authors, whatever shape the list has.
 fn crowd(people: &mut People, data: Data) {
+    if data.languages() {
+        // The same people once more, in other letters.
+        let (first, others) = data.latin_first();
+        let before = people.persons.len();
+        crowd(people, first);
+        let [one] = &mut people.persons[before..] else {
+            return;
+        };
+        let others: Vec<String> = others.iter().map(Data::plain).collect();
+        if !others.is_empty() && one.author.note.is_none() {
+            one.author.note = Some(vec![Inline::Text(others.join(", "))]);
+        }
+        return;
+    }
     match data {
         Data::Map(fields) => {
             if group(&fields).is_some() {
@@ -919,8 +1185,50 @@ fn whole_names(items: &mut [Data]) {
     }
 }
 
+/// `("東海大学工学部", "543-0001", "東海市中央町1-2", "taro@x.org")`: one address
+/// by its parts, and somebody's e-mail.
+fn address_row(people: &mut People, parts: &[Data]) -> Option<Affiliation> {
+    let code = |t: &str| {
+        t.chars().filter(char::is_ascii_digit).count() >= 4
+            && t.chars().all(|c| c.is_ascii_digit() || c == '-')
+    };
+    let lines: Vec<String> = parts.iter().map(Data::plain).collect();
+    let mail = lines.iter().position(|l| l.contains('@'))?;
+    let first = lines
+        .first()
+        .filter(|l| !l.contains('@') && !l.is_empty())?;
+    let (mut found, rest) = words::emails(&lines[mail]);
+    if found.len() != 1 || !people::only_filler(&rest) {
+        return None;
+    }
+    people.open.append(&mut found);
+    people.rows = true;
+    let rest: Vec<&str> = (lines.iter().enumerate().skip(1))
+        .filter(|(at, l)| *at != mail && !l.is_empty())
+        .map(|(_, l)| l.as_str())
+        .collect();
+    let (codes, rest): (Vec<&str>, Vec<&str>) = rest.into_iter().partition(|l| code(l));
+    let line = |all: Vec<&str>| (!all.is_empty()).then(|| all.join(", "));
+    Some(Affiliation {
+        institution: first.clone(),
+        postcode: line(codes),
+        address: line(rest),
+        ..Default::default()
+    })
+}
+
 /// Authors written as text.
 fn names(people: &mut People, line: &Inlines) {
+    if let Some(found) = people::han_list(&squeeze(&plain(line))) {
+        for (name, place) in found {
+            let place = place.map(|p| people.affiliation(words::affiliation(&p), Vec::new()));
+            let mut person = Person::default();
+            person.author.name = name;
+            person.author.affiliations.extend(place);
+            people.persons.push(person);
+        }
+        return;
+    }
     // Lines below the names may give affiliations and addresses.
     let lines = text::split(line, &|_| false, true);
     let mut found: Vec<Person> = Vec::new();
@@ -1189,6 +1497,11 @@ fn person(people: &mut People, mut fields: Vec<(String, Data)>) {
                             }
                         }
                     }
+                    // `name: ("Ann", "Bee")`
+                    Data::List(halves) if halves.iter().all(|h| !h.plain().contains(' ')) => {
+                        let halves: Vec<String> = halves.iter().map(Data::plain).collect();
+                        whole = vec![Inline::Text(squeeze(&halves.join(" ")))];
+                    }
                     value => whole = value.inlines(),
                 }
                 continue;
@@ -1362,6 +1675,16 @@ fn person(people: &mut People, mut fields: Vec<(String, Data)>) {
     people.persons.push(who);
 }
 
+/// Lines that each end with their country are as many addresses.
+fn are_addresses(lines: &[String]) -> bool {
+    let end = |l: &String| l.rsplit_once(", ").map(|(_, c)| c.trim().to_lowercase());
+    let ends: Vec<Option<String>> = lines.iter().map(end).collect();
+    let country = |l: &String| super::tags::ends_in_country(l);
+    lines.len() > 1
+        && ends.iter().all(Option::is_some)
+        && (lines.iter().all(country) || ends.iter().all(|e| *e == ends[0]))
+}
+
 /// `("a", "corr")`: a word among the keys of places.
 fn says_contact(data: &Data) -> bool {
     let words = ["cor", "corr", "corresponding", "contact"];
@@ -1375,7 +1698,7 @@ fn is_known(people: &People, data: &Data) -> bool {
         Data::Text(_) => {
             let line = data.plain();
             let mut marks = line
-                .split([',', ';', ' '])
+                .split([',', '，', '、', ';', ' '])
                 .filter(|m| !m.is_empty())
                 .peekable();
             marks.peek().is_some() && marks.all(|m| people.find(m).is_some())
@@ -1454,7 +1777,7 @@ fn resolve(people: &mut People, data: Data, who: &mut Person) -> Vec<usize> {
             }
             // `1,2` or `inst1, inst2`.
             let marks: Vec<String> = line
-                .split([',', ';', ' '])
+                .split([',', '，', '、', ';', ' '])
                 .map(str::trim)
                 .filter(|m| !m.is_empty())
                 .map(str::to_string)
@@ -1501,14 +1824,19 @@ fn resolve(people: &mut People, data: Data, who: &mut Person) -> Vec<usize> {
             if squeeze(&rest).is_empty() || line.chars().all(|c| c.is_ascii_digit()) {
                 return Vec::new();
             }
-            // Lines of one address.
-            let joined = text::split(&body, &|_| false, true)
+            let lines: Vec<String> = text::split(&body, &|_| false, true)
                 .iter()
                 .map(|l| squeeze(&plain(l)).trim_end_matches(',').to_string())
                 .filter(|l| !l.is_empty())
-                .collect::<Vec<_>>()
-                .join(", ");
-            let (_, rest) = words::emails(&joined);
+                .collect();
+            if are_addresses(&lines) {
+                let lines = lines.iter().map(|l| words::emails(l).1);
+                return lines
+                    .map(|l| people.affiliation(words::affiliation(&l), Vec::new()))
+                    .collect();
+            }
+            // Lines of one address.
+            let (_, rest) = words::emails(&lines.join(", "));
             vec![people.affiliation(words::affiliation(&rest), Vec::new())]
         }
     }

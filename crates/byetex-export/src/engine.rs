@@ -197,8 +197,9 @@ fn mark_body(source: &Source) -> Option<Source> {
     if !source.root().errors_and_warnings().0.is_empty() {
         return None;
     }
-    let start = format!("#metadata(\"{BODY_START}\")#parbreak()");
-    let end = format!("#parbreak()#metadata(\"{BODY_END}\")");
+    // By their full names: `#let metadata = yaml("paper.yaml")` is common.
+    let start = format!("#std.metadata(\"{BODY_START}\")#std.parbreak()");
+    let end = format!("#std.parbreak()#std.metadata(\"{BODY_END}\")");
     let mut inserts: Vec<(usize, String)> = Vec::new();
 
     for node in root.children() {

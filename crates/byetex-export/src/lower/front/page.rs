@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use super::layout::Spot;
+use super::layout::{self, Spot};
 use super::people::{self, People};
 use super::reader::{run_end, Mails, Reading};
 use super::shown;
@@ -1804,9 +1804,13 @@ pub fn nobody(front: &mut ir::Front, items: &mut [Item]) {
         "mail",
     ];
     let mut found = false;
+    let title = tokens(&text::plain_no_marks(&front.title)).join(" ");
     for item in items {
         let text = item.text();
-        if !item.used && item.line().is_some() && !found && shown::says_anonymous(&text) {
+        // `Anonymous Submission` may be the first line of the title.
+        let of_title = title.contains(&tokens(&text).join(" ")) && title.contains(' ');
+        let says = shown::says_anonymous(&text) && !of_title;
+        if !item.used && item.line().is_some() && !found && says {
             let line = item.line().map(|l| l.body.clone());
             front.authors.push(shown::nobody(line));
             item.used = true;
@@ -1950,6 +1954,28 @@ pub fn title_above(items: &[Item], at: usize, tags: &[Tag]) -> Option<Range<usiz
     Some(end - more.count()..end + 1)
 }
 
+/// The title in another language, as the template was given it, unless it
+/// stands over its abstract by now.
+pub fn second_title(front: &mut ir::Front, items: &mut [Item], title: Inlines) {
+    let own = layout::letters(&text::plain_no_marks(&title));
+    let same = |line: &Inlines| layout::letters(&text::plain_no_marks(line)) == own;
+    for item in items.iter_mut() {
+        let text = layout::letters(&item.text());
+        item.used |= text == own && !own.is_empty();
+    }
+    let over = front.abstract_.iter().any(|b| match b {
+        Block::Par(line) => same(line),
+        _ => false,
+    });
+    if over || own.is_empty() {
+        return;
+    }
+    if same(&front.subtitle) {
+        front.subtitle.clear();
+    }
+    front.translated = upright(&title);
+}
+
 /// Puts the title and the keywords in the language of a second abstract next
 /// to it: the title in bold above, the keywords below.
 pub fn translations(front: &mut ir::Front, items: &mut [Item], reading: &Reading) {
@@ -2061,14 +2087,14 @@ pub fn translations(front: &mut ir::Front, items: &mut [Item], reading: &Reading
 }
 
 /// A line that is all in italics is so only to set it off from another one.
-fn upright(line: &Inlines) -> Inlines {
+pub fn upright(line: &Inlines) -> Inlines {
     fn leaves(line: &Inlines) -> Option<Inlines> {
         let mut out = Inlines::new();
         for inline in line {
             match inline {
                 Inline::Emph(b) | Inline::Strong(b) => out.extend(b.iter().cloned()),
                 Inline::Colored(_, b) => out.extend(leaves(b)?),
-                Inline::Text(t) if !t.trim().is_empty() => return None,
+                Inline::Text(t) if t.contains(char::is_alphanumeric) => return None,
                 Inline::Text(_) | Inline::Break | Inline::NoBreakSpace => out.push(inline.clone()),
                 _ => return None,
             }

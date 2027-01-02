@@ -407,6 +407,9 @@ fn lines_of(items: &[Item], looks: &[Look], tags: &[Tag]) -> Vec<usize> {
                 || look.web
                 || look.orcid
                 || look.dedication
+                || tags[at] == Tag::Label
+                    && !look.mail
+                    && (words::is_supervision(&look.text) || words::is_cover_line(&look.text))
                 || signs_too(&look.text).is_some()
                 // `Supervision: Dr. Eve Fox`
                 || look.text.split_once(": ").is_some_and(|(word, _)| {

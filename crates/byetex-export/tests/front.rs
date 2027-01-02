@@ -5452,8 +5452,10 @@ fn notes_joined_by_the_class_have_no_full_stop_before_the_semicolon() {
         tex.contains("\\altaffiliation{Equal contribution}\n\\email{hl@"),
         "{tex}"
     );
-    assert!(
-        tex.contains("\\altaffiliation{Equal contribution.}"),
+    // The class prints the note once if it reads alike for both.
+    assert_eq!(
+        count(&tex, "\\altaffiliation{Equal contribution}"),
+        2,
         "{tex}"
     );
 }

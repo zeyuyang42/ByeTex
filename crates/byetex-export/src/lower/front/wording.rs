@@ -94,7 +94,9 @@ fn corresponding(front: &Front, line: &str) -> Option<String> {
         .authors
         .iter()
         .any(|a| words::mentions(phrase, &a.name));
-    let short = phrase.split_whitespace().count() <= 4;
+    // `e.g. to mark corresponding authors` is no heading for a name.
+    let what = phrase.to_lowercase().starts_with("to ");
+    let short = phrase.split_whitespace().count() <= 4 && !what;
     // `Correspondence to` waits for a name.
     let open = [" to", " an", " à", " a"]
         .iter()

@@ -1198,7 +1198,10 @@ pub fn missing(paper: &Paper, tex: &str) -> Vec<Lost> {
             let w = w.trim_start_matches(|c: char| c.is_ascii_digit());
             // `Engineer-ing`
             let half = first == Some(w) && known.iter().any(|k| k.ends_with(w));
+            // `Authors' Contact Information: …`, all of it under the names now
+            let heads = ["contact", "information", "addresses"];
             MADE.contains(&w)
+                || heads.contains(&w)
                 || signs.contains(w)
                 || small(w)
                 || half

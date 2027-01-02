@@ -478,8 +478,17 @@ impl Layout {
         let mut rows: Vec<Row> = Vec::new();
         // Only what stands in the margins is not part of the text. How wide
         // they are above and below shows only from those beside it.
-        let left = self.beside;
-        let edge = left.max(50.0);
+        // A sheet that is set up to its edges has no margins above either.
+        let at_edge = |p: &&Print| {
+            p.page == 0 && p.x.start < 25.0 && p.text.contains(|c: char| c.is_alphabetic())
+        };
+        let at_edge: Vec<&Print> = self.prints.iter().filter(at_edge).collect();
+        let tight = at_edge.len() >= 5;
+        let left = match tight {
+            true => (at_edge.iter()).fold(self.beside, |x, p| p.x.start.min(x)),
+            false => self.beside,
+        };
+        let edge = if tight { left / 2.0 } else { left.max(50.0) };
         let repeats = |print: &Print| {
             print.text.chars().count() >= 3
                 && (print.y < self.height * 0.13 || print.y > self.height * 0.87)
@@ -515,8 +524,8 @@ impl Layout {
                 joined && small(b) && (near(b) || b.x.end < print.x.start)
             })
         };
-        let outside =
-            |print: &Print| print.y < edge.clamp(60.0, 72.0) || print.y > self.height - edge * 0.97;
+        let top = if tight { edge } else { edge.clamp(60.0, 72.0) };
+        let outside = |print: &Print| print.y < top || print.y > self.height - edge * 0.97;
         // The end of a line that says something else on every page: `Fig. 1.
         // The arm` is no footer although each page has a `Fig.` there.
         let own_end = |print: &Print| {

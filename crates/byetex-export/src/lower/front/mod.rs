@@ -149,6 +149,10 @@ pub fn resolve(
                 front.authors = old.authors;
                 front.affiliations = old.affiliations;
             }
+        } else if better_houses(&front, &next) {
+            // The template knows the university, the paper only gives a town.
+            front.authors = next.authors;
+            front.affiliations = next.affiliations;
         }
     }
     let mut running = None;
@@ -166,7 +170,9 @@ pub fn resolve(
         let [whole, part] = [title.as_str(), &own].map(layout::letters);
         let layout = captured.pages.layout();
         let first = whole != part && layout.page_of(title) == Some(0);
-        let longer = whole.len() > part.len() && whole.windows(part.len()).any(|w| w == part);
+        let longer = !part.is_empty()
+            && whole.len() > part.len()
+            && whole.windows(part.len()).any(|w| w == part);
         if first && whole.len() > 11 && (longer || layout.page_of(&own).is_some_and(|p| p > 0)) {
             chapter = Some(own);
             front.title.clear();
@@ -291,13 +297,16 @@ pub fn resolve(
     let mut authors = split_names(&info.author);
     if !trusted {
         shown::keep_back(&mut front, &shown, &mut hidden);
+        shown::titles(&mut front, &shown);
         authors = shown::names(authors, &shown, &mut hidden);
     }
 
+    let translated = std::mem::take(&mut front.translated);
     let given = proof::Given::of(&front, info);
     let layout = captured.pages.layout();
     let usual = Some(layout.usual).filter(|u| *u > 0.0);
     let known = Known {
+        date: squeeze(&plain(&front.date)),
         told: front.authors.iter().map(|a| a.name.clone()).collect(),
         title: info.title.as_deref().unwrap_or_default().to_string(),
         authors,
@@ -360,6 +369,27 @@ pub fn resolve(
     front.signs = signs::read(&mut items);
     rows::columns(&mut items);
     rows::split(&mut items, usual.unwrap_or(10.0));
+    reader::beside_a_date(&mut items, &known);
+    // `date: [Worked example]`: a date only because the template says so.
+    if words::date(&known.date).is_none() && !known.date.is_empty() {
+        // A title that the paper sets itself stands in its text.
+        let own = captured.calls.first().is_some_and(|c| !c.has_body);
+        items.retain(|i| i.from_body && !own || i.text().trim() != known.date);
+    }
+    // `T. Tanaka, H. Suzuki and J. Sato` below the names in their own letters
+    let words_of = |t: &str| -> Vec<String> {
+        let mut words = tokens(t);
+        words.retain(|w| !people::AND.contains(&w.as_str()));
+        words
+    };
+    let others = words_of(&std::mem::take(&mut front.others));
+    let again = items.iter().position(|i| {
+        !i.from_body && !others.is_empty() && i.line().is_some() && words_of(&i.text()) == others
+    });
+    let others = again.and_then(|at| match items.remove(at).what {
+        What::Line(line) => Some(text::one_line(line.body)),
+        _ => None,
+    });
     let mut owned = owned::take(&mut items, &mut body);
     owned.extend(owned::notes(&mut items));
     let raw: Vec<Vec<Inlines>> = items.iter().map(with_notes).collect();
@@ -500,9 +530,13 @@ pub fn resolve(
         }
     }
     owned::give(&mut front, owned);
+    front.thanks.extend(others);
     name_as_subtitle(&mut front);
     contacts(&mut front, &mut items[..start]);
     page::translations(&mut front, &mut items[..start], &reading);
+    if !translated.is_empty() {
+        page::second_title(&mut front, &mut items[..start], translated);
+    }
     front.abstract_.extend(heading::as_text(foreign));
     count_out(&mut front);
     let titled = !front.title.is_empty();
@@ -633,11 +667,18 @@ pub fn resolve(
         &goes_on,
     );
     front.page.extend(below);
+    addresses_again(&mut front);
     who::from_page(&mut front);
     statements(&mut front);
     let printed = front_texts(&front);
     all.extend(printed.iter().map(|words| words.concat()));
-    for line in layout.others(&all) {
+    let mut others = layout.others(&all);
+    // A page of small pages, or one big drawing: no line is of a title page, and its
+    // text reaches into what would be the margins. That is no small print.
+    if front.authors.is_empty() && front.page.is_empty() && others.len() > 8 {
+        others.clear();
+    }
+    for line in others {
         let line = furniture(&line);
         let words = tokens(&line);
         if words.is_empty() || coverage(&words, &printed) >= words.len() {
@@ -751,6 +792,17 @@ pub fn resolve(
     guard::no_people(&mut front);
     guard::one_place_each(&mut front);
     guard::loose_mails(&mut front);
+    second_mails(&mut front);
+    school_of_cover(&mut front);
+    // `I agree that this version is checked …` says nothing of the paper.
+    let thanks = std::mem::take(&mut front.thanks);
+    for line in thanks {
+        let said = squeeze(&plain(&line));
+        match words::is_declaration(&said) {
+            true => aside(&mut front, &said),
+            false => front.thanks.push(line),
+        }
+    }
     guard::once(&mut front);
     guard::school_once(&mut front, captured.pages.layout());
     front.running = running;
@@ -765,6 +817,25 @@ pub fn resolve(
     }
     short::read(&mut front.authors, &captured.pages.layout().print);
     Ok((front, body))
+}
+
+/// Whether a further call has the same authors, and houses for them where the
+/// first one has none.
+fn better_houses(front: &ir::Front, next: &ir::Front) -> bool {
+    let names = |f: &ir::Front| {
+        f.authors
+            .iter()
+            .map(|a| tokens(&a.name))
+            .collect::<Vec<_>>()
+    };
+    let house = |a: &ir::Affiliation| {
+        a.department.is_some() || a.institution.as_str() != "" && words::is_place(&a.institution)
+    };
+    !front.authors.is_empty()
+        && names(front) == names(next)
+        && !front.affiliations.iter().any(house)
+        && next.affiliations.iter().any(house)
+        && next.authors.iter().all(|a| !a.affiliations.is_empty())
 }
 
 /// Whether a note begins with what somebody is.
@@ -1335,6 +1406,86 @@ fn contact(front: &mut ir::Front, mut mails: Vec<String>) -> bool {
     open.is_empty()
 }
 
+/// The university at the head of a thesis, whose author has no place yet.
+fn school_of_cover(front: &mut ir::Front) {
+    let [author] = front.authors.as_mut_slice() else {
+        return;
+    };
+    let thesis = |line: &String| {
+        words::is_supervision(line)
+            || words::is_declaration(line)
+            || words::is_thesis(line)
+            || words::is_kind_of_thesis(&tokens(line))
+    };
+    let free = author.affiliations.is_empty() && front.affiliations.is_empty();
+    if !free || !front.page.iter().chain(&front.asides).any(thesis) {
+        return;
+    }
+    let school = front.page.iter().take(4).find(|line| {
+        let words = tokens(line);
+        let names = ["univers", "uniwers", "hochschul", "politecn", "politech"];
+        // `PhD thesis in Law, University of Tarn` is a remark on the work.
+        let works = ["thes", "thès", "tesi", "tese", "dissert", "arbeit"];
+        let head = tokens(line.split(',').next().unwrap_or_default());
+        (2..=10).contains(&words.len())
+            && head.iter().any(|w| names.iter().any(|n| w.starts_with(n)))
+            && !words.iter().any(|w| works.iter().any(|n| w.starts_with(n)))
+            && words::is_place(line)
+            && !thesis(line)
+            && !words::is_part_of_thesis(line)
+            && !line.contains([':', ';', '/', '@'])
+            && !line.contains(|c: char| c.is_ascii_digit())
+    });
+    if let Some(school) = school {
+        front.affiliations.push(words::affiliation(school));
+        author.affiliations.push(0);
+    }
+}
+
+/// A second address of somebody who has one goes with it.
+fn second_mails(front: &mut ir::Front) {
+    let printed = front.page.iter().cloned();
+    let lines = front.unplaced.iter().chain(&front.thanks).map(|l| plain(l));
+    let mut found: Vec<String> = Vec::new();
+    for mail in printed.chain(lines).flat_map(|l| words::emails(&l).0) {
+        if !found.contains(&mail) {
+            found.push(mail);
+        }
+    }
+    let said: Vec<String> = front
+        .authors
+        .iter()
+        .flat_map(|a| a.note.iter().map(|n| plain(n)))
+        .collect();
+    found.retain(|m| {
+        let own = front.authors.iter().any(|a| a.email.as_deref() == Some(m));
+        !own && !said.iter().any(|n| n.contains(m.as_str()))
+    });
+    for mail in found {
+        let local = mail.split('@').next().unwrap_or_default();
+        // `jdoe@` may be an adviser's, `jado@` being Jane Doe's.
+        let fits = |a: &&mut ir::Author| {
+            let own = a.email.as_deref().and_then(|m| m.split('@').next());
+            own.is_some_and(|own| own.eq_ignore_ascii_case(local))
+        };
+        let mut owners: Vec<&mut ir::Author> = front.authors.iter_mut().filter(fits).collect();
+        let [owner] = owners.as_mut_slice() else {
+            continue;
+        };
+        let note = owner.note.get_or_insert_default();
+        if !note.is_empty() {
+            note.push(Inline::Text(" ".into()));
+        }
+        note.push(Inline::Text(mail.clone()));
+        let only = |line: &Inlines| {
+            let (all, rest) = words::emails(&plain(line));
+            all == [mail.clone()] && tokens(&rest).is_empty()
+        };
+        front.unplaced.retain(|l| !only(l));
+        front.thanks.retain(|l| !only(l));
+    }
+}
+
 /// Metadata of the PDF, for what is still missing.
 fn fall_back(front: &mut ir::Front, info: &DocumentInfo, known: &Known) {
     if front.title.is_empty() && !known.title.is_empty() {
@@ -1425,9 +1576,13 @@ fn once(front: &mut ir::Front) {
         // `Ann Bee in Graz`, who works at the University of Graz
         let homes = author.affiliations.iter();
         let homes = homes.filter_map(|&a| front.affiliations.get(a));
-        let homes = tokens(&homes.map(people::describe).collect::<Vec<_>>().join(" "));
+        let lines: Vec<String> = homes.map(people::describe).collect();
+        let homes = tokens(&lines.join(" "));
         let known = |n: &Inlines| {
             let words = text::words(n);
+            if lines.iter().any(|l| tokens(l) == words) {
+                return true;
+            }
             words.iter().all(|w| name.contains(w))
                 || matches!(words.as_slice(), [word, town] if word == "in" && homes.contains(town))
         };
@@ -1475,26 +1630,57 @@ fn once(front: &mut ir::Front) {
                 continue;
             };
             let last = |n: &&String| {
-                let last = tokens(n).pop();
-                last.is_some_and(|l| tokens(who).contains(&l)) && people::refers(who, n)
+                let own = tokens(n);
+                // `Bee Widgets, Inc.` of Ann Bee is a house.
+                let all = tokens(who);
+                let only = all.iter().all(|w| w.chars().count() < 3 || own.contains(w));
+                let ends = own.last().is_some_and(|l| all.last() == Some(l));
+                let named = only && own.last().is_some_and(|l| all.contains(l));
+                (ends || named) && people::refers(who, n)
             };
             if !words::is_place(who) && names.iter().any(|n| last(&n)) {
                 *line = rest.to_string();
             }
         }
     }
-    // `Authors' addresses: Ann Bee, North College, ann@x.org; …`
+    addresses_again(front);
+}
+
+/// `Authors' addresses: Ann Bee, North College, ann@x.org; …` below the page
+/// that has them all.
+fn addresses_again(front: &mut ir::Front) {
+    let names: Vec<String> = front.authors.iter().map(|a| squeeze(&a.name)).collect();
     let mut thanks = std::mem::take(&mut front.thanks);
+    // `North College, Oslo, Norway` there, without the town below the names
+    let lines: Vec<String> = thanks.iter().map(|n| squeeze(&plain(n))).collect();
+    for line in lines.iter().chain(&front.asides).chain(&front.page) {
+        if words::emails(line).0.is_empty() {
+            continue;
+        }
+        for place in &mut front.affiliations {
+            let (None, Some(land)) = (&place.city, &place.country) else {
+                continue;
+            };
+            let town = line
+                .split_once(&format!("{}, ", place.institution))
+                .and_then(|(_, rest)| rest.split_once(&format!(", {land}")))
+                .map(|(town, _)| town)
+                .filter(|t| tokens(t).len() <= 4 && !t.contains(['@', ';', ':', '.']));
+            place.city = town.map(str::to_string);
+        }
+    }
     let printed = front_texts(front);
-    thanks.retain(|note| {
-        let line = plain(note);
-        let words: Vec<String> = tokens(&line)
+    let new = |line: &str| {
+        let words: Vec<String> = tokens(line)
             .into_iter()
             .filter(|w| !words::FILLER.contains(&w.as_str()))
+            .filter(|w| !matches!(w.as_str(), "contact" | "information" | "s"))
             .collect();
         let named = names.iter().filter(|n| line.contains(n.as_str())).count();
-        named == 0 || words::emails(&line).0.is_empty() || coverage(&words, &printed) < words.len()
-    });
+        named == 0 || words::emails(line).0.is_empty() || coverage(&words, &printed) < words.len()
+    };
+    thanks.retain(|note| new(&plain(note)));
+    front.asides.retain(|line| new(line));
     front.thanks = thanks;
 }
 
@@ -1697,16 +1883,56 @@ fn date_as_printed(front: &mut ir::Front, items: &[Item], tags: &[Tag]) {
     let Some(year) = words::date(&given) else {
         return;
     };
+    // `30 de Junio de 2025`, `Last updated: 30 / 06 / 2025` for a date that the
+    // template wrote itself
+    let digits = |t: &str| -> Vec<u32> {
+        let parts = t.split(|c: char| !c.is_ascii_digit());
+        parts.filter_map(|p| p.parse().ok()).collect()
+    };
+    let numbers = digits(&given);
+    let typed = items.iter().any(|i| i.text().contains(given.trim()));
+    let same_day = |text: &str| {
+        let there = digits(text);
+        !typed
+            && numbers.len() == 2
+            && text.chars().count() <= 80
+            && numbers.iter().all(|n| there.contains(n))
+    };
     let line = |(item, tag): (&Item, &Tag)| {
         let body = &item.line().filter(|_| *tag == Tag::Date)?.body;
         let text = squeeze(&plain(body));
         let same = words::date(&text) == Some(year) && words::history(&text).is_none();
-        (same && tokens(&text).len() <= tokens(&given).len()).then(|| body.clone())
+        let short = tokens(&text).len() <= tokens(&given).len();
+        (same && short || same_day(&text)).then(|| body.clone())
     };
     let all: Vec<Inlines> = items.iter().zip(tags).filter_map(line).collect();
     let said = |l: &Inlines| tokens(&plain(l)) == tokens(&given);
     if let ([one], false) = (all.as_slice(), all.iter().any(said)) {
         front.date = text::one_line(one.clone());
+    }
+    // `Abgabedatum: 1.9.2026`, `Lorne, den 01.09.2026`, `09.2026`
+    let month = (1..=12).find(|m| given.starts_with(data::MONTHS[*m as usize - 1]));
+    let (true, [day, _], Some(month)) = (all.is_empty() && !typed, &numbers[..], month) else {
+        return;
+    };
+    let year = year as u32;
+    let printed = items.iter().find_map(|item| {
+        let text = squeeze(&item.text());
+        let from = text.find(|c: char| c.is_ascii_digit())?;
+        let (lead, date) = text.split_at(from);
+        let there = digits(date);
+        let whole = [
+            [*day, month, year],
+            [month, *day, year],
+            [year, month, *day],
+        ];
+        let fits =
+            whole.iter().any(|w| *w == there[..]) || lead.is_empty() && there == [month, year];
+        let bare = !date.contains(|c: char| c.is_alphabetic());
+        (fits && bare && tokens(lead).len() <= 8).then(|| date.trim().to_string())
+    });
+    if let Some(date) = printed {
+        front.date = vec![Inline::Text(date)];
     }
 }
 
@@ -2178,7 +2404,8 @@ fn heading_level(block: &Block) -> Option<usize> {
     }
 }
 
-/// `Dahl, Bo` right below the title is the author who is told of further down.
+/// `Dahl, Bo` right below the title is the author who is told of further down,
+/// and `Bachelor's Thesis` no part of the title.
 fn name_as_subtitle(front: &mut ir::Front) {
     let words = |t: &str| {
         let mut all = tokens(t);
@@ -2190,7 +2417,9 @@ fn name_as_subtitle(front: &mut ir::Front) {
         let all = tokens(&a.name);
         words(&a.name) == own || all.len() > own.len() && words(&all[1..].join(" ")) == own
     };
-    if own.len() > 1 && front.authors.iter().any(same) {
+    // `Bakalářská práce` is what kind of work it is.
+    let kind = words::is_kind_of_thesis(&tokens(&plain(&front.subtitle)));
+    if kind || own.len() > 1 && front.authors.iter().any(same) {
         front.subtitle.clear();
     }
 }
@@ -2340,7 +2569,9 @@ fn leftovers(
             }
             What::Block(block) => {
                 // A picture beside the abstract; others may be a journal's sign.
-                let own = !by_template || item.from_body || tag == Tag::Abstract || {
+                // One with a caption is the paper's whoever prints it.
+                let named = matches!(block, Block::Figure(f) if f.caption.is_some());
+                let own = !by_template || item.from_body || tag == Tag::Abstract || named || {
                     let words = text::block_words(block);
                     let sure = coverage(&words, &printed);
                     let given = coverage(&words, told);
@@ -2449,6 +2680,15 @@ fn leftovers(
             .is_some_and(|i| i.used && reading.tags.get(end) == Some(&tag));
         if below && (words::lead(&line).is_some() || words::head(&line).is_some()) {
             continue;
+        }
+        // `Klíčová slova` and the words that the template was given
+        let rest = item.line().and_then(page::lead).map(|(_, rest)| rest);
+        if let Some(rest) = rest.filter(|_| tag == Tag::Keywords) {
+            let mut words = text::words(&rest);
+            words.extend(run.iter().skip(1).flat_map(|i| tokens(&i.text())));
+            if coverage(&words, &printed) >= words.len() {
+                continue;
+            }
         }
         printed.push(words.clone());
         if let Some(note) = hidden_link(&body).filter(|_| tag != Tag::Codes) {
