@@ -759,7 +759,12 @@ pub fn read(front: &mut ir::Front, items: &mut Vec<Item>, known: &Known, linked:
     for (tag, look) in tags.iter_mut().zip(&looks) {
         // `指導教授：張志強 博士`
         let helper = matches!(*tag, Tag::Place | Tag::Names | Tag::Note) && !look.mail;
-        let about = || words::is_supervision(&look.text) || words::is_cover_line(&look.text);
+        // (`Supervised by E. Fox` among the places is a remark on the author.)
+        let labelled = look.text.contains([':', '：']);
+        let about = || {
+            (*tag != Tag::Place || labelled) && words::is_supervision(&look.text)
+                || words::is_cover_line(&look.text)
+        };
         if helper && !look.known_names && about() {
             *tag = Tag::Label;
         }

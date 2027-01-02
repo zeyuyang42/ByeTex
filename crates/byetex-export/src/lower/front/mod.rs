@@ -1427,6 +1427,8 @@ fn school_of_cover(front: &mut ir::Front) {
         (2..=10).contains(&words.len())
             && words.iter().any(|w| names.iter().any(|n| w.starts_with(n)))
             && words::is_place(line)
+            && !thesis(line)
+            && !words::is_part_of_thesis(line)
             && !line.contains([':', ';', '/', '@'])
             && !line.contains(|c: char| c.is_ascii_digit())
     });
