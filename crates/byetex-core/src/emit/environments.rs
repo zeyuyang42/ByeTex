@@ -44,6 +44,12 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
+        if self.for_export {
+            let around = self.sub_equations.replace(0);
+            let end = self.emit_environment_body(env);
+            self.sub_equations = around;
+            return end;
+        }
         self.emit_environment_body(env)
     }
 
@@ -155,10 +161,10 @@ impl<'a> Emitter<'a> {
         };
 
         self.ensure_paragraph_break();
-        let _ = write!(
+        let _ = writeln!(
             self.out,
             "#block(width: 100%, inset: 8pt, radius: 2pt, fill: rgb(\"{accent}\").lighten(88%), \
-             stroke: (left: 2pt + rgb(\"{accent}\")))[\n"
+             stroke: (left: 2pt + rgb(\"{accent}\")))["
         );
         if !title.is_empty() {
             let _ = write!(
@@ -229,9 +235,9 @@ impl<'a> Emitter<'a> {
         }
 
         self.ensure_paragraph_break();
-        let _ = write!(self.out, "#grid(columns: ({}), gutter: 1em,\n", specs.join(", "));
+        let _ = writeln!(self.out, "#grid(columns: ({}), gutter: 1em,", specs.join(", "));
         for cell in &cells {
-            let _ = write!(self.out, "  [{cell}],\n");
+            let _ = writeln!(self.out, "  [{cell}],");
         }
         self.out.push_str(")\n");
         env.end_byte()
@@ -302,9 +308,9 @@ impl<'a> Emitter<'a> {
         }
 
         self.ensure_paragraph_break();
-        let _ = write!(self.out, "#grid(columns: ({}), gutter: 1em,\n", specs.join(", "));
+        let _ = writeln!(self.out, "#grid(columns: ({}), gutter: 1em,", specs.join(", "));
         for cell in &cells {
-            let _ = write!(self.out, "  [{cell}],\n");
+            let _ = writeln!(self.out, "  [{cell}],");
         }
         self.out.push_str(")\n");
         Some(env.end_byte())
@@ -432,10 +438,25 @@ impl<'a> Emitter<'a> {
     /// Strips trailing whitespace already in `self.out` so that preamble noise
     /// (dropped `\documentclass`, `\usepackage`, blank lines) doesn't leak
     /// in as leading newlines.
+    /// A `center`, `quote` or box: paragraphs of its own.
+    pub(in crate::emit) fn emit_block_body(&mut self, env: Node<'_>) -> usize {
+        self.ensure_paragraph_break();
+        let end = self.emit_environment_body(env);
+        self.ensure_paragraph_break();
+        end
+    }
+
     pub(in crate::emit) fn emit_environment_body(&mut self, env: Node<'_>) -> usize {
-        while self.out.ends_with('\n') || self.out.ends_with(' ') || self.out.ends_with('\t') {
-            self.out.pop();
-        }
+        let before = self.out.trim_end_matches([' ', '\t', '\n']).len();
+        // The text in front keeps its distance: `One.\n\begin{quote}Two.` is no `One.Two.`.
+        let space = match &self.out[before..] {
+            _ if before == 0 => "",
+            space if space.contains("\n\n") => "\n\n",
+            "" => "",
+            _ => "\n",
+        };
+        self.out.truncate(before);
+        self.out.push_str(space);
         // A transparent wrapper (`center`, `document`, …) emits its body inline
         // after the trim above. But if the buffer now ends with a Typst set-rule
         // statement (e.g. `\appendix` → `#set heading(numbering: "A.1")`,
@@ -521,6 +542,8 @@ impl<'a> Emitter<'a> {
         // spec-bearing item after the first (the cleanest touying idiom for sequential
         // item reveals). Gated on beamer so non-beamer lists are unchanged.
         let mut overlay_items_seen = 0usize;
+        let outer_number = self.place_number.clone();
+        let mut number = first_number(env, self.src);
         for child in env.children(&mut cursor) {
             if child.kind() != "enum_item" {
                 continue;
@@ -546,12 +569,17 @@ impl<'a> Emitter<'a> {
                     let _ = write!(self.out, "/ {}: {}", label.trim(), body.trim());
                 }
                 _ => {
+                    if marker == "+" {
+                        self.place_number = number.map(|n| n.to_string());
+                        number = number.map(|n| n + 1);
+                    }
                     let body = self.render_enum_item_body(child, /* description: */ false);
                     let _ = write!(self.out, "{} {}", marker, body.trim());
                 }
             }
             first = false;
         }
+        self.place_number = outer_number;
         self.list_depth -= 1;
         env.end_byte()
     }
@@ -566,10 +594,17 @@ impl<'a> Emitter<'a> {
             .children(&mut cursor)
             .filter(|c| c.kind() == "enum_item")
             .collect();
+        let outer_number = self.place_number.clone();
+        let mut number = first_number(env, self.src);
         for item in &items {
+            if item_bracket(*item, self.src).is_none() {
+                self.place_number = number.and_then(|n| item_number(numbering, n));
+                number = number.map(|n| n + 1);
+            }
             let body = self.render_enum_item_body(*item, false);
             let _ = write!(self.out, "\n  [{}],", body.trim());
         }
+        self.place_number = outer_number;
         self.out.push_str("\n)");
         env.end_byte()
     }
@@ -768,6 +803,19 @@ impl<'a> Emitter<'a> {
                     .to_string()
             })
             .filter(|n| !n.is_empty());
+        if let Some(number) = number_by_hand(self.src, env.start_byte()).filter(|_| label.is_none())
+        {
+            let number = self.render_in_sub_emitter(number, false, true);
+            let note = note.map(|n| format!(" ({n})")).unwrap_or_default();
+            let _ = write!(
+                self.out,
+                "*{} {}{note}.* {}\n\n",
+                converted_name.trim(),
+                number.trim(),
+                inner.trim()
+            );
+            return env.end_byte();
+        }
         self.used_theorem_kinds.insert(kind.clone());
         let _ = write!(
             self.out,
@@ -785,6 +833,55 @@ impl<'a> Emitter<'a> {
             }
         }
         env.end_byte()
+    }
+
+    /// `\begin{restatable}[Note]{theorem}{name}`: the theorem, and `\name*` for
+    /// the places that state it once more with the same number.
+    pub(in crate::emit) fn emit_restatable(&mut self, env: Node<'_>) -> usize {
+        let src = self.src;
+        let mut at = env.start_byte() + "\\begin".len();
+        let _ = crate::front::group(src, &mut at);
+        let _ = crate::front::optional(src, &mut at);
+        let kind = crate::front::group(src, &mut at).map(|r| src[r].trim());
+        let name = crate::front::group(src, &mut at).map(|r| src[r].trim());
+        let (Some(kind), Some(name)) = (kind, name) else {
+            self.warn_unsupported_environment(env, Some("restatable"));
+            return env.end_byte();
+        };
+        let display = match self.theorem_kinds.get(kind) {
+            Some(display) if !display.is_empty() => display.clone(),
+            _ => kind[..1].to_uppercase() + &kind[1..],
+        };
+        let close = src[at..env.end_byte()].rfind("\\end");
+        let mut body = src[at..close.map_or(env.end_byte(), |p| at + p)].to_string();
+        let mut label = None;
+        while let Some(start) = body.find("\\label{") {
+            let mut end = start + "\\label".len();
+            let Some(key) = crate::front::group(&body, &mut end) else {
+                break;
+            };
+            // That of the theorem stands in front of its text.
+            if body[..start].trim().is_empty() {
+                label = Some(body[key].to_string());
+            }
+            body.replace_range(start..end, "");
+        }
+        let which = match label {
+            Some(label) => format!("\\ref{{{label}}}"),
+            None => "(restated)".to_string(),
+        };
+        let body = format!("\\par\\textbf{{{display} {which}.}} {}\n\n", body.trim());
+        for name in [format!("\\{name}*"), format!("\\{name}")] {
+            let again = MacroDef {
+                spec: None,
+                params: 0,
+                body: body.clone(),
+                optional_defaults: HashMap::new(),
+            };
+            self.macros.entry(name).or_insert(again);
+        }
+        self.skip_until = self.skip_until.max(at);
+        self.emit_theorem_env(env, &display)
     }
 
     /// `\begin{proof}...\end{proof}` → `*Proof.* body □` as a paragraph block,
@@ -820,7 +917,7 @@ impl<'a> Emitter<'a> {
         self.ensure_paragraph_break();
         // `#h(1fr)` pushes the open-square tombstone to the right margin of the
         // final proof line.
-        let _ = write!(self.out, "*{}.* {} #h(1fr) $square$", title, inner.trim());
+        let _ = write!(self.out, "*{}.* {} #h(1fr) $square$\n\n", title, inner.trim());
         env.end_byte()
     }
 
@@ -830,21 +927,30 @@ impl<'a> Emitter<'a> {
     /// `byetex-tikz-to-typst` skill becomes reachable via `suggested_skill`.
     pub(in crate::emit) fn emit_tikz_placeholder(&mut self, node: Node<'_>) -> usize {
         let snippet = self.src[node.start_byte()..node.end_byte()].to_string();
+        let (message, place) = match self.for_export {
+            // It goes back to LaTeX, where the picture can be used as it is.
+            true => (
+                "the TikZ picture is left out; copy it from your LaTeX file",
+                "TikZ picture left out \u{2014} copy it from your LaTeX file",
+            ),
+            false => (
+                "tikzpicture dropped — TikZ has no Typst equivalent. Re-create it with \
+                 the `cetz` package, or export the picture to PDF/SVG and `#image` it.",
+                "tikzpicture omitted \u{2014} re-create with cetz, or embed the picture as an image",
+            ),
+        };
         self.warnings.push(Warning {
             range: range_of(node),
             category: Category::Tikz,
             severity: Severity::Warning,
-            message: "tikzpicture dropped — TikZ has no Typst equivalent. Re-create it with \
-                      the `cetz` package, or export the picture to PDF/SVG and `#image` it."
-                .to_string(),
+            message: message.to_string(),
             snippet,
             suggested_skill: Some("byetex-tikz-to-typst".to_string()),
         });
         self.ensure_paragraph_break();
         self.out
             .push_str("#block(stroke: 0.5pt + gray, inset: 8pt, radius: 2pt)[\n");
-        self.out
-            .push_str("  #text(gray)[(tikzpicture omitted \u{2014} re-create with cetz, or embed the picture as an image)]\n");
+        let _ = writeln!(self.out, "  #text(gray)[({place})]");
         self.out.push_str("]\n");
         node.end_byte()
     }
@@ -954,25 +1060,26 @@ impl<'a> Emitter<'a> {
     /// the env name in `theorem_kinds` with an empty-string sentinel so that
     /// any `\begin{name}...\end{name}` is treated as transparent (body
     /// pass-through) rather than triggering an `UnsupportedEnvironment` warning.
-    pub(in crate::emit) fn harvest_tcolorbox_decl(&mut self, node: Node<'_>, source: &str) {
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            if matches!(
-                child.kind(),
-                "curly_group" | "curly_group_text" | "curly_group_text_list"
-            ) {
-                let raw = &source[child.start_byte()..child.end_byte()];
-                let name = raw
-                    .trim_matches(|c: char| c == '{' || c == '}')
-                    .trim()
-                    .to_string();
-                if !name.is_empty() {
-                    // Empty display = transparent sentinel (not a theorem block).
-                    self.theorem_kinds.entry(name).or_default();
-                }
-                break;
-            }
+    /// Returns where the definition ends.
+    pub(in crate::emit) fn harvest_tcolorbox_decl(
+        &mut self,
+        node: Node<'_>,
+        source: &str,
+    ) -> usize {
+        // From the source: the options may hold `blue!10`, where the node ends.
+        let mut at = node.start_byte() + 1;
+        at += source[at..].len() - source[at..].trim_start_matches(char::is_alphabetic).len();
+        while crate::front::optional(source, &mut at).is_some() {}
+        let name = crate::front::group(source, &mut at).map(|r| source[r].trim());
+        if let Some(name) = name.filter(|name| !name.is_empty()) {
+            // Empty display = transparent sentinel (not a theorem block).
+            self.theorem_kinds.entry(name.to_string()).or_default();
         }
+        if !source[node.start_byte()..].starts_with("\\newmdenv") {
+            while crate::front::optional(source, &mut at).is_some() {}
+            let _ = crate::front::group(source, &mut at);
+        }
+        at
     }
 
     /// Harvest a `\newenvironment{name}{begindef}{enddef}` /
@@ -1138,6 +1245,39 @@ fn item_bracket(item: Node<'_>, src: &str) -> Option<(String, usize)> {
     Some((label, i))
 }
 
+/// The number of the first item; unknown for a list that goes on with the
+/// numbers of another one.
+fn first_number(env: Node<'_>, src: &str) -> Option<usize> {
+    let mut at = env.start_byte() + "\\begin".len();
+    let _ = crate::front::group(src, &mut at);
+    let Some(options) = crate::front::optional(src, &mut at) else {
+        return Some(1);
+    };
+    let options = &src[options];
+    match options.split_once("start=") {
+        Some((_, start)) => start.split(',').next()?.trim().parse().ok(),
+        None => (!options.contains("resume")).then_some(1),
+    }
+}
+
+/// `n` in the pattern `(a)`.
+fn item_number(pattern: &str, n: usize) -> Option<String> {
+    const ROMAN: [&str; 12] = [
+        "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii",
+    ];
+    let at = pattern.find(|c: char| c.is_ascii_alphanumeric())?;
+    let letter = || (1..=26).contains(&n).then(|| (b'a' + n as u8 - 1) as char);
+    let number = match &pattern[at..at + 1] {
+        "1" => n.to_string(),
+        "a" => letter()?.to_string(),
+        "A" => letter()?.to_ascii_uppercase().to_string(),
+        "i" => ROMAN.get(n.checked_sub(1)?)?.to_string(),
+        "I" => ROMAN.get(n.checked_sub(1)?)?.to_uppercase(),
+        _ => return None,
+    };
+    Some(format!("{}{number}{}", &pattern[..at], &pattern[at + 1..]))
+}
+
 /// If `\begin{enumerate}[...]` carries an enumitem counter FORMAT, return the
 /// equivalent Typst numbering pattern (`(a)`, `(i)`, `1.`, …). `None` for a
 /// plain enumerate or pure-option specs (`[noitemsep]`, `[leftmargin=*]`).
@@ -1230,4 +1370,49 @@ fn theorem_note(env: Node<'_>, src: &str) -> Option<String> {
     } else {
         Some(note.to_string())
     }
+}
+
+/// The `3` of `\renewcommand{\thetheorem}{3}` right in front of a theorem: one
+/// that is stated once more, or has the number it has elsewhere.
+fn number_by_hand(src: &str, theorem: usize) -> Option<&str> {
+    use crate::front::{command, group};
+    let front = &src[..theorem];
+    let mut at = front.rfind("\\renewcommand")? + "\\renewcommand".len();
+    at += usize::from(front[at..].starts_with('*'));
+    let name = if front[at..].starts_with('\\') {
+        let name = command(front, at);
+        at += 1 + name.len();
+        name
+    } else {
+        group(front, &mut at).and_then(|r| front[r].strip_prefix('\\'))?
+    };
+    let number = group(front, &mut at).map(|r| &front[r])?;
+    // One that counts is a format, and holds for all.
+    let counts = number.is_empty()
+        || [
+            "\\the", "\\arabic", "\\alph", "\\Alph", "\\roman", "\\Roman", "\\value",
+        ]
+        .iter()
+        .any(|c| number.contains(c));
+    let counter = name.strip_prefix("the")?;
+    if counts || ["section", "page", "equation", "figure", "table"].contains(&counter) {
+        return None;
+    }
+    // Nothing but counters and comments in between.
+    while at < theorem {
+        let rest = &front[at..];
+        let blank = rest.len() - rest.trim_start().len();
+        if rest.starts_with('%') {
+            at += rest.find('\n')?;
+        } else if blank > 0 {
+            at += blank;
+        } else if matches!(command(front, at), "addtocounter" | "setcounter") {
+            at += 1 + command(front, at).len();
+            group(front, &mut at)?;
+            group(front, &mut at)?;
+        } else {
+            return None;
+        }
+    }
+    Some(number)
 }

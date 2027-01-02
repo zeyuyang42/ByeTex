@@ -150,6 +150,22 @@ pub(in crate::emit) fn consume_trailing_brace_groups(src: &str, start: usize) ->
     consume_groups(src, start, false, false)
 }
 
+/// The place behind the `[…]` that stand at `at`.
+pub(in crate::emit) fn skip_options(src: &str, mut at: usize) -> usize {
+    while src[at..].starts_with('[') {
+        let mut depth = 0;
+        let end = src[at..].find(|c| {
+            depth += (c == '{') as i32 - (c == '}') as i32;
+            c == ']' && depth <= 0
+        });
+        match end {
+            Some(len) => at += len + 1,
+            None => break,
+        }
+    }
+    at
+}
+
 /// Consume the trailing argument groups of a no-output command that is being
 /// DROPPED (`\setcounter{c}{n}`, `\setminted[opt]{opts}`, …) so they don't leak
 /// into the body. `allow_bracket` accepts a leading `[opt]` (only the minted-family

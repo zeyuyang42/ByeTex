@@ -22,8 +22,12 @@ pub mod warnings;
 
 pub use diagnose::Diagnostic;
 
+mod broken;
 mod class_map;
 mod document;
+mod front;
+pub mod read;
+mod respell;
 pub(crate) mod emit;
 pub(crate) mod package_macros;
 mod style_profile;
@@ -59,6 +63,8 @@ pub use skill_map::default_skill_for;
 
 mod source_map;
 pub use source_map::{resolve_error_at_col, resolve_error_line, NodeOutput};
+
+pub use front::Origin;
 
 pub use warnings::{Category, Range, Severity, Warning};
 
@@ -133,12 +139,26 @@ pub(crate) fn convert_with_macros(
     preseeded_refs: HashSet<String>,
     record_source_map: bool,
 ) -> ConvertOutput {
+    convert_as(source, opts, preseeded_macros, preseeded_refs, record_source_map, None)
+}
+
+/// [`convert_with_macros`]; `for_export` writes Typst for `byetex-export`
+/// instead of for reading, see [`project::plan_for_export`].
+pub(crate) fn convert_as(
+    source: &str,
+    opts: &ConvertOptions,
+    preseeded_macros: HashMap<String, emit::MacroDef>,
+    preseeded_refs: HashSet<String>,
+    record_source_map: bool,
+    for_export: Option<respell::Names>,
+) -> ConvertOutput {
     // Neutralize `_` inside cross-reference/label keys before parsing: tree-sitter
     // mis-reads them as math subscripts and on complex documents that cascades into
     // a whole-document parse failure (see `ir::neutralize_ref_key_underscores`). The
     // substitution is the same byte length, so all of the emitter's byte offsets
     // stay valid; the sentinel is restored to `_` in the final output below.
-    let preprocessed = ir::neutralize_ref_key_underscores(source);
+    let preprocessed = respell::labels_behind_titles(source);
+    let preprocessed = ir::neutralize_ref_key_underscores(&preprocessed);
     let source = preprocessed.as_str();
     let tree = ir::parse_and_lower(source);
     let source_name = opts.source_name.as_deref().unwrap_or("<input>");
@@ -151,6 +171,8 @@ pub(crate) fn convert_with_macros(
         preseeded_macros,
     );
     emitter.record_source_map = record_source_map;
+    emitter.for_export = for_export.is_some();
+    emitter.names = for_export.unwrap_or_default();
     // Seed project-wide referenced labels before the prepass so a `\ref` in
     // one file informs multi-label attachment for a section in another.
     emitter.seed_referenced_labels(preseeded_refs);

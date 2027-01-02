@@ -26,6 +26,10 @@ typst compile paper.typ             # the success criterion
 Use `--project` (or pass a directory) for multi-file papers; `byetex diagnose
 --project paper/main.tex` materialises a self-contained Typst project first.
 
+Asked for LaTeX instead (a Typst paper for a journal, or a LaTeX paper for another
+journal)? That is `byetex export paper.typ --journal ieee`; `byetex export --list`
+names the journals. Then read its `note:` lines and the title page of the `.tex`.
+
 ## The repair loop (diagnose-first)
 
 1. **Diagnose once.** `byetex diagnose paper.tex` writes `paper.diagnostics.json`:

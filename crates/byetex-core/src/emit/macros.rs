@@ -82,6 +82,15 @@ impl<'a> Emitter<'a> {
         None
     }
 
+    /// The macro of this name; `\x*` is `\x` when that has an argument for the star.
+    pub(in crate::emit) fn macro_called<'n>(&self, name: &'n str) -> Option<&'n str> {
+        if self.macros.contains_key(name) {
+            return Some(name);
+        }
+        let name = name.strip_suffix('*')?;
+        self.macros.get(name)?.spec.as_ref().map(|_| name)
+    }
+
     /// Expand a user-defined `\newcommand` at its call site.
     ///
     /// Reads the macro's stored body, substitutes `#1`..`#N` placeholders
@@ -120,6 +129,24 @@ impl<'a> Emitter<'a> {
             Some(d) => d,
             None => return node.end_byte(),
         };
+        if let Some(spec) = macro_def
+            .spec
+            .as_deref()
+            .filter(|_| !body_is_expl3(&macro_def.body))
+        {
+            let mut end = node.start_byte() + name.len();
+            let args = document_arguments(spec, self.src, &mut end);
+            let body = settle_conditions(macro_def.body.clone(), &args);
+            let expanded = substitute_macro_args(&body, &args);
+            let out = self.render_in_sub_emitter(&expanded, self.in_math, true);
+            let out = out.trim_end_matches('\n');
+            if self.in_math {
+                self.ensure_math_letter_boundary(out);
+            }
+            self.out.push_str(out);
+            self.skip_until = self.skip_until.max(end);
+            return end;
+        }
         // Walk the call's children once, collecting brack_groups
         // (optional args) and curly_groups (mandatory args) in source
         // order. Both lists feed the per-position resolution below.
@@ -368,7 +395,7 @@ impl<'a> Emitter<'a> {
         if !self.visited_includes.insert(canonical.clone()) {
             return; // already harvested on this chain
         }
-        let source = match std::fs::read_to_string(&resolved) {
+        let source = match crate::read::read_source(&resolved) {
             Ok(s) => s,
             Err(_) => return,
         };
@@ -487,7 +514,7 @@ impl<'a> Emitter<'a> {
             });
             return false;
         }
-        let source = match std::fs::read_to_string(&resolved) {
+        let source = match crate::read::read_source(&resolved) {
             Ok(s) => s,
             Err(e) => {
                 self.warnings.push(Warning {
@@ -511,6 +538,20 @@ impl<'a> Emitter<'a> {
         // exists for — kept hitting the very bug PR #452 fixed (review #1).
         // The substitution is byte-length-preserving, so every offset below
         // stays valid; `sanitize_label_key` and the final output pass restore it.
+        let source = match self.for_export {
+            true => {
+                let roots: Vec<&Path> = self
+                    .root_dir
+                    .as_deref()
+                    .into_iter()
+                    .chain([base_dir.as_path()])
+                    .collect();
+                let source = crate::respell::with_float_bodies(&source, &roots);
+                crate::respell::respell(&source, &mut self.names)
+            }
+            false => source,
+        };
+        let source = crate::respell::labels_behind_titles(&source);
         let source = crate::ir::neutralize_ref_key_underscores(&source);
         let new_base = resolved.parent().map(Path::to_path_buf).unwrap_or(base_dir);
         let source_name = resolved.display().to_string();
@@ -546,6 +587,7 @@ impl<'a> Emitter<'a> {
         // when they appear in a later sibling include (e.g. sections/04_…tex).
         sub.theorem_kinds = self.theorem_kinds.clone();
         sub.env_arg_counts = self.env_arg_counts.clone();
+        sub.column_types = self.column_types.clone();
         // Inherit project-wide referenced labels so a `\section` with multiple
         // `\label`s in this included file attaches the alias that some other
         // file `\ref`s (see pick_label_to_attach).
@@ -593,6 +635,8 @@ impl<'a> Emitter<'a> {
         // and every `\begin{frame}` is flagged `unsupported_environment` and
         // dropped, instead of becoming a touying slide.
         sub.detected_class = self.detected_class.clone();
+        sub.for_export = self.for_export;
+        sub.names = self.names.clone();
         // Propagate the beamer section-slide flag so `\section`s in an `\input`-ed
         // body (set from the parent's `\usetheme{metropolis}` / `\AtBeginSection`)
         // render their divider slide instead of being tagged `<touying:hidden>`.
@@ -632,6 +676,19 @@ impl<'a> Emitter<'a> {
         // parent's `finish()` to add the `@preview/subpar` import, so flow the
         // flag back (mirrors the numbering flags above; corpus 2605.31063).
         self.used_subpar |= sub.used_subpar;
+        self.label_aliases.append(&mut sub.label_aliases);
+        // The head of a theorem, the numbers of the lines and the hidden anchors
+        // are set up once, by the parent's `finish()`.
+        self.used_theorem_kinds
+            .extend(sub.used_theorem_kinds.drain());
+        for (kind, plain) in sub.theorem_styles.drain() {
+            self.theorem_styles.entry(kind).or_insert(plain);
+        }
+        self.amsthm_loaded |= sub.amsthm_loaded;
+        self.used_equate |= sub.used_equate;
+        self.equate_active |= sub.equate_active;
+        self.used_text_label_anchor |= sub.used_text_label_anchor;
+        self.places.append(&mut sub.places);
         // The numbered-affiliation state must come back too: the `\affil[n]`
         // path never touches `raw_authors`, so without this an included preamble
         // loses every affiliation it declared.
@@ -702,6 +759,7 @@ impl<'a> Emitter<'a> {
             self.macros.entry(k).or_insert(v);
         }
         // Same for theorem-kind declarations (`\newtheorem` et al.).
+        self.column_types.extend(sub.column_types.drain());
         for (k, v) in sub.theorem_kinds.drain() {
             self.theorem_kinds.entry(k).or_insert(v);
         }
@@ -731,6 +789,161 @@ pub(crate) struct MacroDef {
     /// Position -> default-value source. Positions in this map are
     /// optional at the call site; absent positions are mandatory.
     pub optional_defaults: HashMap<usize, String>,
+    /// `m o O{x} s` of `\NewDocumentCommand`, which says all about the arguments.
+    pub spec: Option<String>,
+}
+
+/// What `\IfValueTF` asks for.
+const NO_VALUE: &str = "-NoValue-";
+
+/// `\NewDocumentCommand{\name}{m o}{body}`.
+fn document_command(text: &str) -> Option<(String, MacroDef)> {
+    use crate::front::{command, group, skip_space};
+    let kind = command(text, 0);
+    if !kind.ends_with("DocumentCommand") {
+        return None;
+    }
+    let mut at = 1 + kind.len();
+    let name = match group(text, &mut at) {
+        Some(name) => text[name].trim().to_string(),
+        None => {
+            skip_space(text, &mut at);
+            let name = format!("\\{}", command(text, at));
+            at += name.len();
+            name
+        }
+    };
+    let spec = group(text, &mut at)?;
+    let body = group(text, &mut at)?;
+    let def = MacroDef {
+        spec: Some(text[spec].to_string()),
+        params: 0,
+        body: text[body].to_string(),
+        optional_defaults: HashMap::new(),
+    };
+    (name.len() > 1).then_some((name, def))
+}
+
+/// The arguments at `at`, as the `spec` of a document command wants them.
+fn document_arguments(spec: &str, text: &str, at: &mut usize) -> Vec<String> {
+    use crate::front::{group, optional, skip_space};
+    let mut args = Vec::new();
+    let mut here = 0;
+    while let Some(kind) = spec[here..].chars().next() {
+        here += kind.len_utf8();
+        let found = |range: Option<std::ops::Range<usize>>| range.map(|r| text[r].to_string());
+        let none = || NO_VALUE.to_string();
+        args.push(match kind {
+            'm' => match consume_braceless_arg(text, *at) {
+                Some((arg, end)) => {
+                    *at = end;
+                    arg.as_substitution().to_string()
+                }
+                None => String::new(),
+            },
+            'o' => found(optional(text, at)).unwrap_or_else(none),
+            'O' => {
+                let default = group(spec, &mut here).map_or_else(none, |r| spec[r].to_string());
+                found(optional(text, at)).unwrap_or(default)
+            }
+            'g' => found(group(text, at)).unwrap_or_else(none),
+            'G' => {
+                let default = group(spec, &mut here).map_or_else(none, |r| spec[r].to_string());
+                found(group(text, at)).unwrap_or(default)
+            }
+            's' => {
+                let mut star = *at;
+                skip_space(text, &mut star);
+                let starred = text[star..].starts_with('*');
+                if starred {
+                    *at = star + 1;
+                }
+                if starred {
+                    "\\BooleanTrue"
+                } else {
+                    "\\BooleanFalse"
+                }
+                .to_string()
+            }
+            'd' | 'r' | 'D' | 'R' | 't' => {
+                let mut signs = spec[here..].chars();
+                let (Some(open), close) = (signs.next(), signs.next()) else {
+                    break;
+                };
+                here += open.len_utf8();
+                if kind == 't' {
+                    let marked = text[*at..].starts_with(open);
+                    *at += if marked { open.len_utf8() } else { 0 };
+                    if marked {
+                        "\\BooleanTrue"
+                    } else {
+                        "\\BooleanFalse"
+                    }
+                    .to_string()
+                } else {
+                    let close = close.unwrap_or(open);
+                    here += close.len_utf8();
+                    let given = found(crate::front::delimited(text, at, open, close));
+                    let other = match kind {
+                        'D' | 'R' => group(spec, &mut here).map(|r| spec[r].to_string()),
+                        _ => None,
+                    };
+                    given.or(other).unwrap_or_else(none)
+                }
+            }
+            '>' => {
+                let _ = group(spec, &mut here);
+                continue;
+            }
+            _ => continue,
+        });
+    }
+    args
+}
+
+/// Takes the side of `\IfValueTF{#1}{yes}{no}` and its like that holds.
+fn settle_conditions(mut body: String, args: &[String]) -> String {
+    use crate::front::{command, group};
+    let mut from = 0;
+    while let Some(found) = body[from..].find("\\If") {
+        let start = from + found;
+        from = start + 1;
+        let name = command(&body, start).to_string();
+        let mut at = start + 1 + name.len();
+        let (question, both) = match name.strip_suffix("TF") {
+            Some(question) => (question, true),
+            None => (name.trim_end_matches(['T', 'F']), false),
+        };
+        let test = |arg: &str| match question {
+            "IfValue" => Some(arg != NO_VALUE),
+            "IfNoValue" => Some(arg == NO_VALUE),
+            "IfBoolean" => Some(arg.trim() == "\\BooleanTrue"),
+            "IfBlank" => Some(arg.trim().is_empty()),
+            _ => None,
+        };
+        let Some(arg) = group(&body, &mut at).map(|r| body[r].trim().to_string()) else {
+            continue;
+        };
+        let number = arg.strip_prefix('#').and_then(|n| n.parse::<usize>().ok());
+        let arg = number
+            .and_then(|n| args.get(n.checked_sub(1)?))
+            .unwrap_or(&arg);
+        let (Some(holds), Some(first)) = (test(arg), group(&body, &mut at)) else {
+            continue;
+        };
+        let taken = if both {
+            let Some(second) = group(&body, &mut at) else {
+                continue;
+            };
+            Some(if holds { first } else { second })
+        } else {
+            (holds == name.ends_with('T')).then_some(first)
+        };
+        let taken = taken.map(|r| body[r].to_string()).unwrap_or_default();
+        body.replace_range(start..at, &taken);
+        from = start;
+    }
+    body
 }
 
 /// Extract a `\DeclarePairedDelimiter{\name}{L}{R}` (mathtools) declaration —
@@ -794,6 +1007,7 @@ pub(in crate::emit) fn extract_paired_delimiter(
     Some((
         name,
         MacroDef {
+            spec: None,
             params: 1,
             body,
             ..Default::default()
@@ -1111,6 +1325,7 @@ pub(in crate::emit) fn let_alias_def(
     table: &HashMap<String, MacroDef>,
 ) -> MacroDef {
     table.get(old_name).cloned().unwrap_or_else(|| MacroDef {
+        spec: None,
         params: 0,
         body: old_name.to_string(),
         optional_defaults: HashMap::new(),
@@ -1301,6 +1516,9 @@ pub(in crate::emit) fn extract_theorem_def(node: Node<'_>, src: &str) -> Option<
 /// - `\newcommand{\name}{body}` — canonical curly-wrapped name (`curly_group_command_name`).
 /// - `\newcommand\name{body}` — brace-less name form, common in arXiv preamble files.
 pub(in crate::emit) fn extract_newcommand(node: Node<'_>, src: &str) -> Option<(String, MacroDef)> {
+    if let Some(found) = document_command(&src[node.start_byte()..]) {
+        return Some(found);
+    }
     let mut cursor = node.walk();
     let mut name: Option<String> = None;
     let mut params: usize = 0;
@@ -1378,6 +1596,7 @@ pub(in crate::emit) fn extract_newcommand(node: Node<'_>, src: &str) -> Option<(
     Some((
         name,
         MacroDef {
+            spec: None,
             params,
             body,
             optional_defaults,
@@ -1537,6 +1756,7 @@ pub(in crate::emit) fn extract_newcommandx_and_end(
         (
             name,
             MacroDef {
+                spec: None,
                 params,
                 body,
                 optional_defaults,
@@ -1662,6 +1882,7 @@ pub(in crate::emit) fn extract_algnewcommand_and_end(
         (
             name,
             MacroDef {
+                spec: None,
                 params,
                 body,
                 optional_defaults: HashMap::new(),
@@ -1792,6 +2013,7 @@ pub(in crate::emit) fn extract_declare_math_operator_from_newcmd(
     Some((
         name,
         MacroDef {
+            spec: None,
             params: 0,
             body,
             optional_defaults: HashMap::new(),
@@ -1862,6 +2084,7 @@ pub(in crate::emit) fn extract_def_and_record(
                     macros.insert(
                         name,
                         MacroDef {
+                            spec: None,
                             params,
                             body,
                             optional_defaults: HashMap::new(),

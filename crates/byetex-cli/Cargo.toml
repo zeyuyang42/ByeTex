@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
+# Without the `export` feature the workspace's lower version is enough.
 rust-version.workspace = true
 description = "LaTeX -> Typst converter for AI agents: CLI + repair/grading skills."
 keywords = ["latex", "typst", "converter", "cli", "academic"]
@@ -14,11 +14,20 @@ categories = ["command-line-utilities", "text-processing"]
 name = "byetex"
 path = "src/main.rs"
 
+[features]
+default = ["export"]
+# `byetex export`: Typst -> journal LaTeX. Builds the Typst compiler in, which
+# needs Rust 1.92; turn it off for a small binary that only converts.
+export = ["dep:byetex-export", "dep:tempfile"]
+
 [dependencies]
 anyhow.workspace = true
 byetex-core = { path = "../byetex-core", version = "0.7.4" }
+byetex-export = { path = "../byetex-export", version = "0.7.4", optional = true }
 clap.workspace = true
 serde_json.workspace = true
+# `byetex export paper.tex` keeps the Typst project between its two steps here.
+tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true

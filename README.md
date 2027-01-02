@@ -15,6 +15,13 @@ byetex convert ./my-paper --project     # a folder, an arXiv tarball, or a singl
 typst compile my-paper.typst-project/main.typ
 ```
 
+It also goes the other way: [`byetex export`](docs/export.md) turns a Typst paper into
+LaTeX in a journal's own class, ready to submit.
+
+```bash
+byetex export paper.typ --journal ieee        # byetex export --list shows all 65 formats
+```
+
 Math is hand-rolled to **native, editable** Typst — not delegated to an external engine,
 not rasterised to images:
 
@@ -180,14 +187,14 @@ claude plugin install byetex@byetex
 # Install script — prebuilt binary → ~/.local/bin.
 curl -fsSL https://raw.githubusercontent.com/zeyuyang42/ByeTex/main/install.sh | sh
 
-# From source via cargo (needs Rust 1.84+).
-cargo install --git https://github.com/zeyuyang42/ByeTex byetex
+# From source via cargo (needs Rust 1.92+; 1.85 with --no-default-features).
+cargo install --locked --git https://github.com/zeyuyang42/ByeTex byetex
 ```
 
 Self-contained binaries are attached to each
 [release](https://github.com/zeyuyang42/ByeTex/releases) for macOS (arm64/x86_64),
 Linux musl (arm64/x86_64), and Windows x86_64 — each archive bundles the `byetex`
-binary and the `skills/` directory; verify against `SHA256SUMS`. See
+binary, the `skills/` directory and the licence texts; verify against `SHA256SUMS`. See
 [`packaging/README.md`](packaging/README.md) and
 [`docs/plugin-setup.md`](docs/plugin-setup.md) (Claude Code / Cursor).
 
@@ -241,6 +248,18 @@ cat paper.warnings.json | jq '.[].category.kind' | sort | uniq -c
 
 `byetex agent-brief <input>` is a documented shorthand for `convert --compile`: it runs
 `typst compile` and folds the real log into the brief (`--no-compile` to skip).
+
+### Typst to a journal's LaTeX
+
+The other direction: write in Typst, submit in the journal's own LaTeX class. 65 journal
+formats, from IEEE, ACM, APS, Elsevier and Springer to AMS, MNRAS and ACS. It also moves a
+LaTeX paper from one journal to another. See [`docs/export.md`](docs/export.md).
+
+```bash
+byetex export paper.typ --journal ieee        # → paper-ieee/ with .tex, .bib and figures
+byetex export old.tex --journal prb           # LaTeX in, another journal's LaTeX out
+byetex export --list
+```
 
 ### Project mode
 
@@ -334,6 +353,7 @@ ByeTex/
 │   │   │   ├── diagnose.rs      # compile-error → LaTeX-fragment mapping
 │   │   │   └── skills.rs        # skills embedded at build time
 │   │   └── vendor/             # vendored tree-sitter-latex (MIT, Patrick Förster 2021)
+│   ├── byetex-export/      # Typst → journal LaTeX (the Typst compiler is built in)
 │   └── byetex-cli/         # the `byetex` binary (all filesystem/process I/O)
 ├── corpus/                 # arXiv regression corpus (manifest.json; payloads gitignored)
 ├── scripts/                # corpus_sweep.sh, acceptance.sh, visual_test.py, … (see scripts/README.md)
@@ -344,6 +364,7 @@ ByeTex/
     ├── getting-started.md      # a beginner's tour — start here if you're new
     ├── architecture.md         # the code map — start here if you're reading the code
     ├── conversion-logic.md     # emitter behavior in prose
+    ├── export.md               # Typst → journal LaTeX
     ├── for-agents.md           # the agent contract
     ├── fidelity-rubric.md      # the visual-grading oracle
     ├── fidelity-backlog.md     # ranked fidelity issues from the vision audit
@@ -397,6 +418,6 @@ Corpus pass-rate (clean + warnings): **87%** — 431/495 files.
 
 Dual-licensed under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE) — your choice.
 
-Vendored and third-party dependency licenses are documented in [NOTICE](NOTICE). The only
-vendored source is `crates/byetex-core/vendor/tree-sitter-latex/` (MIT, Patrick Förster
-2021). All 150 transitive cargo dependencies are MIT, Apache-2.0, Unlicense, or Zlib.
+Vendored and third-party dependency licenses are documented in [NOTICE](NOTICE); every
+release archive has the full texts in `THIRD-PARTY-LICENSES.txt`. The only vendored source
+is `crates/byetex-core/vendor/tree-sitter-latex/` (MIT, Patrick Förster 2021).

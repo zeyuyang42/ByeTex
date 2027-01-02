@@ -143,7 +143,7 @@ pub fn ensure_typ(input: &Path) -> Result<PathBuf> {
         return Ok(input.to_path_buf());
     }
     let source =
-        std::fs::read_to_string(input).with_context(|| format!("read {}", input.display()))?;
+        crate::read::read_source(input).with_context(|| format!("read {}", input.display()))?;
     let result = convert(
         &source,
         &ConvertOptions {

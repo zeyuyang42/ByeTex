@@ -49,3 +49,16 @@ fn verb_backslash_escaped() {
     let o = out(r"\verb|\indent|");
     assert!(o.contains("#raw(\"\\\\indent\")"), "got: {o}");
 }
+
+/// The last passes over the Typst make a dash of `--`, a quote of `''` and an
+/// escape of `<`. In code they are what they are, and a `$` opens no formula.
+#[test]
+fn code_is_left_alone_by_the_last_passes() {
+    let code = "--a `b` <c> x''y me@b.org";
+    let src = format!("\\verb|{code}| -- \\verb|$| -- \\texttt{{--d}}");
+    let typst = convert(&src, &ConvertOptions::default()).typst;
+    assert_eq!(
+        typst.trim(),
+        format!("#raw(\"{code}\") – #raw(\"$\") – #raw(\"--d\")")
+    );
+}

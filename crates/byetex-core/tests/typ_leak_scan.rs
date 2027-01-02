@@ -134,7 +134,7 @@ fn a_structural_leak_routes_to_the_parse_error_skill() {
     let leaks = scan_typ_leaks(r"\begin{aligned} x &= 1 \end{aligned}");
     let skills: Vec<&str> = leaks.iter().filter_map(|d| d.skill_name.as_deref()).collect();
     assert!(
-        skills.iter().any(|s| *s == "byetex-parse-error"),
+        skills.contains(&"byetex-parse-error"),
         "a collapsed environment routes to byetex-parse-error; got: {skills:?}"
     );
 }

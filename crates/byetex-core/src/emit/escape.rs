@@ -195,6 +195,16 @@ pub(crate) fn escape_paren_semicolons(body: &str) -> String {
 /// `cases()` argument — `cases({a, b} & x, y)` really does split at that comma —
 /// so `{`/`}` are ignored (review finding L1).
 pub(crate) fn protect_top_level_commas(row: &str) -> String {
+    with_top_level_commas_as(row, "\",\"")
+}
+
+/// The same for the argument of a call such as `bold(…)`; `\,` is a comma with
+/// the space that one has in a formula.
+pub(crate) fn escape_top_level_commas(argument: &str) -> String {
+    with_top_level_commas_as(argument, "\\,")
+}
+
+fn with_top_level_commas_as(row: &str, comma: &str) -> String {
     let mut out = String::with_capacity(row.len());
     let mut depth = 0i32;
     let mut in_str = false;
@@ -227,7 +237,7 @@ pub(crate) fn protect_top_level_commas(row: &str) -> String {
                 depth = (depth - 1).max(0);
                 out.push(c);
             }
-            ',' if !in_str && depth == 0 => out.push_str("\",\""),
+            ',' if !in_str && depth == 0 => out.push_str(comma),
             other => out.push(other),
         }
     }
@@ -255,6 +265,17 @@ pub(crate) fn escape_unbalanced_math_brackets(body: &str) -> String {
         if bytes[i] == b'\\' && i + 1 < bytes.len() {
             i += 2;
             continue;
+        }
+        // A bracket in a string is a letter.
+        if bytes[i] == b'"' {
+            let mut end = i + 1;
+            while end < bytes.len() && bytes[end] != b'"' {
+                end += if bytes[end] == b'\\' { 2 } else { 1 };
+            }
+            if end < bytes.len() {
+                i = end + 1;
+                continue;
+            }
         }
         match bytes[i] {
             b'[' => {
@@ -467,6 +488,20 @@ pub(crate) fn escape_text_cell(s: &str) -> String {
     out
 }
 
+/// Backstop: drop any `CELL_KEEP_SENTINEL` that reached the final output.
+///
+/// `escape_text_cell` consumes the fences on the normal cell path, but a few
+/// cell paths bypass it (`\multicolumn`/`\multirow` emit a `table.cell(...)`
+/// call directly), and a control character in the `.typ` would be far worse
+/// than an unescaped `@`.
+pub(crate) fn strip_cell_keep_markers(s: &str) -> String {
+    if s.contains(super::CELL_KEEP_SENTINEL) {
+        s.replace(super::CELL_KEEP_SENTINEL, "")
+    } else {
+        s.to_string()
+    }
+}
+
 #[cfg(test)]
 mod protect_comma_tests {
     use super::protect_top_level_commas;
@@ -512,19 +547,5 @@ mod protect_comma_tests {
             protect_top_level_commas(r#"a & "if x, y""#),
             r#"a & "if x, y""#
         );
-    }
-}
-
-/// Backstop: drop any `CELL_KEEP_SENTINEL` that reached the final output.
-///
-/// `escape_text_cell` consumes the fences on the normal cell path, but a few
-/// cell paths bypass it (`\multicolumn`/`\multirow` emit a `table.cell(...)`
-/// call directly), and a control character in the `.typ` would be far worse
-/// than an unescaped `@`.
-pub(crate) fn strip_cell_keep_markers(s: &str) -> String {
-    if s.contains(super::CELL_KEEP_SENTINEL) {
-        s.replace(super::CELL_KEEP_SENTINEL, "")
-    } else {
-        s.to_string()
     }
 }

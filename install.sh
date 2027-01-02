@@ -79,4 +79,5 @@ case ":$PATH:" in
 esac
 
 "$BINDIR/byetex" --version 2>/dev/null || true
-echo "byetex install: done. Next: 'byetex convert paper.tex' or 'byetex skills read byetex-getting-started'."
+echo "byetex install: done. Next: 'byetex convert paper.tex' (LaTeX to Typst), 'byetex export paper.typ --journal ieee'"
+echo "(Typst to a journal's LaTeX), or 'byetex skills read byetex-getting-started'."

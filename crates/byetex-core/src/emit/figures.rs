@@ -129,30 +129,30 @@ impl<'a> Emitter<'a> {
         // Build the banner body (title / subtitle / subject / author).
         let mut banner = String::new();
         if let Some(title) = &title {
-            let _ = write!(
+            let _ = writeln!(
                 banner,
-                "    #text(size: 2.2em, fill: rgb(\"#4884d6\"))[{}]\\\n",
+                "    #text(size: 2.2em, fill: rgb(\"#4884d6\"))[{}]\\",
                 title.as_content()
             );
         }
         if let Some(subtitle) = &subtitle {
-            let _ = write!(
+            let _ = writeln!(
                 banner,
-                "    #text(size: 1.2em, fill: white)[{}]\\\n",
+                "    #text(size: 1.2em, fill: white)[{}]\\",
                 subtitle.as_content()
             );
         }
         if let Some(subject) = &subject {
-            let _ = write!(
+            let _ = writeln!(
                 banner,
-                "    #text(size: 1em, fill: white)[{}]\\\n",
+                "    #text(size: 1em, fill: white)[{}]\\",
                 subject.as_content()
             );
         }
         if let Some(author) = &author_line {
-            let _ = write!(
+            let _ = writeln!(
                 banner,
-                "    #text(size: 1em, fill: white)[{}]\n",
+                "    #text(size: 1em, fill: white)[{}]",
                 author
             );
         }
@@ -164,9 +164,9 @@ impl<'a> Emitter<'a> {
         // `numbering: none` — a cover page carries no page number.
         self.out.push_str("#page(margin: 0pt, numbering: none)[\n");
         if let Some(path) = &image_path {
-            let _ = write!(
+            let _ = writeln!(
                 self.out,
-                "  #image(\"{}\", width: 100%, height: 100%, fit: \"cover\")\n",
+                "  #image(\"{}\", width: 100%, height: 100%, fit: \"cover\")",
                 path
             );
             self.out.push_str("  #place(top + left, dx: 0pt, dy: 18%)[\n");
@@ -252,6 +252,49 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// Typst reads no PostScript, but the exporter only has to pass it on: an
+    /// empty picture of the same size stands for it and names the file.
+    fn emit_postscript(&mut self, node: Node<'_>, path: &str) -> Option<usize> {
+        let roots: Vec<PathBuf> = self.base_dir.iter().chain(&self.root_dir).cloned().collect();
+        let mut dirs = roots.clone();
+        for root in &roots {
+            dirs.extend(self.graphics_paths.iter().map(|p| root.join(p)));
+        }
+        if dirs.iter().any(|d| {
+            probe_image_on_disk(d, path)
+                .is_some_and(|p| p.extension().is_some_and(|e| !e.eq_ignore_ascii_case("eps")))
+        }) {
+            return None;
+        }
+        let name = match path.to_ascii_lowercase().ends_with(".eps") {
+            true => path.to_string(),
+            false => format!("{path}.eps"),
+        };
+        let source_path = dirs.iter().map(|d| d.join(&name)).find(|p| p.is_file())?;
+        let data = std::fs::read(&source_path).ok()?;
+        let (width, height) = bounding_box(&String::from_utf8_lossy(&data))?;
+        self.asset_refs.push(crate::AssetRef {
+            kind: crate::AssetKind::Image,
+            typst_path: name.clone(),
+            source_path,
+        });
+        let options = extract_graphics_options(node, self.src);
+        let mut size = String::new();
+        for key in ["width", "height"] {
+            if let Some((_, value)) = options.iter().find(|(k, _)| k == key) {
+                let _ = write!(size, ", {key}: {}", normalize_graphics_length(value));
+            }
+        }
+        let _ = write!(
+            self.out,
+            "{}image(bytes(\"<svg xmlns='http://www.w3.org/2000/svg' width='{width}pt' \
+             height='{height}pt'></svg>\"), format: \"svg\", alt: \"byetex:file:{}\"{size})",
+            self.graphics_sigil(),
+            name.replace(['"', '\\'], ""),
+        );
+        Some(node.end_byte())
+    }
+
     pub(in crate::emit) fn emit_graphics_include(&mut self, node: Node<'_>) -> usize {
         let path = extract_graphics_path(node, self.src).unwrap_or_default();
         // Typst supports PNG/JPG/GIF/SVG and PDF (>=0.10), but NOT EPS or
@@ -259,6 +302,11 @@ impl<'a> Emitter<'a> {
         // labelled placeholder rect rather than a hard image() call so
         // the rest of the document compiles. Same fallback for `.ps`
         // and `.tikz`-style includes that masquerade as graphics.
+        if self.for_export {
+            if let Some(end) = self.emit_postscript(node, &path) {
+                return end;
+            }
+        }
         let lower = path.to_ascii_lowercase();
         if lower.ends_with(".eps")
             || lower.ends_with(".ps")
@@ -464,7 +512,8 @@ impl<'a> Emitter<'a> {
         // Within a single panel images stack vertically (horizontal: false).
         let (body, is_table) = if let Some(body) = self.emit_image_group(&graphics, false) {
             (body, false)
-        } else if let Some(t) = nested_tabular {
+        } else {
+            let t = nested_tabular?;
             let s = self
                 .with_sub_buffer(|e| {
                     e.emit_tabular(t);
@@ -475,8 +524,6 @@ impl<'a> Emitter<'a> {
                 s.strip_prefix('#').map(|s| s.to_string()).unwrap_or(s),
                 true,
             )
-        } else {
-            return None;
         };
         let kind = if is_table { Some("table") } else { None };
         let caption_text =
@@ -534,8 +581,19 @@ impl<'a> Emitter<'a> {
         let mut depth: i32 = 0;
         let mut cur: Option<LineSpec<'_>> = None;
         let mut seen_opt = false;
+        // Words and the commands between them are one `text` node; a `\State`
+        // can be inside: `x by \eqref{a} \State y`.
+        let mut children: Vec<Node<'_>> = Vec::new();
         let mut cursor = env.walk();
         for child in env.children(&mut cursor) {
+            if child.kind() == "text" && child.child_count() > 0 {
+                let mut inner = child.walk();
+                children.extend(child.children(&mut inner));
+            } else {
+                children.push(child);
+            }
+        }
+        for child in children {
             match child.kind() {
                 "begin" | "end" => continue,
                 // The `[1]` line-numbering option directly after `\begin`.
@@ -588,7 +646,9 @@ impl<'a> Emitter<'a> {
 
         // Pass 2 — render each line.
         let mut body = String::new();
+        let outer_number = self.place_number.clone();
         for (i, spec) in specs.iter().enumerate() {
+            self.place_number = Some((i + 1).to_string());
             let content = self
                 .with_sub_buffer(|e| {
                     if let Some(first) = spec.nodes.first() {
@@ -616,6 +676,7 @@ impl<'a> Emitter<'a> {
                 let _ = write!(body, " #strong[{}]", spec.suffix);
             }
         }
+        self.place_number = outer_number;
         // Frame with top/bottom rules (the booktabs-style algorithm box).
         format!(
             "block(width: 100%, stroke: (top: 0.8pt, bottom: 0.8pt), inset: (y: 4pt))[#align(left)[{body}]]"
@@ -649,6 +710,11 @@ impl<'a> Emitter<'a> {
         // `(figure)` placeholder (dogfood F7). A Vec so a float with several blocks
         // keeps them all (the bare-algorithmic path emits every env).
         let mut algorithmic_bodies: Vec<Node<'_>> = Vec::new();
+
+        // `\begin{wrapfigure}{r}{…}\begin{algorithm}`: the float is in there.
+        if let Some(inner) = self.float_inside(node) {
+            return self.emit_figure(inner).max(node.end_byte());
+        }
 
         // Walk the entire subtree because IEEE-style templates often wrap
         // `\includegraphics` in `\centerline{...}` or `\centering{...}`.
@@ -837,6 +903,7 @@ impl<'a> Emitter<'a> {
 
         let mut body_is_table = false;
         let mut body_is_algorithm = false;
+        let mut body_is_text = false;
         // Direct `\includegraphics` siblings sit side-by-side when they fit
         // (horizontal: true); emit_image_group falls back to vertical for
         // full-width panels that would overflow.
@@ -875,7 +942,7 @@ impl<'a> Emitter<'a> {
             let scaled = match crate::emit::resizebox_wrapping(self.src, t.start_byte()) {
                 // Bare call in the figure's code context; the table needs its
                 // `#` back inside the content block — but only if it had one.
-                Some(w) if had_hash => {
+                Some(w) if had_hash && !self.for_export => {
                     self.used_fit_width = true;
                     format!("byetex-fit({w})[#{bare}]")
                 }
@@ -913,6 +980,11 @@ impl<'a> Emitter<'a> {
                 steps.push_str(&block);
             }
             steps
+        } else if let Some(text) = self.float_text(node) {
+            body_is_text = true;
+            // What has its label in there does not need another one.
+            labels.retain(|l| !self.emitted_labels.contains(l));
+            text
         } else {
             // Neither graphics nor a tabular body — warn and placeholder.
             self.warnings.push(Warning {
@@ -955,6 +1027,15 @@ impl<'a> Emitter<'a> {
         }
         if kind.is_none() && body_is_algorithm {
             kind = Some("algorithm");
+        }
+        if kind.is_none() && body_is_text {
+            let name = environment_name(node, self.src).unwrap_or_default();
+            kind = Some(match name.trim_end_matches('*') {
+                "table" | "wraptable" => "table",
+                "listing" => "raw",
+                "algorithm" | "algorithm2e" => "algorithm",
+                _ => "image",
+            });
         }
         // Resolve caption text: `\caption{cap}` → 1st group; `\captionof{t}{cap}` → 2nd.
         let caption_node = caption.or(captionof);
@@ -1007,6 +1088,64 @@ impl<'a> Emitter<'a> {
         node.end_byte()
     }
 
+    /// The only thing in a `wrapfigure` is sometimes another float.
+    fn float_inside<'n>(&self, node: Node<'n>) -> Option<Node<'n>> {
+        let name = environment_name(node, self.src)?;
+        if !matches!(name.as_str(), "wrapfigure" | "wraptable") {
+            return None;
+        }
+        let mut stack = vec![node];
+        while let Some(n) = stack.pop() {
+            let mut cursor = n.walk();
+            for child in n.children(&mut cursor) {
+                let name = environment_name(child, self.src);
+                if matches!(name.as_deref(), Some("algorithm" | "figure" | "table")) {
+                    return Some(child);
+                }
+                stack.push(child);
+            }
+        }
+        None
+    }
+
+    /// The body of a float that is text: formulas, rules, code. `None` when it
+    /// has none, or a drawing, which is no text.
+    fn float_text(&mut self, node: Node<'_>) -> Option<String> {
+        let source = self.src.get(node.start_byte()..node.end_byte())?;
+        let drawing = [
+            "{tikzpicture}",
+            "{picture}",
+            "{overpic}",
+            "{pspicture}",
+            "\\input",
+        ];
+        if drawing.iter().any(|d| source.contains(d)) {
+            return None;
+        }
+        // `{r}{0.5\textwidth}`
+        let name = environment_name(node, self.src).unwrap_or_default();
+        let arguments = if name.starts_with("wrap") { 2 } else { 0 };
+        let mut cursor = node.walk();
+        let body: Vec<Node<'_>> = node
+            .children(&mut cursor)
+            .filter(|c| !matches!(c.kind(), "begin" | "end"))
+            .skip(arguments)
+            .collect();
+        let was = std::mem::replace(&mut self.in_float_text, true);
+        let text = self.with_sub_buffer(|emitter| {
+            let Some(first) = body.first() else { return };
+            let mut last = first.start_byte();
+            for child in &body {
+                emitter.safe_copy(last, child.start_byte());
+                last = emitter.emit_node(*child);
+            }
+        });
+        self.in_float_text = was;
+        let text = text.trim();
+        text.contains(char::is_alphanumeric)
+            .then(|| format!("[\n{text}\n]"))
+    }
+
     /// Emit `#subpar.grid(...)` from rendered panels `(inner_figure, label, _)`.
     fn emit_subpar_grid(
         &mut self,
@@ -1016,8 +1155,11 @@ impl<'a> Emitter<'a> {
         parent_caption: Option<&str>,
         parent_labels: &[String],
     ) {
-        self.used_subpar = true;
         self.ensure_paragraph_break();
+        if self.for_export {
+            return self.emit_figure_grid(panels, cols, parent_kind, parent_caption, parent_labels);
+        }
+        self.used_subpar = true;
         self.out.push_str("#subpar.grid(\n");
         for (inner, label, _w) in panels {
             self.out.push_str("  ");
@@ -1053,6 +1195,36 @@ impl<'a> Emitter<'a> {
                 && self.label_first_use(l)
             {
                 let _ = write!(self.out, "\n#hide[#figure([]) <{}>]", l);
+            }
+        }
+    }
+
+    /// [`Self::emit_subpar_grid`] without the package: figures in a grid in a
+    /// figure, which the exporter reads as panels.
+    fn emit_figure_grid(
+        &mut self,
+        panels: &[(String, Option<String>, Option<f32>)],
+        cols: usize,
+        parent_kind: Option<&str>,
+        parent_caption: Option<&str>,
+        parent_labels: &[String],
+    ) {
+        let kind = parent_kind.unwrap_or("image");
+        let columns = vec!["1fr"; cols].join(", ");
+        let _ = writeln!(self.out, "#figure(grid(columns: ({columns},), gutter: 1em,");
+        for (inner, label, _) in panels {
+            let label = label.as_ref().filter(|l| self.label_first_use(l));
+            let label = label.map(|l| format!(" <{l}>")).unwrap_or_default();
+            let _ = writeln!(self.out, "  [#{inner}{label}],");
+        }
+        let _ = write!(self.out, "), kind: {kind}");
+        if let Some(caption) = parent_caption {
+            let _ = write!(self.out, ", caption: [{caption}]");
+        }
+        self.out.push(')');
+        if let Some(label) = self.pick_label_to_attach(parent_labels) {
+            if self.label_first_use(&label) {
+                let _ = write!(self.out, " <{label}>");
             }
         }
     }
@@ -1111,7 +1283,11 @@ impl<'a> Emitter<'a> {
             }
             if c.kind() == "label_definition" {
                 if let Some(k) = extract_label_name(*c, self.src) {
-                    run_labels.push(k);
+                    // The caption in front has the number.
+                    match blocks.last_mut() {
+                        Some(block) if block.label.is_none() => block.label = Some(k),
+                        _ => run_labels.push(k),
+                    }
                 }
                 continue;
             }
@@ -1197,7 +1373,8 @@ impl<'a> Emitter<'a> {
         }
         let (body, is_table) = if let Some(body) = self.emit_image_group(&graphics, false) {
             (body, false)
-        } else if let Some(t) = nested_tabular {
+        } else {
+            let t = nested_tabular?;
             let s = self
                 .with_sub_buffer(|e| {
                     e.emit_tabular(t);
@@ -1208,8 +1385,6 @@ impl<'a> Emitter<'a> {
                 s.strip_prefix('#').map(|s| s.to_string()).unwrap_or(s),
                 true,
             )
-        } else {
-            return None;
         };
         let cap_node = caption.or(captionof);
         let kind = self
@@ -1628,6 +1803,22 @@ pub(in crate::emit) fn width_fraction_of(node: Node<'_>, src: &str) -> Option<f3
 /// Probe the base directory for an image asset with the given stem/path.
 /// Tries the path as-is first; if it has no extension, probes common formats.
 /// Returns the resolved path on disk, or `None` if nothing is found.
+/// Width and height of an EPS picture in points.
+fn bounding_box(eps: &str) -> Option<(f64, f64)> {
+    eps.lines()
+        .filter_map(|line| line.strip_prefix("%%BoundingBox:"))
+        .find_map(|line| {
+            let sides: Vec<f64> = line
+                .split_whitespace()
+                .filter_map(|n| n.parse().ok())
+                .collect();
+            let [left, bottom, right, top] = sides[..] else {
+                return None;
+            };
+            (right > left && top > bottom).then_some((right - left, top - bottom))
+        })
+}
+
 fn probe_image_on_disk(base: &Path, path: &str) -> Option<PathBuf> {
     let direct = base.join(path);
     if direct.is_file() {

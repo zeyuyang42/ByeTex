@@ -5,7 +5,64 @@ Notable changes to ByeTex. Format loosely follows
 
 ## [0.7.4] — unreleased
 
+### Added
+- **`byetex export`: a Typst paper as LaTeX in a journal's own class.** 65 journal
+  formats (`--list`), with title page, live references and citations, native
+  equations, tables, theorems, algorithms and a `.bib` file. A `.tex` input moves a
+  paper from one journal to another. The Typst compiler is built in, which needs
+  Rust 1.92; `--no-default-features` leaves it out. See `docs/export.md`.
+
+### Changed
+- The release binary grows from about 6 to 49 MB (21 MB to download), because the
+  Typst compiler and its fonts are inside. Start-up and `convert` are as fast as before.
+- Release archives carry `NOTICE` and `THIRD-PARTY-LICENSES.txt`, the licence texts of
+  everything in the binary.
+- Without the exporter the lowest Rust version is 1.85; the 1.84 stated before had not
+  worked since a dependency moved on. Install from source with `--locked`.
+
 ### Fixed
+- **Text that disappeared without a warning when converting LaTeX:** a table cell in
+  braces after a rule or a row end, number columns (`S`, `D`) and own column types, a
+  caption whose algorithm holds a reference, and a `\label` inside a title or caption.
+  Also the text, code and formulas of a float without a picture (a grey box stood
+  there), the content of `\makebox`, `\parbox` and `\hyperref` with options, and
+  `listing` floats.
+- **More text that disappeared without a warning:** what stands in braces after a
+  command that takes none (`\quad {text}`, `\textbf{a} {text}`, `\color{gray}{text}`,
+  `\\ {text}`), everything in `\begin{small}`, `\begin{bfseries}` and the like,
+  a `restatable` theorem and its repetition, the title of a `tcolorbox`, code in
+  panels, and the lines after `\\` in `\author`.
+- **Authors with marks** (`Ann$^{1}$, Bo$^{2,3}$ \\ … \\ $^{1}$Univ One`) get all their
+  addresses, and the names of a second line are no longer lost.
+- **`\NewDocumentCommand`:** its arguments and `\IfValueTF` are read. Until now `#1` and
+  `IfValueT` were printed, and table cells and formulas made with such a command were
+  empty.
+- **Text that does not belong there is gone:** what stands behind `\endinput`, and the
+  length behind `\vskip`, `\hskip` and `\kern`.
+- **A quote, a centred line or a box begins its own paragraph**; its text was glued to
+  the sentence in front (`One.Two`).
+- **`minted`** is code, also with options and with LaTeX in it.
+- **`\bigl(` without its `\bigr)`**, `\left…\right` spread over a macro's argument, and
+  `$a$$b$` no longer spoil the formulas, tables and headings around them.
+- **`\crefrange{a}{b}`** prints both references.
+- **A theorem stated once more** with `\renewcommand{\thetheorem}{\ref{…}}` keeps its number.
+- **A work cited in a field of a `.bib` entry** is named there, as in `Lovelace et al. (2024)`.
+- **Files read with `\input` are treated like the main file:** theorems there had no
+  "Theorem 1" in front, and the lines of an `align` no numbers of their own.
+- **Labels keep their numbers:** `\ref` to a list item, an algorithm line or a second
+  label of the same equation prints the number LaTeX prints.
+- **Papers that did not compile:** `\path{...}` in a table cell, and a BibTeX month
+  with its day in front (`month = {02 Jul}`).
+- **Formulas as LaTeX sets them:** braces that only group are no longer printed
+  (`{\leq}`, `1{,}000`), `\in^\theta` keeps its scripts beside the relation,
+  `\left|…\right|` and `\left\{…\right\}` stretch, an `array` is a matrix with its
+  rules and not a list of cases, `\hspace{2cm}` is 2 cm wide, and a word in
+  `\mathsf` is one word. `\sqrt[3]{x}` keeps its degree, `\boxed`, `\pmod` and
+  `\not` are set, `x^\frac{1}{2}` is one exponent, and a comma in `\mathtt{a,b}` no
+  longer ends the argument.
+- **Code keeps its characters:** `\texttt{a\_b}` printed the backslash.
+- **LaTeX files in Latin-1 or Windows-1252 are read**, and a file with an argument or
+  an environment that never ends stops `byetex export` with the line of the fault.
 - **Beamer decks rendered at roughly twice their real physical size.** touying's
   `aspect-ratio:` only selects a Typst presentation *preset* —
   `presentation-4-3` is 280x210mm and `presentation-16-9` is 297x167mm, against

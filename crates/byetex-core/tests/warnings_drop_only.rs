@@ -35,15 +35,12 @@ fn drop_only_tag_math() {
     assert_eq!(names, vec!["\\tag"], "warnings: {:?}", out.warnings);
 }
 
+/// Nothing is dropped any more: Typst has the crossed out relation.
 #[test]
-fn drop_only_not_math() {
+fn not_math_is_translated() {
     let out = convert_str(r"$\not =$");
-    let names = drop_only_names(&out);
-    assert!(
-        names.contains(&"\\not"),
-        "expected DropOnly {{\\not}}, warnings: {:?}",
-        out.warnings
-    );
+    assert!(out.typst.contains("eq.not"), "typst: {}", out.typst);
+    assert!(out.warnings.is_empty(), "warnings: {:?}", out.warnings);
 }
 
 // Math style switches are truly silent-dropped (no DropOnly warning, no content

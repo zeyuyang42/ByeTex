@@ -1,8 +1,10 @@
 [workspace]
 resolver = "2"
+exclude = ["crates/byetex-export-web"]
 members = [
     "crates/byetex-core",
     "crates/byetex-cli",
+    "crates/byetex-export",
 ]
 
 [workspace.package]
@@ -10,8 +12,7 @@ version = "0.7.4"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/zeyuyang42/ByeTex"
-homepage = "https://github.com/zeyuyang42/ByeTex"
-rust-version = "1.84"
+rust-version = "1.85"
 
 [workspace.dependencies]
 anyhow = "1"
@@ -23,3 +24,26 @@ tree-sitter = "0.24"
 cc = "1"
 insta = "1"
 tempfile = "3"
+
+# The compiler crates are slow without optimisation and nobody debugs into them.
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+# The Typst compiler is most of the binary and runs for a moment; small matters
+# more there. What `convert` runs keeps its speed.
+[profile.release.package."*"]
+opt-level = "s"
+[profile.release.package.byetex-export]
+opt-level = "s"
+[profile.release.package.tree-sitter]
+opt-level = 3
+[profile.release.package.memchr]
+opt-level = 3
+[profile.release.package.regex-automata]
+opt-level = 3
